@@ -61,6 +61,7 @@
             <label id="challenge-balance-controls" class="defense-controls" hidden>建筑实验 <select id="challenge-balance"></select></label>
             <label id="midgame-experiment-controls" class="defense-controls" hidden>中后期实验 <select id="midgame-experiment"></select></label>
             <p id="round-state" aria-live="polite"></p>
+            <p id="armored-hint" role="status" hidden>重装接触城墙后蓄力，生命越低，撞击越弱。</p>
             <p id="round-breach" class="dig-result" data-outcome="rejected" role="status" hidden></p>
             <dl>
               <div><dt>生命</dt><dd id="player-hp"></dd></div>
@@ -70,6 +71,7 @@
               <div><dt>进攻压力</dt><dd id="round-pressure"></dd></div>
               <div><dt>强度阶段</dt><dd id="round-stage"></dd></div>
             </dl>
+            <p id="round-combat-report" hidden></p>
           </section>
 
           <section id="expedition-panel" aria-labelledby="expedition-title" hidden>

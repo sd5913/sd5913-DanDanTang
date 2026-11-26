@@ -5,6 +5,8 @@ import type { MergeRouteKnowledge, MergeRouteMetrics, MergeRoutePreview, MergeRo
 import { TOWER_LEVEL_ONE, evolvedTowerAttributes, towerAttributes } from "./building-balance.ts";
 import type { BurstTowerAttributes, PiercingTowerAttributes, TowerTuning } from "./building-balance.ts";
 import type { Building, BuildingKind } from "./buildings.ts";
+import { BREACH_CHARGE_MS, currentBreachDamage, maximumBreachDamage } from "./breach-combat.ts";
+import type { BreachMode } from "./breach-combat.ts";
 import { boxDistance, ENEMY_RADIUS, sweepPlayerContact } from "./enemy-contact.ts";
 import type { PlayerContact } from "./enemy-contact.ts";
 import type { WaveOrder } from "./expedition-round.ts";
@@ -50,14 +52,39 @@ export interface WaveDeployment {
 const DEFAULT_ENEMY_PROFILE: EnemyProfile = { hp: DEFENSE_CONFIG.enemyHp, contactDamage: 1 };
 const DEFAULT_DEPLOYMENT: WaveDeployment = { intervalMs: DEFENSE_CONFIG.spawnIntervalMs };
 const SPLASH_DISTANCE_EPSILON = 1e-9;
+const WALL_CONTACT_EPSILON = 1e-9;
 export const EVACUATION_DEVICE_HALF_SIZE = TILE_SIZE / 4;
 
 interface EnemyMove {
   readonly to: GridPosition;
   readonly end: Point;
   readonly durationMs: number;
+  readonly wallApproach: boolean;
   elapsedMs: number;
 }
+
+export interface WallCharge {
+  readonly wallId: string;
+  readonly cell: GridPosition;
+  readonly startedAtMs: number;
+  readonly endsAtMs: number;
+  readonly baseDamage: number;
+  readonly maxDamage: number;
+  readonly contactHp: number;
+  readonly estimatedDamage: number;
+}
+
+export interface BreachImpact {
+  readonly baseDamage: number;
+  readonly maxDamage: number;
+  readonly nominalDamage: number;
+  readonly contactHp: number;
+  readonly resolutionHp: number;
+  readonly startedAtMs: number;
+  readonly endsAtMs: number;
+}
+
+type WallChargeCancellation = "wall-unavailable" | "lost-contact" | "tower-kill" | "player-contact" | "terminal" | "reset";
 
 export interface EnemyState {
   readonly id: number;
@@ -68,7 +95,10 @@ export interface EnemyState {
   cell: GridPosition;
   point: Point;
   hp: number;
+  readonly maxHp: number;
   readonly wallDamage: number;
+  readonly maxWallDamage: number;
+  breach?: WallCharge;
   readonly contactDamage: number;
   move?: EnemyMove;
   unreachable: boolean;
@@ -97,6 +127,7 @@ interface SpawnRequest {
   remaining: number;
   released: number;
   readonly wallDamage: number;
+  readonly maxWallDamage: number;
   readonly profile: EnemyProfile;
   readonly waveId?: number;
   readonly enqueuedAtMs: number;
@@ -127,7 +158,10 @@ export type DefenseEvent =
   | { type: "evacuationHit"; enemyId: number; cell: GridPosition; damage: number; enemyWorld: Point }
   | { type: "buildingHit"; enemyId: number; buildingId: string; buildingKind: BuildingKind; cell: GridPosition;
       damage: number; hp: number; destroyed: boolean }
-  | { type: "wallImpact"; enemyId: number; wallId: string; damage: number; hp: number; destroyed: boolean }
+  | ({ type: "wallChargeStarted"; enemyId: number } & WallCharge)
+  | ({ type: "wallChargeChanged"; enemyId: number; previousDamage: number } & WallCharge)
+  | ({ type: "wallChargeCancelled"; enemyId: number; reason: WallChargeCancellation } & WallCharge)
+  | { type: "wallImpact"; enemyId: number; wallId: string; damage: number; hp: number; destroyed: boolean; breach?: BreachImpact }
   | { type: "towerShot"; enemyId: number; towerId: string; from: GridPosition; to: Position; damage: number }
   | { type: "towerEffect"; towerId: string; effect: TowerEffect; readonly enemyIds: readonly number[] }
   | { type: "towerKill"; enemyId: number; towerId: string };
@@ -138,6 +172,7 @@ export interface DefenseEventMetadata {
   readonly enemyKind: EnemyKind;
   readonly timeMs: number;
   readonly cell?: GridPosition;
+  readonly enemyWorld?: Point;
   readonly towerHit?: {
     readonly kind: "standard" | "piercing" | "burst";
     readonly rawDamage: number;
@@ -155,6 +190,7 @@ type DefenseEmitter = (event: DefenseEvent, metadata: DefenseEventMetadata) => v
 
 export interface DefenseSimulationOptions {
   readonly towerTuning?: TowerTuning;
+  readonly breachMode?: BreachMode;
   readonly towerDiagnostics?: boolean;
   readonly towerTargeting?: boolean;
   readonly towerWallSynergy?: boolean;
@@ -208,6 +244,7 @@ export class DefenseSimulation {
   private readonly emit: DefenseEmitter;
   private readonly expeditionCombat: boolean;
   private readonly towerTuning?: TowerTuning;
+  private readonly breachMode: BreachMode;
   private readonly combatDiagnostics?: TowerCombatDiagnostics;
   private readonly towerTargeting: boolean;
   private readonly towerWallSynergy: boolean;
@@ -215,6 +252,7 @@ export class DefenseSimulation {
   private readonly waveCombat = new WaveCombatMetrics();
   private readonly evacuationCombat = new EvacuationCombatLedger();
   private readonly units = new Map<number, EnemyState>();
+  private readonly breachReservations = new Map<number, EnemyState>();
   private readonly spawnQueue: SpawnRequest[] = [];
   private towerReadyAt = new WeakMap<GridPosition, number>();
   private towerCoverageRevision = -1;
@@ -243,6 +281,7 @@ export class DefenseSimulation {
     this.emit = emit;
     this.expeditionCombat = expeditionCombat;
     this.towerTuning = options.towerTuning;
+    this.breachMode = options.breachMode ?? "legacy";
     if (options.towerDiagnostics) this.combatDiagnostics = new TowerCombatDiagnostics(map);
     this.towerTargeting = options.towerTargeting ?? false;
     this.towerWallSynergy = options.towerWallSynergy ?? false;
@@ -355,7 +394,8 @@ export class DefenseSimulation {
     { intervalMs, burst, armor }: WaveDeployment = DEFAULT_DEPLOYMENT, evacuationBatch?: EvacuationBatch): number {
     this.requestedSpawns += count;
     const request = {
-      remaining: count, released: 0, wallDamage, profile: { ...profile }, waveId, enqueuedAtMs: this.timeMs, evacuationBatch,
+      remaining: count, released: 0, wallDamage, maxWallDamage: maximumBreachDamage(wallDamage),
+      profile: { ...profile }, waveId, enqueuedAtMs: this.timeMs, evacuationBatch,
       deployment: { intervalMs, burst: burst && { ...burst }, armor: armor && { hp: armor.hp, slots: [...armor.slots] } },
     };
     // Existing ordinary requests remain in order, but the evacuation batch gets the next free release.
@@ -370,13 +410,17 @@ export class DefenseSimulation {
     this.cancelledSpawns += this.spawnCounts.pending;
     this.spawnQueue.length = 0;
     this.combatDiagnostics?.clearBattle(this.timeMs);
+    for (const enemy of this.units.values()) this.cancelBreach(enemy, "terminal", this.timeMs);
     this.units.clear();
+    this.breachReservations.clear();
     this.waveCombat.clearBattle(this.timeMs);
     this.evacuationCombat.cancelCombat();
   }
 
   reset(): void {
+    for (const enemy of this.units.values()) this.cancelBreach(enemy, "reset", this.timeMs);
     this.units.clear();
+    this.breachReservations.clear();
     this.spawnQueue.length = 0;
     this.towerReadyAt = new WeakMap();
     this.towerCoverageRevision = -1;
@@ -405,6 +449,12 @@ export class DefenseSimulation {
     const target = player && ("position" in player ? player : { cell: player, position: cellCenter(player) });
     this.timeMs += deltaMs;
     if (this.targetingDiagnostics?.detailed) this.targetingDiagnostics.beginStep();
+    if (this.breachMode === "charge") {
+      this.breachReservations.clear();
+      for (const enemy of this.units.values()) {
+        if (enemy.breach || enemy.move?.wallApproach) this.reserveBreachCell(enemy);
+      }
+    }
     for (const enemy of this.units.values()) this.advanceEnemy(enemy, deltaMs, target);
     for (const building of this.map.getBuildings()) {
       if (building.kind === "tower") this.fireTower(building);
@@ -414,11 +464,12 @@ export class DefenseSimulation {
   }
 
   private addEnemy(wallDamage: number, profile: EnemyProfile, waveId?: number, player?: GridPosition,
-    kind: EnemyKind = "normal", evacuationBatch?: EvacuationBatch): void {
+    kind: EnemyKind = "normal", evacuationBatch?: EvacuationBatch, maxWallDamage = wallDamage): void {
     const id = this.nextEnemyId++;
     const enemy: EnemyState = {
       id, kind, spawnedAtMs: this.timeMs, cell: this.entry, point: cellCenter(this.entry),
-      hp: profile.hp, wallDamage, contactDamage: profile.contactDamage,
+      hp: profile.hp, maxHp: profile.hp, wallDamage, maxWallDamage: kind === "armored" ? maxWallDamage : wallDamage,
+      contactDamage: profile.contactDamage,
       unreachable: false, hasTargetedBuilding: false, contacted: false,
       ...(waveId === undefined ? {} : { waveId }),
       ...(evacuationBatch === undefined ? {} : { evacuationBatch }),
@@ -449,7 +500,7 @@ export class DefenseSimulation {
     const armoredHp = armor?.slots.includes(request.released) ? armor.hp : undefined;
     const profile = armoredHp === undefined ? request.profile : { ...request.profile, hp: armoredHp };
     this.addEnemy(request.wallDamage, profile, request.waveId, player,
-      armoredHp === undefined ? "normal" : "armored", request.evacuationBatch);
+      armoredHp === undefined ? "normal" : "armored", request.evacuationBatch, request.maxWallDamage);
     request.remaining -= 1;
     request.released += 1;
     if (request.remaining === 0) this.spawnQueue.shift();
@@ -461,10 +512,16 @@ export class DefenseSimulation {
   private advanceEnemy(enemy: EnemyState, deltaMs: number, player?: PlayerTarget): void {
     let budget = deltaMs;
     if (this.needsPositionSample(enemy)) this.samplePosition(enemy, enemyPosition(enemy), this.timeMs - budget, 0, player?.cell);
-    while (budget > 0) {
-      if (enemy.move && !this.map.isWalkable(enemy.move.to)) enemy.move = undefined;
+    while (budget > 0 && this.units.has(enemy.id)) {
+      if (enemy.breach && this.advanceBreach(enemy, this.timeMs - budget, player)) return;
+      if (enemy.move && !this.map.isWalkable(enemy.move.to)) {
+        this.releaseBreachCell(enemy);
+        enemy.move = undefined;
+      }
       const move = enemy.move;
       if (move) {
+        if (this.waitAtBreachQueue(enemy, move.to)) return;
+        if (!move.wallApproach && !sameCell(enemy.cell, move.to)) this.releaseBreachCell(enemy);
         const duration = Math.min(budget, move.durationMs - move.elapsedMs);
         const sample = this.needsPositionSample(enemy) ? enemyPosition(enemy) : undefined;
         const previous = this.expeditionCombat && player ? enemyWorldPosition(enemy) : undefined;
@@ -519,15 +576,27 @@ export class DefenseSimulation {
         if (action.kind === "arrived") {
           // The shared route field ends next to its target so buildings stay solid.
           // A walkable player target can be approached past that boundary.
+          if (this.waitAtBreachQueue(enemy, player.cell)) return;
           this.startMove(enemy, player.cell, sameCell(enemy.cell, player.cell) ? player.position : cellCenter(player.cell));
           continue;
         }
       }
       if (action.kind === "move") {
+        if (this.waitAtBreachQueue(enemy, action.cell)) return;
         this.startMove(enemy, action.cell, cellCenter(action.cell));
         continue;
       }
       if (action.kind === "wall") {
+        if (this.breachMode === "charge" && enemy.kind === "armored") {
+          if (this.waitAtBreachQueue(enemy, enemy.cell)) return;
+          this.reserveBreachCell(enemy);
+          if (!this.touchesWall(enemy.point, action.cell)) {
+            this.startContactMove(enemy, action.cell, TILE_SIZE / 2, true);
+            continue;
+          }
+          this.startBreach(enemy, action.cell, action.wallId, this.timeMs - budget);
+          continue;
+        }
         if (enemy.evacuationBatch !== undefined && this.approachBuilding(enemy, action.cell)) continue;
         this.impactWall(enemy, action.cell, action.wallId);
       }
@@ -550,20 +619,102 @@ export class DefenseSimulation {
     }
   }
 
+  private touchesWall(point: Point, cell: GridPosition): boolean {
+    const distance = boxDistance(point, cellCenter(cell), TILE_SIZE / 2);
+    return Math.abs(distance - ENEMY_RADIUS) <= WALL_CONTACT_EPSILON;
+  }
+
+  private startBreach(enemy: EnemyState, cell: GridPosition, wallId: string, timeMs: number): void {
+    const charge = {
+      wallId, cell, startedAtMs: timeMs, endsAtMs: timeMs + BREACH_CHARGE_MS,
+      baseDamage: enemy.wallDamage, maxDamage: enemy.maxWallDamage, contactHp: enemy.hp,
+      estimatedDamage: currentBreachDamage(enemy.maxWallDamage, enemy.hp, enemy.maxHp),
+    };
+    enemy.breach = charge;
+    this.emitFor(enemy, { type: "wallChargeStarted", enemyId: enemy.id, ...charge }, cell, timeMs);
+  }
+
+  private advanceBreach(enemy: EnemyState, timeMs: number, player?: PlayerTarget): boolean {
+    const charge = enemy.breach;
+    if (!charge) return false;
+    const wall = this.map.getBuilding(charge.cell);
+    if (wall?.kind !== "wall" || wall.id !== charge.wallId) {
+      this.cancelBreach(enemy, "wall-unavailable", timeMs);
+      return false;
+    }
+    if (!this.touchesWall(enemy.point, charge.cell)) {
+      this.cancelBreach(enemy, "lost-contact", timeMs);
+      return false;
+    }
+
+    const contact = player && (this.expeditionCombat || enemy.evacuationBatch !== undefined)
+      ? this.playerContact(enemy.point, enemy.point, player) : undefined;
+    if (contact && player) {
+      this.hitPlayer(enemy, player.cell, contact, timeMs);
+      return true;
+    }
+    if (this.needsPositionSample(enemy)) {
+      this.samplePosition(enemy, enemyPosition(enemy), timeMs,
+        Math.max(0, Math.min(this.timeMs, charge.endsAtMs) - timeMs), player?.cell);
+    }
+    if (this.timeMs >= charge.endsAtMs) {
+      this.impactWall(enemy, charge.cell, charge.wallId, charge.endsAtMs);
+    }
+    return true;
+  }
+
+  private cancelBreach(enemy: EnemyState, reason: WallChargeCancellation, timeMs: number): void {
+    const charge = enemy.breach;
+    if (!charge) return;
+    enemy.breach = undefined;
+    this.releaseBreachCell(enemy);
+    this.emitFor(enemy, { type: "wallChargeCancelled", enemyId: enemy.id, ...charge, reason }, charge.cell, timeMs);
+  }
+
+  private updateBreachEstimate(enemy: EnemyState): void {
+    const charge = enemy.breach;
+    if (!charge) return;
+    const estimatedDamage = currentBreachDamage(charge.maxDamage, enemy.hp, enemy.maxHp);
+    const previousDamage = charge.estimatedDamage;
+    if (estimatedDamage === previousDamage) return;
+    enemy.breach = { ...charge, estimatedDamage };
+    this.emitFor(enemy, { type: "wallChargeChanged", enemyId: enemy.id, ...enemy.breach, previousDamage }, charge.cell);
+  }
+
+  // Local reservations only exist next to a charger or behind a blocked enemy in this step.
+  private reserveBreachCell(enemy: EnemyState): void {
+    const key = enemy.cell.row * this.map.columns + enemy.cell.col;
+    if (!this.breachReservations.has(key)) this.breachReservations.set(key, enemy);
+  }
+
+  private releaseBreachCell(enemy: EnemyState): void {
+    if (!this.breachReservations.size) return;
+    const key = enemy.cell.row * this.map.columns + enemy.cell.col;
+    if (this.breachReservations.get(key) === enemy) this.breachReservations.delete(key);
+  }
+
+  private waitAtBreachQueue(enemy: EnemyState, cell: GridPosition): boolean {
+    if (!this.breachReservations.size) return false;
+    const occupant = this.breachReservations.get(cell.row * this.map.columns + cell.col);
+    if (!occupant || occupant === enemy) return false;
+    this.reserveBreachCell(enemy);
+    return true;
+  }
+
   private approachBuilding(enemy: EnemyState, cell: GridPosition): boolean {
     if (boxDistance(enemy.point, cellCenter(cell), TILE_SIZE / 2) <= ENEMY_RADIUS) return false;
     this.startContactMove(enemy, cell, TILE_SIZE / 2);
     return true;
   }
 
-  private startContactMove(enemy: EnemyState, cell: GridPosition, halfSize: number): void {
+  private startContactMove(enemy: EnemyState, cell: GridPosition, halfSize: number, wallApproach = false): void {
     const center = cellCenter(cell);
     const reach = halfSize + ENEMY_RADIUS;
     const end = {
       x: center.x + (enemy.cell.col - cell.col) * reach,
       y: center.y + (enemy.cell.row - cell.row) * reach,
     };
-    this.startMove(enemy, worldToCell(end.x, end.y), end);
+    this.startMove(enemy, worldToCell(end.x, end.y), end, wallApproach);
   }
 
   private touchingEvacuation(point: Point): boolean {
@@ -574,6 +725,7 @@ export class DefenseSimulation {
   private hitEvacuation(enemy: EnemyState, timeMs: number): void {
     const batch = enemy.evacuationBatch;
     if (batch === undefined || !this.units.delete(enemy.id)) return;
+    this.releaseBreachCell(enemy);
     this.combatDiagnostics?.endEnemy(enemy.id, timeMs, "device-contact");
     this.evacuationCombat.resolve(batch, "deviceContacts");
     const cell = this.buildingTarget.cell;
@@ -581,13 +733,13 @@ export class DefenseSimulation {
       { evacuationBatch: batch, enemyKind: enemy.kind, timeMs, cell });
   }
 
-  private resolveEvacuationEnemy(enemy: EnemyState, outcome: EvacuationResolution): void {
-    if (enemy.evacuationBatch !== undefined) this.evacuationCombat.resolve(enemy.evacuationBatch, outcome);
+  private resolveEvacuationEnemy(enemy: EnemyState, outcome: EvacuationResolution, wallDamage = 0, weakening = 0): void {
+    if (enemy.evacuationBatch !== undefined) this.evacuationCombat.resolve(enemy.evacuationBatch, outcome, wallDamage, weakening);
   }
 
-  private startMove(enemy: EnemyState, to: GridPosition, end: Point): void {
+  private startMove(enemy: EnemyState, to: GridPosition, end: Point, wallApproach = false): void {
     const distance = Math.hypot(end.x - enemy.point.x, end.y - enemy.point.y);
-    enemy.move = { to, end, durationMs: distance / TILE_SIZE * DEFENSE_CONFIG.travelMs, elapsedMs: 0 };
+    enemy.move = { to, end, durationMs: distance / TILE_SIZE * DEFENSE_CONFIG.travelMs, elapsedMs: 0, wallApproach };
   }
 
   private playerContact(start: Point, end: Point, player: PlayerTarget): PlayerContact | undefined {
@@ -598,7 +750,9 @@ export class DefenseSimulation {
   }
 
   private hitPlayer(enemy: EnemyState, cell: GridPosition, contact: PlayerContact, timeMs: number): void {
-    this.units.delete(enemy.id);
+    if (!this.units.delete(enemy.id)) return;
+    this.cancelBreach(enemy, "player-contact", timeMs);
+    this.releaseBreachCell(enemy);
     this.combatDiagnostics?.endEnemy(enemy.id, timeMs, "player-contact");
     this.counts.playerContacts += 1;
     this.waveCombat.resolve(enemy.id, "playerContacts", timeMs);
@@ -638,9 +792,10 @@ export class DefenseSimulation {
       timeMs, durationMs, player, this.threatBuildings, this.exposureTowers);
   }
 
-  private emitFor(enemy: EnemyState, event: DefenseEvent, cell?: GridPosition): void {
+  private emitFor(enemy: EnemyState, event: DefenseEvent, cell?: GridPosition, timeMs = this.timeMs): void {
     this.emit(event, {
-      waveId: enemy.waveId, enemyKind: enemy.kind, timeMs: this.timeMs, cell,
+      waveId: enemy.waveId, enemyKind: enemy.kind, timeMs, cell,
+      enemyWorld: { ...enemyWorldPosition(enemy) },
       ...(enemy.evacuationBatch === undefined ? {} : { evacuationBatch: enemy.evacuationBatch }),
     });
   }
@@ -753,19 +908,31 @@ export class DefenseSimulation {
       buildingKind: impact.building.kind, cell, damage: impact.damage, hp: impact.hp, destroyed: impact.destroyed }, cell);
   }
 
-  private impactWall(enemy: EnemyState, cell: GridPosition, wallId: string): void {
+  private impactWall(enemy: EnemyState, cell: GridPosition, wallId: string, timeMs = this.timeMs): void {
+    if (this.units.get(enemy.id) !== enemy || enemy.hp <= 0) return;
     const traceRevision = this.targetingDiagnostics?.detailed ? this.map.revision : undefined;
-    const impact = this.map.impactWall(cell, wallId, enemy.wallDamage);
+    const charge = enemy.breach;
+    const nominalDamage = charge ? currentBreachDamage(charge.maxDamage, enemy.hp, enemy.maxHp)
+      : this.breachMode === "threat" ? enemy.maxWallDamage : enemy.wallDamage;
+    const impact = this.map.impactWall(cell, wallId, nominalDamage);
     if (!impact) return;
+    const breach = charge && {
+      baseDamage: charge.baseDamage, maxDamage: charge.maxDamage, nominalDamage,
+      contactHp: charge.contactHp, resolutionHp: enemy.hp,
+      startedAtMs: charge.startedAtMs, endsAtMs: charge.endsAtMs,
+    };
     this.units.delete(enemy.id);
-    this.combatDiagnostics?.endEnemy(enemy.id, this.timeMs, "wall-impact");
+    enemy.breach = undefined;
+    this.releaseBreachCell(enemy);
+    this.combatDiagnostics?.endEnemy(enemy.id, timeMs, "wall-impact");
     if (traceRevision !== undefined) this.targetingDiagnostics?.wallImpact(enemy, enemyPosition(enemy), traceRevision);
     this.counts.wallImpacts += 1;
     if (impact.destroyed) this.counts.wallsDestroyed += 1;
-    this.waveCombat.resolve(enemy.id, "wallImpacts", this.timeMs, impact.damage, impact.destroyed);
-    this.resolveEvacuationEnemy(enemy, "wallImpacts");
+    const weakening = charge ? charge.maxDamage - nominalDamage : 0;
+    this.waveCombat.resolve(enemy.id, "wallImpacts", timeMs, impact.damage, impact.destroyed, weakening);
+    this.resolveEvacuationEnemy(enemy, "wallImpacts", impact.damage, weakening);
     this.emitFor(enemy, { type: "wallImpact", enemyId: enemy.id, wallId, damage: impact.damage,
-      hp: impact.hp, destroyed: impact.destroyed }, cell);
+      hp: impact.hp, destroyed: impact.destroyed, ...(breach ? { breach } : {}) }, cell, timeMs);
   }
 
   private fireTower(tower: Building): void {
@@ -944,7 +1111,10 @@ export class DefenseSimulation {
       ...(enemy.evacuationBatch === undefined ? {} : { evacuationBatch: enemy.evacuationBatch }),
       towerHit: { kind, rawDamage, overkill: rawDamage - damage, enemyCell: { col: Math.floor(to.x), row: Math.floor(to.y) } },
     });
+    if (enemy.hp > 0 && this.units.has(enemy.id)) this.updateBreachEstimate(enemy);
     if (enemy.hp === 0 && this.units.delete(enemy.id)) {
+      this.cancelBreach(enemy, "tower-kill", this.timeMs);
+      this.releaseBreachCell(enemy);
       this.combatDiagnostics?.recordKill(tower, enemy, this.timeMs);
       this.counts.towerKills += 1;
       this.waveCombat.resolve(enemy.id, "towerKills", this.timeMs);

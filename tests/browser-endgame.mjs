@@ -4,7 +4,6 @@ import { MINING_CONFIG } from '../src/mining-config.ts';
 import { advanceUntil, openChallenge, readRound } from './browser-challenge.mjs';
 import { replayEndgame } from './endgame-replay.mjs';
 
-const seed = 12;
 const elapsed = async (page, run) => Math.round(await page.evaluate(() => performance.now()) - run.start);
 const pathSearches = async (page) => Number(await page.locator('#defense-stats').getAttribute('data-searches'));
 
@@ -31,8 +30,17 @@ async function dig(page, run, target) {
   await run.game.inspect(target, '空地');
 }
 
-async function runEndgame(page, url, strategy) {
-  const plan = replayEndgame(seed, strategy);
+async function runEndgame(page, url, seed, strategy) {
+  const plan = replayEndgame(seed, strategy, { breachMode: 'charge', towerWallSynergy: true });
+  await page.addInitScript(() => {
+    const observed = new Set();
+    const original = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
+      if (/^(?:≈\d+|\d+→\d+)$/.test(text)) observed.add(text);
+      return original.call(this, text, ...args);
+    };
+    window.readArmoredChargeLabels = () => [...observed];
+  });
   const run = await openChallenge(page, url, seed, 'w25', 'combined', { playtestUrl: '/' });
   const start = page.locator('#evacuation-start');
   assert.ok(await start.isHidden());
@@ -46,6 +54,7 @@ async function runEndgame(page, url, strategy) {
   let searchesAtActivation;
   const construction = { wall: 0, tower: 0, economy: 0 };
   const paidCards = [];
+  let completedMerges = 0;
   for (const [index, action] of plan.actions.entries()) {
     try {
       const { target } = action;
@@ -75,6 +84,25 @@ async function runEndgame(page, url, strategy) {
           await run.place(action.kind, target);
           construction[action.kind] += 1;
           break;
+        case 'merge': {
+          const planned = plan.merges[completedMerges];
+          assert.ok(planned);
+          await run.game.inspect(target, '空地');
+          await run.clickBoard();
+          const merge = page.locator('#merge-confirm');
+          assert.ok(await merge.isEnabled());
+          await merge.click();
+          await page.clock.runFor(32);
+          if (await merge.isVisible()) {
+            await merge.click();
+            await page.clock.runFor(32);
+          }
+          const expected = planned.building.evolution.kind === 'burst' ? 'Burst' : 'Piercing';
+          assert.match(await page.locator('#expedition-feedback').textContent(), new RegExp('^已合成 ' + expected));
+          for (const tile of planned.released) run.occupied.delete('(' + tile.col + ', ' + tile.row + ')');
+          completedMerges += 1;
+          break;
+        }
         case 'evacuate':
           assert.ok(arrivalMs > 0);
           activeWave = (await readRound(page)).wave;
@@ -103,12 +131,17 @@ async function runEndgame(page, url, strategy) {
   const terminal = await advanceUntil(page, ({ phase }) => phase === 'won' || phase === 'lost',
     'Evacuation must reach its actual combat outcome', 75_000, 1_024);
   const result = await readEvacuation(page);
+  const report = await page.locator('#round-combat-report').textContent();
+  assert.match(report, /塔击杀 \d+ · 撞墙阻断 \d+ · 重装撞击削弱 \d+/);
+  const nominalWeakening = Number(report.match(/重装撞击削弱 (\d+)/)[1]);
+  const chargeLabels = await page.evaluate(() => window.readArmoredChargeLabels());
   const terminalState = { seed, strategy, arrivalMs, activationMs, endedMs: await elapsed(page, run), construction, paidCards,
+    completedMerges, nominalWeakening, chargeLabels,
     playerHp: terminal.hp, newPathFields: await pathSearches(page) - searchesAtActivation, ...result };
   assert.equal(terminal.wave, activeWave, 'Evacuation must suppress new ordinary waves');
   assert.ok(terminal.hp > 0, JSON.stringify(terminalState));
   assert.equal(result.pending, 0);
-  if (strategy === 'B1') {
+  if (strategy !== 'B3') {
     assert.equal(terminal.phase, 'lost', JSON.stringify(terminalState));
     assert.equal(result.outcome, 'evacuation');
     assert.equal(result.hp, 0);
@@ -120,10 +153,13 @@ async function runEndgame(page, url, strategy) {
     assert.equal(result.outcome, 'won');
     assert.deepEqual([result.firstSpawned, result.secondSpawned, result.spawned, result.resolved, result.active], [12, 20, 32, 32, 0]);
     assert.ok(result.hp > 0 && construction.wall > 0 && construction.tower > 0);
+    assert.ok(nominalWeakening > 0, JSON.stringify(terminalState));
     assert.match(await page.locator('#goal-status').textContent(), /撤离成功.*已清场/);
   }
+  if (strategy === 'B4') assert.equal(completedMerges, 1);
   return terminalState;
 }
 
-export const runPlaytestEvacuationLossSmoke = (page, url) => runEndgame(page, url, 'B1');
-export const runPlaytestEvacuationVictorySmoke = (page, url) => runEndgame(page, url, 'B3');
+export const runPlaytestEvacuationLossSmoke = (page, url) => runEndgame(page, url, 12, 'B1');
+export const runPlaytestEvacuationVictorySmoke = (page, url) => runEndgame(page, url, 12, 'B3');
+export const runPlaytestChargedEvacuationBurstSmoke = (page, url) => runEndgame(page, url, 60, 'B4');

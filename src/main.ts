@@ -60,6 +60,7 @@ const defenseOptions = play && world
       evacuation,
       towerTargeting,
       towerWallSynergy,
+      breachMode: diagnostics ? undefined : "charge" as const,
     }
   : !defense ? undefined : wide
     ? { entry: GENERATED_ENEMY_ENTRY, target: GENERATED_GOAL }

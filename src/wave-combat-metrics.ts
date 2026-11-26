@@ -54,6 +54,7 @@ export interface WaveCombatSnapshot extends TowerCombatSnapshot {
   readonly enemyKinds: Readonly<Record<EnemyKind, EnemyKindCombatSnapshot>>;
   readonly wallImpacts: number;
   readonly wallDamage: number;
+  readonly wallDamageWeakening: number;
   readonly wallsDestroyed: number;
   readonly buildingDamage: number;
   readonly buildingsDestroyed: number;
@@ -189,7 +190,7 @@ export class WaveCombatMetrics {
       || !Number.isSafeInteger(planned) || planned < 1 || !Number.isFinite(timeMs) || timeMs < 0) return false;
     this.waves.set(waveId, {
       waveId, planned, plannedSpawnIntervalMs, spawned: 0, pending: planned, active: 0, peakActive: 0, threatened: 0,
-      buildingContacts: 0, playerContacts: 0, towerKills: 0, wallImpacts: 0, wallDamage: 0,
+      buildingContacts: 0, playerContacts: 0, towerKills: 0, wallImpacts: 0, wallDamage: 0, wallDamageWeakening: 0,
       towerHits: 0, towerHitEnemies: 0, towerHitsOnKills: 0, towerExposed: 0, towerExposureKills: 0,
       totalTowerExposureToKillMs: 0, wallsDestroyed: 0, buildingDamage: 0, buildingsDestroyed: 0,
       playerDamage: 0, cancelledPending: 0, cancelledActive: 0,
@@ -277,7 +278,7 @@ export class WaveCombatMetrics {
     unit.kind.towerHits += 1;
   }
 
-  resolve(enemyId: number, outcome: Resolution, timeMs: number, damage = 0, destroyed = false): void {
+  resolve(enemyId: number, outcome: Resolution, timeMs: number, damage = 0, destroyed = false, weakening = 0): void {
     const unit = this.units.get(enemyId);
     if (!unit) return;
     const { wave, kind } = unit;
@@ -288,6 +289,7 @@ export class WaveCombatMetrics {
     kind[outcome] += 1;
     if (outcome === "wallImpacts") {
       wave.wallDamage += damage;
+      wave.wallDamageWeakening += weakening;
       if (destroyed) wave.wallsDestroyed += 1;
       wave.firstWallImpactAtMs = earlier(wave.firstWallImpactAtMs, timeMs);
       wave.firstBuildingDamageAtMs = earlier(wave.firstBuildingDamageAtMs, timeMs);

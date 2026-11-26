@@ -115,6 +115,8 @@ h1 {
 #round-panel dl > div { display: flex; justify-content: space-between; gap: 0.25rem; }
 #round-panel dt { color: var(--muted); }
 #round-panel dd { font-variant-numeric: tabular-nums; }
+#armored-hint { color: #ffdf9b; }
+#round-combat-report { color: var(--muted); font-variant-numeric: tabular-nums; }
 .defense-controls[hidden] { display: none; }
 
 .card-draw-result[data-card] {

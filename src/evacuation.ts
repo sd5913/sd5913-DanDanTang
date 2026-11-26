@@ -29,6 +29,8 @@ export interface EvacuationBatchProgress {
   readonly resolved: number;
   readonly towerKills: number;
   readonly wallImpacts: number;
+  readonly wallDamage: number;
+  readonly wallDamageWeakening: number;
   readonly playerContacts: number;
   readonly deviceContacts: number;
   readonly deviceDamage: number;
@@ -53,7 +55,7 @@ export class EvacuationCombatLedger {
     if (batch === 2 && (!first || first.spawned !== first.planned || first.cancelledActive)) return false;
     this.batches.set(batch, {
       batch, planned, spawned: 0, pending: planned, active: 0, resolved: 0,
-      towerKills: 0, wallImpacts: 0, playerContacts: 0, deviceContacts: 0, deviceDamage: 0,
+      towerKills: 0, wallImpacts: 0, wallDamage: 0, wallDamageWeakening: 0, playerContacts: 0, deviceContacts: 0, deviceDamage: 0,
       cancelledPending: 0, cancelledActive: 0,
     });
     return true;
@@ -69,13 +71,17 @@ export class EvacuationCombatLedger {
     this.peak = Math.max(this.peak, this.active);
   }
 
-  resolve(batch: EvacuationBatch, kind: EvacuationResolution): void {
+  resolve(batch: EvacuationBatch, kind: EvacuationResolution, wallDamage = 0, weakening = 0): void {
     const state = this.batches.get(batch);
     if (!state || state.active === 0) return;
     state.active -= 1;
     this.active -= 1;
     state.resolved += 1;
     state[kind] += 1;
+    if (kind === "wallImpacts") {
+      state.wallDamage += wallDamage;
+      state.wallDamageWeakening += weakening;
+    }
   }
 
   recordDamage(batch: EvacuationBatch, damage: number): void {

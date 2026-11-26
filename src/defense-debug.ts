@@ -4,7 +4,8 @@ import type { BuildingBalanceId, TowerTuning } from "./building-balance.ts";
 import { overlapsCell, placementFailure } from "./build-placement.ts";
 import type { PlacementFailure, PlacementPreview } from "./build-placement.ts";
 import { DefenseSimulation, enemyWorldPosition, sameCell } from "./defense-simulation.ts";
-import type { DefenseEvent, DefenseEventMetadata, EnemyKind, TowerEffect } from "./defense-simulation.ts";
+import type { DefenseEvent, DefenseEventMetadata, DefenseSimulationOptions, EnemyKind, EnemyState,
+  TowerEffect } from "./defense-simulation.ts";
 import { ENEMY_RADIUS } from "./enemy-contact.ts";
 import { EvacuationHud } from "./evacuation-hud.ts";
 import type { Building, BuildingKind, BuildingSynthesisPreview, TowerEvolution } from "./buildings.ts";
@@ -32,6 +33,9 @@ const HIT_MARKER_MS = 160;
 const MAX_CONTACT_RECORDS = 24;
 const MAX_TOWER_EFFECT_RECORDS = 12;
 const MERGE_RELEASE_MS = 1_800;
+const ARMOR_HINT_MS = 4_500;
+const CHARGE_CHANGE_MS = 600;
+const COMBAT_MARKER_MS = 220;
 
 function field<T extends HTMLElement = HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -80,6 +84,7 @@ export interface DefenseScenario {
   readonly towerTargeting?: boolean;
   readonly towerWallSynergy?: boolean;
   readonly towerTargetingDiagnostics?: "trace" | "metrics";
+  readonly breachMode?: DefenseSimulationOptions["breachMode"];
 }
 
 export class DefenseDebug {
@@ -92,6 +97,9 @@ export class DefenseDebug {
   private readonly graphics: Phaser.GameObjects.Graphics;
   private readonly labelLayer: Phaser.GameObjects.Layer;
   private readonly labels: Phaser.GameObjects.Text[] = [];
+  private readonly chargeLabels: Phaser.GameObjects.Text[] = [];
+  private readonly armoredHint = field("armored-hint");
+  private readonly combatReport = field("round-combat-report");
   private readonly stats = field("defense-stats");
   private readonly combatStats = field("defense-combat-stats");
   private readonly contactTrace = field<HTMLTextAreaElement>("player-contact-trace");
@@ -111,6 +119,8 @@ export class DefenseDebug {
   private readonly economyHistory?: WaveEconomyHistory;
   private shots: { readonly event: Shot; readonly expires: number }[] = [];
   private hitMarkers: { readonly world: Point; readonly kind: EnemyKind; readonly expires: number }[] = [];
+  private combatMarkers: { readonly world: Point; readonly kind: "towerKill" | "wallImpact"; readonly expires: number }[] = [];
+  private readonly chargeChanges = new Map<number, { readonly previousDamage: number; readonly expires: number }>();
   private readonly towerEffectTrace: TowerEffectTrace[] = [];
   private readonly evolvedShots = { piercing: 0, burst: 0, piercingFallback: 0 };
   private readonly pendingContacts: HitTrace[] = [];
@@ -119,6 +129,7 @@ export class DefenseDebug {
   private nextMetricsAtMs = 0;
   private readonly attackNoticeAt = new Map<string, number>();
   private breachExpiresAtMs = 0;
+  private armoredHintUntilMs = 0;
 
   constructor(scene: Phaser.Scene, map: TerrainMap, player: Player, scenario: DefenseScenario,
     knowledge: MergeRouteKnowledge) {
@@ -130,7 +141,8 @@ export class DefenseDebug {
     this.simulation = new DefenseSimulation(
       map, scenario.entry, scenario.target, (event, metadata) => this.onEvent(event, metadata), scenario.worldSeed !== undefined,
       { towerTuning: scenario.towerTuning, towerTargeting: scenario.towerTargeting,
-        towerWallSynergy: scenario.towerWallSynergy, towerTargetingDiagnostics: scenario.towerTargetingDiagnostics },
+        towerWallSynergy: scenario.towerWallSynergy, towerTargetingDiagnostics: scenario.towerTargetingDiagnostics,
+        breachMode: scenario.breachMode },
     );
     this.graphics = scene.add.graphics().setDepth(1.5);
     this.labelLayer = scene.add.layer().setDepth(2.5);
@@ -277,6 +289,8 @@ export class DefenseDebug {
     let visible = 0;
     let northRow = Infinity;
     let unreachable = 0;
+    let chargeLabelCount = 0;
+    const combatTimeMs = this.simulation.elapsedMs;
     for (const enemy of this.simulation.enemies) {
       active += 1;
       northRow = Math.min(northRow, enemy.cell.row);
@@ -285,7 +299,19 @@ export class DefenseDebug {
       if (!this.enemyVisibility(world, view).drawn) continue;
       visible += 1;
       this.drawEnemyDot(world, enemy.kind);
+      if (enemy.kind === "armored" && this.armoredHintUntilMs === 0
+        && this.scenario.breachMode === "charge" && !this.roundEnded) {
+        this.armoredHintUntilMs = combatTimeMs + ARMOR_HINT_MS;
+      }
+      if (enemy.breach) this.drawCharge(chargeLabelCount++, world, enemy.id, enemy.breach, combatTimeMs);
     }
+    const hideArmorHint = this.armoredHintUntilMs <= combatTimeMs || this.roundEnded;
+    if (this.armoredHint.hidden !== hideArmorHint) this.armoredHint.hidden = hideArmorHint;
+    for (let i = chargeLabelCount; i < this.chargeLabels.length; i += 1) this.chargeLabels[i].setVisible(false);
+    for (const [id, change] of this.chargeChanges) {
+      if (change.expires <= combatTimeMs) this.chargeChanges.delete(id);
+    }
+    this.renderCombatMarkers(view, combatTimeMs);
     this.renderPlayerContacts(view);
 
     this.showStats(active, visible, Number.isFinite(northRow) ? northRow : -1, unreachable);
@@ -485,6 +511,10 @@ export class DefenseDebug {
     this.clearBreach();
     this.shots = [];
     this.hitMarkers = [];
+    this.combatMarkers = [];
+    this.chargeChanges.clear();
+    this.armoredHintUntilMs = 0;
+    this.armoredHint.hidden = true;
     this.towerEffectTrace.length = 0;
     this.evolvedShots.piercing = 0;
     this.evolvedShots.burst = 0;
@@ -580,6 +610,8 @@ export class DefenseDebug {
     if (clearBattle) this.simulation.clearBattle();
     this.publishWaveMetrics(true);
     this.shots = [];
+    this.combatMarkers = [];
+    this.chargeChanges.clear();
     if (!this.round || !this.expedition) return;
     this.expedition.showRound(this.round);
     this.expedition.refresh();
@@ -625,8 +657,23 @@ export class DefenseDebug {
   }
 
   private publishWaveMetrics(force = false): void {
-    if (!this.scenario.debugControls || (!force && this.nextMetricsAtMs > this.timeMs)) return;
+    const round = this.scenario.breachMode === "charge" ? this.round : undefined;
+    if ((!this.scenario.debugControls && !round) || (!force && this.nextMetricsAtMs > this.timeMs)) return;
     this.nextMetricsAtMs = this.timeMs + METRICS_REFRESH_MS;
+    if (round) {
+      const batches = round.evacuation ? this.simulation.evacuationBatches : [];
+      const wave = this.simulation.getWaveMetrics(round.wave);
+      const summary = batches.length
+        ? batches.reduce((sum, batch) => ({
+          towerKills: sum.towerKills + batch.towerKills,
+          wallImpacts: sum.wallImpacts + batch.wallImpacts,
+          wallDamageWeakening: sum.wallDamageWeakening + batch.wallDamageWeakening,
+        }), { towerKills: 0, wallImpacts: 0, wallDamageWeakening: 0 })
+        : wave;
+      this.combatReport.hidden = !summary;
+      if (summary) write(this.combatReport, `塔击杀 ${summary.towerKills} · 撞墙阻断 ${summary.wallImpacts} · 重装撞击削弱 ${summary.wallDamageWeakening}`);
+    }
+    if (!this.scenario.debugControls) return;
     const text = JSON.stringify(this.simulation.waveMetrics);
     if (this.stats.dataset.waveCombat !== text) this.stats.dataset.waveCombat = text;
     if (this.expedition && this.economyHistory) {
@@ -636,6 +683,7 @@ export class DefenseDebug {
   }
 
   private onEvent(event: DefenseEvent, metadata: DefenseEventMetadata): void {
+    if (this.scenario.breachMode === "charge") this.onBreachFeedback(event, metadata);
     const batch = metadata.evacuationBatch;
     const rewardCohort = batch === undefined ? metadata.waveId : -batch;
     const credit = this.expedition?.economy.handleEvent(event, rewardCohort) ?? 0;
@@ -691,6 +739,58 @@ export class DefenseDebug {
     this.graphics.fillStyle(kind === "armored" ? 0xe2b365 : 0xec817a).fillCircle(x, y, ENEMY_RADIUS);
     this.graphics.lineStyle(1, 0x582c35).strokeCircle(x, y, ENEMY_RADIUS);
     if (kind === "armored") this.graphics.lineStyle(1.5, 0x3b3321).strokeCircle(x, y, ENEMY_RADIUS - 2.5);
+  }
+
+  private onBreachFeedback(event: DefenseEvent, { enemyWorld, timeMs }: DefenseEventMetadata): void {
+    if (event.type === "wallChargeCancelled" || event.type === "wallImpact" || event.type === "towerKill") {
+      this.chargeChanges.delete(event.enemyId);
+    }
+    if (!enemyWorld || !this.isVisible(worldToCell(enemyWorld.x, enemyWorld.y))) return;
+    if (event.type === "wallChargeChanged") {
+      this.chargeChanges.set(event.enemyId, { previousDamage: event.previousDamage, expires: timeMs + CHARGE_CHANGE_MS });
+    } else if (event.type === "wallImpact" || event.type === "towerKill") {
+      this.combatMarkers.push({ world: enemyWorld, kind: event.type, expires: timeMs + COMBAT_MARKER_MS });
+    }
+  }
+
+  private drawCharge(index: number, { x, y }: Point, enemyId: number,
+    charge: NonNullable<EnemyState["breach"]>, elapsedMs: number): void {
+    const radius = ENEMY_RADIUS + 3;
+    const progress = Phaser.Math.Clamp((elapsedMs - charge.startedAtMs) / (charge.endsAtMs - charge.startedAtMs), 0, 1);
+    const start = -Math.PI / 2;
+    this.graphics.lineStyle(1.5, 0x785d35, 0.9).strokeCircle(x, y, radius);
+    if (progress > 0) {
+      this.graphics.lineStyle(2, 0xffdf9b).beginPath().arc(x, y, radius, start, start + Math.PI * 2 * progress).strokePath();
+    }
+    const change = this.chargeChanges.get(enemyId);
+    const number = change && change.expires > elapsedMs ? `${change.previousDamage}→${charge.estimatedDamage}`
+      : `≈${charge.estimatedDamage}`;
+    let label = this.chargeLabels[index];
+    if (!label) {
+      label = this.graphics.scene.add.text(0, 0, "", {
+        fontFamily: "system-ui, sans-serif", fontSize: "11px", color: "#ffdf9b", stroke: "#20170d", strokeThickness: 3,
+      }).setOrigin(0.5, 1);
+      this.labelLayer.add(label);
+      this.chargeLabels.push(label);
+    }
+    label.setPosition(x, y - radius - 2).setVisible(true).setText(number);
+  }
+
+  private renderCombatMarkers(view: Phaser.Geom.Rectangle, elapsedMs: number): void {
+    this.combatMarkers = this.combatMarkers.filter(({ expires }) => expires > elapsedMs);
+    for (const { world, kind, expires } of this.combatMarkers) {
+      if (!this.enemyVisibility(world, view).drawn) continue;
+      const { x, y } = world;
+      const remaining = (expires - elapsedMs) / COMBAT_MARKER_MS;
+      const radius = 7 + (1 - remaining) * 5;
+      if (kind === "towerKill") {
+        this.graphics.lineStyle(2, 0x9af5ff, remaining).strokeCircle(x, y, radius);
+      } else {
+        this.graphics.lineStyle(2, 0xffc88b, remaining).beginPath()
+          .moveTo(x, y - radius).lineTo(x + radius, y).lineTo(x, y + radius).lineTo(x - radius, y)
+          .closePath().strokePath();
+      }
+    }
   }
 
   private renderPlayerContacts(view: Phaser.Geom.Rectangle): void {

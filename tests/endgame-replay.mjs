@@ -90,9 +90,11 @@ class EndgameRun extends OpeningRun {
     this.facilities = [];
     this.actions = [];
     this.finalKillIncome = 0;
+    this.breachMode = rules.breachMode ?? "legacy";
     this.simulation = new DefenseSimulation(this.map, GENERATED_ENEMY_ENTRY, GENERATED_GOAL, (event, metadata) => {
       const { waveId, evacuationBatch, timeMs } = metadata;
-      if (["playerHit", "wallImpact", "buildingHit", "towerKill", "towerEffect", "towerShot", "evacuationHit"].includes(event.type)) {
+      if (["playerHit", "wallImpact", "buildingHit", "towerKill", "towerEffect", "towerShot", "evacuationHit",
+        "wallChargeStarted", "wallChargeChanged", "wallChargeCancelled"].includes(event.type)) {
         this.combatEvents.push({ ...event, waveId, evacuationBatch, timeMs, towerHit: metadata.towerHit?.kind });
       }
       const cohort = waveId ?? (evacuationBatch === undefined ? undefined : -evacuationBatch);
@@ -109,7 +111,7 @@ class EndgameRun extends OpeningRun {
       }
       if (this.finished) this.resolve();
     }, true, { towerTuning: rules.towerTuning ?? PLAYTEST_TOWER_TUNING, towerTargeting: true,
-      towerWallSynergy: rules.towerWallSynergy });
+      towerWallSynergy: rules.towerWallSynergy, breachMode: this.breachMode });
     this.initial = this.economicState();
   }
 
@@ -202,7 +204,7 @@ class EndgameRun extends OpeningRun {
 
   report(strategy) {
     return {
-      strategy, seed: this.seed, effectiveSeed: this.effectiveSeed, arrivedAt: this.arrivedAt ?? null,
+      strategy, breachMode: this.breachMode, seed: this.seed, effectiveSeed: this.effectiveSeed, arrivedAt: this.arrivedAt ?? null,
       activatedAt: this.activatedAt ?? null, endedAt: this.endAtMs ?? this.now,
       start: this.initial, final: this.economicState(), playerCell: this.player.cell,
       outcome: this.round.phase, lossReason: this.round.lossReason ?? null, evacuation: this.round.evacuation,
@@ -473,7 +475,7 @@ export function replayEndgame(seed, strategy, rules) {
 }
 
 export function replayWithoutTowers(candidate) {
-  const run = new EndgameRun(candidate.seed);
+  const run = new EndgameRun(candidate.seed, { breachMode: candidate.breachMode });
   for (const action of candidate.actions) {
     while (run.now < action.atMs && !run.finished) run.tick();
     if (run.finished) break;
