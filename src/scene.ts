@@ -49,6 +49,7 @@ export class GridScene extends Phaser.Scene {
     this.terrain = new TerrainMap(layout, {
       autoMerge: wide && !defenseOptions?.manualMerge ? undefined : false, biomes, buildingBalance: defenseOptions?.buildingBalance,
       towerEvolution: defenseOptions?.towerEvolution,
+      towerPlacement: defenseOptions?.towerPlacement,
     });
     this.player = new Player(this.terrain.spawn);
     if (defenseOptions?.fogEnabled) this.fog = new ExplorationFog(this.terrain.columns, this.terrain.rows);

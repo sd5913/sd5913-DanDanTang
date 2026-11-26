@@ -17,6 +17,7 @@ const DIG_FAILURE_MESSAGES: Record<DigFailure, string> = {
   water: "水域不可挖掘",
   empty: "目标格已经是空地",
   "tool-level": "需要二级挖掘工具",
+  "tower-foundation": "先拆卸炮塔，再挖掘土台",
   "invalid-damage": "工具伤害无效",
 };
 

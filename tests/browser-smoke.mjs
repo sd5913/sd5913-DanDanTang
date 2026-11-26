@@ -32,16 +32,17 @@ import { openBrowserTestServer } from './browser-regression-server.mjs';
 import { runEvolvedTowerCombatSmoke } from './browser-tower-evolution.mjs';
 
 const development = process.argv.includes('--dev');
-const playtest = process.argv.includes('--playtest');
+const legacyPlaytest = process.argv.includes('--legacy-playtest');
+const playtest = legacyPlaytest || process.argv.includes('--playtest');
 const map = new TerrainMap();
-const { url, close } = await openBrowserTestServer({ development, playtest });
+const { url, close } = await openBrowserTestServer({ development, playtest, legacyPlaytest });
 
 try {
   const browser = await chromium.launch({ channel: 'msedge' });
 
   try {
     const mode = development ? 'dev regression' : 'compiled regression';
-    if (playtest) {
+    if (legacyPlaytest) {
       const { runPlaytestSmoke, runPlaytestCombinedEconomySmoke, runPlaytestBurstSmoke,
         runPlaytestLiveRepathSmoke, runPlaytestMergeResetSmoke, runPlaytestLossSmoke } = await import('./browser-playtest.mjs');
       const { runPlaytestEvacuationLossSmoke, runPlaytestEvacuationVictorySmoke } = await import('./browser-endgame.mjs');
@@ -54,6 +55,21 @@ try {
         ['evacuation victory', runPlaytestEvacuationVictorySmoke], ['evacuation device loss', runPlaytestEvacuationLossSmoke],
         ['normal player loss', runPlaytestLossSmoke],
       ]) {
+        const result = await withSmokePage(browser, { width: 1280, height: 900 }, (page) => run(page, url));
+        console.log(`Edge smoke (production, ${name}): passed; ${JSON.stringify(result)}; no browser errors.`);
+      }
+    } else if (playtest) {
+      const { runPlaytestSmoke, runPlaytestLossSmoke } = await import('./browser-playtest.mjs');
+      const { runPlaytestSoilVictorySmoke, runPlaytestSoilLossSmoke,
+        runPlaytestSoilSouthernPressureSmoke } = await import('./browser-endgame.mjs');
+      const cases = [
+        ['unified playtest', runPlaytestSmoke],
+        ['paid soil-tower merge and evacuation victory', runPlaytestSoilVictorySmoke],
+        ['paid soil-tower merge and evacuation device loss', runPlaytestSoilLossSmoke],
+        ['paid southern soil battery and northward pressure', runPlaytestSoilSouthernPressureSmoke],
+        ['normal player loss', runPlaytestLossSmoke],
+      ];
+      for (const [name, run] of cases) {
         const result = await withSmokePage(browser, { width: 1280, height: 900 }, (page) => run(page, url));
         console.log(`Edge smoke (production, ${name}): passed; ${JSON.stringify(result)}; no browser errors.`);
       }

@@ -61,6 +61,7 @@ const defenseOptions = play && world
       towerTargeting,
       towerWallSynergy,
       breachMode: diagnostics ? undefined : "charge" as const,
+      towerPlacement: diagnostics ? undefined : "soil" as const,
     }
   : !defense ? undefined : wide
     ? { entry: GENERATED_ENEMY_ENTRY, target: GENERATED_GOAL }

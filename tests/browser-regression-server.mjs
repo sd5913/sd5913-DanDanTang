@@ -8,8 +8,9 @@ const host = '127.0.0.1';
 const listening = { host, port: 0, strictPort: true };
 const projectRoot = fileURLToPath(new URL('..', import.meta.url));
 
-export async function openBrowserTestServer({ development = false, playtest = false } = {}) {
+export async function openBrowserTestServer({ development = false, playtest = false, legacyPlaytest = false } = {}) {
   assert.ok(!(development && playtest), 'The player smoke test requires the production build in dist');
+  assert.ok(!legacyPlaytest || playtest, 'The historical player build only runs in the player smoke suite');
   const root = await realpath(projectRoot);
   let server;
   let cache;
@@ -30,14 +31,27 @@ export async function openBrowserTestServer({ development = false, playtest = fa
     if (development) {
       server = await createServer({ root, mode: 'regression', server: listening });
       await server.listen();
-    } else if (playtest) {
+    } else if (playtest && !legacyPlaytest) {
       server = await preview({ root, mode: 'production', build: { outDir: 'dist' }, preview: listening });
     } else {
       cache = join(root, '.estd-private');
       await mkdir(cache, { recursive: true });
       assert.equal(await realpath(cache), cache, 'The private test directory must resolve inside the project');
       outDir = await mkdtemp(join(cache, 'browser-regression-'));
-      const config = { root, mode: 'regression', build: { outDir, emptyOutDir: false }, logLevel: 'warn' };
+      const config = { root, mode: legacyPlaytest ? 'production' : 'regression',
+        build: { outDir, emptyOutDir: false }, logLevel: 'warn' };
+      if (legacyPlaytest) {
+        config.plugins = [{
+          name: 'historical-empty-tower-tiles',
+          enforce: 'pre',
+          transform(code, id) {
+            if (!id.replaceAll('\\', '/').endsWith('/src/main.ts')) return;
+            const placement = 'towerPlacement: diagnostics ? undefined : "soil" as const,';
+            assert.ok(code.includes(placement), 'The private build must override the production tower rule');
+            return code.replace(placement, 'towerPlacement: undefined,');
+          },
+        }];
+      }
       await build(config);
       server = await preview({ ...config, preview: listening });
     }

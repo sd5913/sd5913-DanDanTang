@@ -93,12 +93,18 @@ export class MergeControls {
       const { name, attributes } = this.actions.describe(candidate.upgraded);
       write(this.name, "可合成 · " + name);
       write(this.attributes, attributes);
-      write(this.tiles, "保留 " + coordinates(candidate.retained) + " · 释放 " + candidate.released.map(coordinates).join("、"));
+      const change = this.mountSynthesis(candidate) ? " · 腾出塔位 " : " · 释放 ";
+      write(this.tiles, "保留 " + coordinates(candidate.retained) + change + candidate.released.map(coordinates).join("、"));
       this.described = candidate;
     }
 
     const near = isWithinSynthesisRange(candidate, this.actions.playerCell());
-    this.showRisk(this.actions.previewRoute(candidate));
+    if (this.mountSynthesis(candidate)) {
+      delete this.risk.dataset.state;
+      write(this.risk, "");
+    } else {
+      this.showRisk(this.actions.previewRoute(candidate));
+    }
     write(this.hint, !near ? "靠近任一参与建筑一格内才能合成" : !selected ? "点击地图上的可合成建筑进行选择" : "");
     if (this.action.hidden !== !selected) this.action.hidden = !selected;
     if (this.action.disabled !== !near) this.action.disabled = !near;
@@ -134,6 +140,10 @@ export class MergeControls {
     write(this.risk, routeMessage(route));
   }
 
+  private mountSynthesis(candidate: ReadyBuildingSynthesis): boolean {
+    return this.map.towerPlacement === "soil" && candidate.upgraded.kind === "tower";
+  }
+
   private execute(): void {
     const expected = this.selected;
     if (!expected || this.actions.roundEnded()) return;
@@ -149,11 +159,13 @@ export class MergeControls {
       return;
     }
 
-    const route = this.actions.previewRoute(current, true);
-    if (this.risk.textContent !== routeMessage(route) || this.risk.dataset.state !== route.kind) {
-      this.showRisk(route);
-      this.actions.feedback("路线预览已更新，请查看后再合成");
-      return;
+    if (!this.mountSynthesis(current)) {
+      const route = this.actions.previewRoute(current, true);
+      if (this.risk.textContent !== routeMessage(route) || this.risk.dataset.state !== route.kind) {
+        this.showRisk(route);
+        this.actions.feedback("路线预览已更新，请查看后再合成");
+        return;
+      }
     }
     const result = this.map.executeBuildingSynthesis(current, playerCell);
     this.clearSelection();

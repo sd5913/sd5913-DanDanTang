@@ -23,6 +23,7 @@ export interface ChunkId {
 }
 
 export type TerrainType = "empty" | "dirt" | "rock" | "water";
+export type TowerPlacement = "empty" | "soil";
 
 interface TerrainCellFields {
   readonly terrainLevel: number;
@@ -39,7 +40,7 @@ export type TerrainCell = TerrainCellFields & (
 export interface TerrainReader {
   readonly columns: number;
   readonly rows: number;
-  /** Changes when map walkability changes or the map resets. */
+  /** Changes when a cell becomes passable, building occupancy or configuration changes, or the map resets. */
   readonly revision: number;
   isInside(position: GridPosition): boolean;
   getCell(position: GridPosition): TerrainCell | undefined;
@@ -55,6 +56,7 @@ export type DigFailure =
   | "water"
   | "empty"
   | "tool-level"
+  | "tower-foundation"
   | "invalid-damage";
 
 export type DigResult =
@@ -92,6 +94,14 @@ export interface TerrainOptions {
   readonly biomes?: readonly (readonly BiomeId[])[];
   readonly buildingBalance?: BuildingBalanceId;
   readonly towerEvolution?: boolean;
+  readonly towerPlacement?: TowerPlacement;
+}
+
+export function supportsBuildingTerrain(cell: TerrainCell | undefined, kind: BuildingKind,
+  towerPlacement: TowerPlacement = "empty"): boolean {
+  return kind === "tower" && towerPlacement === "soil"
+    ? cell?.terrain === "dirt" && cell.hp > 0
+    : cell?.terrain === "empty";
 }
 
 function chunkRowFor(row: number): number {
@@ -103,6 +113,7 @@ export class TerrainMap implements TerrainReader {
   readonly rows: number;
   readonly spawn: GridPosition;
   readonly buildingBalance: BuildingBalanceId;
+  readonly towerPlacement: TowerPlacement;
 
   readonly #layout: readonly string[];
   readonly #initialChunks: readonly TerrainChunk[];
@@ -111,10 +122,12 @@ export class TerrainMap implements TerrainReader {
   readonly #autoMerge: boolean;
   #chunks: TerrainChunk[];
   #revision = 0;
+  #navigationRevision = 0;
 
   constructor(layout: readonly string[] = TEST_MAP_LAYOUT, options: TerrainOptions = {}) {
     this.#layout = [...layout];
     this.buildingBalance = options.buildingBalance ?? "control";
+    this.towerPlacement = options.towerPlacement ?? "empty";
     this.#autoMerge = options.autoMerge ?? BUILDING_SYNTHESIS_CONFIG.autoMerge;
     this.rows = this.#layout.length;
     this.columns = this.#layout[0]?.length ?? 0;
@@ -148,6 +161,16 @@ export class TerrainMap implements TerrainReader {
 
   get revision(): number {
     return this.#revision;
+  }
+
+  /** Soil-mounted tower changes do not invalidate enemy route fields. */
+  get navigationRevision(): number {
+    return this.#navigationRevision;
+  }
+
+  private advanceRevision(navigationChanged: boolean): void {
+    this.#revision += 1;
+    if (navigationChanged) this.#navigationRevision += 1;
   }
 
   isInside({ col, row }: GridPosition): boolean {
@@ -211,8 +234,38 @@ export class TerrainMap implements TerrainReader {
     return this.#buildings.values();
   }
 
+  isMountedTower(building: Building): boolean {
+    return building.kind === "tower" && this.towerPlacement === "soil"
+      && this.isInside(building.cell) && this.cellRow(building.cell.row)[building.cell.col].terrain === "dirt";
+  }
+
+  getAttackableBuilding(position: GridPosition): Building | undefined {
+    const building = this.getBuilding(position);
+    return building && building.dismantlesAt === undefined && !this.isMountedTower(building) ? building : undefined;
+  }
+
+  canPlaceBuilding(kind: BuildingKind, position: GridPosition): boolean {
+    const cell = this.getCell(position);
+    return cell !== undefined && cell.buildingId === null && supportsBuildingTerrain(cell, kind, this.towerPlacement);
+  }
+
+  markTowerDismantling(cell: GridPosition, expectedId: string, endsAtMs: number): Building | undefined {
+    const tower = this.getBuilding(cell);
+    if (!tower || !this.isMountedTower(tower)) return undefined;
+    const marked = this.#buildings.markTowerDismantling(cell, expectedId, endsAtMs);
+    if (marked) this.advanceRevision(false);
+    return marked;
+  }
+
+  cancelTowerDismantling(cell: GridPosition, expectedId: string): Building | undefined {
+    if (!this.isInside(cell)) return undefined;
+    const restored = this.#buildings.cancelTowerDismantling(cell, expectedId);
+    if (restored) this.advanceRevision(false);
+    return restored;
+  }
+
   previewBuildingSynthesis(kind: BuildingKind, position: GridPosition): BuildingSynthesisPreview | undefined {
-    if (!this.#autoMerge || !this.isWalkable(position)) return undefined;
+    if (!this.#autoMerge || !this.canPlaceBuilding(kind, position)) return undefined;
     return this.#buildings.previewSynthesis(kind, position, buildingMaxHp(kind, this.buildingBalance));
   }
 
@@ -224,44 +277,44 @@ export class TerrainMap implements TerrainReader {
     if (this.#autoMerge || !this.isInside(expected.retained)) return { success: false, reason: "invalid" };
     if (!this.isWalkable(player)) return { success: false, reason: "out-of-range" };
     const result = this.#buildings.executeReadySynthesis(expected, player);
-    if (result.success) this.#revision += 1;
+    if (result.success) this.advanceRevision(!this.isMountedTower(result.building));
     return result;
   }
 
   placeBuilding(kind: BuildingKind, position: GridPosition, hp = buildingMaxHp(kind, this.buildingBalance)): Building | undefined {
-    if (!this.isInside(position) || this.cellRow(position.row)[position.col].terrain !== "empty") return undefined;
+    if (!this.canPlaceBuilding(kind, position)) return undefined;
     const building = this.#buildings.place(kind, position, hp);
     if (!building) return undefined;
     const merged = this.#autoMerge ? this.#buildings.synthesize(position) : undefined;
-    this.#revision += 1;
+    this.advanceRevision(!this.isMountedTower(building));
     return merged ?? building;
   }
 
   synthesizeBuilding(position: GridPosition): Building | undefined {
     if (!this.isInside(position)) return undefined;
     const merged = this.#buildings.synthesize(position);
-    if (merged) this.#revision += 1;
+    if (merged) this.advanceRevision(!this.isMountedTower(merged));
     return merged;
   }
 
   removeBuilding(position: GridPosition, expectedId?: string): Building | undefined {
     if (!this.isInside(position)) return undefined;
     const building = this.#buildings.remove(position, expectedId);
-    if (building) this.#revision += 1;
+    if (building) this.advanceRevision(!this.isMountedTower(building));
     return building;
   }
 
   impactWall(position: GridPosition, wallId: string, damage: number): WallImpact | undefined {
     if (!this.isInside(position)) return undefined;
     const impact = this.#buildings.impactWall(position, wallId, damage);
-    if (impact?.destroyed) this.#revision += 1;
+    if (impact?.destroyed) this.advanceRevision(true);
     return impact;
   }
 
   damageBuilding(position: GridPosition, buildingId: string, damage: number): BuildingImpact | undefined {
-    if (!this.isInside(position)) return undefined;
+    if (this.getAttackableBuilding(position)?.id !== buildingId) return undefined;
     const impact = this.#buildings.damageBuilding(position, buildingId, damage);
-    if (impact?.destroyed) this.#revision += 1;
+    if (impact?.destroyed) this.advanceRevision(true);
     return impact;
   }
 
@@ -283,7 +336,7 @@ export class TerrainMap implements TerrainReader {
 
     const cleared = hp === 0;
     this.cellRow(target.row)[target.col] = cleared ? EMPTY : Object.freeze({ ...cell, hp });
-    if (cleared) this.#revision += 1;
+    if (cleared) this.advanceRevision(true);
     return { effective: true, damage: cell.hp - hp, hp, cleared };
   }
 
@@ -299,6 +352,7 @@ export class TerrainMap implements TerrainReader {
     if (cell.terrain === "rock") return "rock";
     if (cell.terrain === "water") return "water";
     if (cell.terrain === "empty") return "empty";
+    if (cell.buildingId !== null) return "tower-foundation";
     if (!Number.isInteger(toolLevel) || toolLevel < cell.terrainLevel) return "tool-level";
     return cell;
   }
@@ -306,7 +360,7 @@ export class TerrainMap implements TerrainReader {
   reset(): void {
     this.#chunks = this.copyInitialChunks();
     this.#buildings.clear();
-    this.#revision += 1;
+    this.advanceRevision(true);
   }
 
   private cellRow(row: number): TerrainCell[] {

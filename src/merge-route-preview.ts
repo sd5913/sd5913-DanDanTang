@@ -133,7 +133,7 @@ export class MergeRouteForecaster {
   preview(released: readonly GridPosition[], player: GridPosition, subject: MergeRouteSubject | undefined,
     knowledge: MergeRouteKnowledge, force: boolean): MergeRoutePreview {
     const releaseKeys = released.map(cellKey).sort();
-    const topologyKey = `${this.map.revision}|${releaseKeys.join(";")}`;
+    const topologyKey = `${this.map.navigationRevision}|${releaseKeys.join(";")}`;
     const worldKey = `${topologyKey}|${knowledge.revision}|${knowledge.allKnown === true}`;
     const subjectKey = subject ? `${subject.id}:${cellKey(subject.cell)}:${subject.hasTargetedBuilding}:${subject.targetKey ?? ""}` : "entry";
     const key = `${worldKey}|${subjectKey}|${cellKey(player)}`;
@@ -180,15 +180,16 @@ export class MergeRouteForecaster {
 
   private createWorlds(released: ReadonlySet<number>, knowledge: MergeRouteKnowledge,
     stable?: ComparisonWorlds): ComparisonWorlds {
-    const owned = [...this.map.getBuildings()].filter((building) => building.kind !== "wall");
+    const owned = [...this.map.getBuildings()].filter((building) => building.kind !== "wall"
+      && this.map.getAttackableBuilding(building.cell) === building);
     const create = (after: boolean, hiddenMode: "actual" | "open" | "closed"): MergeRouteWorld => {
       const isReleased = (cell: GridPosition): boolean => after && released.has(this.cellIndex(cell));
       const isUnknown = (cell: GridPosition): boolean => hiddenMode !== "actual" && !knowledge.isKnown(cell);
       const map: NavigationMap = {
-        columns: this.map.columns, rows: this.map.rows, revision: this.map.revision,
+        columns: this.map.columns, rows: this.map.rows, revision: this.map.navigationRevision,
         isWalkable: (cell) => this.map.isInside(cell) && (isUnknown(cell) ? hiddenMode === "open"
           : isReleased(cell) || this.map.isWalkable(cell)),
-        getBuilding: (cell) => isReleased(cell) || isUnknown(cell) ? undefined : this.map.getBuilding(cell),
+        getBuilding: (cell) => isReleased(cell) || isUnknown(cell) ? undefined : this.map.getAttackableBuilding(cell),
       };
       const attackableBuildings = owned.filter(({ cell }) => !isReleased(cell) && !isUnknown(cell));
       return { map, navigation: new EnemyNavigation(map), attackableBuildings };

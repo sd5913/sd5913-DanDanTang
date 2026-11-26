@@ -9,7 +9,7 @@ I use these reports to record the design choices, implementations, and tests beh
 | [2026-W45](2026-W45.md) | 2–8 November | First working interaction scheduled in the course template. Team delivery and review remain unverified. |
 | [2026-W46](2026-W46.md) | 9–15 November | Integrated experience scheduled in the course template. Team delivery and review remain unverified. |
 | [2026-W47](2026-W47.md) | 16–22 November | Inspectable prototype checkpoints on 19–21 November. Challenge, manual merging, evacuation, and evolved tower targeting. |
-| [2026-W48](2026-W48.md) | 23–29 November | P0-K private candidate and local reconstruction on 26 November. The timing and balance await human playtesting. |
+| [2026-W48](2026-W48.md) | 23–29 November | Reconstructed armored wall charge and P0-L terrain-mounted towers. Timing, usability, and balance await human playtesting. |
 
 ## Development at a glance
 
@@ -20,6 +20,7 @@ I use these reports to record the design choices, implementations, and tests beh
 | Construction and pressure | I combined nearby construction, paid cards, run-wide research, and connected building upgrades with a zero-resource Challenge. I kept one player entry while testing pace, wall durability, armored units, and income in separate comparisons. [W47 Challenge and tower decisions](2026-W47.md) |
 | Tower specializations and evacuation | I made the tower shape determine Piercing or Burst, gave the player control over merge timing, and used a defended extraction to close the run. The course gameplay is at P0-J-FIX02 (`f4321b8`). [W47 evacuation and targeting](2026-W47.md#evacuation-and-targeting) |
 | Armored wall charge | The documented P0-K rules have been reconstructed from the course baseline. The 900 ms timing and balance await human playtesting. P0-K-FIX01 remains a proposal. [W48 candidate and its limits](2026-W48.md) |
+| Terrain-mounted towers | P0-L uses solid soil foundations, exposed side barrels, straight automatic Piercing, and nearby dismantling with card recovery. [W48 terrain-tower checks](2026-W48.md#p0-l-terrain-towers-and-passages) |
 
 ## Ideas without dated implementation milestones
 

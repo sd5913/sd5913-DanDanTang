@@ -1,7 +1,8 @@
 import type { Building } from "./buildings.ts";
 import type { GridPosition, TerrainMap } from "./terrain.ts";
 
-export type NavigationMap = Pick<TerrainMap, "columns" | "rows" | "revision" | "isWalkable" | "getBuilding">;
+export type NavigationMap = Pick<TerrainMap, "columns" | "rows" | "revision" | "isWalkable" | "getBuilding"> &
+  Partial<Pick<TerrainMap, "navigationRevision" | "getAttackableBuilding">>;
 
 export type NavigationAction =
   | { readonly kind: "move"; readonly cell: GridPosition }
@@ -55,7 +56,7 @@ export class EnemyNavigation {
   constructor(map: NavigationMap) {
     this.map = map;
     this.size = map.columns * map.rows;
-    this.revision = map.revision;
+    this.revision = this.routeRevision;
   }
 
   get searchCount(): number {
@@ -145,7 +146,7 @@ export class EnemyNavigation {
       if (cost === 0 || owners[nextIndex] !== breachOwner || distance[nextIndex] + cost !== best) continue;
       const cell = this.position(nextIndex);
       if (cost === 1) return { owner: breachOwner, action: { kind: "move", cell } };
-      const building = this.map.getBuilding(cell);
+      const building = this.attackableBuilding(cell);
       if (building?.kind === "wall") return { owner: breachOwner, action: { kind: "wall", cell, wallId: building.id } };
       if (building && allowStructureBreach) {
         return { owner: breachOwner, action: { kind: "building", cell, buildingId: building.id } };
@@ -154,11 +155,20 @@ export class EnemyNavigation {
     return undefined;
   }
 
+  private get routeRevision(): number {
+    return this.map.navigationRevision ?? this.map.revision;
+  }
+
+  private attackableBuilding(cell: GridPosition): Building | undefined {
+    return this.map.getAttackableBuilding ? this.map.getAttackableBuilding(cell) : this.map.getBuilding(cell);
+  }
+
   private syncRevision(): void {
-    if (this.revision !== this.map.revision) {
+    const revision = this.routeRevision;
+    if (this.revision !== revision) {
       this.fields.clear();
       this.buildingField = undefined;
-      this.revision = this.map.revision;
+      this.revision = revision;
     }
   }
 
@@ -225,7 +235,7 @@ export class EnemyNavigation {
       const cell = this.position(index);
       if (this.map.isWalkable(cell)) entryCost[index] = 1;
       else {
-        const building = this.map.getBuilding(cell);
+        const building = this.attackableBuilding(cell);
         if (building && (building.kind === "wall" || allowStructureBreach)) entryCost[index] = wallCost;
       }
     }

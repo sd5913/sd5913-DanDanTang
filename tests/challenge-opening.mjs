@@ -290,7 +290,7 @@ export class OpeningRun {
       roundEnded: this.finished, visible: this.fog.visibility(target) === "visible",
       reserved: reserved.some((cell) => sameCell(target, cell)),
       enemyOccupies: (position) => this.simulation.occupies(position), cardCount: this.economy.cards[kind],
-    });
+    }, kind);
   }
 
   place(kind, target) {

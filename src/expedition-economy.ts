@@ -25,11 +25,14 @@ export interface EconomyTotals {
   readonly researchSpend: number;
   readonly miningIncome?: number;
   readonly technologySpend?: number;
+  readonly towerCardsRecovered?: number;
+  readonly towerDismantles?: number;
 }
 
 function newTotals() {
   return {
     killIncomeTenths: 0, productionIncomeTenths: 0, cardsMade: 0,
+    towerCardsRecovered: 0, towerDismantles: 0,
     cardSpendTenths: 0, researchSpendTenths: 0, miningIncomeTenths: 0, technologySpendTenths: 0,
   };
 }
@@ -111,6 +114,10 @@ export class ExpeditionEconomy {
       cardsMade: this.#totals.cardsMade,
       cardSpend: fromEconomyTenths(this.#totals.cardSpendTenths),
       researchSpend: fromEconomyTenths(this.#totals.researchSpendTenths),
+      ...(this.#map.towerPlacement === "soil" ? {
+        towerCardsRecovered: this.#totals.towerCardsRecovered,
+        towerDismantles: this.#totals.towerDismantles,
+      } : {}),
       ...(this.#rules.miningIncomeTenthsPerHp > 0
         ? { miningIncome: fromEconomyTenths(this.#totals.miningIncomeTenths) } : {}),
       ...(this.technologyBuildCost === undefined
@@ -225,6 +232,14 @@ export class ExpeditionEconomy {
     const building = this.#map.placeBuilding(kind, cell);
     if (building) this.updateCards(kind, -1);
     return building;
+  }
+
+  recoverTowerCards(count: number): boolean {
+    if (this.#map.towerPlacement !== "soil" || (count !== 1 && count !== 4)) return false;
+    this.updateCards("tower", count);
+    this.#totals.towerCardsRecovered += count;
+    this.#totals.towerDismantles += 1;
+    return true;
   }
 
   researchTool(): boolean {

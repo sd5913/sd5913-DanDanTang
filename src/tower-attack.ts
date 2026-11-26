@@ -11,7 +11,7 @@ export const PIERCING_FALLBACK = Object.freeze({ range: 3, damage: 2 });
 const CORNER_EPSILON = 1e-9;
 export const TARGET_DISTANCE_EPSILON = 1e-9;
 
-type TowerRayMap = TerrainReader & Partial<Pick<TerrainMap, "getBuilding">>;
+export type TowerRayMap = TerrainReader & Partial<Pick<TerrainMap, "getBuilding">>;
 export type TowerRayBlocker =
   | "BLOCKED_BY_FRIENDLY_WALL"
   | "BLOCKED_BY_SOLID_TERRAIN"
@@ -23,7 +23,7 @@ export function piercingFallbackRange(tuning?: TowerTuning): 3 | 4 | 5 {
   return tuning?.piercingFallbackRange ?? PIERCING_FALLBACK.range;
 }
 
-function towerRayBlocker(map: TowerRayMap, cell: GridPosition, wallSynergy: boolean): TowerRayBlocker | undefined {
+function towerRayBlocker(map: Pick<TowerRayMap, "getCell" | "getBuilding">, cell: GridPosition, wallSynergy: boolean): TowerRayBlocker | undefined {
   const tile = map.getCell(cell);
   if (!tile) return "BLOCKED_BY_BOUNDARY";
   if (tile.terrain === "dirt" || tile.terrain === "rock") return "BLOCKED_BY_SOLID_TERRAIN";
@@ -131,8 +131,18 @@ export function hasTowerLineOfSight(map: TowerRayMap, from: Point, to: Point, wa
 /** Trace actual positions, allowing the tower's occupied origin and checking both touching corner cells. */
 export function towerLineOfSightBlocker(map: TowerRayMap, from: Point, to: Point,
   wallSynergy = false): TowerRayBlocker | undefined {
+  return traceTowerRay(map, from, to, wallSynergy)?.blocker;
+}
+
+/** Report the first obstructed grid crossing on the actual centerline. */
+export function traceTowerRay(map: Pick<TowerRayMap, "getCell" | "getBuilding">, from: Point, to: Point,
+  wallSynergy: boolean, checkOrigin = false): { blocker: TowerRayBlocker; progress: number } | undefined {
   let col = Math.floor(from.x);
   let row = Math.floor(from.y);
+  if (checkOrigin) {
+    const blocker = towerRayBlocker(map, { col, row }, wallSynergy);
+    if (blocker) return { blocker, progress: 0 };
+  }
   const targetCol = Math.floor(to.x);
   const targetRow = Math.floor(to.y);
   const dx = to.x - from.x;
@@ -147,11 +157,12 @@ export function towerLineOfSightBlocker(map: TowerRayMap, from: Point, to: Point
   while (col !== targetCol || row !== targetRow) {
     const crossingCol = col === targetCol ? Infinity : colEdge;
     const crossingRow = row === targetRow ? Infinity : rowEdge;
+    const progress = Math.min(crossingCol, crossingRow);
     const corner = Math.abs(crossingCol - crossingRow) <= CORNER_EPSILON;
     if (corner) {
       const blocker = towerRayBlocker(map, { col: col + stepCol, row }, wallSynergy)
         ?? towerRayBlocker(map, { col, row: row + stepRow }, wallSynergy);
-      if (blocker) return blocker;
+      if (blocker) return { blocker, progress };
     }
     if (corner || crossingCol < crossingRow) {
       col += stepCol;
@@ -162,6 +173,6 @@ export function towerLineOfSightBlocker(map: TowerRayMap, from: Point, to: Point
       rowEdge += rowIncrement;
     }
     const blocker = towerRayBlocker(map, { col, row }, wallSynergy);
-    if (blocker) return blocker;
+    if (blocker) return { blocker, progress };
   }
 }

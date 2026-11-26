@@ -16,8 +16,10 @@ export function evolutionName(evolution: TowerEvolution): string {
   return evolution.kind === "piercing" ? "Piercing Tower Lv.2" : "Burst Tower Lv.2";
 }
 
-export function evolutionDirection(evolution: TowerEvolution): string {
-  return evolution.kind === "burst" ? "范围爆裂" : evolution.axis === "horizontal" ? "横向穿透" : "纵向穿透";
+export function evolutionDirection(evolution: TowerEvolution, mounted = false): string {
+  if (evolution.kind === "burst") return "范围爆裂";
+  if (mounted) return "自动转向穿透";
+  return evolution.axis === "horizontal" ? "横向穿透" : "纵向穿透";
 }
 
 function cellCoordinates({ col, row }: GridPosition): string { return `(${col}, ${row})`; }
@@ -72,11 +74,13 @@ interface ExpeditionActions {
   spawnEnemy(): void;
   spawnStress(count: number): void;
   checkPlacement(cell: GridPosition, kind: PlacementKind): PlacementFailure | undefined;
+  hasVisibleTowerMuzzle?(cell: GridPosition): boolean;
 }
 
 export class ExpeditionControls {
   readonly economy: ExpeditionEconomy;
   private readonly checkPlacement: ExpeditionActions["checkPlacement"];
+  private readonly hasVisibleTowerMuzzle: ExpeditionActions["hasVisibleTowerMuzzle"];
   private readonly challenge: boolean;
   private readonly manualMerge: boolean;
   private readonly map: TerrainMap;
@@ -128,6 +132,7 @@ export class ExpeditionControls {
     this.challenge = round.difficulty === "challenge";
     this.manualMerge = actions.manualMerge === true;
     this.checkPlacement = actions.checkPlacement;
+    this.hasVisibleTowerMuzzle = actions.hasVisibleTowerMuzzle;
     const events = new AbortController();
     const options = { signal: events.signal };
     const panel = field("expedition-panel");
@@ -187,7 +192,8 @@ export class ExpeditionControls {
         this.selected = this.selected === card ? undefined : card;
         write(this.placementCost, "");
         const quickPlace = this.manualMerge ? " · 按住 Shift 连续放置" : "";
-        this.showFeedback(this.selected ? `点击空地放置${BUILDING_NAMES[card]}${quickPlace}` : "已取消选择");
+        const ground = this.usesSoil(card) ? "土格" : "空地";
+        this.showFeedback(this.selected ? `点击${ground}放置${BUILDING_NAMES[card]}${quickPlace}` : "已取消选择");
         this.refresh();
       }, options);
     }
@@ -213,6 +219,14 @@ export class ExpeditionControls {
     return this.checkPlacement(cell, kind) ?? (kind === "technology" ? this.economy.technologyFailure : undefined);
   }
 
+  private usesSoil(kind: PlacementKind): boolean {
+    return kind === "tower" && this.map.towerPlacement === "soil";
+  }
+
+  private placementMessage(reason: PlacementFailure | TechnologyBuildFailure, kind: PlacementKind): string {
+    return reason === "terrain" && this.usesSoil(kind) ? "防御塔需要未挖空的土格" : PLACEMENT_FAILURE_LABELS[reason];
+  }
+
   previewPlacement(cell: GridPosition | null): PlacementPreview | undefined {
     const { placementPreview } = this;
     this.activeSynthesis = undefined;
@@ -231,14 +245,17 @@ export class ExpeditionControls {
     if (placementPreview.dataset.state !== state) placementPreview.dataset.state = state;
     if (reason && placementPreview.dataset.reason !== reason) placementPreview.dataset.reason = reason;
     if (!reason && placementPreview.dataset.reason) delete placementPreview.dataset.reason;
-    let label = reason ? PLACEMENT_FAILURE_LABELS[reason] : `可建造${BUILDING_NAMES[this.selected]}`;
+    let label = reason ? this.placementMessage(reason, this.selected) : `可建造${BUILDING_NAMES[this.selected]}`;
     if (!reason && this.selected === "tower") {
+      const mounted = this.usesSoil("tower");
+      if (mounted && this.hasVisibleTowerMuzzle?.(cell) === false) label += " · 当前无可用炮口";
       const previous = this.preview;
       if (previous?.revision !== this.map.revision || previous.target.col !== cell.col || previous.target.row !== cell.row) {
         const synthesis = this.map.previewBuildingSynthesis("tower", cell);
         const evolution = synthesis?.evolution;
-        const forecast = evolution ? `将合成 ${evolutionName(evolution)} · ${evolutionDirection(evolution)}`
-          + ` · 保留 ${cellCoordinates(synthesis.retained)} · 释放 ${synthesis.released.map(cellCoordinates).join("、")}` : undefined;
+        const released = mounted ? "腾出塔位" : "释放";
+        const forecast = evolution ? `将合成 ${evolutionName(evolution)} · ${evolutionDirection(evolution, mounted)}`
+          + ` · 保留 ${cellCoordinates(synthesis.retained)} · ${released} ${synthesis.released.map(cellCoordinates).join("、")}` : undefined;
         this.preview = { revision: this.map.revision, target: cell, synthesis, label: forecast };
       }
       if (this.preview?.label) {
@@ -253,13 +270,14 @@ export class ExpeditionControls {
 
   get synthesisPreview(): BuildingSynthesisPreview | undefined { return this.activeSynthesis; }
   get placing(): boolean { return this.selected !== undefined; }
+  get placingTower(): boolean { return this.selected === "tower"; }
 
   placeSelected(cell: GridPosition, keepPlacing = false): boolean {
     const selected = this.selected;
     if (!selected) return false;
     const reason = this.placementRejection(cell, selected);
     if (reason) {
-      this.showFeedback(PLACEMENT_FAILURE_LABELS[reason]);
+      this.showFeedback(this.placementMessage(reason, selected));
       return true;
     }
 
@@ -277,7 +295,7 @@ export class ExpeditionControls {
     const name = BUILDING_NAMES[selected];
     const position = cellCoordinates(building.cell);
     if (building.evolution) {
-      this.showFeedback(`已合成 ${evolutionName(building.evolution)} ${position} · ${evolutionDirection(building.evolution)}`);
+      this.showFeedback(`已合成 ${evolutionName(building.evolution)} ${position} · ${evolutionDirection(building.evolution, this.usesSoil(selected))}`);
     } else {
       this.showFeedback(building.level === 2 ? `已合成${name} Lv.2 ${position}` : `已建造${name} ${position}`);
     }

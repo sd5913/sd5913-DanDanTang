@@ -1,6 +1,8 @@
 import { PLAYER_HALF_SIZE, TILE_SIZE, worldToCell } from "./player.ts";
 import type { Point } from "./player.ts";
-import type { GridPosition, TerrainReader } from "./terrain.ts";
+import type { BuildingKind } from "./buildings.ts";
+import { supportsBuildingTerrain } from "./terrain.ts";
+import type { GridPosition, TerrainMap, TerrainReader } from "./terrain.ts";
 
 export type PlacementFailure = "round-ended" | "out-of-bounds" | "player-cell" | "out-of-range" | "not-visible"
   | "reserved" | "terrain" | "occupied" | "player-overlap" | "enemy-occupied" | "out-of-stock";
@@ -23,8 +25,10 @@ export function overlapsCell({ x, y }: Point, { col, row }: GridPosition): boole
     && y + PLAYER_HALF_SIZE > top && y - PLAYER_HALF_SIZE < top + TILE_SIZE;
 }
 
-export function placementFailure(map: Pick<TerrainReader, "isInside" | "getCell">, target: GridPosition,
-  conditions: PlacementConditions): PlacementFailure | undefined {
+type PlacementMap = Pick<TerrainReader, "isInside" | "getCell"> & Partial<Pick<TerrainMap, "towerPlacement">>;
+
+export function placementFailure(map: PlacementMap, target: GridPosition, conditions: PlacementConditions,
+  kind: BuildingKind = "wall"): PlacementFailure | undefined {
   if (conditions.roundEnded) return "round-ended";
   if (!map.isInside(target)) return "out-of-bounds";
   const player = worldToCell(conditions.playerPosition.x, conditions.playerPosition.y);
@@ -34,7 +38,7 @@ export function placementFailure(map: Pick<TerrainReader, "isInside" | "getCell"
   if (!conditions.visible) return "not-visible";
   if (conditions.reserved) return "reserved";
   const state = map.getCell(target);
-  if (state?.terrain !== "empty") return "terrain";
+  if (!state || !supportsBuildingTerrain(state, kind, map.towerPlacement)) return "terrain";
   if (state.buildingId !== null) return "occupied";
   if (overlapsCell(conditions.playerPosition, target)) return "player-overlap";
   if (conditions.enemyOccupies(target)) return "enemy-occupied";

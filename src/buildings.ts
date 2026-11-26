@@ -19,6 +19,7 @@ export interface Building {
   readonly hp: number;
   readonly maxHp: number;
   readonly evolution?: TowerEvolution;
+  readonly dismantlesAt?: number;
 }
 
 export interface BuildingSynthesisPreview {
@@ -148,7 +149,7 @@ export class BuildingStore {
   previewReadySynthesis(cell: GridPosition): ReadyBuildingSynthesis | undefined {
     if (!this.canIndex(cell)) return undefined;
     const root = this.get(cell);
-    if (root?.level !== 1 || root.kind === "technology") return undefined;
+    if (root?.level !== 1 || root.kind === "technology" || root.dismantlesAt !== undefined) return undefined;
     const key = this.index(cell);
     if (!this.#readyGroups.has(key)) this.cacheReadyGroup(root);
     const cached = this.#readyGroups.get(key);
@@ -194,7 +195,8 @@ export class BuildingStore {
         const cell = { col: building.cell.col + col, row: building.cell.row + row };
         if (!this.canIndex(cell)) continue;
         const neighbor = this.get(cell);
-        if (neighbor?.kind !== root.kind || neighbor.level !== 1 || visited.has(neighbor)) continue;
+        if (neighbor?.kind !== root.kind || neighbor.level !== 1 || neighbor.dismantlesAt !== undefined
+          || visited.has(neighbor)) continue;
         visited.add(neighbor);
         component.push(neighbor);
       }
@@ -210,7 +212,7 @@ export class BuildingStore {
   synthesize(cell: GridPosition): Building | undefined {
     if (!this.canIndex(cell)) return undefined;
     const root = this.get(cell);
-    if (root?.level !== 1) return undefined;
+    if (root?.level !== 1 || root.dismantlesAt !== undefined) return undefined;
 
     const plan = this.planSynthesis(root);
     return plan ? this.commitSynthesis(plan) : undefined;
@@ -267,13 +269,35 @@ export class BuildingStore {
           const cell = { col: building.cell.col + direction.col, row: building.cell.row + direction.row };
           if (!this.canIndex(cell)) continue;
           const next = this.get(cell);
-          if (next?.kind === root.kind && next.level === 1 && !group.includes(next)) visit([...group, next]);
+          if (next?.kind === root.kind && next.level === 1 && next.dismantlesAt === undefined
+            && !group.includes(next)) visit([...group, next]);
         }
       }
     };
 
     visit([root]);
     return winner;
+  }
+
+  markTowerDismantling(cell: GridPosition, expectedId: string, endsAtMs: number): Building | undefined {
+    const tower = this.get(cell);
+    if (tower?.kind !== "tower" || tower.id !== expectedId || tower.dismantlesAt !== undefined
+      || !Number.isFinite(endsAtMs) || endsAtMs < 0) return undefined;
+    const pending = Object.freeze({ ...tower, dismantlesAt: endsAtMs });
+    this.#occupied.set(this.index(cell), pending);
+    this.#readyGroups.clear();
+    return pending;
+  }
+
+  cancelTowerDismantling(cell: GridPosition, expectedId: string): Building | undefined {
+    const pending = this.get(cell);
+    if (pending?.kind !== "tower" || pending.id !== expectedId) return undefined;
+    const { dismantlesAt, ...tower } = pending;
+    if (dismantlesAt === undefined) return undefined;
+    const restored = Object.freeze(tower);
+    this.#occupied.set(this.index(cell), restored);
+    this.#readyGroups.clear();
+    return restored;
   }
 
   remove(cell: GridPosition, expectedId?: string): Building | undefined {

@@ -5,7 +5,7 @@ import { PLAYTEST_TOWER_TUNING } from "../src/building-balance.ts";
 import { isWithinSynthesisRange } from "../src/buildings.ts";
 import { DefenseSimulation } from "../src/defense-simulation.ts";
 import { generateExpeditionBiomes } from "../src/expedition-biomes.ts";
-import { ExpeditionEconomy } from "../src/expedition-economy.ts";
+import { ExpeditionEconomy, toEconomyTenths } from "../src/expedition-economy.ts";
 import { ExpeditionRound } from "../src/expedition-round.ts";
 import { addExpeditionApproach, addExpeditionTiers } from "../src/expedition-terrain.ts";
 import { GENERATED_ENEMY_ENTRY, GENERATED_GOAL, generateExpeditionWorld } from "../src/generated-map.ts";
@@ -60,8 +60,9 @@ function traceRoute(map, from, destination, accepts, weight = () => 1) {
   return [];
 }
 
-function excavatableRoute(map, from, goal) {
+function excavatableRoute(map, from, goal, protectedSites = []) {
   return traceRoute(map, from, goal, (next) => {
+    if (protectedSites.some((site) => distance(site, next) === 0)) return false;
     const tile = map.getCell(next);
     return map.isWalkable(next) || (tile.terrain === "dirt" && tile.terrainLevel <= 2);
   }, (next) => {
@@ -82,11 +83,13 @@ class EndgameRun extends OpeningRun {
     const { layout, biomes } = generateExpeditionBiomes(world.layout, world.effectiveSeed);
     this.map = new TerrainMap(addExpeditionApproach(addExpeditionTiers(layout, world.effectiveSeed)), {
       biomes, buildingBalance, towerEvolution: rules.classicTowers !== true, autoMerge: false,
+      towerPlacement: rules.towerPlacement,
     });
     this.economy = new ExpeditionEconomy(this.map, this.effectiveSeed, undefined, difficulty, MIDGAME_EXPERIMENTS[midgame].economy);
     this.mining = new MiningSession(this.map, MINING_CONFIG, () => this.economy.toolLevel);
     this.round = new ExpeditionRound(false, difficulty, true);
     this.merges = [];
+    this.mountedDeployments = [];
     this.facilities = [];
     this.actions = [];
     this.finalKillIncome = 0;
@@ -191,6 +194,30 @@ class EndgameRun extends OpeningRun {
     }
   }
 
+  southernPressure() {
+    const southern = this.mountedDeployments.find(({ retained }) => retained.row >= 80);
+    if (!southern) return undefined;
+    const northward = this.actions.find(({ type, target, atMs }) => type === "walk" && target.row < 64 && atMs >= southern.finishedAtMs);
+    const further = this.actions.find(({ type, target, atMs }) => type === "walk" && target.row < 32 && atMs >= southern.finishedAtMs);
+    const southernKills = this.combatEvents.filter(({ type, towerId }) => type === "towerKill" && towerId === southern.towerId);
+    const spawned = this.simulation.spawnCounts.spawned;
+    const defensePlacements = this.actions.filter(({ type, kind, atMs }) => type === "place"
+      && (kind === "wall" || kind === "tower") && atMs >= southern.finishedAtMs);
+    const lastPlacementAtMs = defensePlacements.at(-1)?.atMs ?? southern.finishedAtMs;
+    const lastMs = this.endAtMs ?? this.now;
+    return { secondStratumAtMs: northward?.atMs, thirdStratumAtMs: further?.atMs, spawned,
+      southernKillShare: spawned > 0 ? southernKills.length / spawned : 0,
+      autonomousAfterLastPlacementMs: lastMs - lastPlacementAtMs,
+      southernWallDamage: 0,
+      playerDamage: this.combatEvents.filter(({ type }) => type === "playerHit").reduce((sum, { damage }) => sum + damage, 0),
+      deviceHpAtEnd: this.round.evacuation?.hp,
+      totalSouthernKills: southernKills.length, southernEvacuationKills: southernKills.filter(({ evacuationBatch }) => evacuationBatch).length,
+      laterSouthernKills: northward ? southernKills.filter(({ timeMs }) => timeMs >= northward.atMs).length : 0,
+      towerCardSpendAfterDeployment: this.draws.filter(({ atMs, card }) => atMs > southern.finishedAtMs && card === "tower")
+        .reduce((sum, draw) => sum + draw.balanceBefore - draw.balanceAfter, 0),
+      lastMs };
+  }
+
   startEvacuation() {
     assert.ok(distance(this.player.cell, GENERATED_GOAL) <= 1);
     assert.equal(this.round.reachGoal(this.economy.toolLevel), false);
@@ -204,7 +231,7 @@ class EndgameRun extends OpeningRun {
 
   report(strategy) {
     return {
-      strategy, breachMode: this.breachMode, seed: this.seed, effectiveSeed: this.effectiveSeed, arrivedAt: this.arrivedAt ?? null,
+      strategy, breachMode: this.breachMode, towerPlacement: this.map.towerPlacement, seed: this.seed, effectiveSeed: this.effectiveSeed, arrivedAt: this.arrivedAt ?? null,
       activatedAt: this.activatedAt ?? null, endedAt: this.endAtMs ?? this.now,
       start: this.initial, final: this.economicState(), playerCell: this.player.cell,
       outcome: this.round.phase, lossReason: this.round.lossReason ?? null, evacuation: this.round.evacuation,
@@ -212,26 +239,35 @@ class EndgameRun extends OpeningRun {
       routeBlocked: this.simulation.evacuationRouteBlocked, finalKillIncome: this.finalKillIncome,
       facilities: this.facilities, draws: this.draws, construction: this.construction, merges: this.merges,
       waves: this.waves, ordinaryCombat: this.simulation.waveMetrics, combat: this.combatEvents,
-      opening: this.opening, actions: this.actions,
+      opening: this.opening, actions: this.actions, mountedDeployments: this.mountedDeployments, southernPressure: this.southernPressure(),
     };
   }
 }
 
-function approachNorth(run) {
+function approachNorth(run, { southernDefense = false } = {}) {
   assert.equal(run.economy.balance, 0);
   assert.deepEqual(run.economy.cards, { wall: 0, tower: 0, economy: 0 });
   assert.equal([...run.map.getBuildings()].length, 0);
   run.mineToIncome(100);
   const facilityOre = run.miningActions.map(({ from, target }) => ({ from, target }));
-  run.moveTo(openingBuilder);
-  run.buildTechnology(openingSite);
-  run.mineToIncome(300);
+  const facilityBuilder = southernDefense ? cell(19, 92) : openingBuilder;
+  const facilitySite = southernDefense ? cell(18, 92) : openingSite;
+  run.moveTo(facilityBuilder);
+  run.buildTechnology(facilitySite);
+  if (southernDefense) {
+    if (!prepareSouthernMounts(run)) return;
+    const shortage = toEconomyTenths(Math.max(0, 20 - run.economy.balance));
+    run.mineToIncome(toEconomyTenths(run.economy.totals.miningIncome) + shortage, 0, Infinity,
+      (site) => !run.protectedTowerSites.some((reserved) => distance(site, reserved) === 0));
+  } else run.mineToIncome(300);
+  if (run.finished) return;
   const researchOre = run.miningActions.slice(facilityOre.length).map(({ from, target }) => ({ from, target }));
-  assert.ok(run.economy.researchTool());
+  assert.ok(run.economy.researchTool(), JSON.stringify({ balance: run.economy.balance, technology: run.economy.hasTechnology,
+    phase: run.round.phase, cell: run.player.cell, timeMs: run.now }));
   run.record({ type: "research" });
   const north = excavatableRoute(run.map, run.player.cell, GENERATED_GOAL);
   assert.ok(north.length > 1, "the route must reach the north");
-  run.opening = { facilityOre, builder: openingBuilder, site: openingSite, researchOre, north };
+  run.opening = { facilityOre, builder: facilityBuilder, site: facilitySite, researchOre, north };
   run.openRoute(north);
 }
 
@@ -253,7 +289,7 @@ function openNorthernOre(run, funds, deadline) {
       if (visited.has(key)) continue;
       visited.add(key);
       for (const next of adjacent(start)) {
-        if (distance(next, GENERATED_GOAL) > area) continue;
+        if (distance(next, GENERATED_GOAL) > area || run.protectedTowerSites?.some((site) => distance(site, next) === 0)) continue;
         if (run.map.isWalkable(next)) starts.push(next);
         else if (!run.map.getDigFailure(start, next, run.economy.toolLevel) && preserveGates(run, [next])) {
           target = next;
@@ -300,10 +336,10 @@ function obtainCards(run, walls, towers, onDraw, deadline = 260_000) {
   return !run.finished;
 }
 
-function placeAt(run, kind, site, prefer = () => 0) {
+function placeAt(run, kind, site, prefer = () => 0, exit = GENERATED_GOAL) {
   const options = surrounding(site)
     .filter((builder) => run.map.isWalkable(builder))
-    .filter((builder) => floorRoute(run.map, builder, GENERATED_GOAL, [site]).length)
+    .filter((builder) => floorRoute(run.map, builder, exit, [site]).length)
     .map((builder) => ({ builder, route: floorRoute(run.map, run.player.cell, builder) }))
     .filter(({ route }) => route.length)
     .sort((a, b) => prefer(a.builder) - prefer(b.builder) || a.route.length - b.route.length);
@@ -321,6 +357,10 @@ function fortify(run, strategy) {
   const attackRoute = floorRoute(run.map, GENERATED_ENEMY_ENTRY, GENERATED_GOAL);
   assert.ok(attackRoute.length, "entry must have a connected, excavated route");
   if (strategy === "B1") return;
+  if (run.map.towerPlacement === "soil" && (strategy === "B3" || strategy === "B4")) {
+    fortifyMounted(run, attackRoute, strategy);
+    return;
+  }
   if (strategy === "B4") {
     fortifyAdvanced(run, attackRoute);
     return;
@@ -339,6 +379,91 @@ function fortify(run, strategy) {
     if (!placeAt(run, "wall", site, (builder) => distance(builder, GENERATED_GOAL))) break;
   }
   if (expected[1] && !run.finished) buildTowers(run, strategy, openRoute, wallSites.at(-1));
+}
+
+const mountedRoutes = {
+  12: { kind: "burst", sites: [cell(20, 7), cell(19, 7), cell(18, 7), cell(18, 8)] },
+  60: { kind: "piercing", sites: [cell(17, 8), cell(17, 7), cell(17, 6), cell(17, 5)] },
+};
+
+function terrainSnapshot(map, target) {
+  const { terrain, terrainLevel, hp, maxHp } = map.getCell(target);
+  return { terrain, terrainLevel, hp, maxHp };
+}
+
+function placeMountedGroup(run, { kind, sites }, accessAnchor = GENERATED_GOAL) {
+  const actionsBefore = run.actions.length;
+  const startedAtMs = run.now;
+  const foundations = sites.map((site) => ({ site, ...terrainSnapshot(run.map, site) }));
+  for (const site of sites) {
+    assert.ok(run.map.canPlaceBuilding("tower", site), "The planned foundation must still be intact soil");
+    const stood = placeAt(run, "tower", site, undefined, accessAnchor);
+    if (run.finished) return false;
+    if (stood) continue;
+    const routes = surrounding(site).map((stand) => excavatableRoute(run.map, run.player.cell, stand, sites))
+      .filter((route) => route.length && preserveGates(run, route.filter((tile) => !run.map.isWalkable(tile))))
+      .sort((a, b) => a.length - b.length);
+    if (!routes.length) return false;
+    run.openRoute(routes[0]);
+    if (run.finished || !placeAt(run, "tower", site, undefined, accessAnchor)) return false;
+  }
+
+  const ready = run.map.previewReadySynthesis(sites[0]);
+  assert.ok(ready, "Four paid towers must produce the reserved group");
+  if (!isWithinSynthesisRange(ready, run.player.cell)) {
+    const stance = surrounding(ready.retained).find((site) => run.map.isWalkable(site) && run.canMoveTo(site));
+    assert.ok(stance, "The retained tower must have a reachable merge stance");
+    run.moveTo(stance);
+  }
+  if (run.finished) return false;
+  const merge = run.map.executeBuildingSynthesis(ready, run.player.cell);
+  assert.ok(merge.success);
+  assert.equal(merge.building.evolution.kind, kind);
+  assert.equal(merge.released.length, 3);
+  assert.deepEqual(sites.map((site) => ({ site, ...terrainSnapshot(run.map, site) })), foundations);
+  run.merges.push({ atMs: run.now, from: run.player.cell, ...merge });
+  run.record({ type: "merge", target: ready.retained });
+  const buildActions = run.actions.slice(actionsBefore);
+  run.mountedDeployments.push({ foundations, kind, startedAtMs, finishedAtMs: run.now, towerId: merge.building.id,
+    mined: buildActions.filter(({ type }) => type === "dig").length,
+    walked: buildActions.filter(({ type }) => type === "walk").length, retained: merge.building.cell, released: merge.released });
+  return true;
+}
+
+function prepareSouthernMounts(run) {
+  const plan = { kind: "piercing", sites: [cell(28, 93), cell(27, 93), cell(26, 93), cell(25, 93)] };
+  run.protectedTowerSites = plan.sites;
+  const oreLimit = (site) => site.col <= 22;
+  while (run.economy.cards.tower < plan.sites.length && !run.finished) {
+    const lostOre = toEconomyTenths(Math.max(0, run.economy.drawCost - run.economy.balance));
+    if (!run.mineToIncome(toEconomyTenths(run.economy.totals.miningIncome) + lostOre, 0, 60_000, oreLimit)) return false;
+    if (!run.draw()) return false;
+  }
+  return !run.finished && placeMountedGroup(run, plan, run.map.spawn);
+}
+
+function fortifyMounted(run, assault, strategy) {
+  const plan = mountedRoutes[run.seed];
+  assert.ok(plan, "No mounted four-card route has been selected for this seed");
+  const cuts = assault.filter((site) => site.row >= 7 && site.row < 32
+    && !floorRoute(run.map, GENERATED_ENEMY_ENTRY, GENERATED_GOAL, [site]).length);
+  const wallCount = strategy === "B3" ? 4 : 1;
+  run.protectedTowerSites = plan.sites;
+  run.protectedGates = cuts.slice(-wallCount);
+  let wallsPlaced = 0;
+  const reinforce = () => {
+    const site = run.protectedGates[wallsPlaced];
+    if (site && run.economy.cards.wall > 0 && placeAt(run, "wall", site, (builder) => distance(builder, GENERATED_GOAL))) {
+      wallsPlaced += 1;
+    }
+  };
+  if (!obtainCards(run, 0, 4, reinforce) || !placeMountedGroup(run, plan)) return;
+  while (wallsPlaced < run.protectedGates.length && !run.finished) {
+    if (!obtainCards(run, 1, 0)) break;
+    const before = wallsPlaced;
+    reinforce();
+    if (before === wallsPlaced) break;
+  }
 }
 
 function fortifyAdvanced(run, assault) {
@@ -445,8 +570,9 @@ function buildTowers(run, strategy, assault, focus) {
 export function replayEndgame(seed, strategy, rules) {
   assert.ok(strategies.includes(strategy));
   const run = new EndgameRun(seed, rules);
-  approachNorth(run);
-  if (run.finished) return run.report(strategy);
+  const southernDefense = run.map.towerPlacement === "soil" && rules?.southernDefense === true;
+  approachNorth(run, { southernDefense });
+  if (run.finished || (southernDefense && run.mountedDeployments.length === 0)) return run.report(strategy);
   fortify(run, strategy);
   if (run.finished) return run.report(strategy);
   if (!run.canMoveTo(GENERATED_GOAL)) return run.report(strategy);

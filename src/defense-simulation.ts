@@ -16,13 +16,14 @@ import { cellCenter, TILE_SIZE, worldToCell } from "./player.ts";
 import type { Point } from "./player.ts";
 import type { GridPosition, TerrainMap } from "./terrain.ts";
 import {
-  buildEvolvedTowerCoverage, evolvedTargetDistanceSquared, hasTowerLineOfSight, PIERCING_FALLBACK,
+  buildEvolvedTowerCoverage, evolvedTargetDistanceSquared, hasTowerLineOfSight, PIERCING_BEAM_HALF_WIDTH, PIERCING_FALLBACK,
   piercingFallbackRange, TARGET_DISTANCE_EPSILON, towerSearchRadius,
 } from "./tower-attack.ts";
 import { TowerTargetingDiagnostics } from "./tower-targeting-diagnostics.ts";
 import type { PiercingCoverage } from "./tower-attack.ts";
 import { TowerCombatDiagnostics } from "./tower-combat-diagnostics.ts";
 import type { TowerCombatSnapshot, TowerHitRole } from "./tower-combat-diagnostics.ts";
+import { selectTerrainTowerAttack, terrainTowerMuzzles, terrainTowerRayClear } from "./terrain-tower-attack.ts";
 import { WaveCombatMetrics } from "./wave-combat-metrics.ts";
 import type { AttackEndReason, TowerExposureAnchor, WaveCombatSnapshot } from "./wave-combat-metrics.ts";
 
@@ -147,6 +148,11 @@ interface TowerStrike {
   readonly rawDamage: number;
 }
 
+interface MountedTarget {
+  readonly id: number;
+  readonly point: Point;
+}
+
 interface PiercingHit extends TowerStrike {
   readonly distance: number;
 }
@@ -162,9 +168,10 @@ export type DefenseEvent =
   | ({ type: "wallChargeChanged"; enemyId: number; previousDamage: number } & WallCharge)
   | ({ type: "wallChargeCancelled"; enemyId: number; reason: WallChargeCancellation } & WallCharge)
   | { type: "wallImpact"; enemyId: number; wallId: string; damage: number; hp: number; destroyed: boolean; breach?: BreachImpact }
-  | { type: "towerShot"; enemyId: number; towerId: string; from: GridPosition; to: Position; damage: number }
+  | { type: "towerShot"; enemyId: number; towerId: string; from: GridPosition; origin?: Point; to: Position; damage: number }
   | { type: "towerEffect"; towerId: string; effect: TowerEffect; readonly enemyIds: readonly number[] }
-  | { type: "towerKill"; enemyId: number; towerId: string };
+  | { type: "towerKill"; enemyId: number; towerId: string }
+  | { type: "towerRecovered"; towerId: string; cell: GridPosition; count: number };
 
 export interface DefenseEventMetadata {
   readonly waveId?: number;
@@ -255,6 +262,9 @@ export class DefenseSimulation {
   private readonly breachReservations = new Map<number, EnemyState>();
   private readonly spawnQueue: SpawnRequest[] = [];
   private towerReadyAt = new WeakMap<GridPosition, number>();
+  private readonly dismantlingTowers = new Map<string, Building>();
+  private readonly mountedTargetsByRow = new Map<number, MountedTarget[]>();
+  private canDismantle = true;
   private towerCoverageRevision = -1;
   private towerCoverage = new WeakMap<GridPosition, PiercingCoverage>();
   private navigation: EnemyNavigation;
@@ -271,6 +281,7 @@ export class DefenseSimulation {
   private attackableBuildings: Building[] = [];
   private defenseAnchorsRevision = -1;
   private threatBuildings: GridPosition[] = [];
+  private hasMountedTowers = false;
   private exposureTowers: TowerExposureAnchor[] = [];
 
   constructor(map: TerrainMap, entry: GridPosition, target: GridPosition, emit: DefenseEmitter = () => {},
@@ -410,6 +421,8 @@ export class DefenseSimulation {
     this.cancelledSpawns += this.spawnCounts.pending;
     this.spawnQueue.length = 0;
     this.combatDiagnostics?.clearBattle(this.timeMs);
+    this.canDismantle = false;
+    this.cancelTowerDismantles();
     for (const enemy of this.units.values()) this.cancelBreach(enemy, "terminal", this.timeMs);
     this.units.clear();
     this.breachReservations.clear();
@@ -418,6 +431,9 @@ export class DefenseSimulation {
   }
 
   reset(): void {
+    this.cancelTowerDismantles();
+    this.canDismantle = true;
+    this.mountedTargetsByRow.clear();
     for (const enemy of this.units.values()) this.cancelBreach(enemy, "reset", this.timeMs);
     this.units.clear();
     this.breachReservations.clear();
@@ -437,6 +453,7 @@ export class DefenseSimulation {
     this.attackableBuildings = [];
     this.defenseAnchorsRevision = -1;
     this.threatBuildings = [];
+    this.hasMountedTowers = false;
     this.exposureTowers = [];
     this.waveCombat.reset();
     this.evacuationCombat.reset();
@@ -456,11 +473,42 @@ export class DefenseSimulation {
       }
     }
     for (const enemy of this.units.values()) this.advanceEnemy(enemy, deltaMs, target);
+    // Enemy contacts are resolved at substep times and may end the round before a refund settles.
+    this.finishTowerDismantles();
+    if (this.map.towerPlacement === "soil") this.indexMountedTargets();
     for (const building of this.map.getBuildings()) {
       if (building.kind === "tower") this.fireTower(building);
     }
     this.combatDiagnostics?.finishStep(this.timeMs);
     this.releaseSpawn(target?.cell);
+  }
+
+  startTowerDismantle(cell: GridPosition, player: GridPosition): boolean {
+    const tower = this.map.getBuilding(cell);
+    if (!this.canDismantle || !tower || !this.map.isMountedTower(tower) || tower.dismantlesAt !== undefined) return false;
+    const distance = Math.max(Math.abs(cell.col - player.col), Math.abs(cell.row - player.row));
+    if (distance !== 1 || !this.map.isWalkable(player)) return false;
+    const endsAt = Math.max(this.timeMs, this.towerReadyAt.get(tower.cell) ?? this.timeMs);
+    const pending = this.map.markTowerDismantling(cell, tower.id, endsAt);
+    if (!pending) return false;
+    this.dismantlingTowers.set(pending.id, pending);
+    this.finishTowerDismantles();
+    return true;
+  }
+
+  private finishTowerDismantles(): void {
+    for (const [id, tower] of this.dismantlingTowers) {
+      if (tower.dismantlesAt === undefined || tower.dismantlesAt > this.timeMs) continue;
+      this.dismantlingTowers.delete(id);
+      if (!this.map.removeBuilding(tower.cell, id)) continue;
+      this.emit({ type: "towerRecovered", towerId: id, cell: tower.cell, count: tower.level === 2 ? 4 : 1 },
+        { enemyKind: "normal", timeMs: this.timeMs, cell: tower.cell });
+    }
+  }
+
+  private cancelTowerDismantles(): void {
+    for (const tower of this.dismantlingTowers.values()) this.map.cancelTowerDismantling(tower.cell, tower.id);
+    this.dismantlingTowers.clear();
   }
 
   private addEnemy(wallDamage: number, profile: EnemyProfile, waveId?: number, player?: GridPosition,
@@ -774,9 +822,11 @@ export class DefenseSimulation {
     if (this.defenseAnchorsRevision === this.map.revision) return;
     this.threatBuildings = [];
     this.exposureTowers = [];
+    this.hasMountedTowers = false;
     for (const building of this.map.getBuildings()) {
-      this.threatBuildings.push(building.cell);
-      if (building.kind === "tower") {
+      if (this.map.getAttackableBuilding(building.cell)) this.threatBuildings.push(building.cell);
+      if (this.map.isMountedTower(building)) this.hasMountedTowers = true;
+      if (building.kind === "tower" && building.dismantlesAt === undefined) {
         const biome = this.map.getBiome(building.cell);
         const { range } = building.evolution
           ? evolvedTowerAttributes(building.evolution, biome, this.towerTuning)
@@ -822,11 +872,17 @@ export class DefenseSimulation {
         return { target: { kind: "building", cell: building.cell, buildingId: building.id }, action };
       }
       // Retarget existing attackers without alerting new spawns to a hidden player.
-      if (player && enemy.hasTargetedBuilding) {
+      if (player && this.map.towerPlacement === "soil") this.refreshDefenseAnchors();
+      if (player && (enemy.hasTargetedBuilding || this.hasMountedTowers)) {
         const action = playerAction ?? this.actionToward(navigation, from, player, false);
         if (action.kind !== "unreachable") return { target: { kind: "player", cell: player }, action };
       }
-      return { target: this.buildingTarget, action: this.actionToward(navigation, from, this.buildingTarget.cell) };
+      const goalAction = this.actionToward(navigation, from, this.buildingTarget.cell);
+      if (player && this.hasMountedTowers && goalAction.kind === "unreachable") {
+        const action = this.actionToward(navigation, from, player);
+        if (action.kind !== "unreachable") return { target: { kind: "player", cell: player }, action };
+      }
+      return { target: this.buildingTarget, action: goalAction };
     }
 
     const target: Target = player && this.seesPlayer(from, player, map)
@@ -836,9 +892,10 @@ export class DefenseSimulation {
   }
 
   private liveAttackableBuildings(): readonly Building[] {
-    if (this.buildingRevision !== this.map.revision) {
-      this.attackableBuildings = [...this.map.getBuildings()].filter((building) => building.kind !== "wall");
-      this.buildingRevision = this.map.revision;
+    if (this.buildingRevision !== this.map.navigationRevision) {
+      this.attackableBuildings = [...this.map.getBuildings()].filter((building) =>
+        building.kind !== "wall" && this.map.getAttackableBuilding(building.cell)?.id === building.id);
+      this.buildingRevision = this.map.navigationRevision;
     }
     return this.attackableBuildings;
   }
@@ -899,6 +956,7 @@ export class DefenseSimulation {
   }
 
   private hitBuilding(enemy: EnemyState, cell: GridPosition, buildingId: string): void {
+    if (this.map.getAttackableBuilding(cell)?.id !== buildingId) return;
     const impact = this.map.damageBuilding(cell, buildingId, enemy.contactDamage);
     if (!impact) return;
     enemy.contacted = true;
@@ -936,6 +994,11 @@ export class DefenseSimulation {
   }
 
   private fireTower(tower: Building): void {
+    if (tower.dismantlesAt !== undefined) return;
+    if (this.map.isMountedTower(tower)) {
+      this.fireMountedTower(tower);
+      return;
+    }
     const readyAt = this.towerReadyAt.get(tower.cell) ?? 0;
     if (this.combatDiagnostics || this.targetingDiagnostics?.detailed) this.observeTower(tower, readyAt);
     if (!this.units.size || readyAt > this.timeMs) return;
@@ -965,6 +1028,75 @@ export class DefenseSimulation {
     this.combatDiagnostics?.startShot(tower, this.timeMs);
     this.targetingDiagnostics?.fire(tower, "standard", [selected.id]);
     this.hitTowerEnemy(tower, selected, enemyPosition(selected), attributes.damage, "standard");
+  }
+
+  private indexMountedTargets(): void {
+    this.mountedTargetsByRow.clear();
+    for (const enemy of this.units.values()) {
+      if (enemy.hp <= 0) continue;
+      const point = enemyPosition(enemy);
+      const row = Math.floor(point.y);
+      const bucket = this.mountedTargetsByRow.get(row);
+      const item = { id: enemy.id, point };
+      if (bucket) bucket.push(item);
+      else this.mountedTargetsByRow.set(row, [item]);
+    }
+  }
+
+  private mountedTargets(center: Point, radius: number): MountedTarget[] {
+    const candidates: MountedTarget[] = [];
+    for (let row = Math.floor(center.y - radius); row <= Math.floor(center.y + radius); row += 1) {
+      for (const target of this.mountedTargetsByRow.get(row) ?? []) {
+        if (Math.abs(target.point.x - center.x) <= radius && this.units.has(target.id)) candidates.push(target);
+      }
+    }
+    return candidates;
+  }
+
+  private fireMountedTower(tower: Building): void {
+    if (!this.units.size || (this.towerReadyAt.get(tower.cell) ?? 0) > this.timeMs) return;
+    const biome = this.map.getBiome(tower.cell);
+    const evolved = tower.evolution && evolvedTowerAttributes(tower.evolution, biome, this.towerTuning);
+    const attributes = evolved || towerAttributes(this.map.buildingBalance, tower.level, biome);
+    const kind = evolved ? evolved.kind : "standard";
+    const muzzles = terrainTowerMuzzles(this.map, tower.cell);
+    if (!muzzles.length) return;
+    const center = { x: tower.cell.col + 0.5, y: tower.cell.row + 0.5 };
+    const candidates = this.mountedTargets(center, towerSearchRadius(attributes.range, true) + 0.5 + TARGET_DISTANCE_EPSILON);
+    this.targetingDiagnostics?.search(tower, candidates.length);
+    const shot = selectTerrainTowerAttack(this.map, muzzles, kind, attributes.range, candidates);
+    if (!shot) return;
+    const hits: TowerStrike[] = [];
+    for (const id of shot.ids) {
+      const enemy = this.units.get(id);
+      if (enemy) hits.push({ enemy, position: enemyPosition(enemy), rawDamage: attributes.damage });
+    }
+    const first = hits[0];
+    if (!first) return;
+    if (evolved?.kind === "piercing") {
+      this.resolveEvolvedAttack(tower, attributes.intervalMs, hits, {
+        kind: "piercing", from: shot.from, to: shot.to, halfWidth: PIERCING_BEAM_HALF_WIDTH,
+      });
+      return;
+    }
+    if (evolved?.kind === "burst") {
+      const impact = first.position;
+      const neighbors = this.mountedTargets(impact, evolved.radius + TARGET_DISTANCE_EPSILON);
+      this.targetingDiagnostics?.search(tower, neighbors.length, "splash");
+      for (const { id, point } of neighbors) {
+        const enemy = this.units.get(id);
+        if (!enemy || enemy === first.enemy || (point.x - impact.x) ** 2 + (point.y - impact.y) ** 2
+          > evolved.radius ** 2 + SPLASH_DISTANCE_EPSILON) continue;
+        if (terrainTowerRayClear(this.map, impact, point)) hits.push({ enemy, position: point, rawDamage: evolved.splashDamage });
+        else this.combatDiagnostics?.recordOccludedSplash(tower);
+      }
+      this.resolveEvolvedAttack(tower, evolved.intervalMs, hits, { kind: "burst", from: shot.from, center: impact, radius: evolved.radius });
+      return;
+    }
+    this.towerReadyAt.set(tower.cell, this.timeMs + attributes.intervalMs);
+    this.combatDiagnostics?.startShot(tower, this.timeMs);
+    this.targetingDiagnostics?.fire(tower, "standard", [first.enemy.id]);
+    this.hitTowerEnemy(tower, first.enemy, first.position, first.rawDamage, "standard", "primary", shot.from);
   }
 
   private observeTower(tower: Building, readyAt: number): void {
@@ -1089,13 +1221,14 @@ export class DefenseSimulation {
     const kind = effect.kind === "piercingFallback" ? "piercing" : effect.kind;
     for (const { enemy, position, rawDamage } of hits) {
       const role = enemy === hits[0].enemy ? "primary" : "additional";
-      if (this.hitTowerEnemy(tower, enemy, position, rawDamage, kind, role)) enemyIds.push(enemy.id);
+      if (this.hitTowerEnemy(tower, enemy, position, rawDamage, kind, role,
+        this.map.isMountedTower(tower) ? effect.from : undefined)) enemyIds.push(enemy.id);
     }
     if (enemyIds.length) this.emitFor(hits[0].enemy, { type: "towerEffect", towerId: tower.id, enemyIds, effect }, tower.cell);
   }
 
   private hitTowerEnemy(tower: Building, enemy: EnemyState, to: Position, rawDamage: number,
-    kind: NonNullable<DefenseEventMetadata["towerHit"]>["kind"], role: TowerHitRole = "primary"): boolean {
+    kind: NonNullable<DefenseEventMetadata["towerHit"]>["kind"], role: TowerHitRole = "primary", origin?: Point): boolean {
     if (this.units.get(enemy.id) !== enemy || enemy.hp <= 0) {
       this.targetingDiagnostics?.hit(tower, enemy.id, false);
       return false;
@@ -1106,7 +1239,7 @@ export class DefenseSimulation {
     this.combatDiagnostics?.recordHit(tower, enemy, role, to, damage, rawDamage - damage);
     this.counts.shots += 1;
     this.waveCombat.recordTowerHit(enemy.id, this.timeMs);
-    this.emit({ type: "towerShot", enemyId: enemy.id, towerId: tower.id, from: tower.cell, to, damage }, {
+    this.emit({ type: "towerShot", enemyId: enemy.id, towerId: tower.id, from: tower.cell, to, damage, ...(origin ? { origin } : {}) }, {
       waveId: enemy.waveId, enemyKind: enemy.kind, timeMs: this.timeMs, cell: tower.cell,
       ...(enemy.evacuationBatch === undefined ? {} : { evacuationBatch: enemy.evacuationBatch }),
       towerHit: { kind, rawDamage, overkill: rawDamage - damage, enemyCell: { col: Math.floor(to.x), row: Math.floor(to.y) } },
