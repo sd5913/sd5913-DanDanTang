@@ -1,7 +1,7 @@
 import { nextExpeditionRandomState } from "./generated-map.ts";
 import { R1 } from "./r1-config.ts";
 import { BLUEPRINT_IDS, hasCompleteBlueprints, R2, RESEARCH_POOLS } from "./r2-config.ts";
-import type { BlueprintId, ResearchId, ResearchPool, Tier } from "./r2-config.ts";
+import type { BlueprintId, ResearchId, ResearchPool } from "./r2-config.ts";
 
 export interface ResearchOffer {
   readonly id: number;
@@ -11,7 +11,6 @@ export interface ResearchOffer {
 
 type Denied = { readonly ok: false; readonly reason: "pending" | "exhausted" | "insufficient-gold" };
 type ResearchPurchase = Denied | { readonly ok: true; readonly cost: number; readonly pending: ResearchOffer };
-type PermitPurchase = Denied | { readonly ok: true; readonly cost: number; readonly tier: Tier };
 
 type ResearchEffects = Readonly<{
   towerDamage: number;
@@ -29,7 +28,6 @@ type ResearchEffects = Readonly<{
 const randomRange = 0x1_0000_0000;
 
 export class R2Progression {
-  #permit: Tier = 1;
   #levels = Object.fromEntries(Object.keys(R2.research.values).map((id) => [id, 0])) as Record<ResearchId, number>;
   #purchases: Record<ResearchPool, number> = { tower: 0, player: 0, economy: 0 };
   #pending?: ResearchOffer;
@@ -43,7 +41,6 @@ export class R2Progression {
     this.#random = ((seed >>> 0) ^ R2.research.randomSalt) >>> 0;
   }
 
-  get permit(): Tier { return this.#permit; }
   get levels(): Readonly<Record<ResearchId, number>> { return this.#levels; }
   get purchases(): Readonly<Record<ResearchPool, number>> { return this.#purchases; }
   get pending(): ResearchOffer | undefined { return this.#pending; }
@@ -90,13 +87,8 @@ export class R2Progression {
     return true;
   }
 
-  buyPermit(availableGold: number): PermitPurchase {
-    if (this.#permit === 3) return { ok: false, reason: "exhausted" };
-    const tier = this.#permit === 1 ? 2 : 3;
-    const cost = R2.tiers[tier].cost;
-    if (!(availableGold >= cost)) return { ok: false, reason: "insufficient-gold" };
-    this.#permit = tier;
-    return { ok: true, cost, tier };
+  buyPermit(_availableGold: number): { readonly ok: false; readonly reason: "removed" } {
+    return { ok: false, reason: "removed" };
   }
 
   advanceProduction(deltaMs: number, workingBase: boolean): number {

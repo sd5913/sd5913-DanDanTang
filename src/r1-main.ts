@@ -22,6 +22,7 @@ const write = (node: HTMLElement, value: string) => {
 };
 
 const placementLabels: Record<R1Placement, string> = { tower: "防御塔", wall: "围墙", base: "基地", salvage: "拆卸塔" };
+const strataNames = ["一阶土", "二阶土", "三阶土"];
 const placementErrors: Record<string, string> = {
   "not-visible": "目标需要在当前视野内",
   "too-far": "这里超出近身操作距离",
@@ -241,17 +242,27 @@ function updateHud(run: R1Run, aim: Point | undefined): void {
   const visible = Boolean(hover && run.isVisible(hover));
   const tile = visible && hover ? field.map.getCell(hover) : undefined;
   const building = visible && hover ? field.map.getBuilding(hover) : undefined;
-  const terrainLabel = tile?.terrain === "dirt" ? "土 " + (r2Run ? "Lv." + tile.terrainLevel + " · " : "") + tile.hp + "/" + tile.maxHp + " HP"
+  const terrainLabel = tile?.terrain === "dirt" ? (r2Run ? strataNames[tile.terrainLevel - 1] ?? "土" : "土")
+    + " " + tile.hp + "/" + tile.maxHp + " HP"
     : tile?.terrain === "rock" ? "岩石" : tile?.terrain === "water" ? "水面" : "空地";
   const support = building?.kind === "tower" && hover ? field.map.towerSupportAt(hover) : undefined;
   const placement = hover && selection ? run.placement(selection, hover) : undefined;
-  write(inspect, hover && tile ? "(" + hover.col + ", " + hover.row + ") · "
-    + (building?.kind === "wall" ? "围墙 " + building.hp + " HP"
-      : support === "ground" && building ? "空地塔 " + building.hp + "/" + building.maxHp + " HP"
-      : building && field.map.isBase(building) ? "基地 " + building.hp + "/" + building.maxHp + " HP"
-      : support === "soil" ? "土台塔 · " + (armory.towerOrigins(hover).length ? terrainLabel : "当前无合法炮口")
-      : terrainLabel)
-    + (placement ? " · " + (placementErrors[placement] ?? "当前无法执行") : "") : "");
+  const targetSoil = r2Run && !selection && tile?.terrain === "dirt" && !building ? tile : undefined;
+  const firstSoil = targetSoil && aim && run.phase === "playing"
+    ? armory.aimedSoil(run.player.position, aim, forces.enemies) : undefined;
+  const aimedDamage = firstSoil && hover?.col === firstSoil.col && hover.row === firstSoil.row ? armory.soilDamage : undefined;
+  if (targetSoil) {
+    write(inspect, aimedDamage === undefined ? "" : terrainLabel + " · 每发对土伤害 " + aimedDamage
+      + " · 预计 " + Math.ceil(targetSoil.hp / aimedDamage) + " 次有效命中");
+  } else {
+    write(inspect, hover && tile ? "(" + hover.col + ", " + hover.row + ") · "
+      + (building?.kind === "wall" ? "围墙 " + building.hp + " HP"
+        : support === "ground" && building ? "空地塔 " + building.hp + "/" + building.maxHp + " HP"
+        : building && field.map.isBase(building) ? "基地 " + building.hp + "/" + building.maxHp + " HP"
+        : support === "soil" ? "土台塔 · " + (armory.towerOrigins(hover).length ? terrainLabel : "当前无合法炮口")
+        : terrainLabel)
+      + (placement ? " · " + (placementErrors[placement] ?? "当前无法执行") : "") : "");
+  }
   const { x, y } = run.player.position;
   const { col, row } = run.player.cell;
   if (showMetrics) {
@@ -265,6 +276,7 @@ function updateHud(run: R1Run, aim: Point | undefined): void {
     fingerprint: field.fingerprint, version: r2Run ? "R2" : R1.version,
     ...(showMetrics ? {
       contentVersion: r2Run ? R2.contentVersion : R1.contentVersion, hoverTowerSupport: support,
+      hoverTerrainLevel: tile?.terrainLevel, hoverMaxHp: tile?.maxHp, hoverSoilDamage: aimedDamage,
       hoverTowerHp: building?.kind === "tower" ? building.hp : undefined,
       hoverTowerDismantlesAt: building?.kind === "tower" ? building.dismantlesAt : undefined,
       latestTowerShot: latestTowerShot ? JSON.stringify(latestTowerShot) : undefined,
@@ -279,10 +291,14 @@ function updateHud(run: R1Run, aim: Point | undefined): void {
         .map((enemy) => ({ id: enemy.id, x: enemy.point.x, y: enemy.point.y, hp: enemy.hp,
           stance: enemy.stance, towerId: enemy.tower?.id }))),
       ...(r2Run ? {
-        runId: r2Run.runId, permit: r2Run.progression.permit,
+        runId: r2Run.runId,
         blueprints: JSON.stringify(r2Run.weapons.discoveredBlueprints),
         knownBlueprints: JSON.stringify(r2Run.weapons.ownedBlueprints),
         smgFires: armory.smgFires, slot: armory.weapons.slot, reserve: reserve ?? "infinite",
+        magazineAmmo: armory.ammo,
+        soilHitsByTier: JSON.stringify(armory.soilHitsByTier),
+        soilBreaksByTier: JSON.stringify(armory.soilBreaksByTier),
+        firstSoilBreakAt: JSON.stringify(armory.firstSoilBreakAt),
         firstBaseAt: armory.firstBaseAt, firstSmgAt: armory.firstSmgAt,
         ...r2Run.milestones, workingBases: r2Run.workingBases,
       } : {}),

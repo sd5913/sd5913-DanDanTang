@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 1,
+  "generatorVersion": 3,
+  "coordinates": "zero-based col,row; east and south positive",
+  "cases": [
+    {
+      "seed": 12,
+      "fingerprint": "60bd68ac",
+      "pickups": [
+        [
+          "blueprint.smg.i",
+          13,
+          78,
+          0
+        ],
+        [
+          "blueprint.smg.ii",
+          13,
+          52,
+          15
+        ],
+        [
+          "blueprint.smg.iii",
+          25,
+          23,
+          0
+        ]
+      ]
+    },
+    {
+      "seed": 38,
+      "fingerprint": "fc199126",
+      "pickups": [
+        [
+          "blueprint.smg.i",
+          14,
+          80,
+          0
+        ],
+        [
+          "blueprint.smg.ii",
+          25,
+          53,
+          15
+        ],
+        [
+          "blueprint.smg.iii",
+          13,
+          23,
+          0
+        ]
+      ]
+    },
+    {
+      "seed": 515,
+      "fingerprint": "a136d824",
+      "pickups": [
+        [
+          "blueprint.smg.ii",
+          15,
+          79,
+          0
+        ],
+        [
+          "blueprint.smg.i",
+          14,
+          53,
+          15
+        ],
+        [
+          "blueprint.smg.iii",
+          23,
+          22,
+          0
+        ]
+      ]
+    },
+    {
+      "seed": 20261130,
+      "fingerprint": "653b306c",
+      "pickups": [
+        [
+          "blueprint.smg.iii",
+          24,
+          79,
+          0
+        ],
+        [
+          "blueprint.smg.i",
+          13,
+          52,
+          15
+        ],
+        [
+          "blueprint.smg.ii",
+          14,
+          23,
+          0
+        ]
+      ]
+    }
+  ],
+  "recipeVersion": 2
+}

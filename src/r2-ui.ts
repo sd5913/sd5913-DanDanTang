@@ -92,7 +92,6 @@ export class R2Ui {
       </div>`;
     get("r2-controls").innerHTML = `
       <p id="r2-collection"></p>
-      <p id="r2-permit-status"></p>
       <p id="r2-production"></p>
       <div class="r1-actions">
         <button id="r2-research" type="button">基地研究</button>
@@ -103,7 +102,6 @@ export class R2Ui {
         <p>属性上限 Lv.${R2.research.cap}</p>
         <div class="r1-actions">
           ${pools.map((pool) => `<button id="r2-research-${pool}" type="button"></button>`).join("")}
-          <button id="r2-permit" type="button"></button>
         </div>
         <p id="r2-research-feedback" aria-live="polite"></p>
         <div id="r2-options"></div>
@@ -119,10 +117,6 @@ export class R2Ui {
     });
     get("r2-interact").addEventListener("click", () => this.interact());
     get("r2-research").addEventListener("click", () => this.toggleResearch());
-    get("r2-permit").addEventListener("click", () => {
-      this.consumeInput();
-      this.researchFeedback(this.run?.buyPermit(this.selectedBase) ? "开拓许可已提升。" : "需要可见的有效基地及足够金币。");
-    });
     for (const pool of pools) get("r2-research-" + pool).addEventListener("click", () => {
       this.consumeInput();
       this.researchFeedback(this.run?.buyResearch(this.selectedBase, pool) ? "研究已付费，选择一项即可应用。"
@@ -173,8 +167,6 @@ export class R2Ui {
     const { weapons, progression } = run;
     write(get("r2-collection"), "蓝图 " + weapons.ownedBlueprints.length + "/3 · 已归档 "
       + describeBlueprints(weapons.archivedBlueprints) + " · 未归档 " + describeBlueprints(weapons.discoveredBlueprints));
-    const next = progression.permit < 3 ? R2.tiers[progression.permit === 1 ? 2 : 3] : undefined;
-    write(get("r2-permit-status"), "开拓许可 Lv." + progression.permit + (next ? " · 下一阶 " + next.cost + " 金币" : ""));
     write(get("r2-production"), run.workingBases > 0
       ? "共享生产 · " + (progression.productionRemainingMs / 1_000).toFixed(1) + " 秒后到账"
       : "共享生产 · 暂停");
@@ -184,11 +176,9 @@ export class R2Ui {
     interactButton.disabled = !interaction || channeling;
     write(interactButton, interaction === "pickup" ? "拾取 (E)" : interaction === "extract" ? "撤离 (E)" : "交互 (E)");
     const pickup = run.lastPickup;
-    const blocked = run.armory.blockedTier;
     write(get("r2-activity"), channeling
       ? "正在撤离 · " + Math.max(0, (run.extractionEndsAt! - run.time) / 1_000).toFixed(1) + " 秒"
       : run.extractionCancellation ? "撤离取消 · " + cancels[run.extractionCancellation]
-      : blocked && run.time - blocked.at < 1_800 ? "需要 Lv." + blocked.tier + " 开拓许可"
       : pickup ? "蓝图 " + describeBlueprints([pickup.id]) + (pickup.added ? " 已取得" : " 已拥有")
         + (pickup.unlocked ? " · 无限储备已解锁" : pickup.granted ? " · 按 2 试用冲锋枪" : "")
         + (pickup.bonus ? " · 物资 +" + pickup.bonus : "") : "");
@@ -269,10 +259,6 @@ export class R2Ui {
       button.disabled = !usable || Boolean(pending) || cost === undefined || run.armory.gold < cost;
       write(button, poolLabels[pool] + " · " + (cost === undefined ? "已封顶" : cost + " 金币"));
     }
-    const permit = get<HTMLButtonElement>("r2-permit");
-    const tier = progression.permit === 1 ? 2 : 3;
-    permit.disabled = !usable || progression.permit === 3 || run.armory.gold < R2.tiers[tier].cost;
-    write(permit, progression.permit === 3 ? "已获全部开拓许可" : "许可 Lv." + tier + " · " + R2.tiers[tier].cost + " 金币");
     const key = String(pending?.id ?? "") + (usable ? "Y" : "N");
     if (key === this.renderedResearch) return;
     this.renderedResearch = key;

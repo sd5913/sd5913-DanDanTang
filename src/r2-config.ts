@@ -16,17 +16,17 @@ const BASE_PRODUCTION_MS = 3_000;
 
 export const R2 = {
   schemaVersion: 1,
-  contentVersion: "r2.0",
+  contentVersion: "r2.1",
   base: { id: "building.base", cost: 20, hp: 30, refund: 8, productionMs: BASE_PRODUCTION_MS, groundHalfSize: 8 },
   smg: {
     id: "weapon.smg", damage: 2, soilDamage: 1, range: R1.pistol.range, intervalMs: 90,
     magazine: 24, reloadMs: 1_200, trialReserve: 48,
   },
   tiers: {
-    1: { id: "permit.i", hp: 5, reward: R1.economy.soilGold, cost: 0 },
-    2: { id: "permit.ii", hp: 8, reward: 3, cost: 20 },
-    3: { id: "permit.iii", hp: 12, reward: 4, cost: 40 },
-  },
+    1: { id: "terrain.soil.i", hp: 5, reward: R1.economy.soilGold },
+    2: { id: "terrain.soil.ii", hp: 30, reward: 3 },
+    3: { id: "terrain.soil.iii", hp: 80, reward: 4 },
+  } satisfies Record<Tier, { readonly id: string; readonly hp: number; readonly reward: number }>,
   pickup: { id: "interaction.blueprint", radius: 15, supplyGold: 15 },
   extraction: { id: "interaction.extraction", durationMs: 3_000, radius: 36 },
   research: {

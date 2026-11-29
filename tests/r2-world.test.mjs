@@ -7,11 +7,12 @@ import { R1_CAMP, R1_ENTRY } from "../src/r1-world.ts";
 import { TerrainMap } from "../src/terrain.ts";
 import { traceTowerRay } from "../src/tower-attack.ts";
 
-const cases = JSON.parse(readFileSync(new URL("./fixtures/r2-world-v2.json", import.meta.url))).cases;
+const historicalWorld = JSON.parse(readFileSync(new URL("./fixtures/r2-world-v2.json", import.meta.url)));
+const currentWorld = JSON.parse(readFileSync(new URL("./fixtures/r2-world-v3.json", import.meta.url)));
 const key = ({ col, row }) => col + "," + row;
 const neighbors = [[-1, 0], [1, 0], [0, -1], [0, 1]];
 
-function reachable(map, start, permit) {
+function reachableThroughStrata(map, start, deepestSoilTier) {
   const cells = [start];
   const visited = new Set([key(start)]);
   for (const { col, row } of cells) {
@@ -19,77 +20,100 @@ function reachable(map, start, permit) {
       const next = { col: col + dx, row: row + dy };
       const tile = map.getCell(next);
       if (!tile || visited.has(key(next))) continue;
-      if (tile.terrain !== "empty" && (tile.terrain !== "dirt" || tile.terrainLevel > permit)) continue;
+      if (tile.terrain !== "empty" && (tile.terrain !== "dirt" || tile.terrainLevel > deepestSoilTier)) continue;
       visited.add(key(next));
       cells.push(next);
     }
   }
-  return { cells, visited, canReach: (cell) => visited.has(key(cell)) };
+  return { cells, canReach: (cell) => visited.has(key(cell)) };
 }
 
-test("same seeds reproduce R2 layouts, side branches and generator versions", () => {
-  const fingerprints = new Set();
-  for (const sample of cases) {
-    const world = createR2World(sample.seed);
-    assert.deepEqual(world.metadata.seed, { requested: sample.seed, effective: sample.seed, usedFallback: false });
-    assert.equal(world.metadata.generator.version, 2);
-    assert.equal(world.metadata.recipe.version, 1);
-    assert.equal(world.fingerprint, sample.fingerprint);
-    assert.deepEqual(world.pickups.map(({ blueprintId, cell, bonus }) => [blueprintId, cell.col, cell.row, bonus]), sample.pickups);
-    assert.deepEqual(createR2World(sample.seed).world.layout, world.world.layout);
-    assert.deepEqual(createR2World(sample.seed).pickups, world.pickups);
-    assert.ok(world.map.isWalkable(R1_ENTRY));
-    assert.equal(world.map.getCell(R1_CAMP).terrain, "rock");
-    for (const biome of ["plain", "highland", "lake"]) {
-      assert.ok(world.world.layout.some((row, y) => [...row].some((_, col) => world.map.getBiome({ col, row: y }) === biome)));
+for (const { fixture, generator, recipe, generate, hp } of [
+  { fixture: historicalWorld, generator: 2, recipe: 1, generate: (seed) => createR2World(seed, 1), hp: [5, 8, 12] },
+  { fixture: currentWorld, generator: 3, recipe: 2, generate: (seed) => createR2World(seed), hp: [5, 30, 80] },
+]) {
+  test("R2 generator " + generator + " reproduces its committed layout, pickup and soil samples", () => {
+    assert.equal(fixture.generatorVersion, generator);
+    const fingerprints = new Set();
+    for (const sample of fixture.cases) {
+      const world = generate(sample.seed);
+      const repeat = generate(sample.seed);
+      assert.deepEqual(world.metadata.seed, { requested: sample.seed, effective: sample.seed, usedFallback: false });
+      assert.equal(world.metadata.generator.version, generator);
+      assert.equal(world.metadata.recipe.version, recipe);
+      assert.equal(world.fingerprint, sample.fingerprint);
+      assert.deepEqual(world.pickups.map(({ blueprintId, cell, bonus }) => [blueprintId, cell.col, cell.row, bonus]), sample.pickups);
+      assert.deepEqual(repeat.world.layout, world.world.layout);
+      assert.deepEqual(repeat.pickups, world.pickups);
+      assert.ok(world.map.isWalkable(R1_ENTRY));
+      assert.equal(world.map.getCell(R1_CAMP).terrain, "rock");
+      for (const [index, row] of [91, 65, 33].entries()) {
+        const tile = world.map.getCell({ col: 19, row });
+        assert.deepEqual([tile.terrain, tile.terrainLevel, tile.hp, tile.maxHp], ["dirt", index + 1, hp[index], hp[index]]);
+      }
+      for (const biome of ["plain", "highland", "lake"]) {
+        assert.ok(world.world.layout.some((row, y) => [...row].some((_, col) => world.map.getBiome({ col, row: y }) === biome)));
+      }
+      fingerprints.add(world.fingerprint);
     }
-    fingerprints.add(world.fingerprint);
-  }
-  assert.equal(fingerprints.size, cases.length);
-});
+    assert.equal(fingerprints.size, fixture.cases.length);
+  });
+}
 
-for (const { seed } of cases) {
-  test("R2 seed " + seed + " gates extraction behind both permits with pre-gate ore and reachable pickups", () => {
+for (const { seed } of currentWorld.cases) {
+  test("R2 seed " + seed + " connects all pickups and extraction through the deeper strata", () => {
     const { map, pickups, extraction } = createR2World(seed);
-    const byPermit = [1, 2, 3].map((permit) => reachable(map, map.spawn, permit));
-    assert.equal(byPermit[0].canReach(extraction), false);
-    assert.equal(byPermit[1].canReach(extraction), false);
-    assert.equal(byPermit[2].canReach(extraction), true);
+    const byStratum = [1, 2, 3].map((tier) => reachableThroughStrata(map, map.spawn, tier));
+    assert.equal(byStratum[0].canReach(extraction), false);
+    assert.equal(byStratum[1].canReach(extraction), false);
+    assert.equal(byStratum[2].canReach(extraction), true);
     assert.equal(new Set(pickups.map((item) => item.blueprintId)).size, 3);
     assert.equal(pickups.filter((item) => item.bonus === R2.pickup.supplyGold).length, 1);
     for (const [index, item] of pickups.entries()) {
       assert.equal(map.getCell(item.cell).terrain, "empty");
-      assert.equal(byPermit[index].canReach(item.cell), true);
-      if (index > 0) assert.equal(byPermit[index - 1].canReach(item.cell), false);
+      assert.equal(byStratum[index].canReach(item.cell), true);
+      if (index > 0) assert.equal(byStratum[index - 1].canReach(item.cell), false);
       assert.ok(Math.abs(item.cell.col - map.spawn.col) >= 4);
       assert.equal(map.canPlaceBuilding("tower", item.cell), false);
       assert.equal(map.canPlaceBuilding("technology", item.cell), false);
     }
-    for (const [index, budget] of [R2.base.cost + R2.tiers[2].cost,
-      R2.base.cost + R2.tiers[2].cost + R2.tiers[3].cost].entries()) {
-      const reachableTiles = byPermit[index].cells.map((cell) => map.getCell(cell));
-      const potentialGold = reachableTiles.reduce((sum, tile) =>
-        sum + (tile.terrain === "dirt" ? R2.tiers[tile.terrainLevel].reward : 0), 0);
-      assert.ok(potentialGold >= budget, "mining alone must fund the required permits");
-      assert.ok(byPermit[index].cells.some((cell) => map.canPlaceBuilding("technology", cell)),
-        "a free work site must exist before each permit");
-    }
+    assert.ok(byStratum[0].cells.some((cell) => map.canPlaceBuilding("technology", cell)), "Early ground supports optional research");
     assert.equal(map.canPlaceBuilding("wall", extraction), false);
     assert.equal(map.canPlaceBuilding("technology", extraction), false);
     assert.ok(map.canPlaceBuilding("tower", { col: extraction.col + 1, row: extraction.row }));
 
-    const second = { col: 19, row: 65 };
-    const third = { col: 19, row: 33 };
-    for (const [tier, cell] of [[2, second], [3, third]]) {
-      const hp = R2.tiers[tier].hp;
-      assert.equal(map.getCell(cell).hp, hp);
-      const noPermit = map.applyProjectileDamage(cell, hp, tier - 1);
-      assert.equal(noPermit.reason, "tool-level");
-      assert.equal(map.getCell(cell).hp, hp);
-      assert.equal(map.applyProjectileDamage(cell, hp, tier).cleared, true);
+    const excavationHp = { 1: 0, 2: 0, 3: 0 };
+    assert.equal(map.spawn.col, extraction.col);
+    for (let row = map.spawn.row - 1; row >= extraction.row; row -= 1) {
+      const tile = map.getCell({ col: extraction.col, row });
+      assert.ok(tile.terrain === "empty" || tile.terrain === "dirt", "The spine remains traversable after excavation");
+      if (tile.terrain === "dirt") excavationHp[tile.terrainLevel] += tile.hp;
     }
+    assert.deepEqual(excavationHp, { 1: 20, 2: 120, 3: 320 });
+    assert.ok(map.isWalkable({ col: 19, row: 64 }));
+    assert.ok(map.isWalkable({ col: 19, row: 32 }));
   });
 }
+
+test("R2 projectile policy bypasses only the legacy numerical tool check", () => {
+  const { map } = createR2World(12);
+  const cell = { col: 19, row: 65 };
+  const from = { col: 19, row: 66 };
+  const intact = map.getCell(cell);
+  assert.equal(map.applyDigDamage(from, cell, 1).reason, "tool-level");
+  assert.equal(map.applyDigDamage(from, cell, 1, "any-tier").reason, "tool-level");
+  assert.equal(map.applyProjectileDamage(cell, 1).reason, "tool-level");
+  assert.equal(map.applyProjectileDamage(cell, 1, Infinity).reason, "tool-level");
+  assert.equal(map.getCell(cell), intact);
+  assert.equal(map.getProjectileDamageFailure(cell, "any-tier"), undefined);
+  assert.equal(map.applyProjectileDamage(cell, 1, "any-tier").hp, 29);
+  assert.equal(map.applyProjectileDamage(cell, 1, 2).hp, 28);
+  const tower = map.placeBuilding("tower", cell, 5);
+  assert.ok(tower);
+  assert.equal(map.getProjectileDamageFailure(cell, "any-tier"), "tower-foundation");
+  assert.equal(map.applyProjectileDamage(cell, 28, "any-tier").reason, "tower-foundation");
+  assert.equal(map.getCell(cell).hp, 28);
+});
 
 test("R2 bases reserve building occupancy without blocking movement or friendly fire", () => {
   const { map } = createR2World(38);

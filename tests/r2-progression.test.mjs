@@ -85,19 +85,19 @@ test("production speed research preserves the scheduled coin and changes later p
   assert.equal(run.productionRemainingMs, 2500);
 });
 
-test("portable permits are sequential and don't change research purchases", () => {
+test("historical r2.0 permit requests are refused without changing the research stream in r2.1", () => {
+  assert.equal(fixture.contentVersion, "r2.0");
+  assert.equal(R2.contentVersion, "r2.1");
   const run = new R2Progression(12);
-  assert.equal(run.permit, fixture.permit.initialTier);
-  for (const step of fixture.permit.purchases) {
-    const result = run.buyPermit(step.availableGold);
-    if (step.denied) assert.deepEqual(result, { ok: false, reason: step.denied });
-    else {
-      assert.deepEqual(result, { ok: true, cost: step.cost, tier: step.tier });
-      assert.equal(run.permit, step.tier);
-    }
+  const reference = new R2Progression(12);
+  assert.equal("permit" in run, false);
+  for (const { availableGold } of fixture.permit.purchases) {
+    assert.deepEqual(run.buyPermit(availableGold), { ok: false, reason: "removed" });
   }
-  assert.equal(run.price("player"), 50);
-  assert.deepEqual(run.purchases, { tower: 0, player: 0, economy: 0 });
+  assert.equal(run.productionRemainingMs, reference.productionRemainingMs);
+  assert.deepEqual(run.effects, reference.effects);
+  assert.deepEqual(run.purchases, reference.purchases);
+  assert.deepEqual(run.buyResearch("player", 50), reference.buyResearch("player", 50));
 });
 
 test("a historical duplicate grants the one trial and completing the set preserves the planned reload", () => {

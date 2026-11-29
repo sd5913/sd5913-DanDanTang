@@ -19,8 +19,7 @@ export class R2Run extends R1Run {
   readonly expedition: ReturnType<typeof createR2World>;
   readonly progression: R2Progression;
   readonly weapons: R2Weapons;
-  readonly milestones = { firstBlueprintAt: undefined as number | undefined, firstResearchAt: undefined as number | undefined,
-    permit2At: undefined as number | undefined, permit3At: undefined as number | undefined };
+  readonly milestones = { firstBlueprintAt: undefined as number | undefined, firstResearchAt: undefined as number | undefined };
   extractionEndsAt?: number;
   extractionCancellation?: ExtractionCancellation;
   lastPickup?: { readonly id: BlueprintId; readonly added: boolean; readonly granted: boolean; readonly unlocked: boolean; readonly bonus: number };
@@ -72,7 +71,7 @@ export class R2Run extends R1Run {
     if (!this.usableBase(cell)) return false;
     const result = this.progression.buyResearch(pool, this.armory.gold);
     if (!result.ok) return false;
-    this.armory.payProgression("researchSpending", result.cost);
+    this.armory.payResearch(result.cost);
     this.milestones.firstResearchAt ??= this.time;
     return true;
   }
@@ -85,14 +84,8 @@ export class R2Run extends R1Run {
     return true;
   }
 
-  buyPermit(cell: GridPosition | undefined): boolean {
-    if (!this.usableBase(cell)) return false;
-    const result = this.progression.buyPermit(this.armory.gold);
-    if (!result.ok) return false;
-    this.armory.payProgression("permitSpending", result.cost);
-    if (result.tier === 2) this.milestones.permit2At = this.time;
-    else this.milestones.permit3At = this.time;
-    return true;
+  buyPermit(_cell: GridPosition | undefined): false {
+    return false;
   }
 
   switchWeapon(slot: 1 | 2): void {

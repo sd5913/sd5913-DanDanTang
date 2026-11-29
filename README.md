@@ -34,7 +34,9 @@ You start with a pistol, 12 HP, and zero gold. Five shots break a soft soil tile
 
 Soil-mounted towers keep their intact foundations and fire from exposed side barrels. Ground towers fire from the cell center and leave the route walkable. Enemies can select and attack a ground tower in close range. They keep moving after destroying it. Both tower placements use the same 12 HP candidate and fire 2-damage shots every 550 ms at up to 144 world pixels. Tower fire passes through friendly walls, ground towers and open water. The pistol also passes through ground towers and still stops at friendly walls. Intact soil and rock block fire. Hover a tower to see its firing zone.
 
-A **base** costs 20 gold. It occupies a construction slot on visible open ground and leaves the route walkable. Bases share production of one gold every three seconds and give access to tower, player, and economy research. A purchase offers up to three upgrades, and you choose one. Category prices start at 50, then 100, then 150 gold, and attributes cap at level 3 for this playtest. Buy permits II and III for 20 and 40 gold at a working base to dig through higher strata.
+A **base** costs 20 gold. It occupies a construction slot on visible open ground and leaves the route walkable. Bases share production of one gold every three seconds and give access to tower, player, and economy research. A purchase offers up to three upgrades, and you choose one. Category prices start at 50, then 100, then 150 gold, and attributes cap at level 3 for this playtest.
+
+The starting pistol can excavate all three soil tiers. Their current playtest values are 5, 30 and 80 HP. Breaking a tile earns 2, 3 or 4 gold respectively. Aim at exposed soil to see its remaining HP, damage per hit and estimated hits left. Each level of mining research adds one soil damage per hit to both weapons. The SMG fires faster, but its initial 72 rounds leave an intact tier III tile at 8 HP without research. You can switch back to the pistol to finish the opening.
 
 Dismantle a visible neighboring tower or base to recover 2 or 8 gold after 350 ms. The cell has an 800 ms redeployment lock. Enemy destruction pays no refund. The terrain beneath the building is preserved.
 
@@ -54,6 +56,7 @@ npm run typecheck
 npm run build
 node tests/browser-r2.mjs
 node tests/browser-r2-archive.mjs
+node tests/browser-r2-legacy-save.mjs
 node tests/browser-r2-failure.mjs
 npm run preview -- --port 5175 --strictPort
 ```
@@ -66,9 +69,9 @@ I chose Godot as the target engine for a future migration. The current playable 
 
 Grid positions are zero-based `{ col, row }`. The origin is the top-left, with right and down positive. The web simulation uses 24 world pixels per tile. Cell centers take a half-tile offset and world-to-grid conversion rounds down. Pointer coordinates start in CSS pixels and pass through the camera offset and scale. Canvas backing pixels use a separate device-pixel ratio. Movement speed is world pixels per second. R2 advances in 10 ms simulation steps using elapsed browser time with a cap of 100 ms per frame.
 
-R2 uses expedition generator version 2 with the strata recipe v1. R1's generator v1 fingerprints remain covered separately. Exploration placement and research derive separate random streams from the world seed. The map uses `lcg32-numerical-recipes` v1. Advance unsigned state as `(1664525 * state + 1013904223) mod 2^32`, then select an index with `floor(state / 2^32 * limit)`. The map samples include requested and effective seeds, fallback state, selected tile contents and FNV-1a 32-bit fingerprints of the final row-major layout markers, with no row separators. Reproducing a layout in Godot requires matching the generator and recipe in addition to the PRNG.
+R2-FIX01 uses expedition generator v3 and strata recipe v2. Each of the two dense seams has a one-tile pocket along its central crossing. Tests can still replay the previous v2 generator and recipe v1. R1's generator v1 fingerprints remain covered separately. Exploration placement and research derive separate random streams from the world seed. The map uses `lcg32-numerical-recipes` v1. Advance unsigned state as `(1664525 * state + 1013904223) mod 2^32`, then select an index with `floor(state / 2^32 * limit)`. The map samples include requested and effective seeds, fallback state, selected tile contents and FNV-1a 32-bit fingerprints of the final row-major layout markers, with no row separators. Reproducing a layout in Godot requires matching the generator and recipe in addition to the PRNG.
 
-Portable fixtures cover [R1 tower rules](tests/fixtures/r1-portable-rules-v1.json), [R2 maps and blueprint locations](tests/fixtures/r2-world-v2.json), [R2 progression](tests/fixtures/r2-progression-v1.json), and [R2 archive settlement](tests/fixtures/r2-archive-v1.json). Run `npm test` to replay them in TypeScript. Movement, collisions, enemy pathfinding, storage and export still need implementation and verification on the Godot target.
+Portable fixtures cover [R1 tower rules](tests/fixtures/r1-portable-rules-v1.json), [current R2 maps and blueprint locations](tests/fixtures/r2-world-v3.json), [terrain damage and mining research](tests/fixtures/r2-terrain-efficiency-v1.json), [R2 progression](tests/fixtures/r2-progression-v1.json), and [R2 archive settlement](tests/fixtures/r2-archive-v1.json). Run `npm test` to replay them in TypeScript. Movement, collisions, enemy pathfinding, storage and export still need implementation and verification on the Godot target.
 
 ## Project records
 

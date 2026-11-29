@@ -169,11 +169,12 @@ async function lossCase(browser, origin) {
     assert.equal(await reopened.page.locator("#r2-carry").isDisabled(), true);
     await start(reopened.page);
     const nextRun = await reopened.page.evaluate((name) => ({
-      id: window[name].runId, temporary: window[name].weapons.discoveredBlueprints, permit: window[name].progression.permit,
+      id: window[name].runId, temporary: window[name].weapons.discoveredBlueprints,
+      miningLevel: window[name].progression.levels["research.player.mining"],
     }), fixtureName);
     assert.notEqual(nextRun.id, temporary.runId);
     assert.deepEqual(nextRun.temporary, []);
-    assert.equal(nextRun.permit, 1);
+    assert.equal(nextRun.miningLevel, 0);
     assert.deepEqual([...errors, ...reopened.errors], []);
     return { seed: 515, fixture: "history I, placement at II/III and 2 HP; native lookup and fatal enemy contact",
       temporaryUnlimited: true, finalHP: battle.health, playerHits: battle.stats.playerHits,

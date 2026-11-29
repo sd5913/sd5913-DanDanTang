@@ -391,8 +391,17 @@ export class TerrainMap implements TerrainReader {
   }
 
   /** The caller's projectile trace provides reach and verifies that this is the first impact. */
-  applyProjectileDamage(target: GridPosition, damage: number, terrainLevel = 1): DigResult {
-    return this.damageSoil(target, this.getSoilTarget(this.getCell(target), terrainLevel), damage);
+  applyProjectileDamage(target: GridPosition, damage: number, toolLevel: number | "any-tier" = 1): DigResult {
+    return this.damageSoil(target, this.getProjectileTarget(target, toolLevel), damage);
+  }
+
+  getProjectileDamageFailure(target: GridPosition, toolLevel: number | "any-tier" = 1): DigFailure | undefined {
+    const soil = this.getProjectileTarget(target, toolLevel);
+    return typeof soil === "string" ? soil : undefined;
+  }
+
+  private getProjectileTarget(target: GridPosition, toolLevel: number | "any-tier") {
+    return this.getSoilTarget(this.getCell(target), toolLevel === "any-tier" ? undefined : toolLevel);
   }
 
   private damageSoil(target: GridPosition, cell: Extract<TerrainCell, { terrain: "dirt" }> | DigFailure,
@@ -424,14 +433,14 @@ export class TerrainMap implements TerrainReader {
     return this.getSoilTarget(cell, toolLevel);
   }
 
-  private getSoilTarget(cell: TerrainCell | undefined, toolLevel: number):
+  private getSoilTarget(cell: TerrainCell | undefined, toolLevel?: number):
   Extract<TerrainCell, { terrain: "dirt" }> | DigFailure {
     if (!cell) return "out-of-bounds";
     if (cell.terrain === "rock") return "rock";
     if (cell.terrain === "water") return "water";
     if (cell.terrain === "empty") return "empty";
     if (cell.buildingId !== null) return "tower-foundation";
-    if (!Number.isInteger(toolLevel) || toolLevel < cell.terrainLevel) return "tool-level";
+    if (toolLevel !== undefined && (!Number.isInteger(toolLevel) || toolLevel < cell.terrainLevel)) return "tool-level";
     return cell;
   }
 

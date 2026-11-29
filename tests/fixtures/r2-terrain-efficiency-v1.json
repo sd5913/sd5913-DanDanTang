@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "contentVersion": "r2.1",
+  "layoutRecipeVersion": 2,
+  "units": { "coordinates": "zero-based col,row; east and south positive", "time": "simulation ms", "distance": "world pixels" },
+  "strata": [
+    { "tier": 1, "hp": 5, "gold": 2 },
+    { "tier": 2, "hp": 30, "gold": 3 },
+    { "tier": 3, "hp": 80, "gold": 4 }
+  ],
+  "controlled": {
+    "seed": 515,
+    "positions": { "2": { "col": 18, "row": 66 }, "3": { "col": 18, "row": 34 } },
+    "cases": [
+      { "weapon": "pistol", "miningLevel": 0, "magazine": 10, "reserve": null, "damage": 1,
+        "2": [{ "hits": 30, "clearMs": 7130 }, { "hits": 90, "clearMs": 23390 }],
+        "3": [{ "hits": 80, "clearMs": 20680 }, { "hits": 240, "clearMs": 64040 }] },
+      { "weapon": "pistol", "miningLevel": 1, "magazine": 10, "reserve": null, "damage": 2,
+        "2": [{ "hits": 15, "clearMs": 3470 }, { "hits": 45, "clearMs": 11610 }],
+        "3": [{ "hits": 40, "clearMs": 9840 }, { "hits": 120, "clearMs": 31520 }] },
+      { "weapon": "pistol", "miningLevel": 3, "magazine": 10, "reserve": null, "damage": 4,
+        "2": [{ "hits": 8, "clearMs": 1330 }, { "hits": 24, "clearMs": 6010 }],
+        "3": [{ "hits": 20, "clearMs": 4420 }, { "hits": 60, "clearMs": 15260 }] },
+      { "weapon": "smg", "miningLevel": 0, "magazine": 24, "reserve": 48, "damage": 1,
+        "2": [{ "hits": 30, "clearMs": 3720 }, { "hits": 72, "exhaustedMs": 8830, "remainingHp": [0, 0, 18] }],
+        "3": [{ "hits": 72, "exhaustedMs": 8610, "remainingHp": [8] },
+          { "hits": 72, "exhaustedMs": 8610, "remainingHp": [8, 80, 80] }] }
+    ]
+  },
+  "continuation": { "firstRoundHits": 10, "remainingBeforeResearch": 20, "afterResearchDamage": 2, "remainingHits": 10 },
+  "openings": {
+    "connectedEmptyCells": 10,
+    "adjacentSoilByTier": [11, 0, 0],
+    "builds": [
+      { "kind": "tower", "cost": 5, "tierOneClears": 3 },
+      { "kind": "wall", "cost": 5, "tierOneClears": 3 },
+      { "kind": "base", "cost": 20, "tierOneClears": 10 }
+    ]
+  },
+  "gateOpenings": [{ "col": 19, "row": 64, "tier": 2 }, { "col": 19, "row": 32, "tier": 3 }],
+  "longestSeriesByTier": [1, 1, 1],
+  "routes": [
+    { "seed": 12, "direct": { "steps": 88, "soilByTier": [4, 4, 4] }, "allPickups": { "steps": 124, "soilByTier": [5, 5, 5] } },
+    { "seed": 38, "direct": { "steps": 114, "soilByTier": [3, 2, 4] }, "allPickups": { "steps": 168, "soilByTier": [3, 2, 4] } },
+    { "seed": 515, "direct": { "steps": 102, "soilByTier": [4, 3, 3] }, "allPickups": { "steps": 132, "soilByTier": [4, 3, 3] } },
+    { "seed": 20261130, "direct": { "steps": 92, "soilByTier": [4, 3, 4] }, "allPickups": { "steps": 130, "soilByTier": [5, 3, 4] } }
+  ]
+}

@@ -206,7 +206,7 @@ test("unavailable storage or transactions fail closed", async () => {
 test("portable R2 replay separates failed trial finds, successful returns, and repeated settlement", async () => {
   const fixture = JSON.parse(readFileSync(new URL("./fixtures/r2-archive-v1.json", import.meta.url), "utf8"));
   assert.equal(fixture.schemaVersion, 1);
-  assert.equal(fixture.contentVersion, R2.contentVersion);
+  assert.equal(fixture.contentVersion, "r2.0", "Replay the original content version through the current archive reader");
   const { platform } = memoryOrigin();
   let profile = await profileFrom(platform);
   const snapshots = new Map();

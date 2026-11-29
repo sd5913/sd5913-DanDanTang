@@ -59,6 +59,7 @@ export class R1View {
   render(run: R1Run, aim?: Point, selection?: R1Placement, visualTime = run.time): void {
     const ctx = this.context;
     const { map } = run.field;
+    const exploration = run instanceof R2Run;
     const pixelScale = this.density * this.scale;
     ctx.setTransform(this.density, 0, 0, this.density, 0, 0);
     ctx.fillStyle = "#121c20";
@@ -87,6 +88,18 @@ export class R1View {
         ctx.fillRect(x + 5, y + 6, 5, 2);
         ctx.fillRect(x + 15, y + 15, 3, 2);
         if (tile.hp < tile.maxHp) {
+          if (exploration) {
+            ctx.beginPath();
+            ctx.moveTo(x + 16, y + 5);
+            ctx.lineTo(x + 11, y + 9);
+            ctx.lineTo(x + 13, y + 12);
+            ctx.lineTo(x + 8, y + 16);
+            ctx.moveTo(x + 13, y + 12);
+            ctx.lineTo(x + 18, y + 12);
+            ctx.strokeStyle = "#30282e";
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+          }
           ctx.fillStyle = "#1f1b17";
           ctx.fillRect(x + 4, y + 18, 16, 3);
           ctx.fillStyle = "#ffcd85";
@@ -134,7 +147,7 @@ export class R1View {
       }
     }
 
-    if (run instanceof R2Run) {
+    if (exploration) {
       for (const { cell, bonus } of run.pickups) {
         const { x, y } = cellCenter(cell);
         ctx.fillStyle = bonus ? "#efbf6e" : "#86c9e8";
@@ -204,6 +217,7 @@ export class R1View {
       const color = shot.source === "tower" ? "#a4f5e0" : shot.source === "smg" ? "#a5ddef" : "#ffe3a5";
       this.line(shot.from, shot.to, color, 1.7);
       if (shot.hit !== "miss") this.disk(shot.to, shot.hit === "soil" ? 3 : 2, color);
+      if (exploration && shot.hit === "soil") this.disk(shot.to, 3 + age / 32, "#fff1c1", false);
       ctx.globalAlpha = 1;
     }
     ctx.restore();

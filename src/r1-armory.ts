@@ -2,6 +2,7 @@ import { cellCenter, PLAYER_HALF_SIZE, TILE_SIZE, worldToCell } from "./player.t
 import type { Point } from "./player.ts";
 import { R1 } from "./r1-config.ts";
 import { R2 } from "./r2-config.ts";
+import type { Tier } from "./r2-config.ts";
 import { R2Weapons } from "./r2-progression.ts";
 import type { R2Progression } from "./r2-progression.ts";
 import type { R1Body, R1Placement, R1Shot } from "./r1-types.ts";
@@ -86,8 +87,11 @@ type TowerShot = { from: Point; to: Point; id: number; distanceSquared: number }
 export class R1Armory {
   private readonly transactions = {
     mining: 0, kills: 0, refunds: 0, spending: 0, production: 0, supplies: 0,
-    baseSpending: 0, researchSpending: 0, permitSpending: 0,
+    baseSpending: 0, researchSpending: 0,
   };
+  private readonly soilHits = { 1: 0, 2: 0, 3: 0 };
+  private readonly soilBreaks = { 1: 0, 2: 0, 3: 0 };
+  private readonly soilBreakTimes: Partial<Record<Tier, number>> = {};
   private readonly rewarded = new Set<number>();
   private readonly readyAt = new Map<number, number>();
   private readonly redeployAt = new Map<number, number>();
@@ -97,7 +101,6 @@ export class R1Armory {
 
   pistolFires = 0;
   smgFires = 0;
-  blockedTier?: { readonly tier: number; readonly at: number };
   firstSmgAt?: number;
   firstBaseAt?: number;
   towerHits = 0;
@@ -125,8 +128,8 @@ export class R1Armory {
 
   creditProduction(amount: number): void { this.transactions.production += amount; }
   creditSupplies(amount: number): void { this.transactions.supplies += amount; }
-  payProgression(kind: "researchSpending" | "permitSpending", amount: number): void {
-    this.transactions[kind] += amount;
+  payResearch(amount: number): void {
+    this.transactions.researchSpending += amount;
     this.transactions.spending += amount;
   }
 
@@ -137,6 +140,10 @@ export class R1Armory {
 
   get ledger(): Readonly<typeof this.transactions> { return this.transactions; }
   get shots(): readonly R1Shot[] { return this.traces; }
+  get soilDamage(): number { return this.weapons.weapon.soilDamage + (this.progression?.effects.soilDamageBonus ?? 0); }
+  get soilHitsByTier(): Readonly<Record<Tier, number>> { return { ...this.soilHits }; }
+  get soilBreaksByTier(): Readonly<Record<Tier, number>> { return { ...this.soilBreaks }; }
+  get firstSoilBreakAt(): Readonly<Partial<Record<Tier, number>>> { return { ...this.soilBreakTimes }; }
 
   placement(kind: R1Placement, target: GridPosition, player: Point, visible: boolean,
     enemies: readonly R1Body[]): string | undefined {
@@ -241,8 +248,25 @@ export class R1Armory {
   pistolPreview(origin: Point, aim: Point): Point | undefined {
     const end = rayEndpoint(origin, aim, this.weapons.weapon.range);
     if (!end) return;
-    const impact = traceTowerRay(this.map, toTiles(origin), toTiles(end), false, true, true);
+    const { impact } = this.tracePlayerShot(origin, end, []);
     return impact ? pointAlong(origin, end, impact.progress) : end;
+  }
+
+  aimedSoil(origin: Point, aim: Point, enemies: readonly R1Body[]): GridPosition | undefined {
+    const end = rayEndpoint(origin, aim, this.weapons.weapon.range);
+    if (!end) return;
+    const { impact, enemy } = this.tracePlayerShot(origin, end, enemies);
+    if (enemy || !impact || this.map.getProjectileDamageFailure(impact.cell, this.projectileSoilLevel)) return;
+    return impact.cell;
+  }
+
+  private get projectileSoilLevel(): number | "any-tier" {
+    return this.progression ? "any-tier" : R1.pistol.terrainLevel;
+  }
+
+  private tracePlayerShot(origin: Point, end: Point, enemies: readonly R1Body[]) {
+    const impact = traceTowerRay(this.map, toTiles(origin), toTiles(end), false, true, true);
+    return { impact, enemy: firstEnemy(origin, end, enemies, impact?.progress ?? Infinity) };
   }
 
   fire(now: number, origin: Point, aim: Point, targets: R1Targets): void {
@@ -256,8 +280,7 @@ export class R1Armory {
       this.firstSmgAt ??= now;
     } else this.pistolFires += 1;
 
-    const impact = traceTowerRay(this.map, toTiles(origin), toTiles(end), false, true, true);
-    const enemy = firstEnemy(origin, end, targets.enemies, impact?.progress ?? Infinity);
+    const { impact, enemy } = this.tracePlayerShot(origin, end, targets.enemies);
     if (enemy) {
       this.record(source, "enemy", origin, pointAlong(origin, end, enemy.progress), now);
       this.firstEnemyHitAt ??= now;
@@ -278,14 +301,16 @@ export class R1Armory {
     }
 
     const tier = this.map.getCell(impact.cell)?.terrainLevel;
-    const soil = this.map.applyProjectileDamage(impact.cell, weapon.soilDamage + (this.progression?.effects.soilDamageBonus ?? 0),
-      this.progression?.permit ?? R1.pistol.terrainLevel);
-    if (soil.effective && soil.cleared) {
-      const spec = this.progression && (tier === 2 || tier === 3) ? R2.tiers[tier] : undefined;
-      this.transactions.mining += (spec?.reward ?? R1.economy.soilGold) + (this.progression?.effects.miningBonus ?? 0);
-      this.firstMiningAt ??= now;
-    } else if (!soil.effective && soil.reason === "tool-level" && tier) {
-      this.blockedTier = { tier, at: now };
+    const soil = this.map.applyProjectileDamage(impact.cell, this.soilDamage, this.projectileSoilLevel);
+    if (soil.effective && (tier === 1 || tier === 2 || tier === 3)) {
+      this.soilHits[tier] += 1;
+      if (soil.cleared) {
+        this.soilBreaks[tier] += 1;
+        this.soilBreakTimes[tier] ??= now;
+        const reward = this.progression ? R2.tiers[tier].reward : R1.economy.soilGold;
+        this.transactions.mining += reward + (this.progression?.effects.miningBonus ?? 0);
+        this.firstMiningAt ??= now;
+      }
     }
     this.record(source, soil.effective ? "soil" : "blocked", origin, contact, now);
   }

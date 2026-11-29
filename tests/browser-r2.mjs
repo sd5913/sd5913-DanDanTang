@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
+import { R1 } from "../src/r1-config.ts";
 import { BLUEPRINT_IDS, R2 } from "../src/r2-config.ts";
 import { R2_ARCHIVE_DB, R2_ARCHIVE_RECORD, R2_ARCHIVE_STORE } from "../src/r2-archive.ts";
 import { createR2World } from "../src/r2-world.ts";
@@ -13,6 +14,9 @@ const TILE = 24;
 const OPENING = { col: 19, row: 92 };
 const CAMP = { col: 29, row: 92 };
 const WALL = { col: 23, row: 92 };
+const FIRST_TIER_II = { col: 19, row: 65 };
+const FIRST_TIER_III = { col: 19, row: 33 };
+const MATCHED_PISTOL_TILE = { col: 19, row: 63 };
 const BUILD_BUTTONS = { base: "#r1-buy-base", tower: "#r1-buy-tower", wall: "#r1-buy-wall" };
 const PRESS_KEYS = { col: ["A", "D"], row: ["W", "S"] };
 const directions = [[1, 0], [0, -1], [-1, 0], [0, 1]];
@@ -22,27 +26,32 @@ const key = ({ col, row }) => row * 100 + col;
 const same = (a, b) => a.col === b.col && a.row === b.row;
 const numeric = [
   "elapsedMs", "playerX", "playerY", "playerCol", "playerRow", "cameraX", "cameraY", "scale", "viewWidth", "viewHeight",
-  "hoverCol", "hoverRow", "permit", "slot", "smgFires", "baseSpending", "production", "supplies", "mining", "kills", "refunds",
-  "researchSpending", "permitSpending", "spending", "firstBaseAt", "firstBlueprintAt", "firstSmgAt", "firstResearchAt",
-  "permit2At", "permit3At", "campHp", "campDestroyedAt", "firstDepartureAt", "firstBreachAt", "towerHits", "wallHits",
+  "hoverCol", "hoverRow", "hoverHp", "hoverMaxHp", "hoverTerrainLevel", "hoverSoilDamage", "slot", "magazineAmmo", "smgFires",
+  "baseSpending", "production", "supplies", "mining", "kills", "refunds", "researchSpending", "spending",
+  "firstBaseAt", "firstBlueprintAt", "firstSmgAt", "firstResearchAt",
+  "campHp", "campDestroyedAt", "firstDepartureAt", "firstBreachAt", "towerHits", "wallHits",
   "spawned", "killed", "enemyCount", "peakActive", "shotsFired", "firstEnemyHitAt",
 ];
 const arrays = ["visibleEnemies", "blueprints", "knownBlueprints"];
+const tierRecords = ["soilHitsByTier", "soilBreaksByTier", "firstSoilBreakAt"];
 
 async function snapshot(page) {
-  return page.evaluate(({ numeric, arrays }) => {
+  return page.evaluate(({ numeric, arrays, tierRecords }) => {
     const data = { ...document.querySelector("#r1-status")?.dataset };
     const text = (id) => document.getElementById(id)?.textContent?.trim() ?? "";
     for (const name of numeric) if (data[name] !== undefined && data[name] !== "") data[name] = Number(data[name]);
     for (const name of arrays) data[name] = JSON.parse(data[name] || "[]");
+    for (const name of tierRecords) data[name] = JSON.parse(data[name] || "{}");
     for (const name of ["gold", "health"]) data[name] = Number(text("r1-" + name).split("/")[0]);
     data.phase = document.querySelector("#r1-state")?.dataset.phase;
     data.ammo = text("r1-ammo");
+    data.inspected = text("r1-hover");
     data.save = document.querySelector("#r2-save")?.dataset.status;
+    data.origin = location.origin;
     data.bundle = performance.getEntriesByType("resource").map(({ name }) => new URL(name).pathname)
       .find((name) => /\/assets\/r[12]-main-[^/]+\.js$/.test(name));
     return data;
-  }, { numeric, arrays });
+  }, { numeric, arrays, tierRecords });
 }
 
 async function waitField(page, field, minimum, timeout = 8_000) {
@@ -101,9 +110,11 @@ async function start(page, carry = false) {
   const state = await snapshot(page);
   assert.equal(state.phase, "playing");
   assert.equal(state.gold, 0);
-  assert.equal(state.permit, 1);
+  for (const field of ["permit", "permitSpending", "permit2At", "permit3At"]) assert.equal(state[field], undefined);
+  assert.equal(await page.locator("#r2-permit-status, #r2-permit").count(), 0);
   assert.ok(state.elapsedMs < 4_000, "The loadout screen does not advance the simulation");
   assert.ok(state.runId && state.bundle, "A fresh run exposes its unique ID and production bundle");
+  assert.equal(state.contentVersion, R2.contentVersion);
   if (process.env.ESTD_R2_EXPECT_BUNDLE) assert.equal(state.bundle, "/assets/" + process.env.ESTD_R2_EXPECT_BUNDLE);
   return state;
 }
@@ -161,21 +172,31 @@ function routeTools(page, world) {
     const before = await hover(page, target);
     if (before.hoverTerrain === "empty") {
       excavated.add(key(target));
-      return before;
+      return;
     }
     assert.equal(before.hoverTerrain, "dirt", JSON.stringify({ target, before }));
-    assert.ok(tile(target).terrainLevel <= before.permit, "Held fire is used only after a real permit purchase");
+    assert.ok(before.hoverSoilDamage > 0, "The target is the current valid soil impact");
+    const tier = before.hoverTerrainLevel;
     await page.mouse.down();
     try {
       await page.waitForFunction(({ col, row }) => {
         const data = document.querySelector("#r1-status")?.dataset;
-        return Number(data?.hoverCol) === col && Number(data?.hoverRow) === row && data?.hoverTerrain === "empty";
-      }, target, { timeout: 20_000 });
+        return (Number(data?.hoverCol) === col && Number(data?.hoverRow) === row && data?.hoverTerrain === "empty")
+          || document.querySelector("#r1-state")?.dataset.phase === "lost";
+      }, target, { timeout: 40_000 });
     } finally {
       await page.mouse.up();
     }
+    const after = await snapshot(page);
+    assert.equal(after.phase, "playing", JSON.stringify({ target, after }));
+    assert.equal(after.soilBreaksByTier[tier], before.soilBreaksByTier[tier] + 1);
     excavated.add(key(target));
-    return snapshot(page);
+    return {
+      target, tier, startHp: before.hoverHp, damage: before.hoverSoilDamage, slot: before.slot,
+      startAmmo: before.magazineAmmo, startReserve: before.reserve, endAmmo: after.magazineAmmo, endReserve: after.reserve,
+      hits: after.soilHitsByTier[tier] - before.soilHitsByTier[tier],
+      startedAtMs: before.elapsedMs, completedAtMs: after.elapsedMs, elapsedMs: after.elapsedMs - before.elapsedMs,
+    };
   }
 
   async function spine(target) {
@@ -228,11 +249,8 @@ function routeTools(page, world) {
         if (origin) await travel(origin);
         return state;
       }
-      const path = explore(position(state), bounds, (cell) => {
-        const found = tile(cell);
-        return found?.terrain === "dirt" && found.terrainLevel <= state.permit;
-      });
-      assert.ok(path, "A reachable permitted ore tile is available for the real budget");
+      const path = explore(position(state), bounds, (cell) => tile(cell)?.terrain === "dirt" && tile(cell).terrainLevel === 1);
+      assert.ok(path, "Reachable tier I soil is available for the early budget");
       for (const point of path.route) await walk(page, point);
       await dig(path.cell);
     }
@@ -246,8 +264,9 @@ function observe(page, trace, stage) {
   return snapshot(page).then((state) => {
     trace.push({ stage, elapsedMs: state.elapsedMs, health: state.health, gold: state.gold, mining: state.mining, kills: state.kills,
       supplies: state.supplies, production: state.production, spending: state.spending, baseSpending: state.baseSpending,
-      researchSpending: state.researchSpending, permitSpending: state.permitSpending, smgFires: state.smgFires,
-      blueprintIds: state.blueprints, permit: state.permit, position: position(state) });
+      researchSpending: state.researchSpending, smgFires: state.smgFires,
+      soilHitsByTier: state.soilHitsByTier, soilBreaksByTier: state.soilBreaksByTier,
+      blueprintIds: state.blueprints, position: position(state) });
     console.log(JSON.stringify(trace.at(-1)));
     return state;
   });
@@ -270,29 +289,26 @@ async function payDefense(page, kind, site) {
   const before = await snapshot(page);
   await page.locator(BUILD_BUTTONS[kind]).click();
   await clickHovered(page, site);
-  const state = await waitField(page, "spending", before.spending + 5);
+  const state = await waitField(page, "spending", before.spending + R1[kind].cost);
   assert.equal(state.shotsFired, before.shotsFired);
   return state;
 }
 
-async function buyPermit(page, expected) {
+async function research(page, pool, id) {
   const button = page.locator("#r2-research");
-  if (!await page.locator("#r2-permit").isVisible()) await button.click();
-  await page.locator("#r2-permit").click();
-  await waitField(page, "permit", expected);
-  if (await page.locator("#r2-permit").isVisible()) await button.click();
-}
-
-async function research(page, pool) {
-  const button = page.locator("#r2-research");
-  if (!await page.locator("#r2-research-" + pool).isVisible()) await button.click();
-  await page.locator("#r2-research-" + pool).click();
-  await waitField(page, "researchSpending", 50);
-  const first = page.locator("#r2-choice-0");
-  await first.waitFor();
-  assert.ok(await first.getAttribute("data-research-id"));
-  await first.click();
-  if (await page.locator("#r2-research-" + pool).isVisible()) await button.click();
+  const poolButton = page.locator("#r2-research-" + pool);
+  if (!await poolButton.isVisible()) await button.click();
+  assert.deepEqual(await page.locator("#r2-research-panel .r1-actions button").evaluateAll((buttons) => buttons.map(({ id }) => id)),
+    ["r2-research-tower", "r2-research-player", "r2-research-economy"]);
+  await poolButton.click();
+  await waitField(page, "researchSpending", R2.research.prices[0]);
+  const choice = id ? page.locator('#r2-options [data-research-id="' + id + '"]') : page.locator("#r2-choice-0");
+  await choice.waitFor();
+  const selected = await choice.getAttribute("data-research-id");
+  assert.ok(selected);
+  await choice.click();
+  if (await poolButton.isVisible()) await button.click();
+  return selected;
 }
 
 async function shootSmg(page, target) {
@@ -306,6 +322,85 @@ async function shootSmg(page, target) {
   } finally {
     await page.mouse.up();
   }
+}
+
+async function loadPistol(page) {
+  await page.keyboard.press("1");
+  await page.keyboard.press("F");
+  const state = await waitField(page, "magazineAmmo", R1.pistol.magazine);
+  assert.equal(state.slot, 1);
+}
+
+async function firstPistolHit(page, target, tier, soilName) {
+  const before = await hover(page, target);
+  assert.equal(before.slot, 1);
+  assert.equal(before.hoverTerrainLevel, tier);
+  assert.equal(before.hoverHp, R2.tiers[tier].hp);
+  assert.equal(before.hoverMaxHp, before.hoverHp);
+  assert.equal(before.hoverSoilDamage, R1.pistol.soilDamage);
+  assert.ok(before.inspected.includes(soilName + " " + before.hoverHp + "/" + before.hoverMaxHp + " HP"), before.inspected);
+  await page.mouse.down();
+  await page.mouse.up();
+  const hit = await waitField(page, "shotsFired", before.shotsFired + 1);
+  assert.equal(hit.shotsFired, before.shotsFired + 1);
+  assert.equal(hit.soilHitsByTier[tier], before.soilHitsByTier[tier] + 1);
+  assert.equal(hit.hoverHp, before.hoverHp - R1.pistol.soilDamage);
+  assert.equal(hit.mining, before.mining);
+  assert.ok(hit.inspected.includes(soilName + " " + hit.hoverHp + "/" + hit.hoverMaxHp + " HP"), hit.inspected);
+  assert.ok(hit.inspected.includes("每发对土伤害 1") && hit.inspected.includes("预计 " + hit.hoverHp + " 次有效命中"), hit.inspected);
+  return { target, tier, beforeHp: before.hoverHp, afterHp: hit.hoverHp, atMs: hit.elapsedMs, text: hit.inspected };
+}
+
+async function compareTierII(page, route, secondPickup) {
+  const start = { col: FIRST_TIER_II.col, row: FIRST_TIER_II.row + 1 };
+  await route.spine(start);
+  const blocked = await hover(page, MATCHED_PISTOL_TILE);
+  assert.equal(blocked.hoverVisible, "true");
+  assert.equal(blocked.hoverTerrainLevel, 2);
+  assert.equal(blocked.hoverSoilDamage, "");
+  assert.equal(blocked.inspected, "", "The farther tile is not the first valid impact");
+  await loadPistol(page);
+  const initialHit = await firstPistolHit(page, FIRST_TIER_II, 2, "二阶土");
+
+  await route.spine({ col: start.col, row: FIRST_TIER_II.row + 9 });
+  const outOfSight = await hover(page, FIRST_TIER_II);
+  assert.equal(outOfSight.hoverVisible, "false");
+  assert.equal(outOfSight.hoverHp, "");
+  assert.equal(outOfSight.inspected, "", "An explored tile outside current vision exposes no health");
+  await route.spine(start);
+  const returned = await hover(page, FIRST_TIER_II);
+  assert.equal(returned.hoverHp, initialHit.afterHp);
+  assert.equal(returned.inspected, initialHit.text);
+  const resumed = await route.dig(FIRST_TIER_II);
+  assert.equal(resumed.startHp, initialHit.afterHp);
+  assert.equal(resumed.hits, initialHit.afterHp);
+
+  await route.spine({ col: start.col, row: MATCHED_PISTOL_TILE.row + 1 });
+  await loadPistol(page);
+  const pistol = await route.dig(MATCHED_PISTOL_TILE);
+  assert.equal(pistol.startAmmo, R1.pistol.magazine);
+  assert.equal(pistol.startHp, R2.tiers[2].hp);
+  assert.equal(pistol.hits, pistol.startHp);
+
+  const direction = Math.sign(secondPickup.cell.col - OPENING.col);
+  const branchStart = { col: OPENING.col + direction, row: secondPickup.cell.row };
+  await route.spine({ col: OPENING.col, row: branchStart.row });
+  await route.spine(branchStart);
+  await page.keyboard.press("2");
+  await waitField(page, "slot", 2);
+  const trial = await route.dig({ col: branchStart.col + direction, row: branchStart.row });
+  assert.equal(trial.startAmmo, R2.smg.magazine);
+  assert.equal(Number(trial.startReserve), R2.smg.trialReserve);
+  assert.equal(trial.startHp, pistol.startHp);
+  assert.equal(trial.damage, pistol.damage);
+  assert.equal(trial.hits, pistol.hits);
+  assert.ok(trial.elapsedMs < pistol.elapsedMs, JSON.stringify({ pistol, trial }));
+  await page.keyboard.press("1");
+  return {
+    initialHit,
+    interruption: { hiddenAtMs: outOfSight.elapsedMs, returnedAtMs: returned.elapsedMs, hpOnReturn: returned.hoverHp },
+    resumed, pistol, trial,
+  };
 }
 
 async function startFrames(page) {
@@ -412,6 +507,7 @@ async function firstRound(page, url) {
   await openSetup(page, url, seed);
   const initial = await start(page);
   assert.equal(initial.baseSpending, 0);
+  assert.equal(initial.fingerprint, world.fingerprint);
   assert.deepEqual(initial.blueprints, []);
   await startFrames(page);
   const route = routeTools(page, world);
@@ -432,33 +528,33 @@ async function firstRound(page, url) {
   route.barriers.delete(key(WALL));
   await observe(page, trace, "real wave, wall breach and active defense");
   await route.travel(OPENING);
-  await route.earn(70, early, OPENING);
-  await research(page, "tower");
+  await route.earn(R2.research.prices[0], early, OPENING);
+  const selectedResearch = await research(page, "tower");
   await observe(page, trace, "paid first research");
-  await buyPermit(page, 2);
-  await observe(page, trace, "purchased permit II");
 
   await pickup(page, route, world.pickups[0]);
   const first = await observe(page, trace, "first blueprint grants the trial");
   assert.deepEqual(first.knownBlueprints, [world.pickups[0].blueprintId]);
-  await shootSmg(page, { col: OPENING.col, row: world.pickups[0].cell.row - 3 });
-  const trial = await observe(page, trace, "fired trial SMG");
-  assert.ok(trial.smgFires > 0 && trial.reserve !== "infinite" && trial.reserve !== "∞");
-  await page.keyboard.press("1");
+  const comparison = await compareTierII(page, route, world.pickups[1]);
+  const trial = await observe(page, trace, "preserved partial damage and mined a matched tier II tile with the trial SMG");
+  assert.ok(trial.smgFires > 0);
 
   await pickup(page, route, world.pickups[1]);
   const supply = await observe(page, trace, "second blueprint and one supply payout");
   assert.equal(supply.supplies, R2.pickup.supplyGold);
   await route.spine({ col: OPENING.col, row: 36 });
-  const late = { minCol: 15, maxCol: 23, minRow: 34, maxRow: 43 };
-  const staging = { col: 19, row: 36 };
-  await route.earn(60, late, staging);
   const localBase = { col: 20, row: 36 };
   if (route.tile(localBase)?.terrain === "dirt") await route.dig(localBase);
+  assert.ok((await snapshot(page)).gold >= R2.base.cost, "Real income covers the second base");
   await payBase(page, localBase);
-  await buyPermit(page, 3);
-  await observe(page, trace, "purchased permit III at a real second base");
+  await observe(page, trace, "paid second base from live income");
 
+  await route.spine({ col: FIRST_TIER_III.col, row: FIRST_TIER_III.row + 1 });
+  await loadPistol(page);
+  const firstTierIIIHit = await firstPistolHit(page, FIRST_TIER_III, 3, "三阶土");
+  const firstTierIIIBreak = await route.dig(FIRST_TIER_III);
+  assert.equal(firstTierIIIBreak.hits, firstTierIIIHit.afterHp);
+  await observe(page, trace, "broke tier III with the pistol");
   await pickup(page, route, world.pickups[2]);
   const complete = await observe(page, trace, "three distinct blueprints");
   assert.deepEqual(complete.knownBlueprints.toSorted(), [...BLUEPRINT_IDS].toSorted());
@@ -466,20 +562,23 @@ async function firstRound(page, url) {
   const unlimited = await observe(page, trace, "fired unlocked SMG");
   assert.ok(unlimited.smgFires > trial.smgFires);
   assert.ok(["infinite", "∞", "-1", "null"].includes(unlimited.reserve), "Unlimited reserve appears in production telemetry");
-  await page.keyboard.press("1");
   await route.spine(world.extraction);
   await page.keyboard.press("E");
   await page.locator("#r2-save[data-status=saved]").waitFor({ timeout: 15_000 });
   const terminal = await observe(page, trace, "ordinary extraction and real save");
   assert.equal(terminal.phase, "won");
   assert.ok(terminal.health > 0 && terminal.wallHits > 0 && terminal.towerHits > 0 && terminal.smgFires > 1);
+  assert.ok(terminal.firstSoilBreakAt[2] > comparison.initialHit.atMs);
+  assert.ok(terminal.firstSoilBreakAt[3] > firstTierIIIHit.atMs);
   assert.equal(terminal.gold, terminal.mining + terminal.kills + terminal.refunds + terminal.production + terminal.supplies - terminal.spending);
+  const spending = { base: terminal.baseSpending, research: terminal.researchSpending, tower: R1.tower.cost, wall: R1.wall.cost };
+  assert.equal(terminal.spending, Object.values(spending).reduce((total, cost) => total + cost, 0));
   const saved = await persistedProfile(page);
   assert.deepEqual(saved.archive.profile.progress.blueprintIds.toSorted(), [...BLUEPRINT_IDS].toSorted());
   assert.equal(saved.archive.settlements.filter(({ runId }) => runId === initial.runId).length, 1);
   const frames = await collectFrames(page);
   assert.ok(frames.activeSamples > 100 && frames.peak > 0);
-  return { seed, initial, terminal, trace, saved, frames };
+  return { seed, initial, terminal, trace, saved, frames, spending, selectedResearch, comparison, firstTierIIIHit, firstTierIIIBreak };
 }
 
 async function proveReload(page, url, previous) {
@@ -490,7 +589,7 @@ async function proveReload(page, url, previous) {
   assert.notEqual(next.runId, previous.initial.runId);
   assert.equal(next.bundle, previous.initial.bundle);
   assert.equal(next.researchSpending, 0);
-  assert.equal(next.permitSpending, 0);
+  assert.deepEqual(next.soilHitsByTier, { 1: 0, 2: 0, 3: 0 });
   assert.equal(next.slot, 1);
   await shootSmg(page, { col: 18, row: 92 });
   const fired = await snapshot(page);
@@ -512,12 +611,13 @@ async function historicalDefeat(page, url) {
       settlements: [] },
     receipts: [],
   };
-  // The historical profile is the only injected fixture. Route, permits, loot and combat use live input.
+  // The historical profile is the only injected fixture. Route, research, loot and combat use live input.
   await openSetup(page, url, seed);
   await persistedProfile(page, historyFixture);
   const trace = [];
   await openSetup(page, url, seed);
   const initial = await start(page);
+  assert.equal(initial.fingerprint, world.fingerprint);
   assert.deepEqual(initial.knownBlueprints, historical);
   assert.ok(await page.locator("#r2-carry").isDisabled());
   const route = routeTools(page, world);
@@ -525,20 +625,14 @@ async function historicalDefeat(page, url) {
   const early = { minCol: 11, maxCol: 20, minRow: 84, maxRow: 94 };
   await route.dig(base);
   await route.dig({ col: 19, row: 91 });
-  await route.earn(40, early, OPENING);
+  await route.earn(30, early, OPENING);
   await payBase(page, base);
-  await buyPermit(page, 2);
+  await route.earn(R2.research.prices[0], early, OPENING);
+  await research(page, "player", "research.player.mining");
   await pickup(page, route, world.pickups[0]);
   assert.equal(world.pickups[0].blueprintId, BLUEPRINT_IDS[1]);
   await observe(page, trace, "collected II with only historical I seeded");
   await pickup(page, route, world.pickups[1]);
-  await route.spine({ col: 19, row: 36 });
-  const late = { minCol: 14, maxCol: 24, minRow: 35, maxRow: 43 };
-  await route.earn(60, late, { col: 19, row: 36 });
-  const localBase = { col: 20, row: 36 };
-  if (route.tile(localBase)?.terrain === "dirt") await route.dig(localBase);
-  await payBase(page, localBase);
-  await buyPermit(page, 3);
   await pickup(page, route, world.pickups[2]);
   assert.equal(world.pickups[2].blueprintId, BLUEPRINT_IDS[2]);
   const complete = await observe(page, trace, "collected III and temporarily unlocked infinite reserve");
@@ -578,8 +672,9 @@ async function withErrors(page, operation) {
   }
 }
 
-export async function runR2Browser({ scenario = "full" } = {}) {
-  const { url, close } = await openBrowserTestServer({ playtest: true });
+export async function runR2Browser({ scenario = "full", playtestUrl = process.env.ESTD_R2_PLAYTEST_URL } = {}) {
+  const { url, close } = playtestUrl ? { url: playtestUrl, close: async () => {} }
+    : await openBrowserTestServer({ playtest: true });
   const tempRoot = await realpath(tmpdir());
   const profile = await mkdtemp(join(tempRoot, "estd-r2-edge-"));
   const options = { channel: "msedge", viewport: { width: 1280, height: 900 } };

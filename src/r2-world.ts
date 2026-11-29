@@ -6,8 +6,7 @@ import type { BlueprintId, Tier } from "./r2-config.ts";
 import { TerrainMap } from "./terrain.ts";
 import type { GridPosition } from "./terrain.ts";
 
-const R2_GENERATOR_VERSION = 2;
-const R2_LAYOUT_RECIPE = { id: "estd.r2.strata", version: 1 } as const;
+const CURRENT_RECIPE = 2;
 const EXPLORATION_SALT = 0x5232_4558;
 const MAIN_COL = 19;
 const EXTRACTION = { col: MAIN_COL, row: 4 } as const;
@@ -79,7 +78,7 @@ function layoutFingerprint(layout: readonly string[]): string {
   return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
-export function createR2World(seed: number) {
+export function createR2World(seed: number, recipeVersion: 1 | 2 = CURRENT_RECIPE) {
   const base = generateExpeditionWorld(seed);
   const { layout: biomeLayout, biomes } = generateExpeditionBiomes(base.layout, base.effectiveSeed);
   const grid = applySouthernOpening(biomeLayout).map((row) => [...row]);
@@ -98,19 +97,23 @@ export function createR2World(seed: number) {
   }
   // The historical opening is untouched, including the first five ore faces and siege lane.
   grid[SOUTHERN_CONNECTOR + 1][MAIN_COL] = "+";
+  if (recipeVersion === 2) {
+    // Leave a narrow pocket inside each three-row seam. Both faces still require excavation.
+    for (const region of [REGIONS[2], REGIONS[3]]) grid[region.south - 1][MAIN_COL] = ".";
+  }
   const layout = grid.map((row) => row.join(""));
-  const world = { ...base, layout, generatorVersion: R2_GENERATOR_VERSION };
+  const world = { ...base, layout, generatorVersion: recipeVersion === 1 ? 2 : 3 };
   const fingerprint = layoutFingerprint(layout);
   const map = new TerrainMap(layout, {
     biomes, autoMerge: false, towerPlacement: "dual", r2Base: true,
-    strataHp: [R2.tiers[1].hp, R2.tiers[2].hp, R2.tiers[3].hp],
+    strataHp: recipeVersion === 1 ? [5, 8, 12] : [R2.tiers[1].hp, R2.tiers[2].hp, R2.tiers[3].hp],
     reservedBuildingCells: [EXTRACTION, ...pickups.map(({ cell }) => cell)],
   });
   const metadata = {
     schemaVersion: 1,
     seed: { requested: world.requestedSeed, effective: world.effectiveSeed, usedFallback: world.usedFallback },
     generator: { id: EXPEDITION_GENERATOR_ID, version: world.generatorVersion },
-    recipe: R2_LAYOUT_RECIPE,
+    recipe: { id: "estd.r2.strata", version: recipeVersion },
     random: EXPEDITION_RANDOM,
     biomesVersion: BIOME_GENERATOR_VERSION,
     explorationSalt: EXPLORATION_SALT,
