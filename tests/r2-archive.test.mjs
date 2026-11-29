@@ -102,7 +102,7 @@ test("full settlements capture immutable run deltas and refuse contradictory pro
     blueprintIds: BLUEPRINT_IDS.slice(0, 1),
     elementFragments: [{ elementId: "element.earth", count: 2 }, { elementId: "element.fire", count: 4 }],
     cardPoolEligibilityIds: ["form.shotgun", "form.sniper"],
-    unlockedContentIds: ["title.warden", "threat.high"],
+    unlockedContentIds: ["title.warden", "threat.high", "boss.warden"],
   };
   const packet = makeFullSettlement(start, "run.full", discovered);
   discovered.elementFragments[0].count = 3;
@@ -115,7 +115,7 @@ test("full settlements capture immutable run deltas and refuse contradictory pro
   assert.deepEqual(result.profile.archive.profile.progress, {
     ...packet.increment.discovered,
     cardPoolEligibilityIds: ["element.fire", "form.shotgun", "form.sniper"],
-    unlockedContentIds: ["threat.high", "title.warden"],
+    unlockedContentIds: ["boss.warden", "threat.high", "title.warden"],
   });
   assert.deepEqual(result.profile.receipts, [packet.increment]);
   assert.deepEqual(await readR2Profile(platform), { status: "ok", profile: result.profile });

@@ -69,7 +69,7 @@ async function concurrentFragments(left, right) {
     discoveries({
       blueprintIds: expectedBlueprints.slice(2),
       elementFragments: [fragment("element.fire", 1)],
-      unlockedContentIds: ["title.warden"],
+      unlockedContentIds: ["boss.warden", "title.warden"],
     }),
   ];
   const writes = await Promise.all([left, right].map((page, index) =>
@@ -87,7 +87,7 @@ async function concurrentFragments(left, right) {
     blueprintIds: expectedBlueprints,
     elementFragments: [fragment("element.fire", 4), fragment("element.wood", 1)],
     cardPoolEligibilityIds: ["element.fire", "form.shotgun"],
-    unlockedContentIds: ["title.warden", "weapon.smg"],
+    unlockedContentIds: ["boss.warden", "title.warden", "weapon.smg"],
   }));
   assert.equal(persisted.profile.receipts.length, 3);
   return { historical: seed.profile, persisted, original: writes[0].packet };
@@ -153,7 +153,7 @@ async function abortAndRecover(page, { historical, persisted, original }) {
     blueprintIds: expectedBlueprints,
     elementFragments: [fragment("element.fire", 4), fragment("element.wood", 4)],
     cardPoolEligibilityIds: ["element.fire", "element.wood", "form.shotgun"],
-    unlockedContentIds: ["threat.high", "title.warden", "weapon.smg"],
+    unlockedContentIds: ["boss.warden", "threat.high", "title.warden", "weapon.smg"],
   }));
 }
 

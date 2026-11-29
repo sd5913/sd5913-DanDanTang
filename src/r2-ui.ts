@@ -191,7 +191,7 @@ export class R2Ui {
     write(get("r2-collection"), "蓝图 " + weapons.ownedBlueprints.length + "/3 · 已归档 "
       + describeBlueprints(weapons.archivedBlueprints) + " · 未归档 " + describeBlueprints(weapons.discoveredBlueprints));
     write(get("r2-production"), run.workingBases > 0
-      ? (run instanceof FullRun && run.plainProduction ? "共享生产 · 平原基地 +20% · " : "共享生产 · ") + (progression.productionRemainingMs / 1_000).toFixed(1) + " 秒后到账"
+      ? (run instanceof FullRun && run.plainProduction ? "共享生产 · 平原基地 +20% · " : "共享生产 · ") + (progression.productionRemainingMs / (run instanceof FullRun ? run.productionRate : 1) / 1_000).toFixed(1) + " 秒后到账"
       : "共享生产 · 暂停");
     const interaction = run.interaction();
     const interactButton = get<HTMLButtonElement>("r2-interact");

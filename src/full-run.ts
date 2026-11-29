@@ -168,8 +168,10 @@ export class FullRun extends R2Run {
     return false;
   }
 
+  get productionRate(): number { return this.plainProduction ? 1.2 : 1; }
+
   protected override productionTime(dt: number): number {
-    return this.plainProduction ? dt * 1.2 : dt;
+    return dt * this.productionRate;
   }
 
   protected override beforeActions(): void {

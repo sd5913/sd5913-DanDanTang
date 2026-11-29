@@ -244,7 +244,7 @@ function updateHud(run: R1Run, aim: Point | undefined): void {
     write(campHint, "沿既有道路搜索" + (Math.abs(dx) >= Math.abs(dy) ? dx < 0 ? "西侧" : "东侧" : dy < 0 ? "北侧" : "南侧"));
   } else write(campHint, camp.phase === "destroyed" && forces.enemies.length ? "沿出征通道返回敌营附近搜索"
     : camp.hp && camp.phase !== "sleeping" ? "耐久 " + camp.hp + "/" + (run instanceof FullRun ? run.fullWorld.pressure.campHp : R1.camp.hp) : "");
-  write(mode, selection ? "选择" + placementLabels[selection] + "位置" : "射击模式");
+  write(mode, selection ? "选择" + placementLabels[selection] + "位置" : fieldUi?.actionLabel ?? "射击模式");
   write(feedback, message);
   if (run.phase !== previousPhase) {
     previousPhase = run.phase;

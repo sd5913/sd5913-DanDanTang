@@ -63,6 +63,13 @@ export class FullFieldUi {
     };
   }
 
+  get actionLabel(): string | undefined {
+    if (this.run?.build.dragging) return "拖放卡片";
+    if (!this.mode) return;
+    return {"group-owner":"选择模块归属塔","group-place":"放置模块组","single-owner":"选择单块归属",
+      "flare-owner":"选择瞭望塔","flare-target":"瞄准照明区域","disassemble":"拆卸模块组"}[this.mode];
+  }
+
   reset(): void {
     this.mode = undefined;
     this.run?.build.cancelDrag();
