@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "generator": { "id": "estd.expedition.world", "version": 4 },
+  "recipe": { "id": "estd.full.strata", "version": 1 },
+  "random": { "id": "lcg32-numerical-recipes", "version": 1 },
+  "worldSize": { "columns": 64, "rows": 128 },
+  "seamCounts": [5, 5, 4, 0],
+  "seedSamples": [
+    { "seed": 12, "fingerprint": "865c74e1", "element": "element.fire" },
+    { "seed": 38, "fingerprint": "8b169e80", "element": "element.earth" },
+    { "seed": 515, "fingerprint": "595c8e14", "element": "element.fire" },
+    { "seed": 20261130, "fingerprint": "78edb50e", "element": "element.wood" },
+    { "seed": 2718346247, "fingerprint": "180390fa", "element": "element.gold" },
+    { "seed": 2, "fingerprint": "036a23ca", "element": "element.water" }
+  ],
+  "collapse": {
+    "seed": 12,
+    "threat": "threat.base",
+    "warningMs": 12000,
+    "extractionDeadlineAfterCampMs": [40690, 40720],
+    "preparedMovementAndExtractionMs": [31000, 31600],
+    "unpreparedFailureAfterCampMs": [16500, 30000]
+  }
+}

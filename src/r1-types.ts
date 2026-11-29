@@ -1,5 +1,7 @@
 import type { Point } from "./player.ts";
 
+export type R1EnemySource = "camp" | "patrol" | "event" | "boss-reinforcement";
+
 export interface R1Body {
   readonly id: number;
   readonly point: Point;
@@ -7,6 +9,11 @@ export interface R1Body {
   readonly hp: number;
   readonly kind: "soldier" | "heavy";
   readonly hitAt?: number;
+  readonly maxHp?: number;
+  readonly source?: R1EnemySource;
+  readonly sourceId?: string;
+  readonly role?: "elite" | "boss";
+  readonly threat?: 1 | 2 | 3 | 4;
 }
 
 export interface R1Shot {

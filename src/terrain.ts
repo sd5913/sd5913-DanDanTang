@@ -96,7 +96,7 @@ export interface TerrainOptions {
   readonly towerEvolution?: boolean;
   readonly towerPlacement?: TowerPlacement;
   readonly r2Base?: boolean;
-  readonly strataHp?: readonly [number, number, number];
+  readonly strataHp?: readonly [number, number, number, number?];
   readonly reservedBuildingCells?: readonly GridPosition[];
 }
 
@@ -129,6 +129,7 @@ export class TerrainMap implements TerrainReader {
   readonly #allowsPassableBase: boolean;
   readonly #reservedBuildingCells: ReadonlySet<number>;
   #chunks: TerrainChunk[];
+  #firstInvalidRow: number;
   #revision = 0;
   #navigationRevision = 0;
 
@@ -139,6 +140,7 @@ export class TerrainMap implements TerrainReader {
     this.#autoMerge = options.autoMerge ?? BUILDING_SYNTHESIS_CONFIG.autoMerge;
     this.#allowsPassableBase = options.r2Base ?? false;
     this.rows = this.#layout.length;
+    this.#firstInvalidRow = this.rows;
     this.columns = this.#layout[0]?.length ?? 0;
     if (this.columns === 0 || this.rows % CHUNK_ROWS !== 0 || this.#layout.some((row) => row.length !== this.columns)) {
       throw new RangeError(`Terrain layout must have a common positive width and complete ${CHUNK_ROWS}-row chunks`);
@@ -162,11 +164,12 @@ export class TerrainMap implements TerrainReader {
 
     const markers = new Map(MARKER_CELLS);
     if (options.strataHp) {
-      for (const [index, marker] of ["+", "2", "3"].entries()) {
-        const hp = options.strataHp[index];
-        if (!Number.isSafeInteger(hp) || hp <= 0) throw new RangeError("Strata HP must be a positive integer");
-        markers.set(marker, dirt(index + 1, hp));
-      }
+      options.strataHp.forEach((hp, index) => {
+        if (hp === undefined || !Number.isSafeInteger(hp) || hp <= 0) {
+          throw new RangeError("Strata HP must be a positive integer");
+        }
+        markers.set(["+", "2", "3", "4"][index], dirt(index + 1, hp));
+      });
     }
     this.#initialChunks = Array.from({ length: this.rows / CHUNK_ROWS }, (_, chunkRow) => {
       const firstRow = chunkRow * CHUNK_ROWS;
@@ -198,6 +201,25 @@ export class TerrainMap implements TerrainReader {
       && col >= 0 && col < this.columns && row >= 0 && row < this.rows;
   }
 
+  isActive(position: GridPosition): boolean {
+    return position.row < this.#firstInvalidRow && this.isInside(position);
+  }
+
+  get firstInvalidRow(): number {
+    return this.#firstInvalidRow;
+  }
+
+  /** Invalidate the given row and all rows south of it in one topology change. */
+  invalidateRowsFrom(row: number): boolean {
+    if (!Number.isInteger(row) || row < 0 || row >= this.#firstInvalidRow) return false;
+    this.#firstInvalidRow = row;
+    for (const building of this.#buildings.values()) {
+      if (building.cell.row >= row) this.#buildings.remove(building.cell, building.id);
+    }
+    this.advanceRevision(true);
+    return true;
+  }
+
   worldToChunk(position: GridPosition): { readonly chunk: ChunkId; readonly local: GridPosition } | undefined {
     if (!this.isInside(position)) return undefined;
     return {
@@ -215,20 +237,20 @@ export class TerrainMap implements TerrainReader {
   }
 
   getCell(position: GridPosition): TerrainCell | undefined {
-    if (!this.isInside(position)) return undefined;
+    if (!this.isActive(position)) return undefined;
     const cell = this.cellRow(position.row)[position.col];
     const building = this.#buildings.get(position);
     return building ? Object.freeze({ ...cell, buildingId: building.id }) : cell;
   }
 
   isWalkable(position: GridPosition): boolean {
-    if (!this.isInside(position) || this.cellRow(position.row)[position.col].terrain !== "empty") return false;
+    if (!this.isActive(position) || this.cellRow(position.row)[position.col].terrain !== "empty") return false;
     const building = this.#buildings.get(position);
     return !building || this.isPassableStructure(building);
   }
 
   getWalkableNeighbors({ col, row }: GridPosition): GridPosition[] {
-    if (!this.isInside({ col, row })) return [];
+    if (!this.isActive({ col, row })) return [];
 
     return [
       { col, row: row - 1 },
@@ -239,16 +261,16 @@ export class TerrainMap implements TerrainReader {
   }
 
   isGoal(position: GridPosition): boolean {
-    return this.isInside(position) && this.#layout[position.row][position.col] === "G";
+    return this.isActive(position) && this.#layout[position.row][position.col] === "G";
   }
 
   getBiome(position: GridPosition): BiomeId | undefined {
-    if (!this.isInside(position)) return undefined;
+    if (!this.isActive(position)) return undefined;
     return this.#biomes?.[position.row][position.col] ?? "ordinary";
   }
 
   getBuilding(position: GridPosition): Building | undefined {
-    return this.isInside(position) ? this.#buildings.get(position) : undefined;
+    return this.isActive(position) ? this.#buildings.get(position) : undefined;
   }
 
   getBuildings(): Iterable<Building> {
@@ -257,7 +279,7 @@ export class TerrainMap implements TerrainReader {
 
   /** The tile determines support. A construction mode cannot turn empty ground into soil. */
   towerSupportAt(cell: GridPosition): TowerSupport | undefined {
-    if (!this.isInside(cell)) return;
+    if (!this.isActive(cell)) return;
     return towerSupport(this.cellRow(cell.row)[cell.col], this.towerPlacement);
   }
 
@@ -271,7 +293,7 @@ export class TerrainMap implements TerrainReader {
 
   isBase(building: Building): boolean {
     return this.#allowsPassableBase && building.kind === "technology"
-      && this.isInside(building.cell) && this.cellRow(building.cell.row)[building.cell.col].terrain === "empty";
+      && this.isActive(building.cell) && this.cellRow(building.cell.row)[building.cell.col].terrain === "empty";
   }
 
   isPassableStructure(building: Building): boolean {
@@ -446,6 +468,7 @@ export class TerrainMap implements TerrainReader {
 
   reset(): void {
     this.#chunks = this.copyInitialChunks();
+    this.#firstInvalidRow = this.rows;
     this.#buildings.clear();
     this.advanceRevision(true);
   }
