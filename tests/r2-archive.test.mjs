@@ -6,6 +6,7 @@ import {
   decodeR2Pending,
   decodeR2Profile,
   ensureR2Profile,
+  makeFullSettlement,
   makeR2Settlement,
   readR2Pending,
   readR2Profile,
@@ -92,6 +93,71 @@ test("concurrent R2 settlements merge latest history and keep one receipt for an
   const wrong = makeR2Settlement(start, left.increment.runId, [BLUEPRINT_IDS[1]]);
   assert.equal((await saveR2Settlement(wrong, {}, platform)).status, "conflict");
   assert.equal(primary.raw, committed);
+});
+
+test("full settlements capture immutable run deltas and refuse contradictory profile progress", async () => {
+  const { platform, primary } = memoryOrigin();
+  const start = await profileFrom(platform);
+  const discovered = {
+    blueprintIds: BLUEPRINT_IDS.slice(0, 1),
+    elementFragments: [{ elementId: "element.earth", count: 2 }, { elementId: "element.fire", count: 4 }],
+    cardPoolEligibilityIds: ["form.shotgun", "form.sniper"],
+    unlockedContentIds: ["title.warden", "threat.high"],
+  };
+  const packet = makeFullSettlement(start, "run.full", discovered);
+  discovered.elementFragments[0].count = 3;
+  assert.equal(packet.increment.discovered.elementFragments[0].count, 2);
+  assert.ok(Object.isFrozen(packet.increment.discovered.elementFragments[0]));
+  assert.deepEqual(decodeR2Pending(JSON.stringify(packet)), { status: "ok", packet });
+
+  const result = await saveR2Settlement(packet, {}, platform);
+  assert.equal(result.status, "saved");
+  assert.deepEqual(result.profile.archive.profile.progress, {
+    ...packet.increment.discovered,
+    cardPoolEligibilityIds: ["element.fire", "form.shotgun", "form.sniper"],
+    unlockedContentIds: ["threat.high", "title.warden"],
+  });
+  assert.deepEqual(result.profile.receipts, [packet.increment]);
+  assert.deepEqual(await readR2Profile(platform), { status: "ok", profile: result.profile });
+
+  const reordered = Object.fromEntries(Object.entries(packet.increment.discovered)
+    .map(([field, entries]) => [field, [...entries].reverse()]));
+  assert.equal((await saveR2Settlement(makeFullSettlement(start, "run.full", reordered), {}, platform)).status,
+    "already-saved");
+
+  const committed = primary.raw;
+  for (const edit of [
+    { elementFragments: discovered.elementFragments },
+    { cardPoolEligibilityIds: ["form.shotgun"] },
+    { unlockedContentIds: ["title.warden"] },
+  ]) {
+    const conflict = makeFullSettlement(start, "run.full", { ...packet.increment.discovered, ...edit });
+    assert.equal((await saveR2Settlement(conflict, {}, platform)).status, "conflict");
+    assert.equal(primary.raw, committed);
+  }
+
+  for (const edit of [
+    { elementFragments: [{ elementId: "element.fire", count: 0 }] },
+    { elementFragments: [{ elementId: "element.fire", count: 5 }] },
+    { elementFragments: [{ elementId: "element.unknown", count: 1 }] },
+    { elementFragments: [{ elementId: "element.fire", count: 1 }, { elementId: "element.fire", count: 2 }] },
+    { cardPoolEligibilityIds: ["element.fire"] },
+    { unlockedContentIds: ["weapon.smg"] },
+  ]) {
+    const invalid = makeFullSettlement(start, "run.invalid", { ...packet.increment.discovered, ...edit });
+    assert.equal((await saveR2Settlement(invalid, {}, platform)).status, "corrupt");
+    assert.equal(primary.raw, committed);
+  }
+  for (const edit of [
+    { cardPoolEligibilityIds: ["form.shotgun", "form.sniper"] },
+    { cardPoolEligibilityIds: ["element.earth", "element.fire", "form.shotgun", "form.sniper"] },
+    { unlockedContentIds: ["threat.high"] },
+    { elementFragments: [{ elementId: "element.fire", count: 4 }, { elementId: "element.earth", count: 1 }] },
+  ]) {
+    const invalid = JSON.parse(committed);
+    Object.assign(invalid.archive.profile.progress, edit);
+    assert.deepEqual(decodeR2Profile(JSON.stringify(invalid)), { status: "corrupt" });
+  }
 });
 
 test("the failed write keeps a pending packet for the same run and permits a verified retry", async () => {

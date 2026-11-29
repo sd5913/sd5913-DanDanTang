@@ -1,4 +1,5 @@
 export const PROGRESSION_SCHEMA_VERSION = 1 as const;
+export const ELEMENT_FRAGMENT_REQUIREMENT = 4;
 
 export type ContentId = `${string}.${string}`;
 export type RunId = `run.${string}`;

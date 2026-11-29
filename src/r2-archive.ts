@@ -1,13 +1,18 @@
 import {
   decodeProgressionRecord,
+  ELEMENT_FRAGMENT_REQUIREMENT,
   prepareProgressionSettlement,
   PROGRESSION_SCHEMA_VERSION,
 } from "./progression-records.ts";
-import type { Discoveries, ProgressionArchive, RunId, RunIncrement } from "./progression-records.ts";
+import type { ContentId, Discoveries, ProgressionArchive, RunId, RunIncrement } from "./progression-records.ts";
 import { BLUEPRINT_IDS, hasCompleteBlueprints, R2 } from "./r2-config.ts";
 import type { BlueprintId } from "./r2-config.ts";
 
 const version = PROGRESSION_SCHEMA_VERSION;
+const elementIds: readonly ContentId[] = ["element.gold", "element.wood", "element.water", "element.fire", "element.earth"];
+const formIds: readonly ContentId[] = ["form.shotgun", "form.extractor", "form.lookout", "form.gatling", "form.sniper"];
+const directUnlockIds: readonly ContentId[] = ["title.warden", "threat.high"];
+
 export const R2_PROFILE_KEY = "estd.r2.profile.v1";
 export const R2_PENDING_PREFIX = "estd.r2.pending.v1.";
 export const R2_ARCHIVE_DB = "estd.r2.archive";
@@ -119,9 +124,34 @@ function validProfileId(value: unknown): value is R2ProfileId {
   return typeof value === "string" && /^profile\.[a-z0-9][a-z0-9_-]{0,95}$/.test(value);
 }
 
-function blueprintOnly(progress: Discoveries): boolean {
+function supportedDiscovery(progress: Discoveries): boolean {
   return progress.blueprintIds.every((id) => BLUEPRINT_IDS.some((known) => known === id))
-    && progress.elementFragments.length === 0 && progress.cardPoolEligibilityIds.length === 0;
+    && progress.elementFragments.every(({ elementId, count }) =>
+      elementIds.includes(elementId) && count <= ELEMENT_FRAGMENT_REQUIREMENT);
+}
+
+function validIncrement(discovered: Discoveries): boolean {
+  return supportedDiscovery(discovered)
+    && discovered.elementFragments.every(({ count }) => count > 0)
+    && discovered.cardPoolEligibilityIds.every((id) => formIds.includes(id))
+    && discovered.unlockedContentIds.every((id) => directUnlockIds.includes(id));
+}
+
+function permanentProgress(progress: Discoveries): Discoveries {
+  const elementFragments = progress.elementFragments.map(({ elementId, count }) => ({
+    elementId, count: Math.min(count, ELEMENT_FRAGMENT_REQUIREMENT),
+  }));
+  const qualifiedElements = elementFragments.filter(({ count }) => count === ELEMENT_FRAGMENT_REQUIREMENT)
+    .map(({ elementId }) => elementId);
+  const forms = progress.cardPoolEligibilityIds.filter((id) => formIds.includes(id));
+  const unlocked = progress.unlockedContentIds.filter((id) => directUnlockIds.includes(id));
+  if (hasCompleteBlueprints(progress.blueprintIds)) unlocked.push(R2.smg.id);
+  return {
+    ...progress,
+    elementFragments,
+    cardPoolEligibilityIds: [...forms, ...qualifiedElements].sort(),
+    unlockedContentIds: unlocked.sort(),
+  };
 }
 
 function readIncrement(value: unknown) {
@@ -139,24 +169,40 @@ function validateProfile(value: unknown): R2ProfileRead {
   if (envelope.status !== "ok" || envelope.record.recordType !== "archive") return { status: "corrupt" };
   const archive = envelope.record;
   const progress = archive.profile.progress;
-  if (!blueprintOnly(progress)
-    || !sameIds(progress.unlockedContentIds, hasCompleteBlueprints(progress.blueprintIds) ? [R2.smg.id] : [])) {
+  const derived = permanentProgress(progress);
+  if (!supportedDiscovery(progress)
+    || !sameIds(progress.cardPoolEligibilityIds, derived.cardPoolEligibilityIds)
+    || !sameIds(progress.unlockedContentIds, derived.unlockedContentIds)) {
     return { status: "corrupt" };
   }
 
   const committed = new Set(archive.settlements.filter(({ outcome }) => outcome === "success").map(({ runId }) => runId));
   const receipts: RunIncrement[] = [];
+  const receiptedFragments = new Map<ContentId, number>();
   for (const candidate of value.receipts) {
     const receipt = readIncrement(candidate);
     if (receipt.status === "unsupported-version") return receipt;
-    if (receipt.status !== "ok" || receipt.record.recordType !== "run-increment" || !committed.delete(receipt.record.runId)
-      || !blueprintOnly(receipt.record.discovered) || receipt.record.discovered.unlockedContentIds.length > 0
-      || receipt.record.discovered.blueprintIds.some((id) => !progress.blueprintIds.includes(id))) {
+    if (receipt.status !== "ok" || receipt.record.recordType !== "run-increment" || !committed.delete(receipt.record.runId)) {
       return { status: "corrupt" };
+    }
+    const discovered = receipt.record.discovered;
+    if (!validIncrement(discovered)
+      || discovered.blueprintIds.some((id) => !progress.blueprintIds.includes(id))
+      || discovered.cardPoolEligibilityIds.some((id) => !progress.cardPoolEligibilityIds.includes(id))
+      || discovered.unlockedContentIds.some((id) => !progress.unlockedContentIds.includes(id))) {
+      return { status: "corrupt" };
+    }
+    for (const { elementId, count } of discovered.elementFragments) {
+      const total = (receiptedFragments.get(elementId) ?? 0) + count;
+      receiptedFragments.set(elementId, Math.min(total, ELEMENT_FRAGMENT_REQUIREMENT));
     }
     receipts.push(receipt.record);
   }
-  if (committed.size || archive.settlements.length !== receipts.length) return { status: "corrupt" };
+  const savedFragments = new Map(progress.elementFragments.map(({ elementId, count }) => [elementId, count]));
+  if (committed.size || archive.settlements.length !== receipts.length
+    || [...receiptedFragments].some(([elementId, count]) => (savedFragments.get(elementId) ?? 0) < count)) {
+    return { status: "corrupt" };
+  }
   return { status: "ok", profile: { schemaVersion: version, recordType: "r2-profile", profileId: value.profileId, archive, receipts } };
 }
 
@@ -177,7 +223,7 @@ export function decodeR2Pending(source: string): R2PendingDecode {
   if (increment.status === "unsupported-version") return increment;
   if (history.status !== "ok" || candidate.profileId !== history.profile.profileId
     || increment.status !== "ok" || increment.record.recordType !== "run-increment"
-    || !blueprintOnly(increment.record.discovered) || increment.record.discovered.unlockedContentIds.length) {
+    || !validIncrement(increment.record.discovered)) {
     return { status: "corrupt" };
   }
   const run = increment.record;
@@ -216,10 +262,14 @@ export function createR2RunId(): RunId {
 }
 
 export function makeR2Settlement(profile: R2Profile, runId: RunId, blueprintIds: readonly BlueprintId[]): R2PendingSettlement {
+  return makeFullSettlement(profile, runId, blankDiscoveries(blueprintIds));
+}
+
+export function makeFullSettlement(profile: R2Profile, runId: RunId, discovered: Discoveries): R2PendingSettlement {
   return freezeData({
     schemaVersion: version, recordType: "r2-pending", outcome: "success", profileId: profile.profileId,
     history: structuredClone(profile), increment: {
-      schemaVersion: version, recordType: "run-increment", runId, discovered: blankDiscoveries(blueprintIds),
+      schemaVersion: version, recordType: "run-increment", runId, discovered: structuredClone(discovered),
     },
   });
 }
@@ -229,7 +279,14 @@ function sameIds(a: readonly string[], b: readonly string[]): boolean {
 }
 
 function sameDiscovery(a: RunIncrement, b: RunIncrement): boolean {
-  return a.runId === b.runId && sameIds(a.discovered.blueprintIds, b.discovered.blueprintIds);
+  const left = a.discovered;
+  const right = b.discovered;
+  return a.runId === b.runId && sameIds(left.blueprintIds, right.blueprintIds)
+    && sameIds(left.cardPoolEligibilityIds, right.cardPoolEligibilityIds)
+    && sameIds(left.unlockedContentIds, right.unlockedContentIds)
+    && left.elementFragments.length === right.elementFragments.length
+    && left.elementFragments.every(({ elementId, count }) =>
+      right.elementFragments.some((fragment) => fragment.elementId === elementId && fragment.count === count));
 }
 
 function currentProfile(source: unknown, platform: R2ArchivePlatform): R2ProfileRead {
@@ -395,12 +452,10 @@ function saveInTransaction(source: unknown, put: (bytes: string) => void, platfo
   }
   const prepared = prepareProgressionSettlement(base.archive, packet.increment, "success");
   if (prepared.status !== "prepared") return { status: "conflict" };
-  const progress = prepared.archive.profile.progress;
+  const progress = permanentProgress(prepared.archive.profile.progress);
   const profile: R2Profile = {
     ...base,
-    archive: { ...prepared.archive, profile: { ...prepared.archive.profile, progress: {
-      ...progress, unlockedContentIds: hasCompleteBlueprints(progress.blueprintIds) ? [R2.smg.id] : [],
-    } } },
+    archive: { ...prepared.archive, profile: { ...prepared.archive.profile, progress } },
     receipts: [...base.receipts, packet.increment],
   };
   write.pendingRetained = writePending(write.storage, previous, packet);
