@@ -5,6 +5,7 @@ import type { Point } from "./player.ts";
 import { hasTowerLineOfSight } from "./tower-attack.ts";
 import type { GridPosition, TerrainMap } from "./terrain.ts";
 import { R1 } from "./r1-config.ts";
+import { R2 } from "./r2-config.ts";
 import type { R1Body } from "./r1-types.ts";
 
 const STEP_MS = 25;
@@ -14,12 +15,16 @@ const POSITION_OFFSETS = [-8, -8 / 3, 8 / 3, 8] as const;
 const directions = [[0, -1], [1, 0], [0, 1], [-1, 0]] as const;
 const { camp: campRules, enemy: rules } = R1;
 
-interface TowerTarget {
+interface StructureTarget {
   readonly id: string;
   readonly cell: GridPosition;
 }
 
-interface WallTarget extends TowerTarget {
+interface PassableTarget extends StructureTarget {
+  readonly kind: "tower" | "base";
+}
+
+interface WallTarget extends StructureTarget {
   readonly side: GridPosition;
   readonly slot: number;
   readonly point: Point;
@@ -30,12 +35,12 @@ interface Unit extends R1Body {
   hp: number;
   readonly kind: "soldier" | "heavy";
   deployed: boolean;
-  stance: "rally" | "moving" | "waiting" | "wall" | "tower" | "player";
+  stance: "rally" | "moving" | "waiting" | "wall" | "tower" | "base" | "player";
   lastAttackAt?: number;
   hitAt?: number;
   attackPoint?: Point;
   wall?: WallTarget;
-  tower?: TowerTarget;
+  tower?: PassableTarget;
   nextAttackAt: number;
   nextSenseAt: number;
   seesPlayer: boolean;
@@ -76,6 +81,11 @@ interface CombatStats {
   groundTowerHits: number;
   groundTowerDamage: number;
   groundTowersDestroyed: number;
+  baseHits: number;
+  baseDamage: number;
+  basesDestroyed: number;
+  firstBaseHitAt?: number;
+  lastBaseDestroyedAt?: number;
   firstGroundTowerHitAt?: number;
   lastGroundTowerHitAt?: number;
   lastGroundTowerHitEnemyId?: number;
@@ -121,11 +131,11 @@ export class R1Enemies {
   readonly stats: CombatStats = {
     spawned: 0, killed: 0, peakActive: 0, peakWallAttackers: 0, wallAttackers: 0,
     wallHits: 0, wallDamage: 0, groundTowerHits: 0, groundTowerDamage: 0, groundTowersDestroyed: 0,
-    playerHits: 0, pathSearches: 0,
+    baseHits: 0, baseDamage: 0, basesDestroyed: 0, playerHits: 0, pathSearches: 0,
   };
   private readonly units: Unit[] = [];
   private readonly navigation: EnemyNavigation;
-  private groundTowerCache?: { revision: number; towers: readonly TowerTarget[] };
+  private groundStructureCache?: { revision: number; targets: readonly PassableTarget[] };
   private nextProductionAt = Infinity;
   private departureNoticeUntil = 0;
   private earlyDefenders = 0;
@@ -331,7 +341,7 @@ export class R1Enemies {
     if (enemy.tower && !this.canTargetTower(enemy, enemy.tower)) this.releaseTower(enemy);
     const hasWall = enemy.wall && this.map.getBuilding(enemy.wall.cell)?.id === enemy.wall.id;
     if (!enemy.tower && sensing && !enemy.seesPlayer && !hasWall) {
-      const tower = this.findGroundTower(enemy);
+      const tower = this.findGroundStructure(enemy);
       if (tower) {
         enemy.tower = tower;
         enemy.wall = undefined;
@@ -393,17 +403,18 @@ export class R1Enemies {
   }
 
   /** Building changes can update local targets without invalidating the route fields. */
-  private findGroundTower(enemy: Unit): TowerTarget | undefined {
-    if (this.groundTowerCache?.revision !== this.map.revision) {
-      this.groundTowerCache = {
-        revision: this.map.revision,
-        towers: [...this.map.getBuildings()].filter((building) => this.map.isGroundTower(building))
-          .map(({ id, cell }) => ({ id, cell })),
-      };
+  private findGroundStructure(enemy: Unit): PassableTarget | undefined {
+    if (this.groundStructureCache?.revision !== this.map.revision) {
+      const targets: PassableTarget[] = [];
+      for (const building of this.map.getBuildings()) {
+        if (!this.map.isPassableStructure(building)) continue;
+        targets.push({ id: building.id, cell: building.cell, kind: this.map.isBase(building) ? "base" : "tower" });
+      }
+      this.groundStructureCache = { revision: this.map.revision, targets };
     }
-    let closest: TowerTarget | undefined;
+    let closest: PassableTarget | undefined;
     let nearestDistance: number = rules.senseRange;
-    for (const tower of this.groundTowerCache.towers) {
+    for (const tower of this.groundStructureCache.targets) {
       const center = cellCenter(tower.cell);
       const gap = distance(enemy.point, center);
       if (gap > nearestDistance || (closest && gap === nearestDistance) || !this.canSee(enemy.point, center)) continue;
@@ -413,10 +424,10 @@ export class R1Enemies {
     return closest;
   }
 
-  private canTargetTower(enemy: Unit, tower: TowerTarget): boolean {
+  private canTargetTower(enemy: Unit, tower: PassableTarget): boolean {
     const building = this.map.getBuilding(tower.cell);
     const center = cellCenter(tower.cell);
-    return building?.id === tower.id && this.map.isGroundTower(building)
+    return building?.id === tower.id && this.map.isPassableStructure(building)
       && distance(enemy.point, center) <= rules.senseRange && this.canSee(enemy.point, center);
   }
 
@@ -424,18 +435,19 @@ export class R1Enemies {
     if (!enemy.tower) return;
     enemy.tower = undefined;
     enemy.waypoint = undefined;
-    if (enemy.stance === "tower") enemy.stance = "moving";
+    if (enemy.stance === "tower" || enemy.stance === "base") enemy.stance = "moving";
   }
 
-  private advanceTower(enemy: Unit, tower: TowerTarget, at: number, elapsedMs: number, player: Point): void {
+  private advanceTower(enemy: Unit, tower: PassableTarget, at: number, elapsedMs: number, player: Point): void {
     const center = cellCenter(tower.cell);
-    if (boxDistance(enemy.point, center, R1.tower.groundHalfSize) > enemy.radius + rules.attackRange + EPSILON) {
+    const halfSize = tower.kind === "base" ? R2.base.groundHalfSize : R1.tower.groundHalfSize;
+    if (boxDistance(enemy.point, center, halfSize) > enemy.radius + rules.attackRange + EPSILON) {
       this.follow(enemy, center, elapsedMs, player);
       return;
     }
 
-    if (enemy.stance !== "tower") enemy.nextAttackAt = Math.max(at, enemy.nextAttackAt);
-    enemy.stance = "tower";
+    if (enemy.stance !== tower.kind) enemy.nextAttackAt = Math.max(at, enemy.nextAttackAt);
+    enemy.stance = tower.kind;
     while (enemy.nextAttackAt <= at + EPSILON) {
       const impact = this.map.damageBuilding(tower.cell, tower.id, rules[enemy.kind].wallDamage);
       if (!impact) {
@@ -444,17 +456,29 @@ export class R1Enemies {
       }
       const attackAt = enemy.nextAttackAt;
       enemy.lastAttackAt = attackAt;
-      enemy.attackPoint = structureContactPoint(enemy.point, center, R1.tower.groundHalfSize);
+      enemy.attackPoint = structureContactPoint(enemy.point, center, halfSize);
       enemy.nextAttackAt += rules.wallAttackMs;
-      this.stats.firstGroundTowerHitAt ??= attackAt;
-      this.stats.lastGroundTowerHitAt = attackAt;
-      this.stats.lastGroundTowerHitEnemyId = enemy.id;
-      this.stats.lastGroundTowerHitTowerId = tower.id;
-      this.stats.groundTowerHits += 1;
-      this.stats.groundTowerDamage += impact.damage;
+      if (tower.kind === "base") {
+        this.stats.firstBaseHitAt ??= attackAt;
+        this.stats.baseHits += 1;
+        this.stats.baseDamage += impact.damage;
+        if (impact.destroyed) {
+          this.stats.basesDestroyed += 1;
+          this.stats.lastBaseDestroyedAt = attackAt;
+        }
+      } else {
+        this.stats.firstGroundTowerHitAt ??= attackAt;
+        this.stats.lastGroundTowerHitAt = attackAt;
+        this.stats.lastGroundTowerHitEnemyId = enemy.id;
+        this.stats.lastGroundTowerHitTowerId = tower.id;
+        this.stats.groundTowerHits += 1;
+        this.stats.groundTowerDamage += impact.damage;
+        if (impact.destroyed) {
+          this.stats.groundTowersDestroyed += 1;
+          this.stats.lastGroundTowerDestroyedAt = attackAt;
+        }
+      }
       if (impact.destroyed) {
-        this.stats.groundTowersDestroyed += 1;
-        this.stats.lastGroundTowerDestroyedAt = attackAt;
         this.clearGroundTowerTargets(tower.id);
         return;
       }

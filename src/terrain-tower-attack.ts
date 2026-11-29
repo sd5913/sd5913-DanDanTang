@@ -2,7 +2,7 @@ import type { Point } from "./player.ts";
 import type { GridPosition, TerrainMap } from "./terrain.ts";
 import { PIERCING_BEAM_HALF_WIDTH, TARGET_DISTANCE_EPSILON, TOWER_ENEMY_RADIUS, traceTowerRay } from "./tower-attack.ts";
 
-type RayMap = Pick<TerrainMap, "getCell" | "getBuilding"> & Partial<Pick<TerrainMap, "isGroundTower">>;
+type RayMap = Pick<TerrainMap, "getCell" | "getBuilding"> & Partial<Pick<TerrainMap, "isGroundTower" | "isPassableStructure">>;
 type AttackKind = "standard" | "piercing" | "burst";
 
 export interface TowerFiringOrigin {

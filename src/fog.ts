@@ -30,11 +30,11 @@ export class ExplorationFog {
 
   get revision(): number { return this.#revision; }
 
-  reveal(player: GridPosition, towers?: Iterable<FogSource>): void {
+  reveal(player: GridPosition, towers?: Iterable<FogSource>, playerRadius = PLAYER_RADIUS): void {
     for (const index of this.#visible) this.#cells[index] = EXPLORED;
     this.#visible.length = 0;
 
-    this.revealAround(player, PLAYER_RADIUS);
+    this.revealAround(player, playerRadius);
     if (towers) {
       for (const { cell, radius } of towers) this.revealAround(cell, radius);
     }

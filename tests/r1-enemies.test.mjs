@@ -238,15 +238,45 @@ test("unseen player positions leave the known activity route unchanged until a p
 const towerCell = { col: 4, row: 15 };
 const laneWall = { col: 5, row: 15 };
 
-function towerLane() {
+function towerLane(options = {}) {
   const rows = Array.from({ length: 32 }, (_, row) => {
     if (row === 14) return "####+######";
     if (row === 15) return "#S........#";
     if (row === 17) return "#.........#";
     return "###########";
   });
-  return new TerrainMap(rows, { autoMerge: false, towerPlacement: "dual" });
+  return new TerrainMap(rows, { autoMerge: false, towerPlacement: "dual", ...options });
 }
+
+test("a local enemy attacks a nonblocking R2 base through actual contact and survivor continues", () => {
+  const map = towerLane({ r2Base: true });
+  const revision = map.navigationRevision;
+  const base = map.placeBuilding("technology", towerCell, 30);
+  assert.ok(base);
+  assert.ok(map.isWalkable(towerCell));
+  const { battle, waitFor, advance } = soloTowerRun(map);
+  const soldier = battle.enemies[0];
+  const killed = battle.stats.killed;
+  waitFor(() => battle.stats.baseHits === 1, 4_000);
+  assert.equal(soldier.stance, "base");
+  assert.equal(map.getBuilding(base.cell).hp, 28);
+  assert.equal(battle.stats.groundTowerHits, 0);
+  assert.ok(map.markBaseDismantling(base.cell, base.id, 20_000));
+  const finisher = battle.stats.firstBaseHitAt + 14 * R1.enemy.wallAttackMs;
+  advance(finisher - 1);
+  assert.equal(map.getBuilding(base.cell).hp, 2);
+  advance(finisher);
+  assert.equal(battle.stats.baseHits, 15);
+  assert.equal(battle.stats.baseDamage, 30);
+  assert.equal(battle.stats.basesDestroyed, 1);
+  assert.equal(map.getBuilding(base.cell), undefined);
+  assert.equal(map.navigationRevision, revision);
+  assert.equal(battle.stats.killed, killed);
+  assert.equal(battle.enemies[0], soldier);
+  const x = soldier.point.x;
+  advance(finisher + 800);
+  assert.ok(soldier.point.x < x - 10, "existing soldier resumes movement after destruction");
+});
 
 function soloTowerRun(map, player = cellCenter({ col: 3, row: 17 }), entry = { col: 9, row: 15 }) {
   const battle = new R1Enemies(map, { col: 10, row: 15 }, entry, map.spawn);

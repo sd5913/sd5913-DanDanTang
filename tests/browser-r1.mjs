@@ -161,9 +161,8 @@ async function digFive(page, position, remaining = 5) {
   }
 }
 
-async function chooseAndApply(page, kind, position, expectedCost) {
-  const before = await snapshot(page);
-  await page.locator(select[kind]).click();
+async function applySelection(page, position, expectedCost, before) {
+  before ??= await snapshot(page);
   await hover(page, position);
   await page.mouse.down();
   await page.mouse.up();
@@ -174,6 +173,12 @@ async function chooseAndApply(page, kind, position, expectedCost) {
   assert.equal(after.shotsFired, before.shotsFired, "Selecting and placing does not fire the pistol");
   if (expectedCost > 0) assert.equal(after.mode, "射击模式", "A paid placement consumes the build selection");
   return after;
+}
+
+async function chooseAndApply(page, kind, position, expectedCost) {
+  const before = await snapshot(page);
+  await page.locator(select[kind]).click();
+  return applySelection(page, position, expectedCost, before);
 }
 
 function recordMoment(trace, stage, state) {
@@ -487,8 +492,20 @@ async function opening(page, baseUrl, seed) {
   const occupied = await chooseAndApply(page, "tower", spawn, 0);
   assert.equal(occupied.hoverBuilding, "");
   assert.match(occupied.feedback, /占用/);
-  await page.keyboard.press("Escape");
-  const natural = await buyGroundTower(page, trace, groundFront, "paid distant natural ground tower");
+  assert.equal(occupied.mode, "选择防御塔位置");
+
+  const unseen = await applySelection(page, at(28, 92), 0);
+  assert.equal(unseen.hoverVisible, "false");
+  assert.match(unseen.feedback, /视野/);
+  assert.equal(unseen.mode, "选择防御塔位置");
+
+  const natural = await applySelection(page, groundFront, 5);
+  assert.equal(natural.hoverBuilding, "tower");
+  assert.equal(natural.hoverTerrain, "empty");
+  assert.equal(natural.hoverHp, 0);
+  assert.equal(natural.hoverTowerSupport, "ground");
+  assert.equal(natural.hoverTowerHp, 12);
+  recordMoment(trace, "paid distant natural ground tower after denied clicks", natural);
   const excavated = await buyGroundTower(page, trace, excavatedGround, "paid excavated ground tower");
   const passed = await walk(page, at(24, 92));
   assert.ok(passed.playerX > center(groundFront).x, "Player walks through the paid tower in the one-tile lane");
@@ -524,6 +541,13 @@ async function opening(page, baseUrl, seed) {
   assert.equal(unchanged.refunds, 4);
   assert.equal(unchanged.mining, natural.mining);
   await walk(page, at(20, 92));
+  const blockedWall = await chooseAndApply(page, "wall", excavatedGround, 0);
+  assert.equal(blockedWall.hoverBuilding, "tower");
+  assert.match(blockedWall.feedback, /占用/);
+  assert.equal(blockedWall.mode, "选择围墙位置");
+  const wall = await applySelection(page, at(21, 92), 5);
+  assert.equal(wall.hoverBuilding, "wall");
+  recordMoment(trace, "paid wall after an occupied tile", wall);
   const secondPending = await chooseAndApply(page, "salvage", excavatedGround, 0);
   assert.ok(secondPending.hoverTowerDismantlesAt > secondPending.elapsedMs);
   await page.keyboard.press("R");
@@ -558,7 +582,7 @@ async function onPage(browser, run) {
 }
 
 export async function runR1Browser({ scenario = "all", record = false } = {}) {
-  const { url, close } = await openBrowserTestServer({ playtest: true });
+  const { url, close } = await openBrowserTestServer({ playtest: true, r1Playtest: true });
   let browser;
   try {
     browser = await chromium.launch({ channel: "msedge" });

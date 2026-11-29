@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "contentVersion": "r2.0",
+  "units": { "simulationTime": "ms", "ammo": "rounds", "wallet": "gold" },
+  "research": {
+    "seed": 38,
+    "pool": "tower",
+    "choice": "research.tower.attack",
+    "startingDamage": 2,
+    "purchases": [
+      { "availableGold": 49, "denied": "insufficient-gold" },
+      { "availableGold": 50, "cost": 50, "damage": 3 },
+      { "availableGold": 100, "cost": 100, "damage": 4 },
+      { "availableGold": 150, "cost": 150, "damage": 5 }
+    ],
+    "alternativePool": "economy",
+    "alternativePrice": 50
+  },
+  "production": {
+    "initialPeriodMs": 3000,
+    "steps": [
+      { "deltaMs": 2000, "workingBase": true, "income": 0, "remainingMs": 1000 },
+      { "deltaMs": 15000, "workingBase": false, "income": 0, "remainingMs": 1000 },
+      { "deltaMs": 999, "workingBase": true, "income": 0, "remainingMs": 1 },
+      { "deltaMs": 1, "workingBase": true, "income": 1, "remainingMs": 3000 }
+    ]
+  },
+  "permit": {
+    "initialTier": 1,
+    "purchases": [
+      { "availableGold": 19, "denied": "insufficient-gold" },
+      { "availableGold": 20, "cost": 20, "tier": 2 },
+      { "availableGold": 39, "denied": "insufficient-gold" },
+      { "availableGold": 40, "cost": 40, "tier": 3 },
+      { "availableGold": 100, "denied": "exhausted" }
+    ]
+  },
+  "weapon": {
+    "archive": ["blueprint.smg.i"],
+    "firstPickup": "blueprint.smg.i",
+    "triggersTrial": true,
+    "startMagazine": 24,
+    "trialReserve": 48,
+    "shotAtMs": 0,
+    "reloadAtMs": 50,
+    "expectedReloadAtMs": 1250,
+    "pickupsDuringReload": ["blueprint.smg.ii", "blueprint.smg.iii"],
+    "expectedAmmoDuringReload": 23,
+    "expectedReserveAfterCompletion": null
+  }
+}

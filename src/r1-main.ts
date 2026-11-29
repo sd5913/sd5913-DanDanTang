@@ -2,6 +2,9 @@ import { worldToCell } from "./player.ts";
 import type { Point } from "./player.ts";
 import { R1 } from "./r1-config.ts";
 import { R1Run } from "./r1-run.ts";
+import { R2Run } from "./r2-run.ts";
+import { R2 } from "./r2-config.ts";
+import { R2Ui } from "./r2-ui.ts";
 import type { R1Placement, R1Shot } from "./r1-types.ts";
 import { R1View } from "./r1-view.ts";
 import { newWorldSeed, selectWorldSeed } from "./world-seed.ts";
@@ -18,7 +21,7 @@ const write = (node: HTMLElement, value: string) => {
   if (node.textContent !== value) node.textContent = value;
 };
 
-const placementLabels: Record<R1Placement, string> = { tower: "防御塔", wall: "围墙", salvage: "拆卸塔" };
+const placementLabels: Record<R1Placement, string> = { tower: "防御塔", wall: "围墙", base: "基地", salvage: "拆卸塔" };
 const placementErrors: Record<string, string> = {
   "not-visible": "目标需要在当前视野内",
   "too-far": "这里超出近身操作距离",
@@ -32,27 +35,32 @@ const placementErrors: Record<string, string> = {
 };
 
 const url = new URL(location.href);
-document.title = "掘进式生存塔防 · R1 基础攻防试玩";
+const exploration = import.meta.env.MODE !== "r1-regression";
+const seed = selectWorldSeed(url.searchParams.get("seed"));
+url.searchParams.set("seed", String(seed));
+history.replaceState(history.state, "", url);
+document.title = exploration ? "掘进式生存塔防 · R2 探索与撤离" : "掘进式生存塔防 · R1 基础攻防试玩";
 document.documentElement.classList.add("r1-page");
 document.body.innerHTML = `
   <main class="r1-workbench">
     <header class="r1-header">
-      <div><h1>掘进式生存塔防</h1><p>R1 基础攻防试玩 · 种子 <span id="r1-seed"></span></p></div>
+      <div><h1>掘进式生存塔防</h1><p>${exploration ? "R2 探索与撤离" : "R1 基础攻防试玩"} · 种子 <span id="r1-seed"></span></p></div>
       <div class="r1-actions">
         <button type="button" id="retry-round">重试当前种子</button>
         <button type="button" id="new-round">新开一局</button>
       </div>
     </header>
-    <div class="r1-layout">
+    ${exploration ? '<section id="r2-loadout" class="r2-panel"></section><section id="r2-save" class="r2-panel" data-status="idle" hidden></section>' : ""}
+    <div class="r1-layout" ${exploration ? "hidden" : ""}>
       <section class="r1-board" aria-label="战场">
         <canvas id="r1-canvas" aria-label="游戏地图"></canvas>
       </section>
       <aside class="r1-sidebar">
-        <div class="r1-state" id="r1-state" data-phase="playing" aria-live="polite">摧毁敌营并清除出征敌人</div>
+        <div class="r1-state" id="r1-state" data-phase="playing" aria-live="polite">${exploration ? "向北探索，抵达撤离点" : "摧毁敌营并清除出征敌人"}</div>
         <dl class="r1-values">
           <div><dt>生命</dt><dd id="r1-health"></dd></div>
           <div><dt>金币</dt><dd id="r1-gold"></dd></div>
-          <div><dt>手枪</dt><dd id="r1-ammo"></dd></div>
+          <div><dt id="r1-weapon">手枪</dt><dd id="r1-ammo"></dd></div>
         </dl>
         <section class="r1-section">
           <h2>敌营</h2><p id="r1-camp"></p><p id="r1-camp-hint"></p>
@@ -60,16 +68,18 @@ document.body.innerHTML = `
         <section class="r1-section">
           <h2>建设</h2>
           <div class="r1-actions">
+            ${exploration ? `<button type="button" id="r1-buy-base" aria-pressed="false">基地 ${R2.base.cost} 金币</button>` : ""}
             <button type="button" id="r1-buy-tower" aria-pressed="false">防御塔 ${R1.tower.cost} 金币</button>
             <button type="button" id="r1-buy-wall" aria-pressed="false">围墙 ${R1.wall.cost} 金币</button>
-            <button type="button" id="r1-salvage" aria-pressed="false">拆卸塔</button>
+            <button type="button" id="r1-salvage" aria-pressed="false">${exploration ? "拆卸" : "拆卸塔"}</button>
           </div>
           <p id="r1-mode">射击模式</p>
           <p id="r1-feedback" aria-live="polite"></p>
         </section>
+        ${exploration ? '<section id="r2-controls" class="r1-section" aria-label="探索与研究"></section>' : ""}
         <section class="r1-section">
           <h2>操作</h2>
-          <p>WASD 移动 · 鼠标瞄准 · 按住左键射击 · F 换弹</p>
+          <p>WASD 移动 · 鼠标瞄准 · 按住左键射击 · F 换弹${exploration ? " · 1/2 切枪 · E 交互" : ""}</p>
           <p>可见土台或空地建塔 · 身边空地筑墙 · Esc 取消</p>
         </section>
         <p id="r1-hover" class="r1-inspect"></p>
@@ -80,26 +90,26 @@ document.body.innerHTML = `
 
 const canvas = element<HTMLCanvasElement>("r1-canvas");
 const view = new R1View(canvas);
-const run = new R1Run(selectWorldSeed(url.searchParams.get("seed")), (result) => view.recordDeath(result));
-const { field } = run;
+let run: R1Run | undefined = exploration ? undefined : new R1Run(seed, (result) => view.recordDeath(result));
 const showMetrics = url.searchParams.get("r1metrics") === "1";
-url.searchParams.set("seed", String(field.world.requestedSeed));
-history.replaceState(history.state, "", url);
 const keys = new Set<string>();
-const controls: Record<R1Placement, HTMLButtonElement> = {
-  tower: element("r1-buy-tower"), wall: element("r1-buy-wall"), salvage: element("r1-salvage"),
+const controls: Partial<Record<R1Placement, HTMLButtonElement>> = {
+  tower: element<HTMLButtonElement>("r1-buy-tower"), wall: element<HTMLButtonElement>("r1-buy-wall"),
+  salvage: element<HTMLButtonElement>("r1-salvage"),
+  ...(exploration ? { base: element<HTMLButtonElement>("r1-buy-base") } : {}),
 };
 const status = element("r1-status");
 const health = element("r1-health");
 const gold = element("r1-gold");
 const ammo = element("r1-ammo");
+const weaponLabel = element("r1-weapon");
 const campStatus = element("r1-camp");
 const campHint = element("r1-camp-hint");
 const state = element("r1-state");
 const mode = element("r1-mode");
 const feedback = element("r1-feedback");
 const inspect = element("r1-hover");
-write(element("r1-seed"), String(field.world.effectiveSeed));
+write(element("r1-seed"), String(run?.field.world.effectiveSeed ?? seed));
 
 let pointer: Point | undefined;
 let firing = false;
@@ -107,9 +117,22 @@ let selection: R1Placement | undefined;
 let message = "";
 let lastFrame: number | undefined;
 let elapsed = 0;
-let previousPhase = run.phase;
+let previousPhase = run?.phase;
 let terminalVisualMs = 0;
 let latestTowerShot: R1Shot | undefined;
+const r2Ui = exploration ? new R2Ui((id, ids, carry) => {
+  const round = new R2Run(seed, id, ids, carry, (result) => view.recordDeath(result));
+  run = round;
+  previousPhase = round.phase;
+  write(element("r1-seed"), String(round.field.world.effectiveSeed));
+  const layout = document.querySelector<HTMLElement>(".r1-layout")!;
+  layout.hidden = false;
+  requestAnimationFrame(frame);
+  return round;
+}, () => {
+  firing = false;
+  selection = undefined;
+}) : undefined;
 
 function selectedAim(): Point | undefined {
   return pointer && view.toWorld(pointer.x, pointer.y);
@@ -118,15 +141,18 @@ function selectedAim(): Point | undefined {
 canvas.addEventListener("pointermove", (event) => { pointer = { x: event.clientX, y: event.clientY }; });
 canvas.addEventListener("pointerleave", () => { pointer = undefined; firing = false; });
 canvas.addEventListener("pointerdown", (event) => {
-  if (event.button !== 0 || run.phase !== "playing") return;
+  if (event.button !== 0 || run?.phase !== "playing") return;
   event.preventDefault();
   pointer = { x: event.clientX, y: event.clientY };
   if (selection) {
     const kind = selection;
     const aim = selectedAim()!;
-    const error = run.confirm(kind, worldToCell(aim.x, aim.y));
-    if (error === undefined || error === "occupied" || error === "not-visible") selection = undefined;
-    message = error ? (placementErrors[error] ?? "当前无法执行") : kind === "salvage" ? "拆卸完成后返还 " + R1.salvage.refund + " 金币" : "已建造" + placementLabels[kind];
+    const cell = worldToCell(aim.x, aim.y);
+    const target = run.field.map.getBuilding(cell);
+    const refund = target && run.field.map.isBase(target) ? R2.base.refund : R1.salvage.refund;
+    const error = run.confirm(kind, cell);
+    if (error === undefined) selection = undefined;
+    message = error ? (placementErrors[error] ?? "当前无法执行") : kind === "salvage" ? "拆卸完成后返还 " + refund + " 金币" : "已建造" + placementLabels[kind];
     firing = false;
     return;
   }
@@ -141,7 +167,7 @@ document.addEventListener("visibilitychange", () => { keys.clear(); firing = fal
 for (const [id, button] of entries(controls)) {
   const kind = id as R1Placement;
   button.addEventListener("click", () => {
-    if (run.phase !== "playing") return;
+    if (run?.phase !== "playing") return;
     selection = selection === kind ? undefined : kind;
     firing = false;
     message = "";
@@ -150,23 +176,39 @@ for (const [id, button] of entries(controls)) {
 window.addEventListener("keydown", (event) => {
   if (["KeyW", "KeyA", "KeyS", "KeyD"].includes(event.code)) keys.add(event.code);
   if (event.repeat) return;
-  if (event.code === "KeyR") location.reload();
-  if (event.code === "KeyF") run.reload();
+  if (event.code === "KeyR") retry();
+  if (event.code === "KeyF") run?.reload();
+  if (run instanceof R2Run) {
+    if (event.code === "Digit1" || event.code === "Digit2") {
+      firing = false;
+      run.switchWeapon(event.code === "Digit1" ? 1 : 2);
+    }
+    if (event.code === "KeyE") r2Ui?.interact();
+  }
   if (event.code === "Escape") { selection = undefined; firing = false; message = ""; }
 });
 window.addEventListener("keyup", (event) => keys.delete(event.code));
-element("retry-round").addEventListener("click", () => location.reload());
+function retry(): void {
+  if (!r2Ui || r2Ui.allowRestart()) location.reload();
+}
+element("retry-round").addEventListener("click", retry);
 element("new-round").addEventListener("click", () => {
-  url.searchParams.set("seed", String(newWorldSeed(field.world)));
+  if (r2Ui && !r2Ui.allowRestart()) return;
+  url.searchParams.set("seed", String(newWorldSeed(run?.field.world ?? { requestedSeed: seed, effectiveSeed: seed })));
   location.assign(url);
 });
 
-function updateHud(aim: Point | undefined): void {
-  const { armory, forces } = run;
+function updateHud(run: R1Run, aim: Point | undefined): void {
+  const { armory, field, forces } = run;
+  const r2Run = run instanceof R2Run ? run : undefined;
   const { camp } = forces;
-  write(health, String(run.health));
+  write(health, r2Run ? run.health + "/" + r2Run.progression.effects.maxHp : String(run.health));
   write(gold, String(armory.gold));
-  write(ammo, armory.reloadUntil ? "换弹中" : armory.ammo + "/" + R1.pistol.magazine);
+  write(weaponLabel, armory.weapons.slot === 2 ? "冲锋枪" : "手枪");
+  const magazine = armory.weapons.weapon.magazine;
+  const reserve = armory.weapons.reserve;
+  write(ammo, (armory.reloadUntil ? "换弹中" : armory.ammo + "/" + magazine)
+    + (r2Run ? " · " + (reserve ?? "∞") : ""));
   write(campStatus, camp.phase === "sleeping" ? "沉睡 " + Math.ceil(Math.max(0, camp.wakeAt - run.time) / 1000) + " 秒"
     : camp.phase === "destroyed" ? "已摧毁 · 剩余 " + forces.enemies.length + " 名敌人"
     : (camp.phase === "departing" ? "出征中" : "集结中") + " · 驻军 " + camp.rally + "/" + R1.camp.rallySize + " · 已出征 " + camp.departed);
@@ -184,8 +226,11 @@ function updateHud(aim: Point | undefined): void {
   if (run.phase !== previousPhase) {
     previousPhase = run.phase;
     state.dataset.phase = run.phase;
-    write(state, run.phase === "won" ? "本轮攻防演练完成" : "战败 · 生命耗尽");
-  } else if (run.phase === "playing" && run.campDestruction) write(state, "敌营已毁 · 清除剩余敌人");
+    write(state, run.phase === "won" ? r2Run ? "撤离完成" : "本轮攻防演练完成"
+      : r2Run ? "战败 · 未归档蓝图已丢弃" : "战败 · 生命耗尽");
+  } else if (run.phase === "playing" && run.campDestruction) {
+    write(state, r2Run ? "敌军生产已停止 · 仍需撤离" : "敌营已毁 · 清除剩余敌人");
+  }
   for (const [id, button] of entries(controls)) {
     const pressed = String(selection === id);
     if (button.getAttribute("aria-pressed") !== pressed) button.setAttribute("aria-pressed", pressed);
@@ -196,13 +241,14 @@ function updateHud(aim: Point | undefined): void {
   const visible = Boolean(hover && run.isVisible(hover));
   const tile = visible && hover ? field.map.getCell(hover) : undefined;
   const building = visible && hover ? field.map.getBuilding(hover) : undefined;
-  const terrainLabel = tile?.terrain === "dirt" ? "土 " + tile.hp + "/" + tile.maxHp + " HP"
+  const terrainLabel = tile?.terrain === "dirt" ? "土 " + (r2Run ? "Lv." + tile.terrainLevel + " · " : "") + tile.hp + "/" + tile.maxHp + " HP"
     : tile?.terrain === "rock" ? "岩石" : tile?.terrain === "water" ? "水面" : "空地";
   const support = building?.kind === "tower" && hover ? field.map.towerSupportAt(hover) : undefined;
   const placement = hover && selection ? run.placement(selection, hover) : undefined;
   write(inspect, hover && tile ? "(" + hover.col + ", " + hover.row + ") · "
     + (building?.kind === "wall" ? "围墙 " + building.hp + " HP"
       : support === "ground" && building ? "空地塔 " + building.hp + "/" + building.maxHp + " HP"
+      : building && field.map.isBase(building) ? "基地 " + building.hp + "/" + building.maxHp + " HP"
       : support === "soil" ? "土台塔 · " + (armory.towerOrigins(hover).length ? terrainLabel : "当前无合法炮口")
       : terrainLabel)
     + (placement ? " · " + (placementErrors[placement] ?? "当前无法执行") : "") : "");
@@ -216,14 +262,14 @@ function updateHud(aim: Point | undefined): void {
     playerX: x, playerY: y, playerCol: col, playerRow: row, hoverCol: hover?.col, hoverRow: hover?.row,
     hoverVisible: visible, hoverTerrain: tile?.terrain, hoverHp: tile?.hp, hoverBuilding: building?.kind,
     hoverWallHp: building?.kind === "wall" ? building.hp : undefined, seed: field.world.effectiveSeed,
-    fingerprint: field.fingerprint, version: R1.version,
+    fingerprint: field.fingerprint, version: r2Run ? "R2" : R1.version,
     ...(showMetrics ? {
-      contentVersion: R1.contentVersion, hoverTowerSupport: support,
+      contentVersion: r2Run ? R2.contentVersion : R1.contentVersion, hoverTowerSupport: support,
       hoverTowerHp: building?.kind === "tower" ? building.hp : undefined,
       hoverTowerDismantlesAt: building?.kind === "tower" ? building.dismantlesAt : undefined,
       latestTowerShot: latestTowerShot ? JSON.stringify(latestTowerShot) : undefined,
       ...forces.stats, ...armory.ledger,
-      elapsedMs: run.time, endedAt: run.endedAt, shotsFired: armory.pistolFires,
+      elapsedMs: run.time, endedAt: run.endedAt, shotsFired: armory.shotsFired,
       firstIncomeAt: armory.firstMiningAt, firstTowerAt: armory.firstTowerAt, firstWallAt: armory.firstWallAt,
       towerHits: armory.towerHits, towerFirstHitAt: armory.firstTowerHitAt,
       firstEnemyHitAt: armory.firstEnemyHitAt, firstCampHitAt: armory.firstCampHitAt,
@@ -232,8 +278,17 @@ function updateHud(aim: Point | undefined): void {
       visibleEnemies: JSON.stringify(forces.enemies.filter((enemy) => run.isVisible(worldToCell(enemy.point.x, enemy.point.y)))
         .map((enemy) => ({ id: enemy.id, x: enemy.point.x, y: enemy.point.y, hp: enemy.hp,
           stance: enemy.stance, towerId: enemy.tower?.id }))),
+      ...(r2Run ? {
+        runId: r2Run.runId, permit: r2Run.progression.permit,
+        blueprints: JSON.stringify(r2Run.weapons.discoveredBlueprints),
+        knownBlueprints: JSON.stringify(r2Run.weapons.ownedBlueprints),
+        smgFires: armory.smgFires, slot: armory.weapons.slot, reserve: reserve ?? "infinite",
+        firstBaseAt: armory.firstBaseAt, firstSmgAt: armory.firstSmgAt,
+        ...r2Run.milestones, workingBases: r2Run.workingBases,
+      } : {}),
     } : {}),
   };
+  if (r2Run) r2Ui?.render(r2Run);
   for (const [key, value] of entries(hud)) {
     const next = value === undefined ? "" : String(value);
     if (status.dataset[key] !== next) status.dataset[key] = next;
@@ -241,6 +296,7 @@ function updateHud(aim: Point | undefined): void {
 }
 
 function frame(stamp: number): void {
+  if (!run) return;
   const delta = Math.min(100, lastFrame === undefined ? 0 : stamp - lastFrame);
   elapsed += delta;
   lastFrame = stamp;
@@ -257,7 +313,7 @@ function frame(stamp: number): void {
     terminalVisualMs = Math.min(500, terminalVisualMs + delta);
   }
   view.render(run, aim, selection, run.time + terminalVisualMs);
-  updateHud(aim);
+  updateHud(run, aim);
   requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
+if (run) requestAnimationFrame(frame);

@@ -6,9 +6,8 @@ const R1_LAYOUT_RECIPE = { id: "estd.r1.southern-opening", version: 1 } as const
 export const R1_CAMP = { col: 29, row: 92 } as const;
 export const R1_ENTRY = { col: 28, row: 92 } as const;
 
-export function createR1World(seed: number) {
-  const world = generateExpeditionWorld(seed);
-  const layout = world.layout.map((row) => [...row.replaceAll("G", ".")]);
+export function applySouthernOpening(rows: readonly string[]): string[] {
+  const layout = rows.map((row) => [...row.replaceAll("G", ".")]);
   const { col, row } = GENERATED_SPAWN;
 
   // The seeded world surrounds a repeatable southern opening and a wall frontage.
@@ -31,7 +30,12 @@ export function createR1World(seed: number) {
   layout[89][27] = "+";
   layout[89][28] = "+";
 
-  const rows = layout.map((line) => line.join(""));
+  return layout.map((line) => line.join(""));
+}
+
+export function createR1World(seed: number) {
+  const world = generateExpeditionWorld(seed);
+  const rows = applySouthernOpening(world.layout);
   const map = new TerrainMap(rows, { towerPlacement: "dual", autoMerge: false });
   let fingerprint = 2166136261;
   for (const line of rows) for (const tile of line) fingerprint = Math.imul(fingerprint ^ tile.charCodeAt(0), 16777619);

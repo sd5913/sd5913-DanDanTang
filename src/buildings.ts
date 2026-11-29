@@ -279,22 +279,22 @@ export class BuildingStore {
     return winner;
   }
 
-  markTowerDismantling(cell: GridPosition, expectedId: string, endsAtMs: number): Building | undefined {
-    const tower = this.get(cell);
-    if (tower?.kind !== "tower" || tower.id !== expectedId || tower.dismantlesAt !== undefined
+  markDismantling(cell: GridPosition, kind: "tower" | "technology", expectedId: string, endsAtMs: number): Building | undefined {
+    const building = this.get(cell);
+    if (building?.kind !== kind || building.id !== expectedId || building.dismantlesAt !== undefined
       || !Number.isFinite(endsAtMs) || endsAtMs < 0) return undefined;
-    const pending = Object.freeze({ ...tower, dismantlesAt: endsAtMs });
+    const pending = Object.freeze({ ...building, dismantlesAt: endsAtMs });
     this.#occupied.set(this.index(cell), pending);
     this.#readyGroups.clear();
     return pending;
   }
 
-  cancelTowerDismantling(cell: GridPosition, expectedId: string): Building | undefined {
+  cancelDismantling(cell: GridPosition, kind: "tower" | "technology", expectedId: string): Building | undefined {
     const pending = this.get(cell);
-    if (pending?.kind !== "tower" || pending.id !== expectedId) return undefined;
-    const { dismantlesAt, ...tower } = pending;
+    if (pending?.kind !== kind || pending.id !== expectedId) return undefined;
+    const { dismantlesAt, ...building } = pending;
     if (dismantlesAt === undefined) return undefined;
-    const restored = Object.freeze(tower);
+    const restored = Object.freeze(building);
     this.#occupied.set(this.index(cell), restored);
     this.#readyGroups.clear();
     return restored;

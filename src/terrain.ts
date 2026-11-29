@@ -67,8 +67,7 @@ export type DigResult =
 const EMPTY: TerrainCell = Object.freeze({
   terrain: "empty", terrainLevel: 0, buildingId: null, hp: 0, maxHp: 0,
 });
-function dirt(level: keyof typeof TERRAIN_HP_BY_LEVEL): TerrainCell {
-  const maxHp = TERRAIN_HP_BY_LEVEL[level];
+function dirt(level: number, maxHp: number): TerrainCell {
   return Object.freeze({ terrain: "dirt", terrainLevel: level, buildingId: null, hp: maxHp, maxHp });
 }
 
@@ -82,8 +81,8 @@ const MARKER_CELLS = new Map<string, TerrainCell>([
   [".", EMPTY],
   ["G", EMPTY],
   ["S", EMPTY],
-  ["+", dirt(1)],
-  ["2", dirt(2)],
+  ["+", dirt(1, TERRAIN_HP_BY_LEVEL[1])],
+  ["2", dirt(2, TERRAIN_HP_BY_LEVEL[2])],
   ["#", ROCK],
   ["~", WATER],
 ]);
@@ -96,6 +95,9 @@ export interface TerrainOptions {
   readonly buildingBalance?: BuildingBalanceId;
   readonly towerEvolution?: boolean;
   readonly towerPlacement?: TowerPlacement;
+  readonly r2Base?: boolean;
+  readonly strataHp?: readonly [number, number, number];
+  readonly reservedBuildingCells?: readonly GridPosition[];
 }
 
 function towerSupport(cell: TerrainCell | undefined, placement: TowerPlacement): TowerSupport | undefined {
@@ -124,6 +126,8 @@ export class TerrainMap implements TerrainReader {
   readonly #biomes?: readonly (readonly BiomeId[])[];
   readonly #buildings: BuildingStore;
   readonly #autoMerge: boolean;
+  readonly #allowsPassableBase: boolean;
+  readonly #reservedBuildingCells: ReadonlySet<number>;
   #chunks: TerrainChunk[];
   #revision = 0;
   #navigationRevision = 0;
@@ -133,6 +137,7 @@ export class TerrainMap implements TerrainReader {
     this.buildingBalance = options.buildingBalance ?? "control";
     this.towerPlacement = options.towerPlacement ?? "empty";
     this.#autoMerge = options.autoMerge ?? BUILDING_SYNTHESIS_CONFIG.autoMerge;
+    this.#allowsPassableBase = options.r2Base ?? false;
     this.rows = this.#layout.length;
     this.columns = this.#layout[0]?.length ?? 0;
     if (this.columns === 0 || this.rows % CHUNK_ROWS !== 0 || this.#layout.some((row) => row.length !== this.columns)) {
@@ -142,6 +147,9 @@ export class TerrainMap implements TerrainReader {
       throw new RangeError("Biome metadata must match the terrain dimensions");
     }
     this.#biomes = options.biomes?.map((row) => [...row]);
+    const reserved = options.reservedBuildingCells ?? [];
+    if (reserved.some((cell) => !this.isInside(cell))) throw new RangeError("Reserved building cells must be inside the map");
+    this.#reservedBuildingCells = new Set(reserved.map(({ col, row }) => row * this.columns + col));
     this.#buildings = new BuildingStore(this.columns, this.buildingBalance, options.towerEvolution);
     const spawnRow = this.#layout.findIndex((row) => row.includes("S"));
     const spawnCol = this.#layout[spawnRow]?.indexOf("S") ?? -1;
@@ -152,10 +160,18 @@ export class TerrainMap implements TerrainReader {
     }
     this.spawn = Object.freeze({ col: spawnCol, row: spawnRow });
 
+    const markers = new Map(MARKER_CELLS);
+    if (options.strataHp) {
+      for (const [index, marker] of ["+", "2", "3"].entries()) {
+        const hp = options.strataHp[index];
+        if (!Number.isSafeInteger(hp) || hp <= 0) throw new RangeError("Strata HP must be a positive integer");
+        markers.set(marker, dirt(index + 1, hp));
+      }
+    }
     this.#initialChunks = Array.from({ length: this.rows / CHUNK_ROWS }, (_, chunkRow) => {
       const firstRow = chunkRow * CHUNK_ROWS;
       return this.#layout.slice(firstRow, firstRow + CHUNK_ROWS).map((row) => Array.from(row, (marker) => {
-        const cell = MARKER_CELLS.get(marker);
+        const cell = markers.get(marker);
         if (!cell) throw new Error(`Invalid test map marker: ${marker}`);
         return cell;
       }));
@@ -208,7 +224,7 @@ export class TerrainMap implements TerrainReader {
   isWalkable(position: GridPosition): boolean {
     if (!this.isInside(position) || this.cellRow(position.row)[position.col].terrain !== "empty") return false;
     const building = this.#buildings.get(position);
-    return !building || this.isGroundTower(building);
+    return !building || this.isPassableStructure(building);
   }
 
   getWalkableNeighbors({ col, row }: GridPosition): GridPosition[] {
@@ -253,32 +269,59 @@ export class TerrainMap implements TerrainReader {
     return building.kind === "tower" && this.towerPlacement === "dual" && this.towerSupportAt(building.cell) === "ground";
   }
 
+  isBase(building: Building): boolean {
+    return this.#allowsPassableBase && building.kind === "technology"
+      && this.isInside(building.cell) && this.cellRow(building.cell.row)[building.cell.col].terrain === "empty";
+  }
+
+  isPassableStructure(building: Building): boolean {
+    return this.isGroundTower(building) || this.isBase(building);
+  }
+
   private changesMovementBlocker(building: Building): boolean {
-    return !this.isMountedTower(building) && !this.isGroundTower(building);
+    return !this.isMountedTower(building) && !this.isPassableStructure(building);
   }
 
   getAttackableBuilding(position: GridPosition): Building | undefined {
     const building = this.getBuilding(position);
     if (!building || this.isMountedTower(building)) return;
-    if (building.dismantlesAt === undefined || this.isGroundTower(building)) return building;
+    if (building.dismantlesAt === undefined || this.isPassableStructure(building)) return building;
   }
 
   canPlaceBuilding(kind: BuildingKind, position: GridPosition): boolean {
     const cell = this.getCell(position);
-    return cell !== undefined && cell.buildingId === null && supportsBuildingTerrain(cell, kind, this.towerPlacement);
+    return cell !== undefined && cell.buildingId === null
+      && !this.#reservedBuildingCells.has(position.row * this.columns + position.col)
+      && supportsBuildingTerrain(cell, kind, this.towerPlacement);
   }
 
   markTowerDismantling(cell: GridPosition, expectedId: string, endsAtMs: number): Building | undefined {
     const tower = this.getBuilding(cell);
     if (!tower || (!this.isMountedTower(tower) && !this.isGroundTower(tower))) return undefined;
-    const marked = this.#buildings.markTowerDismantling(cell, expectedId, endsAtMs);
+    const marked = this.#buildings.markDismantling(cell, "tower", expectedId, endsAtMs);
     if (marked) this.advanceRevision(false);
     return marked;
   }
 
   cancelTowerDismantling(cell: GridPosition, expectedId: string): Building | undefined {
     if (!this.isInside(cell)) return undefined;
-    const restored = this.#buildings.cancelTowerDismantling(cell, expectedId);
+    const restored = this.#buildings.cancelDismantling(cell, "tower", expectedId);
+    if (restored) this.advanceRevision(false);
+    return restored;
+  }
+
+  markBaseDismantling(cell: GridPosition, expectedId: string, endsAtMs: number): Building | undefined {
+    const building = this.getBuilding(cell);
+    if (!building || !this.isBase(building)) return;
+    const marked = this.#buildings.markDismantling(cell, "technology", expectedId, endsAtMs);
+    if (marked) this.advanceRevision(false);
+    return marked;
+  }
+
+  cancelBaseDismantling(cell: GridPosition, expectedId: string): Building | undefined {
+    const building = this.getBuilding(cell);
+    if (!building || !this.isBase(building)) return;
+    const restored = this.#buildings.cancelDismantling(cell, "technology", expectedId);
     if (restored) this.advanceRevision(false);
     return restored;
   }

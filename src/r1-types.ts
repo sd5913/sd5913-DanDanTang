@@ -13,8 +13,8 @@ export interface R1Shot {
   readonly from: Point;
   readonly to: Point;
   readonly at: number;
-  readonly source: "pistol" | "tower";
+  readonly source: "pistol" | "smg" | "tower";
   readonly hit: "soil" | "enemy" | "camp" | "blocked" | "miss";
 }
 
-export type R1Placement = "tower" | "wall" | "salvage";
+export type R1Placement = "tower" | "wall" | "base" | "salvage";

@@ -9,6 +9,8 @@ import { R1 } from "./r1-config.ts";
 import type { R1Placement } from "./r1-types.ts";
 import { ExplorationFog } from "./fog.ts";
 import { createR1World, R1_CAMP, R1_ENTRY } from "./r1-world.ts";
+import type { R2World } from "./r2-world.ts";
+import type { R2Progression, R2Weapons } from "./r2-progression.ts";
 
 export type R1Phase = "playing" | "won" | "lost";
 export type R1EnemyKilled = { readonly id: number; readonly point: Point; readonly at: number };
@@ -18,8 +20,14 @@ export function r1Outcome(health: number, campHp: number, standing: number, spaw
   return campHp <= 0 && standing === 0 && spawned === killed ? "won" : "playing";
 }
 
+interface CombatSetup {
+  readonly field: ReturnType<typeof createR1World> | R2World;
+  readonly progression: R2Progression;
+  readonly weapons: R2Weapons;
+}
+
 export class R1Run {
-  readonly field: ReturnType<typeof createR1World>;
+  readonly field: ReturnType<typeof createR1World> | R2World;
   readonly player: Player;
   readonly fog: ExplorationFog;
   readonly armory: R1Armory;
@@ -33,11 +41,11 @@ export class R1Run {
   campDestruction?: R1CampDestroyed;
   private lastFogCell?: GridPosition;
 
-  constructor(seed: number, onEnemyKilled?: (result: R1EnemyKilled) => void) {
-    this.field = createR1World(seed);
+  constructor(seed: number, onEnemyKilled?: (result: R1EnemyKilled) => void, setup?: CombatSetup) {
+    this.field = setup?.field ?? createR1World(seed);
     this.player = new Player(this.field.map.spawn);
     this.fog = new ExplorationFog(this.field.map.columns, this.field.map.rows);
-    this.armory = new R1Armory(this.field.map);
+    this.armory = new R1Armory(this.field.map, setup?.progression, setup?.weapons);
     this.forces = new R1Enemies(this.field.map, R1_CAMP, R1_ENTRY, this.field.map.spawn, (event) => {
       this.campDestruction = event;
     });
@@ -82,7 +90,7 @@ export class R1Run {
   step(horizontal: number, vertical: number, aim: Point | undefined, dt = R1.stepMs): void {
     if (this.phase !== "playing") return;
     this.time += dt;
-    this.player.move(horizontal, vertical, dt, this.field.map);
+    this.player.move(horizontal, vertical, dt, this.field.map, this.armory.progression?.effects.moveMultiplier);
     this.reveal();
     this.armory.advance(this.time);
     if (aim) this.shoot(aim);
@@ -91,22 +99,35 @@ export class R1Run {
       if (this.health <= 0 || (this.hurtAt !== undefined && at - this.hurtAt < R1.player.hurtGraceMs)) return;
       this.hurtAt = at;
       this.health = Math.max(0, this.health - damage);
+      this.onHurt();
     });
-    const { spawned, killed } = this.forces.stats;
-    this.phase = r1Outcome(this.health, this.forces.camp.hp, this.forces.enemies.length, spawned, killed);
-    if (this.phase === "playing") {
-      this.armory.settleSalvage(this.time, (id) => this.forces.clearGroundTowerTargets(id));
-    } else {
-      this.endedAt = this.time;
-      this.armory.cancelSalvage();
-      this.forces.clearGroundTowerTargets();
-    }
+    this.resolveStep(dt);
   }
 
-  private reveal(): void {
+  protected onHurt(): void {}
+
+  protected resolveStep(_dt: number): void {
+    const { spawned, killed } = this.forces.stats;
+    const outcome = r1Outcome(this.health, this.forces.camp.hp, this.forces.enemies.length, spawned, killed);
+    if (outcome === "playing") this.settleConstruction();
+    else this.finish(outcome);
+  }
+
+  protected settleConstruction(): void {
+    this.armory.settleSalvage(this.time, (id) => this.forces.clearGroundTowerTargets(id));
+  }
+
+  protected finish(outcome: Exclude<R1Phase, "playing">): void {
+    this.phase = outcome;
+    this.endedAt = this.time;
+    this.armory.cancelSalvage();
+    this.forces.clearGroundTowerTargets();
+  }
+
+  protected reveal(force = false): void {
     const cell = this.player.cell;
-    if (this.lastFogCell?.col === cell.col && this.lastFogCell.row === cell.row) return;
+    if (!force && this.lastFogCell?.col === cell.col && this.lastFogCell.row === cell.row) return;
     this.lastFogCell = cell;
-    this.fog.reveal(cell);
+    this.fog.reveal(cell, undefined, this.armory.progression?.effects.visionRadius);
   }
 }

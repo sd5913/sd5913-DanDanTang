@@ -11,8 +11,9 @@ export const PIERCING_FALLBACK = Object.freeze({ range: 3, damage: 2 });
 const CORNER_EPSILON = 1e-9;
 export const TARGET_DISTANCE_EPSILON = 1e-9;
 
-export type TowerRayMap = TerrainReader & Partial<Pick<TerrainMap, "getBuilding" | "isGroundTower">>;
-type RayCells = Pick<TowerRayMap, "getCell" | "getBuilding" | "isGroundTower">;
+type RayStructures = Partial<Pick<TerrainMap, "getBuilding" | "isGroundTower" | "isPassableStructure">>;
+export type TowerRayMap = TerrainReader & RayStructures;
+type RayCells = Pick<TerrainReader, "getCell"> & RayStructures;
 export type TowerRayBlocker =
   | "BLOCKED_BY_FRIENDLY_WALL"
   | "BLOCKED_BY_SOLID_TERRAIN"
@@ -34,7 +35,7 @@ function towerRayBlocker(map: RayCells, cell: GridPosition, wallSynergy: boolean
   if (tile.buildingId === null) return;
   const building = map.getBuilding?.(cell);
   if (building?.kind === "wall") return wallSynergy ? undefined : "BLOCKED_BY_FRIENDLY_WALL";
-  if (building && map.isGroundTower?.(building)) return;
+  if (building && (map.isPassableStructure?.(building) ?? map.isGroundTower?.(building))) return;
   return "BLOCKED_BY_STRUCTURE";
 }
 

@@ -6,6 +6,7 @@
 }
 .r1-page * { box-sizing: border-box; }
 .r1-page body { margin: 0; }
+.r1-page [hidden] { display: none !important; }
 .r1-page h1, .r1-page h2, .r1-page p, .r1-page dl, .r1-page dd { margin: 0; }
 .r1-workbench { width: min(calc(100% - 36px), 1360px); margin: 0 auto; padding: 16px 0 20px; }
 .r1-header { display: flex; justify-content: space-between; align-items: end; gap: 14px; margin-bottom: 12px; }
@@ -33,6 +34,12 @@
 .r1-actions button:hover, .r1-actions button[aria-pressed="true"] { border-color: #a3d9c2; background: #36594e; }
 .r1-actions button:disabled { opacity: 0.55; cursor: default; }
 .r1-inspect { min-height: 1.4em; }
+.r2-panel { max-width: 610px; padding: 16px; margin-bottom: 12px; background: #182527; border: 1px solid #486459; display: grid; gap: 10px; }
+.r2-panel h2 { font-size: 1.1rem; }
+.r2-import { color: #a8beb6; font-size: 0.85rem; display: grid; gap: 3px; }
+#r2-options { display: grid; gap: 6px; margin-top: 6px; }
+#r2-options button { color: #dbeee4; background: #253a37; border: 1px solid #486459; padding: 5px; cursor: pointer; }
+#r2-activity { color: #efbd85; }
 @media (max-width: 760px) {
   .r1-layout { grid-template-columns: minmax(0, 1fr); }
   .r1-board { height: 66svh; min-height: 340px; }

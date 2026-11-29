@@ -37,11 +37,11 @@ export class Player {
     this.#position = cellCenter(spawn);
   }
 
-  move(horizontal: number, vertical: number, deltaMs: number, map: Pick<TerrainReader, 'isWalkable'>): void {
+  move(horizontal: number, vertical: number, deltaMs: number, map: Pick<TerrainReader, 'isWalkable'>, speedMultiplier = 1): void {
     const inputLength = Math.hypot(horizontal, vertical);
     if (inputLength === 0 || deltaMs <= 0) return;
 
-    const distance = MOVE_SPEED * Math.min(deltaMs, MAX_FRAME_MS) / 1_000;
+    const distance = MOVE_SPEED * speedMultiplier * Math.min(deltaMs, MAX_FRAME_MS) / 1_000;
     const dx = (horizontal / inputLength) * distance;
     const dy = (vertical / inputLength) * distance;
 

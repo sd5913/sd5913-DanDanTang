@@ -1,6 +1,8 @@
 import { cellCenter, PLAYER_HALF_SIZE, TILE_SIZE, worldToCell } from "./player.ts";
 import type { Point } from "./player.ts";
 import { R1 } from "./r1-config.ts";
+import { R2 } from "./r2-config.ts";
+import { R2Run } from "./r2-run.ts";
 import type { R1EnemyKilled, R1Run } from "./r1-run.ts";
 import type { R1Placement } from "./r1-types.ts";
 
@@ -74,7 +76,7 @@ export class R1View {
       const tile = map.getCell(at)!;
       const x = col * TILE_SIZE;
       const y = row * TILE_SIZE;
-      ctx.fillStyle = tile.terrain === "dirt" ? "#8d6248" : tile.terrain === "rock" ? "#414850"
+      ctx.fillStyle = tile.terrain === "dirt" ? tile.terrainLevel === 3 ? "#6e597e" : tile.terrainLevel === 2 ? "#8e7147" : "#8d6248" : tile.terrain === "rock" ? "#414850"
         : tile.terrain === "water" ? "#214f61" : "#25352f";
       ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
       ctx.strokeStyle = "#ffffff16";
@@ -107,6 +109,13 @@ export class R1View {
         ctx.strokeStyle = "#e4b185";
         ctx.strokeRect(x - 10, y - 10, 20, 20);
         this.label(String(building.hp), x, y + 3);
+      } else if (map.isBase(building)) {
+        const half = R2.base.groundHalfSize;
+        ctx.fillStyle = building.dismantlesAt === undefined ? "#597f9a" : "#ffcd85";
+        ctx.fillRect(x - half, y - half, half * 2, half * 2);
+        ctx.strokeStyle = "#b4ddf0";
+        ctx.strokeRect(x - half + 2, y - half + 2, half * 2 - 4, half * 2 - 4);
+        if (building.hp < building.maxHp) this.label(String(building.hp), x, y + 3);
       } else if (building.kind === "tower") {
         const ground = map.isGroundTower(building);
         const halfSize = ground ? R1.tower.groundHalfSize : 6;
@@ -123,6 +132,18 @@ export class R1View {
           ctx.fillRect(x - halfSize, y + halfSize + 2, halfSize * 2 * building.hp / building.maxHp, 2);
         }
       }
+    }
+
+    if (run instanceof R2Run) {
+      for (const { cell, bonus } of run.pickups) {
+        const { x, y } = cellCenter(cell);
+        ctx.fillStyle = bonus ? "#efbf6e" : "#86c9e8";
+        ctx.fillRect(x - 5, y - 5, 10, 10);
+        this.label("◇", x, y + 3);
+      }
+      const { x, y } = cellCenter(run.expedition.extraction);
+      this.disk({ x, y }, 10, "#c0efc9", false);
+      this.label("E", x, y + 3);
     }
 
     const { camp } = run.forces;
@@ -180,7 +201,7 @@ export class R1View {
       const age = visualTime - shot.at;
       if (age > 145) continue;
       ctx.globalAlpha = Math.max(0, 1 - age / 145);
-      const color = shot.source === "tower" ? "#a4f5e0" : "#ffe3a5";
+      const color = shot.source === "tower" ? "#a4f5e0" : shot.source === "smg" ? "#a5ddef" : "#ffe3a5";
       this.line(shot.from, shot.to, color, 1.7);
       if (shot.hit !== "miss") this.disk(shot.to, shot.hit === "soil" ? 3 : 2, color);
       ctx.globalAlpha = 1;

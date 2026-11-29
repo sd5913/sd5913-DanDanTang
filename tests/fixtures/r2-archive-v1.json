@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "contentVersion": "r2.0",
+  "description": "R2 archive replay from a fresh profile. Simulate one failed run without committing it and compare contents after each result.",
+  "runs": [
+    {
+      "id": "run.replay-first",
+      "outcome": "success",
+      "newBlueprints": [
+        "blueprint.smg.i"
+      ],
+      "expectStatus": "saved",
+      "archivedBlueprints": [
+        "blueprint.smg.i"
+      ],
+      "receipts": 1
+    },
+    {
+      "id": "run.replay-lost",
+      "outcome": "failure",
+      "newBlueprints": [
+        "blueprint.smg.ii",
+        "blueprint.smg.iii"
+      ],
+      "expectStatus": "corrupt",
+      "archivedBlueprints": [
+        "blueprint.smg.i"
+      ],
+      "receipts": 1
+    },
+    {
+      "id": "run.replay-return",
+      "outcome": "success",
+      "newBlueprints": [
+        "blueprint.smg.ii",
+        "blueprint.smg.iii"
+      ],
+      "expectStatus": "saved",
+      "archivedBlueprints": [
+        "blueprint.smg.i",
+        "blueprint.smg.ii",
+        "blueprint.smg.iii"
+      ],
+      "receipts": 2
+    },
+    {
+      "id": "run.replay-return",
+      "outcome": "success",
+      "newBlueprints": [
+        "blueprint.smg.ii",
+        "blueprint.smg.iii"
+      ],
+      "expectStatus": "already-saved",
+      "archivedBlueprints": [
+        "blueprint.smg.i",
+        "blueprint.smg.ii",
+        "blueprint.smg.iii"
+      ],
+      "receipts": 2
+    }
+  ]
+}
