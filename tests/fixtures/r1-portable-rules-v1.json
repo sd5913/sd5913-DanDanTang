@@ -1,0 +1,172 @@
+{
+  "schemaVersion": 1,
+  "contentVersion": "r1.0",
+  "units": {
+    "cell": ["column", "row"],
+    "world": ["xPx", "yPx"],
+    "tileSizePx": 24,
+    "origin": "top-left",
+    "xDirection": "right",
+    "yDirection": "down",
+    "cellCenter": "[(column + 0.5) * tileSizePx, (row + 0.5) * tileSizePx]",
+    "time": "simulation milliseconds",
+    "distance": "continuous world pixels",
+    "health": "HP",
+    "money": "coins"
+  },
+  "execution": {
+    "commandOrder": "Array order. Absolute atMs values count from start of the case. After each command, assert all listed expected fields.",
+    "terrainMarkers": { "#": "rock", ".": "empty", "+": "soil level 1" },
+    "terrainEdits": "Fill map, paint border if present, apply row overrides, apply case tile edits, and finally mark the player spawn.",
+    "armoryCases": "Fixture-only inputs set the player's location, visibility, body positions and replay already-confirmed death IDs. They do not qualify as normal-player acquisition.",
+    "siegeCases": "Advance at the specified step, using a final partial step to reach an exact deadline. Wait stops on the first completed step matching its condition. Walls with 400 HP are fixture-only so measurement windows cannot end early.",
+    "timingTolerance": "Timestamp ranges are inclusive. Shot contact, attack totals and HP are checked independently of frame schedules. Individual continuous positions need not match.",
+    "roundCases": "A discarded or inactive unit cannot be counted as a combat death or create a reward."
+  },
+  "maps": {
+    "boxed-floor": { "columns": 24, "rows": 32, "fill": ".", "border": "#" },
+    "single-siege-lane": {
+      "columns": 11,
+      "rows": 32,
+      "fill": "#",
+      "rowOverrides": [{ "row": 15, "tiles": "#.........#" }]
+    }
+  },
+  "armoryCases": [
+    {
+      "id": "r1.soil.hp-and-reward",
+      "weaponId": "weapon.pistol",
+      "setup": {
+        "mapId": "boxed-floor",
+        "playerCell": [2, 5],
+        "tiles": [{ "cell": [5, 5], "marker": "+" }, { "cell": [6, 5], "marker": "+" }]
+      },
+      "commands": [
+        { "action": "fire", "atMs": 0, "aimCell": [6, 5], "expect": { "hit": "soil", "tileStates": [{ "cell": [5, 5], "terrain": "dirt", "hp": 4 }], "wallet": { "gold": 0 } } },
+        { "action": "fire", "atMs": 200, "aimCell": [6, 5], "expect": { "hit": "soil", "tileStates": [{ "cell": [5, 5], "terrain": "dirt", "hp": 3 }], "wallet": { "gold": 0 } } },
+        { "action": "fire", "atMs": 400, "aimCell": [6, 5], "expect": { "hit": "soil", "tileStates": [{ "cell": [5, 5], "terrain": "dirt", "hp": 2 }], "wallet": { "gold": 0 } } },
+        { "action": "fire", "atMs": 600, "aimCell": [6, 5], "expect": { "hit": "soil", "tileStates": [{ "cell": [5, 5], "terrain": "dirt", "hp": 1 }, { "cell": [6, 5], "terrain": "dirt", "hp": 5 }], "wallet": { "gold": 0, "mining": 0 } } },
+        { "action": "fire", "atMs": 800, "aimCell": [2, 7], "expect": { "hit": "miss", "tileStates": [{ "cell": [5, 5], "terrain": "dirt", "hp": 1 }], "wallet": { "gold": 0, "mining": 0 } } },
+        { "action": "movePlayer", "atMs": 900, "cell": [4, 5] },
+        { "action": "fire", "atMs": 1000, "aimCell": [6, 5], "expect": { "hit": "soil", "tileStates": [{ "cell": [5, 5], "terrain": "empty", "hp": 0, "walkable": true }, { "cell": [6, 5], "terrain": "dirt", "hp": 5 }], "wallet": { "gold": 2, "mining": 2 } } },
+        { "action": "fire", "atMs": 1200, "aimCell": [6, 5], "expect": { "hit": "soil", "tileStates": [{ "cell": [5, 5], "terrain": "empty", "hp": 0 }, { "cell": [6, 5], "terrain": "dirt", "hp": 4 }], "wallet": { "gold": 2, "mining": 2 } } }
+      ]
+    },
+    {
+      "id": "r1.build.remote-tower-near-wall",
+      "setup": {
+        "mapId": "boxed-floor",
+        "playerCell": [2, 5],
+        "tiles": [{ "cell": [7, 5], "marker": "+" }]
+      },
+      "commands": [
+        { "action": "buy", "atMs": 0, "contentId": "building.basic_tower", "cell": [7, 5], "visible": true, "expect": { "denial": "insufficient-gold", "wallet": { "gold": 0, "spending": 0 } } },
+        { "action": "creditDeaths", "atMs": 0, "enemyInstanceIds": [100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 100], "expect": { "wallet": { "gold": 10, "kills": 10, "spending": 0 } } },
+        { "action": "buy", "atMs": 10, "contentId": "building.basic_tower", "cell": [7, 5], "visible": false, "expect": { "denial": "not-visible", "wallet": { "gold": 10, "spending": 0 } } },
+        { "action": "buy", "atMs": 20, "contentId": "building.basic_wall", "cell": [6, 5], "visible": true, "expect": { "denial": "too-far", "wallet": { "gold": 10, "spending": 0 } } },
+        {
+          "action": "buy", "atMs": 30, "contentId": "building.basic_wall", "cell": [3, 5], "visible": true,
+          "bodies": [{ "id": 200, "contentId": "enemy.soldier", "centerPx": [96.5, 132], "radiusPx": 2.5, "hp": 6 }],
+          "expect": { "denial": "occupied", "tileStates": [{ "cell": [3, 5], "terrain": "empty", "hp": 0, "walkable": true }], "wallet": { "gold": 10, "spending": 0 } }
+        },
+        {
+          "action": "buy", "atMs": 40, "contentId": "building.basic_tower", "cell": [7, 5], "visible": true,
+          "expect": { "denial": null, "tileStates": [{ "cell": [7, 5], "terrain": "dirt", "hp": 5, "walkable": false, "buildingContentId": "building.basic_tower", "buildingHp": 1 }], "wallet": { "gold": 5, "spending": 5 } }
+        },
+        { "action": "movePlayer", "atMs": 100, "cell": [6, 6] },
+        {
+          "action": "buy", "atMs": 100, "contentId": "building.basic_wall", "cell": [6, 5], "visible": true,
+          "expect": { "denial": null, "tileStates": [{ "cell": [6, 5], "terrain": "empty", "hp": 0, "walkable": false, "buildingContentId": "building.basic_wall", "buildingHp": 60 }], "wallet": { "gold": 0, "spending": 10 } }
+        },
+        { "action": "dismantle", "atMs": 200, "cell": [7, 5], "visible": true, "expect": { "denial": null, "wallet": { "gold": 0, "refunds": 0 } } },
+        { "action": "advance", "atMs": 549, "expect": { "tileStates": [{ "cell": [7, 5], "hp": 5, "buildingContentId": "building.basic_tower" }], "wallet": { "gold": 0, "refunds": 0 } } },
+        { "action": "advance", "atMs": 550, "expect": { "tileStates": [{ "cell": [7, 5], "hp": 5, "walkable": false, "buildingContentId": null }], "wallet": { "gold": 2, "refunds": 2, "spending": 10 } } },
+        { "action": "buy", "atMs": 551, "contentId": "building.basic_tower", "cell": [7, 5], "visible": true, "expect": { "denial": "redeploying", "wallet": { "gold": 2, "refunds": 2, "spending": 10 } } },
+        { "action": "advance", "atMs": 1350, "expect": { "wallet": { "gold": 2, "refunds": 2, "spending": 10 } } }
+      ]
+    }
+  ],
+  "siege": {
+    "setup": {
+      "mapId": "single-siege-lane",
+      "playerCell": [1, 15],
+      "knownActivityCell": [1, 15],
+      "camp": { "contentId": "camp.southern", "cell": [10, 15], "entryCell": [9, 15], "hp": 39 },
+      "wall": { "contentId": "building.basic_wall", "cell": [2, 15] },
+      "firstSquadSize": 6,
+      "departureDeadlineMs": 70000,
+      "initialEnemyContentId": "enemy.soldier",
+      "initialEnemyHp": 6,
+      "wallAttackIntervalMs": 650,
+      "damagePerWallAttack": 2,
+      "slotCapacity": 4,
+      "minimumBodyGapPx": -0.001
+    },
+    "pressure": {
+      "id": "r1.siege.pressure-by-attacker-count",
+      "wallHp": 400,
+      "stepMs": [16, 43],
+      "operations": [
+        "Wait for the first squad to depart using the natural camp clock.",
+        "Destroy the camp with its remaining HP to stop future production. Keep only the enemy instance IDs in the case.",
+        "Wait for every retained soldier to reach a valid wall attack position, up to 10000 ms. Sample wall attacks and lost wall HP over the next windowMs."
+      ],
+      "windowMs": 1950,
+      "contactDeadlineMs": 10000,
+      "firstHitAtMs": { "min": 68000, "max": 68550 },
+      "cases": [
+        { "id": "one-attacker", "keepEnemyInstanceIds": [1], "expect": { "attackers": 1, "hits": 3, "wallHpLost": 6, "playerHits": 0 } },
+        { "id": "three-attackers", "keepEnemyInstanceIds": [1, 2, 3], "expect": { "attackers": 3, "hits": 9, "wallHpLost": 18, "playerHits": 0 } },
+        { "id": "four-attackers", "keepEnemyInstanceIds": [1, 2, 3, 4], "expect": { "attackers": 4, "hits": 12, "wallHpLost": 24, "playerHits": 0 } }
+      ]
+    },
+    "queue": {
+      "id": "r1.siege.rear-queue",
+      "wallHp": 400,
+      "stepMs": 25,
+      "operations": [
+        "Wait for the first squad to depart and fill the valid wall attack slots.",
+        "Remember front and rear membership. Sample wall attacks over the next windowMs.",
+        "Kill one front soldier. Observe whether another soldier enters a valid attack position within replaceDeadlineMs."
+      ],
+      "contactDeadlineMs": 10000,
+      "windowMs": 650,
+      "replaceDeadlineMs": 3000,
+      "expect": { "attackers": 4, "rearAtLeast": 2, "rearAttackEvents": 0, "hits": 4, "replacement": true }
+    },
+    "breach": {
+      "id": "r1.siege.breach-and-pursuit",
+      "wallHp": 60,
+      "stepMs": 25,
+      "operations": [
+        "Run natural camp production and observe the first wall breach.",
+        "Check that combat did not remove any soldier and the wall tile became walkable.",
+        "Continue simulation until a surviving enemy physically attacks the player."
+      ],
+      "breachAtMs": { "min": 72325, "max": 72825 },
+      "playerAttackDeadlineMs": 2000,
+      "expect": { "wallHits": 30, "wallHpLost": 60, "enemyDeaths": 0, "walkable": true, "playerHitsBeforeBreach": 0, "playerAttackedAfterBreach": true }
+    }
+  },
+  "killAndReset": {
+    "id": "r1.rewards.kill-once-and-discard",
+    "seed": 12,
+    "stepMs": 10,
+    "operations": [
+      "Walk right from the starting cell for approachDurationMs. Wait for the first reserve soldier and shoot it twice using the normal pistol and its normal cooldown.",
+      "Replay the already-credited death ID at the reward boundary. Wait for a fresh soldier and discard the session. Construct a fresh session with the same seed."
+    ],
+    "approachDurationMs": 400,
+    "firstEnemyAtMs": 60850,
+    "secondShotAtMs": 61040,
+    "secondEnemyAtMs": 61700,
+    "killEnemyInstanceId": 1,
+    "expectedHpAfterFirstShot": 3,
+    "expect": { "combatDeathsBeforeDiscard": 1, "killCoinsBeforeDiscard": 1, "goldBeforeDiscard": 1, "livingBeforeDiscard": 1, "goldAfterReset": 0, "killCoinsAfterReset": 0, "livingAfterReset": 0 }
+  },
+  "outcomeCases": [
+    { "id": "r1.outcome.completed", "playerHp": 8, "campHp": 0, "standing": 0, "spawned": 6, "killed": 6, "expect": "won" },
+    { "id": "r1.outcome.cleanup-is-not-completion", "playerHp": 8, "campHp": 0, "standing": 0, "spawned": 6, "killed": 5, "expect": "playing" },
+    { "id": "r1.outcome.player-death-precedes-completion", "playerHp": 0, "campHp": 0, "standing": 0, "spawned": 6, "killed": 6, "expect": "lost" }
+  ]
+}

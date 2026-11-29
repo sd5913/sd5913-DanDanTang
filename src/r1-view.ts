@@ -1,7 +1,8 @@
 import { cellCenter, PLAYER_HALF_SIZE, TILE_SIZE, worldToCell } from "./player.ts";
 import type { Point } from "./player.ts";
 import { R1 } from "./r1-config.ts";
-import type { R1Run } from "./r1-run.ts";
+import type { R1EnemyKilled, R1Run } from "./r1-run.ts";
+import type { R1Placement } from "./r1-types.ts";
 import { terrainTowerMuzzles } from "./terrain-tower-attack.ts";
 
 const clamp = (value: number, max: number) => Math.min(Math.max(0, max), Math.max(0, value));
@@ -15,6 +16,7 @@ export class R1View {
   cameraY = 0;
   scale = 1;
   private density = 1;
+  private readonly deaths: R1EnemyKilled[] = [];
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -49,7 +51,11 @@ export class R1View {
     return { x: this.cameraX + (clientX - bounds.left) / this.scale, y: this.cameraY + (clientY - bounds.top) / this.scale };
   }
 
-  render(run: R1Run, aim?: Point, visualTime = run.time): void {
+  recordDeath(result: R1EnemyKilled): void {
+    this.deaths.push(result);
+  }
+
+  render(run: R1Run, aim?: Point, selection?: R1Placement, visualTime = run.time): void {
     const ctx = this.context;
     const { map } = run.field;
     const pixelScale = this.density * this.scale;
@@ -121,12 +127,12 @@ export class R1View {
 
     if (aim) {
       const hover = worldToCell(aim.x, aim.y);
-      if (!run.selected && run.phase === "playing") {
+      if (!selection && run.phase === "playing") {
         const end = run.armory.pistolPreview(run.player.position, aim);
         if (end) this.line(run.player.position, end, "#ffe3a530", 0.8);
       }
       const tower = run.isVisible(hover) && map.getBuilding(hover)?.kind === "tower";
-      if ((!run.selected && tower) || (run.selected === "tower" && run.placement(hover) === undefined)) {
+      if ((!selection && tower) || (selection === "tower" && run.placement(selection, hover) === undefined)) {
         for (const sector of run.armory.towerPreview(hover)) {
           if (sector.length < 2) continue;
           ctx.beginPath();
@@ -139,16 +145,16 @@ export class R1View {
           ctx.stroke();
         }
       }
-      if (run.selected) {
-        ctx.strokeStyle = run.placement(hover) === undefined ? "#87edd0" : "#f49380";
+      if (selection) {
+        ctx.strokeStyle = run.placement(selection, hover) === undefined ? "#87edd0" : "#f49380";
         ctx.lineWidth = 1.25;
         ctx.strokeRect(hover.col * TILE_SIZE + 1, hover.row * TILE_SIZE + 1, TILE_SIZE - 2, TILE_SIZE - 2);
       }
     }
 
-    for (const death of run.deaths) {
+    while (this.deaths.length && visualTime - this.deaths[0].at > 450) this.deaths.shift();
+    for (const death of this.deaths) {
       const age = visualTime - death.at;
-      if (age > 450) continue;
       ctx.globalAlpha = Math.max(0, 1 - age / 450);
       this.disk(death.point, 4 + age / 155, "#f5aa8e", false);
       ctx.globalAlpha = 1;
@@ -174,9 +180,9 @@ export class R1View {
     ctx.restore();
 
     const player = run.player.position;
-    ctx.fillStyle = visualTime - run.hurtAt < 140 ? "#ffb6a0" : "#a6f1d8";
+    ctx.fillStyle = run.hurtAt !== undefined && visualTime - run.hurtAt < 140 ? "#ffb6a0" : "#a6f1d8";
     ctx.fillRect(player.x - PLAYER_HALF_SIZE, player.y - PLAYER_HALF_SIZE, 2 * PLAYER_HALF_SIZE, 2 * PLAYER_HALF_SIZE);
-    if (aim && !run.selected && run.phase === "playing") {
+    if (aim && !selection && run.phase === "playing") {
       const dx = aim.x - player.x;
       const dy = aim.y - player.y;
       const length = Math.hypot(dx, dy);

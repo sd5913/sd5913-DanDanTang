@@ -4,7 +4,9 @@ const COLUMNS = 40;
 const ROWS_PER_REGION = 32;
 const ROWS = ROWS_PER_REGION * 3;
 export const DEFAULT_MAP_SEED = 20261120;
+export const EXPEDITION_GENERATOR_ID = "estd.expedition.world";
 export const EXPEDITION_GENERATOR_VERSION = 1;
+export const EXPEDITION_RANDOM = { id: "lcg32-numerical-recipes", version: 1 } as const;
 export const GENERATED_SPAWN = { col: 19, row: 92 } as const;
 export const GENERATED_GOAL = { col: 19, row: 4 } as const;
 export const GENERATED_ENEMY_ENTRY = { col: 30, row: 94 } as const;
@@ -80,10 +82,14 @@ const OFFSETS: readonly Anchor[] = [
 ];
 const ADJACENT: readonly Anchor[] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 
+export function nextExpeditionRandomState(state: number): number {
+  return (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+}
+
 function randomIndex(seed: number): RandomIndex {
   let state = seed >>> 0;
   return (limit) => {
-    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+    state = nextExpeditionRandomState(state);
     return Math.floor(state / 0x1_0000_0000 * limit);
   };
 }

@@ -11,6 +11,7 @@ import { ExplorationFog } from "./fog.ts";
 import { createR1World, R1_CAMP, R1_ENTRY } from "./r1-world.ts";
 
 export type R1Phase = "playing" | "won" | "lost";
+export type R1EnemyKilled = { readonly id: number; readonly point: Point; readonly at: number };
 
 export function r1Outcome(health: number, campHp: number, standing: number, spawned: number, killed: number): R1Phase {
   if (health <= 0) return "lost";
@@ -23,18 +24,16 @@ export class R1Run {
   readonly fog: ExplorationFog;
   readonly armory: R1Armory;
   readonly forces: R1Enemies;
-  readonly deaths: { point: Point; at: number }[] = [];
-  readonly targets: R1Targets;
+  private readonly targets: R1Targets;
   phase: R1Phase = "playing";
   time = 0;
   health: number = R1.player.hp;
-  hurtAt = -Infinity;
+  hurtAt?: number;
   endedAt?: number;
   campDestruction?: R1CampDestroyed;
-  selected?: R1Placement;
   private lastFogCell?: GridPosition;
 
-  constructor(seed: number) {
+  constructor(seed: number, onEnemyKilled?: (result: R1EnemyKilled) => void) {
     this.field = createR1World(seed);
     this.player = new Player(this.field.map.spawn);
     this.fog = new ExplorationFog(this.field.map.columns, this.field.map.rows);
@@ -51,7 +50,7 @@ export class R1Run {
         const body = run.forces.enemies.find((enemy) => enemy.id === id);
         if (body && run.forces.hitEnemy(id, damage, at)) {
           run.armory.creditKill(id);
-          run.deaths.push({ point: body.point, at });
+          onEnemyKilled?.({ id, point: { ...body.point }, at });
         }
       },
     };
@@ -62,17 +61,22 @@ export class R1Run {
     return this.fog.visibility(cell) === "visible";
   }
 
-  placement(cell: GridPosition): string | undefined {
-    return this.selected && this.armory.placement(this.selected, cell, this.player.position,
-      this.isVisible(cell), this.forces.enemies);
+  placement(kind: R1Placement, cell: GridPosition): string | undefined {
+    if (this.phase !== "playing") return "inactive";
+    return this.armory.placement(kind, cell, this.player.position, this.isVisible(cell), this.forces.enemies);
   }
 
-  confirm(cell: GridPosition): string | undefined {
-    if (!this.selected || this.phase !== "playing") return "inactive";
-    const error = this.armory.build(this.selected, cell, this.player.position,
-      this.isVisible(cell), this.forces.enemies, this.time);
-    if (error === undefined) this.selected = undefined;
-    return error;
+  confirm(kind: R1Placement, cell: GridPosition): string | undefined {
+    if (this.phase !== "playing") return "inactive";
+    return this.armory.build(kind, cell, this.player.position, this.isVisible(cell), this.forces.enemies, this.time);
+  }
+
+  shoot(aim: Point): void {
+    if (this.phase === "playing") this.armory.fire(this.time, this.player.position, aim, this.targets);
+  }
+
+  reload(): void {
+    if (this.phase === "playing") this.armory.reload(this.time);
   }
 
   step(horizontal: number, vertical: number, aim: Point | undefined, dt = R1.stepMs): void {
@@ -81,20 +85,16 @@ export class R1Run {
     this.player.move(horizontal, vertical, dt, this.field.map);
     this.reveal();
     this.armory.advance(this.time);
-    if (aim && !this.selected) this.armory.fire(this.time, this.player.position, aim, this.targets);
+    if (aim) this.shoot(aim);
     this.armory.stepTowers(this.time, this.targets);
     this.forces.update(this.time, dt, this.player.position, (damage, at) => {
-      if (at - this.hurtAt < R1.player.hurtGraceMs || this.health <= 0) return;
+      if (this.health <= 0 || (this.hurtAt !== undefined && at - this.hurtAt < R1.player.hurtGraceMs)) return;
       this.hurtAt = at;
       this.health = Math.max(0, this.health - damage);
     });
-    while (this.deaths.length && this.time - this.deaths[0].at > 450) this.deaths.shift();
     const { spawned, killed } = this.forces.stats;
     this.phase = r1Outcome(this.health, this.forces.camp.hp, this.forces.enemies.length, spawned, killed);
-    if (this.phase !== "playing") {
-      this.endedAt = this.time;
-      this.selected = undefined;
-    }
+    if (this.phase !== "playing") this.endedAt = this.time;
   }
 
   private reveal(): void {

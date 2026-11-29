@@ -1,5 +1,7 @@
-import { generateExpeditionWorld, GENERATED_SPAWN } from "./generated-map.ts";
+import { EXPEDITION_GENERATOR_ID, EXPEDITION_RANDOM, generateExpeditionWorld, GENERATED_SPAWN } from "./generated-map.ts";
 import { TerrainMap } from "./terrain.ts";
+
+const R1_LAYOUT_RECIPE = { id: "estd.r1.southern-opening", version: 1 } as const;
 
 export const R1_CAMP = { col: 29, row: 92 } as const;
 export const R1_ENTRY = { col: 28, row: 92 } as const;
@@ -33,5 +35,16 @@ export function createR1World(seed: number) {
   const map = new TerrainMap(rows, { towerPlacement: "soil", autoMerge: false });
   let fingerprint = 2166136261;
   for (const line of rows) for (const tile of line) fingerprint = Math.imul(fingerprint ^ tile.charCodeAt(0), 16777619);
-  return { world, map, fingerprint: (fingerprint >>> 0).toString(16).padStart(8, "0") };
+  const fingerprintHex = (fingerprint >>> 0).toString(16).padStart(8, "0");
+  const metadata = {
+    schemaVersion: 1,
+    seed: { requested: world.requestedSeed, effective: world.effectiveSeed, usedFallback: world.usedFallback },
+    generator: { id: EXPEDITION_GENERATOR_ID, version: world.generatorVersion },
+    recipe: R1_LAYOUT_RECIPE,
+    random: EXPEDITION_RANDOM,
+    columns: map.columns,
+    rows: map.rows,
+    fingerprint: fingerprintHex,
+  } as const;
+  return { world, map, fingerprint: fingerprintHex, metadata };
 }

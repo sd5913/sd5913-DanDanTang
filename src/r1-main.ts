@@ -32,11 +32,6 @@ const placementErrors: Record<string, string> = {
 };
 
 const url = new URL(location.href);
-const run = new R1Run(selectWorldSeed(url.searchParams.get("seed")));
-const { field } = run;
-const showMetrics = url.searchParams.get("r1metrics") === "1";
-url.searchParams.set("seed", String(field.world.requestedSeed));
-history.replaceState(history.state, "", url);
 document.title = "掘进式生存塔防 · R1 基础攻防试玩";
 document.documentElement.classList.add("r1-page");
 document.body.innerHTML = `
@@ -85,6 +80,11 @@ document.body.innerHTML = `
 
 const canvas = element<HTMLCanvasElement>("r1-canvas");
 const view = new R1View(canvas);
+const run = new R1Run(selectWorldSeed(url.searchParams.get("seed")), (result) => view.recordDeath(result));
+const { field } = run;
+const showMetrics = url.searchParams.get("r1metrics") === "1";
+url.searchParams.set("seed", String(field.world.requestedSeed));
+history.replaceState(history.state, "", url);
 const keys = new Set<string>();
 const controls: Record<R1Placement, HTMLButtonElement> = {
   tower: element("r1-buy-tower"), wall: element("r1-buy-wall"), salvage: element("r1-salvage"),
@@ -103,6 +103,7 @@ write(element("r1-seed"), String(field.world.effectiveSeed));
 
 let pointer: Point | undefined;
 let firing = false;
+let selection: R1Placement | undefined;
 let message = "";
 let lastFrame: number | undefined;
 let elapsed = 0;
@@ -119,16 +120,17 @@ canvas.addEventListener("pointerdown", (event) => {
   if (event.button !== 0 || run.phase !== "playing") return;
   event.preventDefault();
   pointer = { x: event.clientX, y: event.clientY };
-  if (run.selected) {
-    const kind = run.selected;
+  if (selection) {
+    const kind = selection;
     const aim = selectedAim()!;
-    const error = run.confirm(worldToCell(aim.x, aim.y));
+    const error = run.confirm(kind, worldToCell(aim.x, aim.y));
+    if (error === undefined) selection = undefined;
     message = error ? (placementErrors[error] ?? "当前无法执行") : kind === "salvage" ? "拆卸完成后返还 " + R1.salvage.refund + " 金币" : "已建造" + placementLabels[kind];
     firing = false;
     return;
   }
   firing = true;
-  run.armory.fire(run.time, run.player.position, selectedAim()!, run.targets);
+  run.shoot(selectedAim()!);
 });
 window.addEventListener("pointerup", () => { firing = false; });
 window.addEventListener("pointercancel", () => { firing = false; });
@@ -139,7 +141,7 @@ for (const [id, button] of entries(controls)) {
   const kind = id as R1Placement;
   button.addEventListener("click", () => {
     if (run.phase !== "playing") return;
-    run.selected = run.selected === kind ? undefined : kind;
+    selection = selection === kind ? undefined : kind;
     firing = false;
     message = "";
   });
@@ -148,8 +150,8 @@ window.addEventListener("keydown", (event) => {
   if (["KeyW", "KeyA", "KeyS", "KeyD"].includes(event.code)) keys.add(event.code);
   if (event.repeat) return;
   if (event.code === "KeyR") location.reload();
-  if (event.code === "KeyF" && run.phase === "playing") run.armory.reload(run.time);
-  if (event.code === "Escape") { run.selected = undefined; firing = false; message = ""; }
+  if (event.code === "KeyF") run.reload();
+  if (event.code === "Escape") { selection = undefined; firing = false; message = ""; }
 });
 window.addEventListener("keyup", (event) => keys.delete(event.code));
 element("retry-round").addEventListener("click", () => location.reload());
@@ -176,7 +178,7 @@ function updateHud(aim: Point | undefined): void {
     write(campHint, "沿既有道路搜索" + (Math.abs(dx) >= Math.abs(dy) ? dx < 0 ? "西侧" : "东侧" : dy < 0 ? "北侧" : "南侧"));
   } else write(campHint, camp.phase === "destroyed" && forces.enemies.length ? "沿出征通道返回敌营附近搜索"
     : camp.hp && camp.phase !== "sleeping" ? "耐久 " + camp.hp + "/" + R1.camp.hp : "");
-  write(mode, run.selected ? "选择" + placementLabels[run.selected] + "位置" : "射击模式");
+  write(mode, selection ? "选择" + placementLabels[selection] + "位置" : "射击模式");
   write(feedback, message);
   if (run.phase !== previousPhase) {
     previousPhase = run.phase;
@@ -184,7 +186,7 @@ function updateHud(aim: Point | undefined): void {
     write(state, run.phase === "won" ? "本轮攻防演练完成" : "战败 · 生命耗尽");
   } else if (run.phase === "playing" && run.campDestruction) write(state, "敌营已毁 · 清除剩余敌人");
   for (const [id, button] of entries(controls)) {
-    const pressed = String(run.selected === id);
+    const pressed = String(selection === id);
     if (button.getAttribute("aria-pressed") !== pressed) button.setAttribute("aria-pressed", pressed);
     button.disabled = run.phase !== "playing";
   }
@@ -195,7 +197,7 @@ function updateHud(aim: Point | undefined): void {
   const building = visible && hover ? field.map.getBuilding(hover) : undefined;
   const terrainLabel = tile?.terrain === "dirt" ? "土 " + tile.hp + "/" + tile.maxHp + " HP"
     : tile?.terrain === "rock" ? "岩石" : tile?.terrain === "water" ? "水面" : "空地";
-  const placement = hover && run.selected ? run.placement(hover) : undefined;
+  const placement = hover && selection ? run.placement(selection, hover) : undefined;
   write(inspect, hover && tile ? "(" + hover.col + ", " + hover.row + ") · "
     + (building?.kind === "wall" ? "围墙 " + building.hp + " HP" : building?.kind === "tower"
       ? "土台塔 · " + (armory.towerPreview(hover).length ? terrainLabel : "当前无合法炮口") : terrainLabel)
@@ -233,13 +235,16 @@ function frame(stamp: number): void {
   view.follow(run);
   while (elapsed >= R1.stepMs) {
     run.step(Number(keys.has("KeyD")) - Number(keys.has("KeyA")),
-      Number(keys.has("KeyS")) - Number(keys.has("KeyW")), firing ? selectedAim() : undefined);
+      Number(keys.has("KeyS")) - Number(keys.has("KeyW")), firing && !selection ? selectedAim() : undefined);
     elapsed -= R1.stepMs;
   }
   view.follow(run);
   const aim = selectedAim();
-  if (run.phase !== "playing") terminalVisualMs = Math.min(500, terminalVisualMs + delta);
-  view.render(run, aim, run.time + terminalVisualMs);
+  if (run.phase !== "playing") {
+    selection = undefined;
+    terminalVisualMs = Math.min(500, terminalVisualMs + delta);
+  }
+  view.render(run, aim, selection, run.time + terminalVisualMs);
   updateHud(aim);
   requestAnimationFrame(frame);
 }

@@ -47,6 +47,16 @@ npm run preview
 
 The Edge playtest suite runs zero-resource opening, paid defense, victory, and defeat scenarios against `dist/` with normal game timing. Run `node tests/browser-r1.mjs --record` to keep local evidence. Historical browser suites use their own builds through `--normal-round`, `--legacy-playtest`, or `--legacy-soil-playtest`.
 
+## Rule replay and engine migration
+
+I chose Godot as the target engine for a future migration. The current playable reference is the R1 web build. R1 content definitions have stable IDs and a JSON-compatible versioned structure. The browser translates input into run actions and draws the resulting state. The progression schema and settlement rules are exercised in tests. The R1 game does not write profile data.
+
+Grid positions are zero-based `{ col, row }`. The origin is the top-left, with right and down positive. The web simulation uses 24 world pixels per tile. Cell centers take a half-tile offset and world-to-grid conversion rounds down. Pointer coordinates start in CSS pixels and pass through the camera offset and scale. Canvas backing pixels use a separate device-pixel ratio. Movement speed is world pixels per second. R1 advances in 10 ms simulation steps using elapsed browser time with a cap of 100 ms per frame.
+
+The expedition generator and the R1 southern-opening recipe are both at version 1. The map uses `lcg32-numerical-recipes` v1. Advance unsigned state as `(1664525 * state + 1013904223) mod 2^32`, then select an index with `floor(state / 2^32 * limit)`. The map samples include requested and effective seeds, fallback state, selected tile contents and FNV-1a 32-bit fingerprints of the final row-major layout markers, with no row separators. Reproducing a layout in Godot requires matching the generator and recipe in addition to the PRNG.
+
+The portable fixtures describe [R1 rule cases](tests/fixtures/r1-portable-rules-v1.json), [world samples and random vectors](tests/fixtures/r1-world-v1.json), and [profile settlement](tests/fixtures/progression-settlement-v1.json). Run `npm test` to replay them in TypeScript. Movement, collisions, enemy pathfinding, storage and export still need implementation and verification on the Godot target.
+
 ## Project records
 
 - [Weekly progress reports](docs/progress/README.md)

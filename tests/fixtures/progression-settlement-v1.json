@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "initial": {
+    "schemaVersion": 1,
+    "recordType": "archive",
+    "profile": {
+      "schemaVersion": 1,
+      "recordType": "permanent-profile",
+      "progress": {
+        "blueprintIds": [
+          "blueprint.sample-old"
+        ],
+        "elementFragments": [
+          {
+            "elementId": "element.sample-metal",
+            "count": 2
+          }
+        ],
+        "cardPoolEligibilityIds": [],
+        "unlockedContentIds": [
+          "weapon.pistol"
+        ]
+      }
+    },
+    "settlements": []
+  },
+  "run": {
+    "schemaVersion": 1,
+    "recordType": "run-increment",
+    "runId": "run.sample-1",
+    "discovered": {
+      "blueprintIds": [
+        "blueprint.sample-old",
+        "blueprint.sample-new"
+      ],
+      "elementFragments": [
+        {
+          "elementId": "element.sample-metal",
+          "count": 3
+        }
+      ],
+      "cardPoolEligibilityIds": [
+        "card_pool.sample"
+      ],
+      "unlockedContentIds": []
+    }
+  },
+  "secondRunId": "run.sample-2",
+  "expectedSuccess": {
+    "schemaVersion": 1,
+    "recordType": "archive",
+    "profile": {
+      "schemaVersion": 1,
+      "recordType": "permanent-profile",
+      "progress": {
+        "blueprintIds": [
+          "blueprint.sample-new",
+          "blueprint.sample-old"
+        ],
+        "elementFragments": [
+          {
+            "elementId": "element.sample-metal",
+            "count": 5
+          }
+        ],
+        "cardPoolEligibilityIds": [
+          "card_pool.sample"
+        ],
+        "unlockedContentIds": [
+          "weapon.pistol"
+        ]
+      }
+    },
+    "settlements": [
+      {
+        "schemaVersion": 1,
+        "recordType": "settlement",
+        "runId": "run.sample-1",
+        "outcome": "success",
+        "archiveCommitted": true
+      }
+    ]
+  },
+  "expectedFailureSettlement": {
+    "schemaVersion": 1,
+    "recordType": "settlement",
+    "runId": "run.sample-2",
+    "outcome": "failure",
+    "archiveCommitted": false
+  }
+}

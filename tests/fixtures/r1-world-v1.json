@@ -1,0 +1,186 @@
+{
+  "schemaVersion": 1,
+  "columns": 40,
+  "rows": 96,
+  "generator": {
+    "id": "estd.expedition.world",
+    "version": 1
+  },
+  "recipe": {
+    "id": "estd.r1.southern-opening",
+    "version": 1
+  },
+  "random": {
+    "id": "lcg32-numerical-recipes",
+    "version": 1
+  },
+  "randomVectors": [
+    {
+      "seed": 0,
+      "states": [
+        1013904223,
+        1196435762,
+        3519870697,
+        2868466484,
+        1649599747
+      ]
+    },
+    {
+      "seed": 12,
+      "states": [
+        1033878523,
+        1576304926,
+        154760677,
+        481308160,
+        1639270751
+      ]
+    },
+    {
+      "seed": 4294967295,
+      "states": [
+        1012239698,
+        806866057,
+        579071060,
+        2709482403,
+        3082116262
+      ]
+    }
+  ],
+  "spawn": {
+    "col": 19,
+    "row": 92
+  },
+  "camp": {
+    "col": 29,
+    "row": 92
+  },
+  "entry": {
+    "col": 28,
+    "row": 92
+  },
+  "expectedCommonTiles": [
+    {
+      "col": 19,
+      "row": 4,
+      "terrain": "empty",
+      "terrainLevel": 0,
+      "hp": 0
+    },
+    {
+      "col": 19,
+      "row": 92,
+      "terrain": "empty",
+      "terrainLevel": 0,
+      "hp": 0
+    },
+    {
+      "col": 18,
+      "row": 92,
+      "terrain": "dirt",
+      "terrainLevel": 1,
+      "hp": 5
+    },
+    {
+      "col": 23,
+      "row": 91,
+      "terrain": "dirt",
+      "terrainLevel": 1,
+      "hp": 5
+    },
+    {
+      "col": 23,
+      "row": 92,
+      "terrain": "empty",
+      "terrainLevel": 0,
+      "hp": 0
+    },
+    {
+      "col": 28,
+      "row": 92,
+      "terrain": "empty",
+      "terrainLevel": 0,
+      "hp": 0
+    },
+    {
+      "col": 29,
+      "row": 92,
+      "terrain": "rock",
+      "terrainLevel": 1,
+      "hp": null
+    }
+  ],
+  "maps": [
+    {
+      "seed": {
+        "requested": 12,
+        "effective": 12,
+        "usedFallback": false
+      },
+      "fingerprint": "1198313c",
+      "tiles": [
+        {
+          "col": 8,
+          "row": 49,
+          "terrain": "rock",
+          "terrainLevel": 1,
+          "hp": null
+        },
+        {
+          "col": 27,
+          "row": 71,
+          "terrain": "rock",
+          "terrainLevel": 1,
+          "hp": null
+        }
+      ]
+    },
+    {
+      "seed": {
+        "requested": 38,
+        "effective": 38,
+        "usedFallback": false
+      },
+      "fingerprint": "9b5b9cdb",
+      "tiles": [
+        {
+          "col": 8,
+          "row": 49,
+          "terrain": "dirt",
+          "terrainLevel": 1,
+          "hp": 5
+        },
+        {
+          "col": 27,
+          "row": 71,
+          "terrain": "rock",
+          "terrainLevel": 1,
+          "hp": null
+        }
+      ]
+    },
+    {
+      "seed": {
+        "requested": 515,
+        "effective": 515,
+        "usedFallback": false
+      },
+      "fingerprint": "4a3c2dd8",
+      "tiles": [
+        {
+          "col": 8,
+          "row": 49,
+          "terrain": "rock",
+          "terrainLevel": 1,
+          "hp": null
+        },
+        {
+          "col": 27,
+          "row": 71,
+          "terrain": "dirt",
+          "terrainLevel": 1,
+          "hp": 5
+        }
+      ]
+    }
+  ]
+}
