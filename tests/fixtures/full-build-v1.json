@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "contentVersion": "full-build.1",
+  "tileSize": 24,
+  "simulationStepMs": 10,
+  "research": {
+    "seed": 515,
+    "firstPoolChoices": ["research.tower.attack", "research.tower.speed", "research.tower.range"],
+    "firstPrices": [12, 18, 24, 30, 30],
+    "singleTenCost": 264,
+    "dualTenCost": 564,
+    "dualUnlocks": ["form.shotgun", "form.extractor", "form.gatling"]
+  },
+  "shotgun": {
+    "attackLevel": 10,
+    "tower": { "col": 10, "row": 10 },
+    "sameCellOffsets": [-4, -1, 2, 5],
+    "enemyHp": 6,
+    "singleAttackDamage": 10,
+    "hits": 4,
+    "kills": 4,
+    "geometryTolerance": 0.001
+  },
+  "flare": {
+    "rangeLevel": 10,
+    "radiusTiles": 5,
+    "projectionTiles": 10,
+    "durationMs": 10000,
+    "cooldownMs": 30000,
+    "wallDamageMultiplier": 0.5
+  },
+  "gold": {
+    "primaryDamage": 2,
+    "secondaryDamage": 1,
+    "directTargetLimit": 3
+  }
+}

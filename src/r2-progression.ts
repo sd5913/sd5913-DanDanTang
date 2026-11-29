@@ -9,7 +9,7 @@ export interface ResearchOffer {
   readonly choices: readonly ResearchId[];
 }
 
-type Denied = { readonly ok: false; readonly reason: "pending" | "exhausted" | "insufficient-gold" };
+type Denied = { readonly ok: false; readonly reason: "pending" | "exhausted" | "insufficient-gold" | "advanced-research" };
 type ResearchPurchase = Denied | { readonly ok: true; readonly cost: number; readonly pending: ResearchOffer };
 
 type ResearchEffects = Readonly<{
@@ -34,11 +34,17 @@ export class R2Progression {
   #nextResearchId = 1;
   #productionRemainingMs: number = R2.base.productionMs;
   #random: number;
-  #effects = this.makeEffects();
+  #effects: ResearchEffects;
+  readonly #values: Readonly<Record<ResearchId, readonly number[]>>;
+  readonly #advanced: boolean;
 
-  constructor(seed: number) {
+  constructor(seed: number, values = R2.research.values as Readonly<Record<ResearchId, readonly number[]>>,
+    advanced = false) {
     // Keep the exploration, base-map and research streams independent.
     this.#random = ((seed >>> 0) ^ R2.research.randomSalt) >>> 0;
+    this.#values = values;
+    this.#advanced = advanced;
+    this.#effects = this.makeEffects();
   }
 
   get levels(): Readonly<Record<ResearchId, number>> { return this.#levels; }
@@ -47,43 +53,42 @@ export class R2Progression {
   get effects(): ResearchEffects { return this.#effects; }
   get productionRemainingMs(): number { return this.#productionRemainingMs; }
 
+  cap(id: ResearchId): number { return this.#values[id].length - 1; }
+
   value(id: ResearchId, level = this.#levels[id]): number {
-    return R2.research.values[id][Math.min(R2.research.cap, level)];
+    return this.#values[id][Math.min(this.cap(id), level)];
   }
 
   price(pool: ResearchPool): number | undefined {
-    if (!RESEARCH_POOLS[pool].some((id) => this.#levels[id] < R2.research.cap)) return undefined;
-    const prices = R2.research.prices;
-    return prices[Math.min(this.#purchases[pool], prices.length - 1)];
+    if (!RESEARCH_POOLS[pool].some((id) => this.#levels[id] < this.cap(id))) return undefined;
+    return this.researchPrice(pool, R2.research.prices);
   }
 
   buyResearch(pool: ResearchPool, availableGold: number): ResearchPurchase {
+    if (this.#advanced) return { ok: false, reason: "advanced-research" };
     if (this.#pending) return { ok: false, reason: "pending" };
     const cost = this.price(pool);
     if (cost === undefined) return { ok: false, reason: "exhausted" };
     if (!(availableGold >= cost)) return { ok: false, reason: "insufficient-gold" };
-    const choices = RESEARCH_POOLS[pool].filter((id) => this.#levels[id] < R2.research.cap);
+    const choices = RESEARCH_POOLS[pool].filter((id) => this.#levels[id] < this.cap(id));
     if (choices.length > R2.research.candidates) {
       for (let index = 0; index < R2.research.candidates; index += 1) {
-        this.#random = nextExpeditionRandomState(this.#random);
-        const other = index + Math.floor(this.#random / randomRange * (choices.length - index));
+        const other = index + Math.floor(this.nextResearchRandom() * (choices.length - index));
         [choices[index], choices[other]] = [choices[other], choices[index]];
       }
     }
     this.#pending = Object.freeze({
-      id: this.#nextResearchId++,
+      id: this.commitPurchase(pool),
       pool,
       choices: Object.freeze(choices.slice(0, R2.research.candidates)),
     });
-    this.#purchases[pool] += 1;
     return { ok: true, cost, pending: this.#pending };
   }
 
   chooseResearch(id: number, choice: ResearchId): boolean {
     if (this.#pending?.id !== id || !this.#pending.choices.includes(choice)) return false;
     this.#pending = undefined;
-    this.#levels[choice] += 1;
-    this.#effects = this.makeEffects();
+    this.advanceLevel(choice);
     return true;
   }
 
@@ -101,6 +106,25 @@ export class R2Progression {
     const interval = this.#effects.productionMs;
     this.#productionRemainingMs = interval - elapsedAfterFirstCoin % interval;
     return 1 + Math.floor(elapsedAfterFirstCoin / interval);
+  }
+
+  protected researchPrice(pool: ResearchPool, prices: readonly number[]): number {
+    return prices[Math.min(this.#purchases[pool], prices.length - 1)];
+  }
+
+  protected commitPurchase(pool: ResearchPool): number {
+    this.#purchases[pool] += 1;
+    return this.#nextResearchId++;
+  }
+
+  protected nextResearchRandom(): number {
+    this.#random = nextExpeditionRandomState(this.#random);
+    return this.#random / randomRange;
+  }
+
+  protected advanceLevel(id: ResearchId): void {
+    this.#levels[id] += 1;
+    this.#effects = this.makeEffects();
   }
 
   private makeEffects(): ResearchEffects {
