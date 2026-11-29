@@ -9,7 +9,8 @@ import { R1 } from "./r1-config.ts";
 import type { R1Placement } from "./r1-types.ts";
 import { ExplorationFog } from "./fog.ts";
 import { createR1World, R1_CAMP, R1_ENTRY } from "./r1-world.ts";
-import type { R2World } from "./r2-world.ts";
+import type { TerrainMap } from "./terrain.ts";
+import type { R1Body } from "./r1-types.ts";
 import type { R2Progression, R2Weapons } from "./r2-progression.ts";
 
 export type R1Phase = "playing" | "won" | "lost";
@@ -20,14 +21,23 @@ export function r1Outcome(health: number, campHp: number, standing: number, spaw
   return campHp <= 0 && standing === 0 && spawned === killed ? "won" : "playing";
 }
 
-interface CombatSetup {
-  readonly field: ReturnType<typeof createR1World> | R2World;
+export interface CombatField {
+  readonly world: { readonly requestedSeed: number; readonly effectiveSeed: number; readonly usedFallback: boolean; readonly generatorVersion: number; readonly layout: readonly string[] };
+  readonly map: TerrainMap;
+  readonly fingerprint: string;
+}
+
+export interface CombatSetup {
+  readonly field: CombatField;
+  readonly camp?: GridPosition;
+  readonly entry?: GridPosition;
+  readonly pressure?: ConstructorParameters<typeof R1Enemies>[5];
   readonly progression: R2Progression;
   readonly weapons: R2Weapons;
 }
 
 export class R1Run {
-  readonly field: ReturnType<typeof createR1World> | R2World;
+  readonly field: CombatField;
   readonly player: Player;
   readonly fog: ExplorationFog;
   readonly armory: R1Armory;
@@ -46,24 +56,32 @@ export class R1Run {
     this.player = new Player(this.field.map.spawn);
     this.fog = new ExplorationFog(this.field.map.columns, this.field.map.rows);
     this.armory = new R1Armory(this.field.map, setup?.progression, setup?.weapons);
-    this.forces = new R1Enemies(this.field.map, R1_CAMP, R1_ENTRY, this.field.map.spawn, (event) => {
+    this.forces = new R1Enemies(this.field.map, setup?.camp ?? R1_CAMP, setup?.entry ?? R1_ENTRY, this.field.map.spawn, (event) => {
       this.campDestruction = event;
-    });
+    }, setup?.pressure);
     const run = this;
     this.targets = {
-      get enemies() { return run.forces.enemies; },
+      get enemies() { return run.combatBodies(); },
       get camp() { return run.forces.camp; },
       hitCamp(damage, at) { run.forces.hitCamp(damage, at); },
+      healPlayer(amount) { run.health = Math.min(run.armory.progression?.effects.maxHp ?? R1.player.hp, run.health + amount); },
       hitEnemy(id, damage, at) {
+        const special = run.hitSpecial(id, damage, at);
+        if (special !== undefined) return special;
         const body = run.forces.enemies.find((enemy) => enemy.id === id);
         if (body && run.forces.hitEnemy(id, damage, at)) {
           run.armory.creditKill(id);
           onEnemyKilled?.({ id, point: { ...body.point }, at });
+          return true;
         }
+        return false;
       },
     };
     this.reveal();
   }
+
+  combatBodies(): readonly R1Body[] { return this.forces.enemies; }
+  protected hitSpecial(_id: number, _damage: number, _at: number): boolean | undefined { return undefined; }
 
   isVisible(cell: GridPosition): boolean {
     return this.fog.visibility(cell) === "visible";
@@ -71,12 +89,12 @@ export class R1Run {
 
   placement(kind: R1Placement, cell: GridPosition): string | undefined {
     if (this.phase !== "playing") return "inactive";
-    return this.armory.placement(kind, cell, this.player.position, this.isVisible(cell), this.forces.enemies);
+    return this.armory.placement(kind, cell, this.player.position, this.isVisible(cell), this.combatBodies());
   }
 
   confirm(kind: R1Placement, cell: GridPosition): string | undefined {
     if (this.phase !== "playing") return "inactive";
-    return this.armory.build(kind, cell, this.player.position, this.isVisible(cell), this.forces.enemies, this.time);
+    return this.armory.build(kind, cell, this.player.position, this.isVisible(cell), this.combatBodies(), this.time);
   }
 
   shoot(aim: Point): void {
@@ -90,20 +108,25 @@ export class R1Run {
   step(horizontal: number, vertical: number, aim: Point | undefined, dt = R1.stepMs): void {
     if (this.phase !== "playing") return;
     this.time += dt;
+    this.beforeActions();
+    if (this.phase !== "playing") return;
     this.player.move(horizontal, vertical, dt, this.field.map, this.armory.progression?.effects.moveMultiplier);
     this.reveal();
     this.armory.advance(this.time);
     if (aim) this.shoot(aim);
     this.armory.stepTowers(this.time, this.targets);
-    this.forces.update(this.time, dt, this.player.position, (damage, at) => {
-      if (this.health <= 0 || (this.hurtAt !== undefined && at - this.hurtAt < R1.player.hurtGraceMs)) return;
-      this.hurtAt = at;
-      this.health = Math.max(0, this.health - damage);
-      this.onHurt();
-    });
+    this.forces.update(this.time, dt, this.player.position, (damage, at) => this.receiveDamage(damage, at), (cell) => this.isVisible(cell));
     this.resolveStep(dt);
   }
 
+  protected beforeActions(): void {}
+
+  protected receiveDamage(damage: number, at: number): void {
+    if (this.health <= 0 || damage <= 0 || (this.hurtAt !== undefined && at - this.hurtAt < R1.player.hurtGraceMs)) return;
+    this.hurtAt = at;
+    this.health = Math.max(0, this.health - damage);
+    this.onHurt();
+  }
   protected onHurt(): void {}
 
   protected resolveStep(_dt: number): void {

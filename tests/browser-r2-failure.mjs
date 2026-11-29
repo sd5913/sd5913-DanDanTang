@@ -21,7 +21,7 @@ const archiveIds = (profile) => profile?.archive.profile.progress.blueprintIds;
 async function fixtureServer() {
   let instrumented = false;
   const compiled = await build({
-    root, mode: "production", logLevel: "silent", build: { write: false },
+    root, mode: "r2-regression", logLevel: "silent", build: { write: false },
     plugins: [{
       name: "r2-browser-scenario-fixture",
       enforce: "pre",

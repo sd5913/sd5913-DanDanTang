@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "contentVersion": "full.1",
+  "generatorVersion": 4,
+  "seed": 12,
+  "tilePixels": 24,
+  "stepMs": 10,
+  "fractionalHits": [1.5, 1.3],
+  "hpDelta": 2.8,
+  "terminalPrecedence": ["invalid-ground-or-death", "extraction"],
+  "flareDurationMs": 10000,
+  "campWarningMs": 12000,
+  "successfulBossRecord": ["boss.warden", "title.warden"]
+}

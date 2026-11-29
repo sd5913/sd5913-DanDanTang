@@ -11,7 +11,7 @@ import type { BlueprintId } from "./r2-config.ts";
 const version = PROGRESSION_SCHEMA_VERSION;
 const elementIds: readonly ContentId[] = ["element.gold", "element.wood", "element.water", "element.fire", "element.earth"];
 const formIds: readonly ContentId[] = ["form.shotgun", "form.extractor", "form.lookout", "form.gatling", "form.sniper"];
-const directUnlockIds: readonly ContentId[] = ["title.warden", "threat.high"];
+const directUnlockIds: readonly ContentId[] = ["boss.warden", "title.warden", "threat.high"];
 
 export const R2_PROFILE_KEY = "estd.r2.profile.v1";
 export const R2_PENDING_PREFIX = "estd.r2.pending.v1.";

@@ -8,7 +8,7 @@ const host = '127.0.0.1';
 const listening = { host, port: 0, strictPort: true };
 const projectRoot = fileURLToPath(new URL('..', import.meta.url));
 
-export async function openBrowserTestServer({ development = false, playtest = false, legacyPlaytest = false, soilPlaytest = false, r1Playtest = false } = {}) {
+export async function openBrowserTestServer({ development = false, playtest = false, legacyPlaytest = false, soilPlaytest = false, r1Playtest = false, r2Playtest = false } = {}) {
   assert.ok(!(development && playtest), 'The player smoke test requires the production build in dist');
   assert.ok(!legacyPlaytest || playtest, 'The historical player build only runs in the player smoke suite');
   assert.ok(!soilPlaytest || legacyPlaytest);
@@ -32,14 +32,14 @@ export async function openBrowserTestServer({ development = false, playtest = fa
     if (development) {
       server = await createServer({ root, mode: 'regression', server: listening });
       await server.listen();
-    } else if (playtest && !legacyPlaytest && !r1Playtest) {
+    } else if (playtest && !legacyPlaytest && !r1Playtest && !r2Playtest) {
       server = await preview({ root, mode: 'production', build: { outDir: 'dist' }, preview: listening });
     } else {
       cache = join(root, '.estd-private');
       await mkdir(cache, { recursive: true });
       assert.equal(await realpath(cache), cache, 'The private test directory must resolve inside the project');
       outDir = await mkdtemp(join(cache, 'browser-regression-'));
-      const config = { root, mode: r1Playtest ? 'r1-regression' : legacyPlaytest ? 'production' : 'regression',
+      const config = { root, mode: r2Playtest ? 'r2-regression' : r1Playtest ? 'r1-regression' : legacyPlaytest ? 'production' : 'regression',
         build: { outDir, emptyOutDir: false }, logLevel: 'warn' };
       if (legacyPlaytest) {
         config.plugins = [{

@@ -1,8 +1,13 @@
+import { FullRun } from "./full-run.ts";
+import type { FullThreatId } from "./full-world.ts";
+import { FullResearchUi } from "./full-research-ui.ts";
+import { FullShelter } from "./full-shelter.ts";
+import type { Discoveries } from "./progression-records.ts";
 import type { R2Run } from "./r2-run.ts";
 import { BLUEPRINT_IDS, hasCompleteBlueprints, R2, RESEARCH_POOLS } from "./r2-config.ts";
 import type { BlueprintId, ResearchId, ResearchPool } from "./r2-config.ts";
 import {
-  createR2RunId, decodeR2Pending, ensureR2Profile, makeR2Settlement, readR2Pending, readR2Profile, saveR2Settlement,
+  createR2RunId, decodeR2Pending, ensureR2Profile, makeFullSettlement, makeR2Settlement, readR2Pending, readR2Profile, saveR2Settlement,
 } from "./r2-archive.ts";
 import type { R2PendingSettlement, R2Profile } from "./r2-archive.ts";
 import type { RunId } from "./progression-records.ts";
@@ -54,7 +59,13 @@ function researchValue(id: ResearchId, value: number): string {
   return String(value);
 }
 
+type StartSortie = (id: RunId, ids: readonly BlueprintId[], carry: boolean, history: Discoveries, threat: FullThreatId) => R2Run;
+
 export class R2Ui {
+  private readonly shelter?: FullShelter;
+  private readonly fullResearch?: FullResearchUi;
+  private recoverable = false;
+  private exported = false;
   private profile?: R2Profile;
   private packet?: R2PendingSettlement;
   private archiveAllowed = false;
@@ -68,10 +79,10 @@ export class R2Ui {
   private selectedBase?: GridPosition;
   private renderedResearch = "";
   private saveState = "idle";
-  private readonly onStart: (id: RunId, ids: readonly BlueprintId[], carry: boolean) => R2Run;
+  private readonly onStart: StartSortie;
   private readonly consumeInput: () => void;
 
-  constructor(onStart: (id: RunId, ids: readonly BlueprintId[], carry: boolean) => R2Run, consumeInput: () => void) {
+  constructor(onStart: StartSortie, consumeInput: () => void, full = false) {
     this.onStart = onStart;
     this.consumeInput = consumeInput;
     get("r2-loadout").innerHTML = `
@@ -99,13 +110,17 @@ export class R2Ui {
       </div>
       <p id="r2-activity" aria-live="polite"></p>
       <div id="r2-research-panel" hidden>
-        <p>属性上限 Lv.${R2.research.cap}</p>
+        <p>${full ? "防御塔属性上限 Lv.10 · 其余研究见候选" : "属性上限 Lv." + R2.research.cap}</p>
         <div class="r1-actions">
           ${pools.map((pool) => `<button id="r2-research-${pool}" type="button"></button>`).join("")}
         </div>
         <p id="r2-research-feedback" aria-live="polite"></p>
         <div id="r2-options"></div>
       </div>`;
+    if (full) {
+      this.shelter = new FullShelter(get("r2-loadout"));
+      this.fullResearch = new FullResearchUi(get("r2-research-panel"));
+    }
     get("r2-start").addEventListener("click", () => { void this.start(); });
     get("r2-retry-save").addEventListener("click", () => { void this.save(); });
     get("r2-export").addEventListener("click", () => this.exportPacket());
@@ -119,14 +134,15 @@ export class R2Ui {
     get("r2-research").addEventListener("click", () => this.toggleResearch());
     for (const pool of pools) get("r2-research-" + pool).addEventListener("click", () => {
       this.consumeInput();
-      this.researchFeedback(this.run?.buyResearch(this.selectedBase, pool) ? "研究已付费，选择一项即可应用。"
+      const ok = this.run instanceof FullRun ? this.run.buyFullResearch(this.selectedBase, pool, this.fullResearch?.target(this.run,pool)) : this.run?.buyResearch(this.selectedBase, pool);
+      this.researchFeedback(ok ? "研究已付费，选择一项即可应用。"
         : "当前无法购买研究。请检查基地、金币和待领取选项。");
     });
 
     write(get("r2-profile-status"), "正在读取本地档案");
     void this.initialize();
     window.addEventListener("beforeunload", (event) => {
-      if (this.exitConfirmed || (!this.packet && !(this.run?.phase === "playing" && this.run.weapons.discoveredBlueprints.length))) return;
+      if (this.exitConfirmed || ((!this.packet || this.recoverable || this.exported) && !this.hasUnsavedFinds())) return;
       event.preventDefault();
       event.returnValue = "";
     });
@@ -137,9 +153,11 @@ export class R2Ui {
     const pending = await readR2Pending();
     if (pending.status === "ok" && pending.packets.length) {
       this.packet = pending.packets[0];
+      this.recoverable = true;
       this.allowCreate = result.status === "missing";
       this.setSave("failed", "检测到待保存的撤离结果。可重试保存或导出。");
     } else if (pending.status !== "ok") {
+      this.archiveAllowed = false;
       write(get("r2-profile-status"), archiveErrors[pending.status]);
     }
     this.initialized = true;
@@ -147,13 +165,18 @@ export class R2Ui {
     this.syncStartButton();
   }
 
+  private hasUnsavedFinds(): boolean {
+    if (this.run?.phase !== "playing") return false;
+    if (this.run instanceof FullRun) return Object.values(this.run.discovered).some(entries => entries.length > 0);
+    return this.run.weapons.discoveredBlueprints.length > 0;
+  }
+
   allowRestart(): boolean {
-    if (this.packet || this.saving) {
+    if ((this.packet && (!this.shelter || (!this.recoverable && !this.exported))) || this.saving) {
       write(get("r2-save-text"), "先保存撤离结果，或导出待提交结算。");
       return false;
     }
-    if (this.run?.phase === "playing" && this.run.weapons.discoveredBlueprints.length
-      && !window.confirm("放弃本局未归档蓝图并重新开始？")) return false;
+    if (this.hasUnsavedFinds() && !window.confirm("放弃本局尚未归档的发现并返回？")) return false;
     this.exitConfirmed = true;
     return true;
   }
@@ -168,12 +191,12 @@ export class R2Ui {
     write(get("r2-collection"), "蓝图 " + weapons.ownedBlueprints.length + "/3 · 已归档 "
       + describeBlueprints(weapons.archivedBlueprints) + " · 未归档 " + describeBlueprints(weapons.discoveredBlueprints));
     write(get("r2-production"), run.workingBases > 0
-      ? "共享生产 · " + (progression.productionRemainingMs / 1_000).toFixed(1) + " 秒后到账"
+      ? (run instanceof FullRun && run.plainProduction ? "共享生产 · 平原基地 +20% · " : "共享生产 · ") + (progression.productionRemainingMs / 1_000).toFixed(1) + " 秒后到账"
       : "共享生产 · 暂停");
     const interaction = run.interaction();
     const interactButton = get<HTMLButtonElement>("r2-interact");
     const channeling = run.extractionEndsAt !== undefined;
-    interactButton.disabled = !interaction || channeling;
+    interactButton.disabled = !interaction || channeling || (run instanceof FullRun && interaction === "event" && !run.nearbyEvent?.ready);
     write(interactButton, interaction === "pickup" ? "拾取 (E)" : interaction === "extract" ? "撤离 (E)" : "交互 (E)");
     const pickup = run.lastPickup;
     write(get("r2-activity"), channeling
@@ -188,7 +211,8 @@ export class R2Ui {
     if (!panel.hidden) this.renderResearch(run);
 
     if (run.phase === "won" && this.saveState === "idle" && this.profile) {
-      this.packet = makeR2Settlement(this.profile, run.runId, weapons.discoveredBlueprints);
+      this.packet = run instanceof FullRun ? makeFullSettlement(this.profile, run.runId,run.discovered)
+        : makeR2Settlement(this.profile, run.runId, weapons.discoveredBlueprints);
       void this.save();
     }
   }
@@ -199,6 +223,7 @@ export class R2Ui {
     this.archiveAllowed = result.status === "ok" || result.status === "missing";
     write(get("r2-profile-status"), result.status === "ok" ? "本地档案已读取"
       : result.status === "missing" ? "未创建本地档案" : archiveErrors[result.status]);
+    this.shelter?.refresh(this.profile?.archive.profile.progress);
     const ids = archived(this.profile);
     write(get("r2-archive-ids"), "已归档蓝图 " + ids.length + "/3 · " + describeBlueprints(ids));
     const carry = get<HTMLInputElement>("r2-carry");
@@ -231,7 +256,9 @@ export class R2Ui {
       const save = get("r2-save");
       save.dataset.status = "idle";
       save.hidden = true;
-      this.run = this.onStart(createR2RunId(), ids, get<HTMLInputElement>("r2-carry").checked && hasCompleteBlueprints(ids));
+      this.run = this.onStart(createR2RunId(), ids, get<HTMLInputElement>("r2-carry").checked && hasCompleteBlueprints(ids),
+        this.profile.archive.profile.progress, this.shelter?.threat ?? "threat.base");
+      this.shelter?.leave();
       get("r2-loadout").hidden = true;
     } finally {
       this.starting = false;
@@ -250,6 +277,13 @@ export class R2Ui {
   }
 
   private renderResearch(run: R2Run): void {
+    if (run instanceof FullRun && this.fullResearch) {
+      this.fullResearch.render(run,run.usableBase(this.selectedBase),(id,choice) => {
+        this.consumeInput();
+        if (run.chooseFullResearch(id,choice)) this.researchFeedback("研究已应用。");
+      });
+      return;
+    }
     const { progression } = run;
     const pending = progression.pending;
     const usable = run.usableBase(this.selectedBase);
@@ -315,6 +349,7 @@ export class R2Ui {
         }
         return;
       }
+      if (result.status === "write-failed") this.recoverable = result.pendingRetained;
       this.setSave("failed", result.status === "write-failed"
         ? result.pendingRetained ? "档案写入失败。结算暂存成功，可重新保存或导出。"
           : "档案和暂存均写入失败。此页仍可重试，关闭前请导出结算。"
@@ -332,6 +367,7 @@ export class R2Ui {
     link.href = url;
     link.download = "estd-" + this.packet.increment.runId + ".json";
     link.click();
+    if (this.shelter) this.exported = window.confirm("请核对下载的恢复包。已保存文件，可安全返回？");
     window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
   }
 

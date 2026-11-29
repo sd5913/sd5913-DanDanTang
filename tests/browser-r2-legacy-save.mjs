@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { openBrowserTestServer } from "./browser-regression-server.mjs";
 
@@ -43,19 +46,47 @@ async function accessOldDatabase(page, initial) {
 
 const service = process.env.ESTD_PLAYTEST_URL ? { url: process.env.ESTD_PLAYTEST_URL, close: async () => {} }
   : await openBrowserTestServer({ playtest: true });
+const stage = process.argv[2];
 let browser;
-try {
-  browser = await chromium.launch({ channel: "msedge" });
-  const page = await browser.newPage(); // isolated from the player's browser profile
+async function replay() {
+  const origin = new URL("/", service.url).href;
+  let page;
+  if (stage === "prepare" || stage === "recover") {
+    const record = process.env.ESTD_UPGRADE_RECORD;
+    assert.ok(record && process.env.ESTD_PLAYTEST_URL, "Specify a local test record path and the existing origin");
+    let directory;
+    if (stage === "prepare") {
+      directory = await mkdtemp(join(tmpdir(),"estd-upgrade-"));
+      await writeFile(record,JSON.stringify({ directory,origin }),{flag:"wx"});
+    } else {
+      const saved = JSON.parse(await readFile(record,"utf8"));
+      assert.equal(saved.origin,origin);
+      assert.ok(saved.directory.startsWith(join(tmpdir(),"estd-upgrade-")));
+      directory = saved.directory;
+    }
+    browser = await chromium.launchPersistentContext(directory,{channel:"msedge",headless:true});
+    page = browser.pages()[0] ?? await browser.newPage();
+  } else {
+    browser = await chromium.launch({ channel: "msedge",headless:true });
+    page = await browser.newPage();
+  }
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  const origin = new URL("/", service.url).href;
   await page.goto(origin);
-  await page.locator("#r2-start:enabled").waitFor();
-  await accessOldDatabase(page, history);
-  await page.reload();
+  if (stage !== "recover") {
+    await page.locator("#r2-start:enabled").waitFor();
+    assert.equal(await accessOldDatabase(page),undefined);
+    await accessOldDatabase(page, history);
+    await page.reload();
+  }
   await page.locator("#r2-retry-save:visible").waitFor();
   assert.match(await page.locator("#r2-archive-ids").innerText(), /1\/3/);
+  if (stage === "prepare") {
+    assert.equal(await page.locator("#full-shelter-map").count(),0);
+    console.log(JSON.stringify({stage,origin,legacyProfile:true,pending:true}));
+    return;
+  }
+  if (stage === "recover") assert.equal(await page.locator("#full-shelter-map").count(),1);
   await page.locator("#r2-retry-save").click();
   await page.waitForFunction(() => document.querySelector("#r2-save")?.dataset.status === "saved");
   const once = await accessOldDatabase(page);
@@ -78,8 +109,9 @@ try {
     .find((path) => /\/assets\/r1-main-[^/]+\.js$/.test(path)));
   assert.ok(bundle);
   if (process.env.ESTD_R2_EXPECT_BUNDLE) assert.equal(bundle, "/assets/" + process.env.ESTD_R2_EXPECT_BUNDLE);
-  console.log(JSON.stringify({ browser: browser.version(), origin, bundle, initialBlueprints: 1, recoveredBlueprints: 3,
+  console.log(JSON.stringify({ browser: stage ? browser.browser().version() : browser.version(), origin, bundle, initialBlueprints: 1, recoveredBlueprints: 3,
     totalReceipts: result.receipts.length, repeatIdentical: true, pendingCleared: true }));
-} finally {
+}
+try { await replay(); } finally {
   try { await browser?.close(); } finally { await service.close(); }
 }

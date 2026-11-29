@@ -8,7 +8,12 @@ import { R2Ui } from "./r2-ui.ts";
 import type { R1Placement, R1Shot } from "./r1-types.ts";
 import { R1View } from "./r1-view.ts";
 import { newWorldSeed, selectWorldSeed } from "./world-seed.ts";
+import { FullRun } from "./full-run.ts";
+import { FullFieldUi } from "./full-field-ui.ts";
+import { FullAudio } from "./full-audio.ts";
+import { fullMetrics } from "./full-metrics.ts";
 import "./r1.css";
+import "./full.css";
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -22,7 +27,7 @@ const write = (node: HTMLElement, value: string) => {
 };
 
 const placementLabels: Record<R1Placement, string> = { tower: "防御塔", wall: "围墙", base: "基地", salvage: "拆卸塔" };
-const strataNames = ["一阶土", "二阶土", "三阶土"];
+const strataNames = ["一阶土", "二阶土", "三阶土", "四阶土"];
 const placementErrors: Record<string, string> = {
   "not-visible": "目标需要在当前视野内",
   "too-far": "这里超出近身操作距离",
@@ -37,15 +42,16 @@ const placementErrors: Record<string, string> = {
 
 const url = new URL(location.href);
 const exploration = import.meta.env.MODE !== "r1-regression";
+const fullMode = exploration && import.meta.env.MODE !== "r2-regression";
 const seed = selectWorldSeed(url.searchParams.get("seed"));
 url.searchParams.set("seed", String(seed));
 history.replaceState(history.state, "", url);
-document.title = exploration ? "掘进式生存塔防 · R2 探索与撤离" : "掘进式生存塔防 · R1 基础攻防试玩";
+document.title = fullMode ? "掘进式生存塔防 · 完整原型 v1.0" : exploration ? "掘进式生存塔防 · R2 探索与撤离" : "掘进式生存塔防 · R1 基础攻防试玩";
 document.documentElement.classList.add("r1-page");
 document.body.innerHTML = `
   <main class="r1-workbench">
     <header class="r1-header">
-      <div><h1>掘进式生存塔防</h1><p>${exploration ? "R2 探索与撤离" : "R1 基础攻防试玩"} · 种子 <span id="r1-seed"></span></p></div>
+      <div><h1>掘进式生存塔防</h1><p>${fullMode ? "完整试玩 v1.0" : exploration ? "R2 探索与撤离" : "R1 基础攻防试玩"} · 种子 <span id="r1-seed"></span></p></div>
       <div class="r1-actions">
         <button type="button" id="retry-round">重试当前种子</button>
         <button type="button" id="new-round">新开一局</button>
@@ -121,8 +127,10 @@ let elapsed = 0;
 let previousPhase = run?.phase;
 let terminalVisualMs = 0;
 let latestTowerShot: R1Shot | undefined;
-const r2Ui = exploration ? new R2Ui((id, ids, carry) => {
-  const round = new R2Run(seed, id, ids, carry, (result) => view.recordDeath(result));
+const stopAction = () => { firing = false; selection = undefined; };
+const r2Ui = exploration ? new R2Ui((id, ids, carry, history, threat) => {
+  const onKill = (event: Parameters<R1View["recordDeath"]>[0]) => view.recordDeath(event);
+  const round = fullMode ? new FullRun(seed,id,history,carry,threat,onKill) : new R2Run(seed,id,ids,carry,onKill);
   run = round;
   previousPhase = round.phase;
   write(element("r1-seed"), String(round.field.world.effectiveSeed));
@@ -130,10 +138,10 @@ const r2Ui = exploration ? new R2Ui((id, ids, carry) => {
   layout.hidden = false;
   requestAnimationFrame(frame);
   return round;
-}, () => {
-  firing = false;
-  selection = undefined;
-}) : undefined;
+}, stopAction, fullMode) : undefined;
+const fieldUi = fullMode ? new FullFieldUi(stopAction) : undefined;
+const audio = fullMode ? new FullAudio(element("r1-hover").parentElement!) : undefined;
+if (fullMode) element("full-return").addEventListener("click",retry);
 
 function selectedAim(): Point | undefined {
   return pointer && view.toWorld(pointer.x, pointer.y);
@@ -157,24 +165,38 @@ canvas.addEventListener("pointerdown", (event) => {
     firing = false;
     return;
   }
+  const aim = selectedAim()!;
+  if (run instanceof FullRun && fieldUi?.press(run,worldToCell(aim.x,aim.y))) {
+    if (run.build.dragging) canvas.setPointerCapture(event.pointerId);
+    return;
+  }
   firing = true;
   run.shoot(selectedAim()!);
 });
-window.addEventListener("pointerup", () => { firing = false; });
-window.addEventListener("pointercancel", () => { firing = false; });
-window.addEventListener("blur", () => { keys.clear(); firing = false; });
-document.addEventListener("visibilitychange", () => { keys.clear(); firing = false; });
+window.addEventListener("pointerup", e => {
+  firing = false;
+  if (!(run instanceof FullRun) || !run.build.dragging) return;
+  const hit = document.elementFromPoint(e.clientX,e.clientY);
+  const p = view.toWorld(e.clientX,e.clientY);
+  fieldUi?.release(run,hit === canvas ? worldToCell(p.x,p.y) : undefined,!!hit?.closest("#full-stash"));
+});
+const cancelInput = () => { keys.clear(); firing = false; fieldUi?.reset(); };
+window.addEventListener("pointercancel", cancelInput);
+window.addEventListener("blur", cancelInput);
+document.addEventListener("visibilitychange", cancelInput);
 
 for (const [id, button] of entries(controls)) {
   const kind = id as R1Placement;
   button.addEventListener("click", () => {
     if (run?.phase !== "playing") return;
+    fieldUi?.reset();
     selection = selection === kind ? undefined : kind;
     firing = false;
     message = "";
   });
 }
 window.addEventListener("keydown", (event) => {
+  if (fullMode && (!run || event.target instanceof HTMLSelectElement || event.target instanceof HTMLInputElement)) return;
   if (["KeyW", "KeyA", "KeyS", "KeyD"].includes(event.code)) keys.add(event.code);
   if (event.repeat) return;
   if (event.code === "KeyR") retry();
@@ -186,7 +208,7 @@ window.addEventListener("keydown", (event) => {
     }
     if (event.code === "KeyE") r2Ui?.interact();
   }
-  if (event.code === "Escape") { selection = undefined; firing = false; message = ""; }
+  if (event.code === "Escape") { fieldUi?.reset(); selection = undefined; firing = false; message = ""; }
 });
 window.addEventListener("keyup", (event) => keys.delete(event.code));
 function retry(): void {
@@ -221,14 +243,14 @@ function updateHud(run: R1Run, aim: Point | undefined): void {
     const dy = nearest.point.y - run.player.position.y;
     write(campHint, "沿既有道路搜索" + (Math.abs(dx) >= Math.abs(dy) ? dx < 0 ? "西侧" : "东侧" : dy < 0 ? "北侧" : "南侧"));
   } else write(campHint, camp.phase === "destroyed" && forces.enemies.length ? "沿出征通道返回敌营附近搜索"
-    : camp.hp && camp.phase !== "sleeping" ? "耐久 " + camp.hp + "/" + R1.camp.hp : "");
+    : camp.hp && camp.phase !== "sleeping" ? "耐久 " + camp.hp + "/" + (run instanceof FullRun ? run.fullWorld.pressure.campHp : R1.camp.hp) : "");
   write(mode, selection ? "选择" + placementLabels[selection] + "位置" : "射击模式");
   write(feedback, message);
   if (run.phase !== previousPhase) {
     previousPhase = run.phase;
     state.dataset.phase = run.phase;
     write(state, run.phase === "won" ? r2Run ? "撤离完成" : "本轮攻防演练完成"
-      : r2Run ? "战败 · 未归档蓝图已丢弃" : "战败 · 生命耗尽");
+      : run instanceof FullRun ? (run.lossCause === "collapse" ? "战败 · 地面已崩塌" : "战败 · 生命耗尽") : r2Run ? "战败 · 未归档蓝图已丢弃" : "战败 · 生命耗尽");
   } else if (run.phase === "playing" && run.campDestruction) {
     write(state, r2Run ? "敌军生产已停止 · 仍需撤离" : "敌营已毁 · 清除剩余敌人");
   }
@@ -249,8 +271,8 @@ function updateHud(run: R1Run, aim: Point | undefined): void {
   const placement = hover && selection ? run.placement(selection, hover) : undefined;
   const targetSoil = r2Run && !selection && tile?.terrain === "dirt" && !building ? tile : undefined;
   const firstSoil = targetSoil && aim && run.phase === "playing"
-    ? armory.aimedSoil(run.player.position, aim, forces.enemies) : undefined;
-  const aimedDamage = firstSoil && hover?.col === firstSoil.col && hover.row === firstSoil.row ? armory.soilDamage : undefined;
+    ? armory.aimedSoil(run.player.position, aim, run.combatBodies()) : undefined;
+  const aimedDamage = firstSoil && hover?.col === firstSoil.col && hover.row === firstSoil.row ? (run instanceof FullRun ? armory.soilDamageAt(firstSoil) : armory.soilDamage) : undefined;
   if (targetSoil) {
     write(inspect, aimedDamage === undefined ? "" : terrainLabel + " · 每发对土伤害 " + aimedDamage
       + " · 预计 " + Math.ceil(targetSoil.hp / aimedDamage) + " 次有效命中");
@@ -273,9 +295,9 @@ function updateHud(run: R1Run, aim: Point | undefined): void {
     playerX: x, playerY: y, playerCol: col, playerRow: row, hoverCol: hover?.col, hoverRow: hover?.row,
     hoverVisible: visible, hoverTerrain: tile?.terrain, hoverHp: tile?.hp, hoverBuilding: building?.kind,
     hoverWallHp: building?.kind === "wall" ? building.hp : undefined, seed: field.world.effectiveSeed,
-    fingerprint: field.fingerprint, version: r2Run ? "R2" : R1.version,
+    fingerprint: field.fingerprint, version: run instanceof FullRun ? "1.0" : r2Run ? "R2" : R1.version,
     ...(showMetrics ? {
-      contentVersion: r2Run ? R2.contentVersion : R1.contentVersion, hoverTowerSupport: support,
+      contentVersion: run instanceof FullRun ? "full.1" : r2Run ? R2.contentVersion : R1.contentVersion, hoverTowerSupport: support,
       hoverTerrainLevel: tile?.terrainLevel, hoverMaxHp: tile?.maxHp, hoverSoilDamage: aimedDamage,
       hoverTowerHp: building?.kind === "tower" ? building.hp : undefined,
       hoverTowerDismantlesAt: building?.kind === "tower" ? building.dismantlesAt : undefined,
@@ -305,12 +327,22 @@ function updateHud(run: R1Run, aim: Point | undefined): void {
     } : {}),
   };
   if (r2Run) r2Ui?.render(r2Run);
+  if (run instanceof FullRun) {
+    fieldUi?.render(run,hover);
+    audio?.update(run);
+    if (showMetrics && (lastMetricsAt < 0 || run.time-lastMetricsAt >= 100 || run.phase !== "playing")) {
+      lastMetricsAt = run.time;
+      const snapshot = JSON.stringify(fullMetrics(run));
+      if (status.dataset.full !== snapshot) status.dataset.full = snapshot;
+    }
+  }
   for (const [key, value] of entries(hud)) {
     const next = value === undefined ? "" : String(value);
     if (status.dataset[key] !== next) status.dataset[key] = next;
   }
 }
 
+let lastMetricsAt = -1;
 function frame(stamp: number): void {
   if (!run) return;
   const delta = Math.min(100, lastFrame === undefined ? 0 : stamp - lastFrame);
@@ -328,7 +360,8 @@ function frame(stamp: number): void {
     selection = undefined;
     terminalVisualMs = Math.min(500, terminalVisualMs + delta);
   }
-  view.render(run, aim, selection, run.time + terminalVisualMs);
+  const ghost = run instanceof FullRun && aim ? fieldUi?.preview(run,worldToCell(aim.x,aim.y)) : undefined;
+  view.render(run, aim, selection, run.time + terminalVisualMs,ghost);
   updateHud(run, aim);
   requestAnimationFrame(frame);
 }

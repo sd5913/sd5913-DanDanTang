@@ -674,7 +674,7 @@ async function withErrors(page, operation) {
 
 export async function runR2Browser({ scenario = "full", playtestUrl = process.env.ESTD_R2_PLAYTEST_URL } = {}) {
   const { url, close } = playtestUrl ? { url: playtestUrl, close: async () => {} }
-    : await openBrowserTestServer({ playtest: true });
+    : await openBrowserTestServer({ playtest: true, r2Playtest: true });
   const tempRoot = await realpath(tmpdir());
   const profile = await mkdtemp(join(tempRoot, "estd-r2-edge-"));
   const options = { channel: "msedge", viewport: { width: 1280, height: 900 } };

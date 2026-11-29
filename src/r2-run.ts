@@ -2,7 +2,7 @@ import { cellCenter, TILE_SIZE } from "./player.ts";
 import type { Point } from "./player.ts";
 import type { RunId } from "./progression-records.ts";
 import { R1Run } from "./r1-run.ts";
-import type { R1EnemyKilled } from "./r1-run.ts";
+import type { CombatField, CombatSetup, R1EnemyKilled } from "./r1-run.ts";
 import type { R1Placement } from "./r1-types.ts";
 import { R2 } from "./r2-config.ts";
 import type { BlueprintId, ResearchId, ResearchPool } from "./r2-config.ts";
@@ -14,9 +14,15 @@ import { hasTowerLineOfSight } from "./tower-attack.ts";
 type ExtractionCancellation = "left" | "damage" | "action";
 type Pickup = ReturnType<typeof createR2World>["pickups"][number];
 
+export interface ExpeditionField extends CombatField {
+  readonly extraction: GridPosition;
+  readonly pickups: readonly Pickup[];
+}
+export interface ExpeditionSetup extends CombatSetup { readonly field: ExpeditionField; }
+
 export class R2Run extends R1Run {
   readonly runId: RunId;
-  readonly expedition: ReturnType<typeof createR2World>;
+  readonly expedition: ExpeditionField;
   readonly progression: R2Progression;
   readonly weapons: R2Weapons;
   readonly milestones = { firstBlueprintAt: undefined as number | undefined, firstResearchAt: undefined as number | undefined };
@@ -26,11 +32,11 @@ export class R2Run extends R1Run {
   private readonly claimed = new Set<string>();
 
   constructor(seed: number, runId: RunId, archived: readonly BlueprintId[], carrySmg: boolean,
-    onEnemyKilled?: (result: R1EnemyKilled) => void) {
-    const field = createR2World(seed);
-    const progression = new R2Progression(field.world.effectiveSeed);
-    const weapons = new R2Weapons(archived, carrySmg);
-    super(seed, onEnemyKilled, { field, progression, weapons });
+    onEnemyKilled?: (result: R1EnemyKilled) => void, setup?: ExpeditionSetup) {
+    const field = setup?.field ?? createR2World(seed);
+    const progression = setup?.progression ?? new R2Progression(field.world.effectiveSeed);
+    const weapons = setup?.weapons ?? new R2Weapons(archived, carrySmg);
+    super(seed, onEnemyKilled, { ...setup, field, progression, weapons });
     this.runId = runId;
     this.expedition = field;
     this.progression = progression;
@@ -107,7 +113,7 @@ export class R2Run extends R1Run {
     super.reload();
   }
 
-  interaction(): "extract" | "pickup" | undefined {
+  interaction(): "extract" | "pickup" | "event" | undefined {
     if (this.phase !== "playing") return;
     if (this.canReach(this.expedition.extraction, R2.extraction.radius)) return "extract";
     return this.reachablePickup() ? "pickup" : undefined;
@@ -139,7 +145,7 @@ export class R2Run extends R1Run {
       return;
     }
     this.settleConstruction();
-    this.armory.creditProduction(this.progression.advanceProduction(dt, this.workingBases > 0));
+    this.armory.creditProduction(this.progression.advanceProduction(this.productionTime(dt), this.workingBases > 0));
     if (this.extractionEndsAt === undefined) return;
     if (!this.canReach(this.expedition.extraction, R2.extraction.radius)) {
       this.cancelExtraction("left");
@@ -149,7 +155,9 @@ export class R2Run extends R1Run {
     }
   }
 
-  private cancelExtraction(reason: ExtractionCancellation): void {
+  protected productionTime(dt: number): number { return dt; }
+
+  protected cancelExtraction(reason: ExtractionCancellation): void {
     if (this.extractionEndsAt === undefined) return;
     this.extractionEndsAt = undefined;
     this.extractionCancellation = reason;
@@ -159,7 +167,7 @@ export class R2Run extends R1Run {
     return this.expedition.pickups.find((pickup) => !this.claimed.has(pickup.id) && this.canReach(pickup.cell, R2.pickup.radius));
   }
 
-  private canReach(cell: GridPosition, radius: number): boolean {
+  protected canReach(cell: GridPosition, radius: number): boolean {
     if (!this.isVisible(cell)) return false;
     const player = this.player.position;
     const target = cellCenter(cell);

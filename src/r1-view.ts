@@ -1,6 +1,9 @@
 import { cellCenter, PLAYER_HALF_SIZE, TILE_SIZE, worldToCell } from "./player.ts";
 import type { Point } from "./player.ts";
 import { R1 } from "./r1-config.ts";
+import { FullRun } from "./full-run.ts";
+import { drawFullField } from "./full-view.ts";
+import type { GridPosition } from "./terrain.ts";
 import { R2 } from "./r2-config.ts";
 import { R2Run } from "./r2-run.ts";
 import type { R1EnemyKilled, R1Run } from "./r1-run.ts";
@@ -56,7 +59,7 @@ export class R1View {
     this.deaths.push(result);
   }
 
-  render(run: R1Run, aim?: Point, selection?: R1Placement, visualTime = run.time): void {
+  render(run: R1Run, aim?: Point, selection?: R1Placement, visualTime = run.time, preview?: {cells: readonly GridPosition[]; reason?: string; radius?: number; repeatsEffect?: boolean}): void {
     const ctx = this.context;
     const { map } = run.field;
     const exploration = run instanceof R2Run;
@@ -74,10 +77,11 @@ export class R1View {
       const at = { col, row };
       const state = run.fog.visibility(at);
       if (state === "unknown") continue;
-      const tile = map.getCell(at)!;
+      const tile = map.getCell(at);
+      if (!tile) { ctx.fillStyle = "#241d29"; ctx.fillRect(col*TILE_SIZE,row*TILE_SIZE,TILE_SIZE,TILE_SIZE); continue; }
       const x = col * TILE_SIZE;
       const y = row * TILE_SIZE;
-      ctx.fillStyle = tile.terrain === "dirt" ? tile.terrainLevel === 3 ? "#6e597e" : tile.terrainLevel === 2 ? "#8e7147" : "#8d6248" : tile.terrain === "rock" ? "#414850"
+      ctx.fillStyle = tile.terrain === "dirt" ? tile.terrainLevel === 4 ? "#9a4c51" : tile.terrainLevel === 3 ? "#6e597e" : tile.terrainLevel === 2 ? "#8e7147" : "#8d6248" : tile.terrain === "rock" ? "#414850"
         : tile.terrain === "water" ? "#214f61" : "#25352f";
       ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
       ctx.strokeStyle = "#ffffff16";
@@ -211,6 +215,7 @@ export class R1View {
     }
 
     for (const shot of run.armory.shots) {
+      if (run instanceof FullRun && shot.source === "tower") continue;
       const age = visualTime - shot.at;
       if (age > 145) continue;
       ctx.globalAlpha = Math.max(0, 1 - age / 145);
@@ -220,7 +225,17 @@ export class R1View {
       if (exploration && shot.hit === "soil") this.disk(shot.to, 3 + age / 32, "#fff1c1", false);
       ctx.globalAlpha = 1;
     }
+    if (run instanceof FullRun) drawFullField(ctx,run,preview);
     ctx.restore();
+    if (preview?.radius && preview.cells[0]) {
+      // Project only the cursor geometry over fog. World objects stay inside the visibility clip.
+      const point = cellCenter(preview.cells[0]);
+      ctx.strokeStyle = preview.reason ? "#e39d87" : "#ffe69c";
+      ctx.lineWidth = 1.1;
+      ctx.setLineDash([3,3]); ctx.beginPath();
+      ctx.arc(point.x,point.y,preview.radius,0,Math.PI*2); ctx.stroke(); ctx.setLineDash([]);
+      ctx.strokeRect(point.x-3,point.y-3,6,6);
+    }
 
     const player = run.player.position;
     ctx.fillStyle = run.hurtAt !== undefined && visualTime - run.hurtAt < 140 ? "#ffb6a0" : "#a6f1d8";

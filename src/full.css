@@ -1,0 +1,12 @@
+#r2-loadout:has(.full-shelter) { max-width: 720px; margin: 12px auto; }
+.full-shelter { display: grid; gap: 8px; }
+#full-shelter-map { width: min(100%, 540px); height: auto; border: 1px solid #405453; }
+#full-deployment, #full-construction[open], .full-field { display: grid; gap: 7px; }
+.full-field details { border-top: 1px solid #334844; padding-top: 4px; }
+.full-field summary, .r1-sidebar summary { cursor: pointer; }
+#full-nearby, #full-tower-stats { color: #a7c6ce; }
+#full-pressure, #full-action { color: #edbd8d; }
+.r1-sidebar:has(.full-field) { max-height: calc(100svh - 102px); overflow-y: auto; }
+.full-field :empty:not(button) { display: none; }
+#full-inventory button { touch-action: none; }
+@media(max-width:760px) { .r1-sidebar:has(.full-field) { max-height: none; } }
