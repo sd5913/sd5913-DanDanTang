@@ -10,6 +10,7 @@ import { TILE_SIZE } from "../src/player.ts";
 import { readCardInventory } from "./browser-card-feedback.mjs";
 import { openChallenge, readRound, startFirstWave } from "./browser-challenge.mjs";
 import { OpeningRun } from "./challenge-opening.mjs";
+import { openBrowserTestServer } from "./browser-regression-server.mjs";
 
 const seed = 38;
 const viewport = { width: 1280, height: 900 };
@@ -297,16 +298,18 @@ async function runPlaytestFallbackWallSmoke(page, baseUrl) {
   return { seed, tower, gate, dirt, range, blocked, hit, wallHpBeforeDig, wallHpAfterDig };
 }
 
+async function openArchivedWallBuild(outDir) {
+  const server = await preview({ mode: "production", logLevel: "warn", build: { outDir },
+    preview: { host: "127.0.0.1", port: 0, strictPort: true } });
+  return { url: "http://127.0.0.1:" + server.httpServer.address().port, close: () => server.close() };
+}
+
 async function runBrowser() {
   const old = process.argv.includes("--baseline");
   const stage1 = process.argv.includes("--stage1");
-  const dist = old ? ".estd-private/p0-j-fix02-baseline/dist"
-    : stage1 ? ".estd-private/p0-j-fix02-wall-only/dist" : "dist";
-  const server = await preview({ mode: "production", logLevel: "warn",
-    build: { outDir: dist },
-    preview: { host: "127.0.0.1", port: 0, strictPort: true } });
-  const address = server.httpServer.address();
-  const url = "http://127.0.0.1:" + address.port;
+  const { url, close } = old || stage1
+    ? await openArchivedWallBuild(old ? ".estd-private/p0-j-fix02-baseline/dist" : ".estd-private/p0-j-fix02-wall-only/dist")
+    : await openBrowserTestServer({ playtest: true, legacyPlaytest: true });
   const browser = await chromium.launch({ channel: "msedge" });
   const cases = process.argv.includes("--fallback") ? [runPlaytestFallbackWallSmoke]
     : [runPlaytestPiercingWallSmoke, runPlaytestBurstWallSmoke];
@@ -337,7 +340,7 @@ async function runBrowser() {
     }
   } finally {
     await browser.close();
-    await server.close();
+    await close();
   }
 }
 

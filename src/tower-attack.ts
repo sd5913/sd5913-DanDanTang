@@ -23,12 +23,13 @@ export function piercingFallbackRange(tuning?: TowerTuning): 3 | 4 | 5 {
   return tuning?.piercingFallbackRange ?? PIERCING_FALLBACK.range;
 }
 
-function towerRayBlocker(map: Pick<TowerRayMap, "getCell" | "getBuilding">, cell: GridPosition, wallSynergy: boolean): TowerRayBlocker | undefined {
+function towerRayBlocker(map: Pick<TowerRayMap, "getCell" | "getBuilding">, cell: GridPosition, wallSynergy: boolean,
+  waterTransparent = wallSynergy): TowerRayBlocker | undefined {
   const tile = map.getCell(cell);
   if (!tile) return "BLOCKED_BY_BOUNDARY";
   if (tile.terrain === "dirt" || tile.terrain === "rock") return "BLOCKED_BY_SOLID_TERRAIN";
   // Open water remains impassable to units, but does not physically obstruct an attack.
-  if (tile.terrain === "water") return wallSynergy ? undefined : "BLOCKED_BY_WATER";
+  if (tile.terrain === "water") return waterTransparent ? undefined : "BLOCKED_BY_WATER";
   if (tile.buildingId === null) return;
   if (map.getBuilding?.(cell)?.kind === "wall") return wallSynergy ? undefined : "BLOCKED_BY_FRIENDLY_WALL";
   return "BLOCKED_BY_STRUCTURE";
@@ -136,12 +137,17 @@ export function towerLineOfSightBlocker(map: TowerRayMap, from: Point, to: Point
 
 /** Report the first obstructed grid crossing on the actual centerline. */
 export function traceTowerRay(map: Pick<TowerRayMap, "getCell" | "getBuilding">, from: Point, to: Point,
-  wallSynergy: boolean, checkOrigin = false): { blocker: TowerRayBlocker; progress: number } | undefined {
+  wallSynergy: boolean, checkOrigin = false, waterTransparent = wallSynergy):
+  { blocker: TowerRayBlocker; progress: number; cell: GridPosition } | undefined {
+  const blockage = (cell: GridPosition, progress: number) => {
+    const blocker = towerRayBlocker(map, cell, wallSynergy, waterTransparent);
+    return blocker ? { blocker, progress, cell } : undefined;
+  };
   let col = Math.floor(from.x);
   let row = Math.floor(from.y);
   if (checkOrigin) {
-    const blocker = towerRayBlocker(map, { col, row }, wallSynergy);
-    if (blocker) return { blocker, progress: 0 };
+    const impact = blockage({ col, row }, 0);
+    if (impact) return impact;
   }
   const targetCol = Math.floor(to.x);
   const targetRow = Math.floor(to.y);
@@ -160,9 +166,9 @@ export function traceTowerRay(map: Pick<TowerRayMap, "getCell" | "getBuilding">,
     const progress = Math.min(crossingCol, crossingRow);
     const corner = Math.abs(crossingCol - crossingRow) <= CORNER_EPSILON;
     if (corner) {
-      const blocker = towerRayBlocker(map, { col: col + stepCol, row }, wallSynergy)
-        ?? towerRayBlocker(map, { col, row: row + stepRow }, wallSynergy);
-      if (blocker) return { blocker, progress };
+      const impact = blockage({ col: col + stepCol, row }, progress)
+        ?? blockage({ col, row: row + stepRow }, progress);
+      if (impact) return impact;
     }
     if (corner || crossingCol < crossingRow) {
       col += stepCol;
@@ -172,7 +178,7 @@ export function traceTowerRay(map: Pick<TowerRayMap, "getCell" | "getBuilding">,
       row += stepRow;
       rowEdge += rowIncrement;
     }
-    const blocker = towerRayBlocker(map, { col, row }, wallSynergy);
-    if (blocker) return { blocker, progress };
+    const impact = blockage({ col, row }, progress);
+    if (impact) return impact;
   }
 }

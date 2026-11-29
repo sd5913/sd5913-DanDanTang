@@ -27,7 +27,7 @@ Retain the applicable copyright and license notices when redistributing third-pa
 
 ## Game assets and data
 
-The prototype draws its terrain, units, buildings, and fog with code and Phaser. The project supplies its fixed test layouts, procedural map rules, seeds, and gameplay data. The current game uses system fonts and ships no custom font files or game audio.
+The prototype draws its terrain, units, buildings, and fog with code. R1 uses Canvas 2D and the historical builds use Phaser. The project supplies its fixed test layouts, procedural map rules, seeds, and gameplay data. The current game uses system fonts and ships no custom font files or game audio.
 
 ## Development tools
 
@@ -35,4 +35,4 @@ Node.js and npm run local development and tests. Git records changes. Microsoft 
 
 ## AI Usage and Disclosure
 
-I used ChatGPT to discuss design options, plan development, and draft documentation. I used Codex to help implement gameplay and interface changes, investigate bugs, and write and run automated tests. That work included the original P0-K candidate checks, reconstruction of the documented wall charge, and the P0-L terrain-mounted tower and side-barrel rules. I also used Codex to compare course commits, design records, and validation evidence when revising the weekly history. I set the project scope and chose the design changes to carry forward. Recorded automated results and human playtesting have separate evidence in the progress reports.
+I used ChatGPT to discuss design options, plan development, and draft documentation. I used Codex to help implement gameplay and interface changes, investigate bugs, and write and run automated tests. That work included the original P0-K candidate checks, reconstruction of the documented wall charge, the P0-L terrain-mounted tower and side-barrel rules, and R1 shooting, construction, camp behavior, and browser coverage. I also used Codex to compare course commits, design records, and validation evidence when revising the weekly history. I set the project scope and chose the design changes to carry forward. Recorded automated results and human playtesting have separate evidence in the progress reports.

@@ -1,0 +1,40 @@
+.r1-page {
+  color-scheme: dark;
+  background: #10191c;
+  color: #eaf1e8;
+  font: 15px/1.5 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+}
+.r1-page * { box-sizing: border-box; }
+.r1-page body { margin: 0; }
+.r1-page h1, .r1-page h2, .r1-page p, .r1-page dl, .r1-page dd { margin: 0; }
+.r1-workbench { width: min(calc(100% - 36px), 1360px); margin: 0 auto; padding: 16px 0 20px; }
+.r1-header { display: flex; justify-content: space-between; align-items: end; gap: 14px; margin-bottom: 12px; }
+.r1-header h1 { font-size: clamp(1.35rem, 3.5vw, 2rem); line-height: 1.18; }
+.r1-header p { color: #a8beb6; margin-top: 5px; }
+.r1-layout { display: grid; grid-template-columns: minmax(0, 1fr) 286px; gap: 12px; }
+.r1-board { min-height: 410px; height: calc(100svh - 101px); background: #121c20; outline: 1px solid #3c504c; }
+#r1-canvas { display: block; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
+.r1-sidebar { background: #182527; border: 1px solid #334844; display: flex; flex-direction: column; padding: 14px; gap: 15px; }
+.r1-state { background: #223b35; border-left: 3px solid #7fbea8; color: #d4f1e2; padding: 9px 10px; }
+.r1-state[data-phase="lost"] { border-color: #e69579; background: #442f2e; }
+.r1-state[data-phase="won"] { border-color: #94d6a4; }
+.r1-values { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.r1-values dt { color: #aac0b6; font-size: 0.82rem; }
+.r1-values dd { font-size: 1.05rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.r1-section { display: grid; gap: 5px; border-top: 1px solid #334844; padding-top: 10px; }
+.r1-section h2 { font-size: 0.95rem; }
+.r1-section p, .r1-inspect { color: #b5c9c0; font-size: 0.88rem; }
+.r1-section #r1-feedback { color: #efbd85; }
+.r1-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.r1-actions button {
+  color: #dbeee4; background: #253a37; border: 1px solid #486459;
+  border-radius: 4px; padding: 5px 8px; font: inherit; font-size: 0.84rem; cursor: pointer;
+}
+.r1-actions button:hover, .r1-actions button[aria-pressed="true"] { border-color: #a3d9c2; background: #36594e; }
+.r1-actions button:disabled { opacity: 0.55; cursor: default; }
+.r1-inspect { min-height: 1.4em; }
+@media (max-width: 760px) {
+  .r1-layout { grid-template-columns: minmax(0, 1fr); }
+  .r1-board { height: 66svh; min-height: 340px; }
+  .r1-header { align-items: start; flex-wrap: wrap; }
+}

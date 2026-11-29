@@ -8,9 +8,10 @@ const host = '127.0.0.1';
 const listening = { host, port: 0, strictPort: true };
 const projectRoot = fileURLToPath(new URL('..', import.meta.url));
 
-export async function openBrowserTestServer({ development = false, playtest = false, legacyPlaytest = false } = {}) {
+export async function openBrowserTestServer({ development = false, playtest = false, legacyPlaytest = false, soilPlaytest = false } = {}) {
   assert.ok(!(development && playtest), 'The player smoke test requires the production build in dist');
   assert.ok(!legacyPlaytest || playtest, 'The historical player build only runs in the player smoke suite');
+  assert.ok(!soilPlaytest || legacyPlaytest);
   const root = await realpath(projectRoot);
   let server;
   let cache;
@@ -45,7 +46,13 @@ export async function openBrowserTestServer({ development = false, playtest = fa
           name: 'historical-empty-tower-tiles',
           enforce: 'pre',
           transform(code, id) {
-            if (!id.replaceAll('\\', '/').endsWith('/src/main.ts')) return;
+            const sourcePath = id.replaceAll('\\', '/');
+            if (sourcePath.endsWith('/src/main.ts')) {
+              const entry = 'const r1Enabled = import.meta.env.MODE !== "regression"';
+              assert.ok(code.includes(entry));
+              return code.replace(entry, 'const r1Enabled = false');
+            }
+            if (soilPlaytest || !sourcePath.endsWith('/src/legacy-main.ts')) return;
             const placement = 'towerPlacement: diagnostics ? undefined : "soil" as const,';
             assert.ok(code.includes(placement), 'The private build must override the production tower rule');
             return code.replace(placement, 'towerPlacement: undefined,');

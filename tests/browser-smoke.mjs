@@ -33,98 +33,108 @@ import { runEvolvedTowerCombatSmoke } from './browser-tower-evolution.mjs';
 
 const development = process.argv.includes('--dev');
 const legacyPlaytest = process.argv.includes('--legacy-playtest');
-const playtest = legacyPlaytest || process.argv.includes('--playtest');
+const soilPlaytest = process.argv.includes('--legacy-soil-playtest');
+const historicalPlaytest = legacyPlaytest || soilPlaytest;
+const playtest = historicalPlaytest || process.argv.includes('--playtest');
 const map = new TerrainMap();
-const { url, close } = await openBrowserTestServer({ development, playtest, legacyPlaytest });
 
-try {
-  const browser = await chromium.launch({ channel: 'msedge' });
+if (playtest && !historicalPlaytest) {
+  const { runR1Browser } = await import('./browser-r1.mjs');
+  await runR1Browser();
+} else await runHistoricalSuite();
+
+async function runHistoricalSuite() {
+  const { url, close } = await openBrowserTestServer({ development, playtest, legacyPlaytest: historicalPlaytest, soilPlaytest });
 
   try {
-    const mode = development ? 'dev regression' : 'compiled regression';
-    if (legacyPlaytest) {
-      const { runPlaytestSmoke, runPlaytestCombinedEconomySmoke, runPlaytestBurstSmoke,
-        runPlaytestLiveRepathSmoke, runPlaytestMergeResetSmoke, runPlaytestLossSmoke } = await import('./browser-playtest.mjs');
-      const { runPlaytestEvacuationLossSmoke, runPlaytestEvacuationVictorySmoke } = await import('./browser-endgame.mjs');
-      const { runPlaytestPiercingWallSmoke, runPlaytestBurstWallSmoke } = await import('./browser-tower-wall.mjs');
-      for (const [name, run] of [
-        ['unified playtest', runPlaytestSmoke], ['paid piercing, economy and tile reuse', runPlaytestCombinedEconomySmoke],
-        ['paid burst', runPlaytestBurstSmoke], ['live repath', runPlaytestLiveRepathSmoke],
-        ['paid piercing and wall', runPlaytestPiercingWallSmoke], ['paid burst and wall', runPlaytestBurstWallSmoke],
-        ['new round clears selected merge', runPlaytestMergeResetSmoke],
-        ['evacuation victory', runPlaytestEvacuationVictorySmoke], ['evacuation device loss', runPlaytestEvacuationLossSmoke],
-        ['normal player loss', runPlaytestLossSmoke],
-      ]) {
-        const result = await withSmokePage(browser, { width: 1280, height: 900 }, (page) => run(page, url));
-        console.log(`Edge smoke (production, ${name}): passed; ${JSON.stringify(result)}; no browser errors.`);
+    const browser = await chromium.launch({ channel: 'msedge' });
+
+    try {
+      const mode = development ? 'dev regression' : 'compiled regression';
+      if (legacyPlaytest) {
+        const { runPlaytestSmoke, runPlaytestCombinedEconomySmoke, runPlaytestBurstSmoke,
+          runPlaytestLiveRepathSmoke, runPlaytestMergeResetSmoke, runPlaytestLossSmoke } = await import('./browser-playtest.mjs');
+        const { runPlaytestEvacuationLossSmoke, runPlaytestEvacuationVictorySmoke } = await import('./browser-endgame.mjs');
+        const { runPlaytestPiercingWallSmoke, runPlaytestBurstWallSmoke } = await import('./browser-tower-wall.mjs');
+        for (const [name, run] of [
+          ['unified playtest', runPlaytestSmoke], ['paid piercing, economy and tile reuse', runPlaytestCombinedEconomySmoke],
+          ['paid burst', runPlaytestBurstSmoke], ['live repath', runPlaytestLiveRepathSmoke],
+          ['paid piercing and wall', runPlaytestPiercingWallSmoke], ['paid burst and wall', runPlaytestBurstWallSmoke],
+          ['new round clears selected merge', runPlaytestMergeResetSmoke],
+          ['evacuation victory', runPlaytestEvacuationVictorySmoke], ['evacuation device loss', runPlaytestEvacuationLossSmoke],
+          ['normal player loss', runPlaytestLossSmoke],
+        ]) {
+          const result = await withSmokePage(browser, { width: 1280, height: 900 }, (page) => run(page, url));
+          console.log(`Edge smoke (production, ${name}): passed; ${JSON.stringify(result)}; no browser errors.`);
+        }
+      } else if (soilPlaytest) {
+        const { runPlaytestSmoke, runPlaytestLossSmoke } = await import('./browser-playtest.mjs');
+        const { runPlaytestSoilVictorySmoke, runPlaytestSoilLossSmoke,
+          runPlaytestSoilSouthernPressureSmoke } = await import('./browser-endgame.mjs');
+        const cases = [
+          ['unified playtest', runPlaytestSmoke],
+          ['paid soil-tower merge and evacuation victory', runPlaytestSoilVictorySmoke],
+          ['paid soil-tower merge and evacuation device loss', runPlaytestSoilLossSmoke],
+          ['paid southern soil battery and northward pressure', runPlaytestSoilSouthernPressureSmoke],
+          ['normal player loss', runPlaytestLossSmoke],
+        ];
+        for (const [name, run] of cases) {
+          const result = await withSmokePage(browser, { width: 1280, height: 900 }, (page) => run(page, url));
+          console.log(`Edge smoke (production, ${name}): passed; ${JSON.stringify(result)}; no browser errors.`);
+        }
+      } else if (process.argv.includes('--directional-mining')) {
+        await withSmokePage(browser, { width: 1440, height: 1060 },
+          (page) => runSingleMapSmoke(page, url + '/?map=single', { directionalOnly: true }));
+        console.log(`Edge smoke (${mode}, directional mining): passed; queued out-of-range aiming, amber Canvas outlines, locked strikes, stationary-pointer turns, key order and cancellation, cooldown, release, and blur verified; no browser errors.`);
+        await runWideMiningPreviewBrowserSmoke(browser, url, mode);
+      } else if (process.argv.includes('--challenge')) {
+        await runChallengeBrowserSmoke(browser, url, mode, true);
+      } else if (process.argv.includes('--tower-evolution')) {
+        await runTowerEvolutionBrowserSmoke(browser, url, mode);
+      } else if (process.argv.includes('--building-balance')) {
+        await runBuildingBalanceBrowserSmoke(browser, url, mode);
+      } else if (process.argv.includes('--midgame')) {
+        await runMidgameBrowserSmoke(browser, url, mode);
+      } else if (process.argv.includes('--pressure-outcomes')) {
+        await runPressureOutcomesBrowserSmoke(browser, url, mode, true);
+      } else if (process.argv.includes('--pressure-alerts')) {
+        await runPressureAlertsBrowserSmoke(browser, url, mode);
+      } else if (process.argv.includes('--pressure-economy')) {
+        await runPressureEconomyBrowserSmoke(browser, url, mode);
+      } else if (process.argv.includes('--pressure-combat')) {
+        await runPressureCombatBrowserSmoke(browser, url, mode);
+      } else if (process.argv.includes('--contacts')) {
+        await runContactBrowserSmoke(browser, url, mode);
+      } else if (process.argv.includes('--pressure-profiles')) {
+        await runPressureProfilesBrowserSmoke(browser, url, mode, true);
+      } else if (process.argv.includes('--fix01-a')) {
+        await runCardFeedbackBrowserSmoke(browser, url, mode);
+      } else if (process.argv.includes('--fix01-b')) {
+        await runBuildRangeBrowserSmoke(browser, url, mode);
+        await withSmokePage(browser, { width: 1280, height: 900 },
+          (page) => runSynthesisSmoke(page, `${url}/?mode=defense&seed=12`));
+        console.log(`Edge smoke (${mode}, FIX01-B legacy defense): passed; original remote debug building and synthesis retained; no browser errors.`);
+      } else if (process.argv.includes('--fix01-c')) {
+        await runStrataBrowserSmoke(browser, url, mode);
+      } else {
+        await runStandardBrowserSmoke(browser, url, mode);
+        await runContactBrowserSmoke(browser, url, mode);
+        await runPressureProfilesBrowserSmoke(browser, url, mode, process.argv.includes('--normal-round'));
+        await runPressureCombatBrowserSmoke(browser, url, mode);
+        await runPressureEconomyBrowserSmoke(browser, url, mode);
+        await runPressureAlertsBrowserSmoke(browser, url, mode);
+        await runPressureOutcomesBrowserSmoke(browser, url, mode, process.argv.includes('--normal-round'));
+        await runCardFeedbackBrowserSmoke(browser, url, mode);
+        await runBuildRangeBrowserSmoke(browser, url, mode);
+        await runChallengeBrowserSmoke(browser, url, mode, false);
+        await runTowerEvolutionBrowserSmoke(browser, url, mode);
       }
-    } else if (playtest) {
-      const { runPlaytestSmoke, runPlaytestLossSmoke } = await import('./browser-playtest.mjs');
-      const { runPlaytestSoilVictorySmoke, runPlaytestSoilLossSmoke,
-        runPlaytestSoilSouthernPressureSmoke } = await import('./browser-endgame.mjs');
-      const cases = [
-        ['unified playtest', runPlaytestSmoke],
-        ['paid soil-tower merge and evacuation victory', runPlaytestSoilVictorySmoke],
-        ['paid soil-tower merge and evacuation device loss', runPlaytestSoilLossSmoke],
-        ['paid southern soil battery and northward pressure', runPlaytestSoilSouthernPressureSmoke],
-        ['normal player loss', runPlaytestLossSmoke],
-      ];
-      for (const [name, run] of cases) {
-        const result = await withSmokePage(browser, { width: 1280, height: 900 }, (page) => run(page, url));
-        console.log(`Edge smoke (production, ${name}): passed; ${JSON.stringify(result)}; no browser errors.`);
-      }
-    } else if (process.argv.includes('--directional-mining')) {
-      await withSmokePage(browser, { width: 1440, height: 1060 },
-        (page) => runSingleMapSmoke(page, url + '/?map=single', { directionalOnly: true }));
-      console.log(`Edge smoke (${mode}, directional mining): passed; queued out-of-range aiming, amber Canvas outlines, locked strikes, stationary-pointer turns, key order and cancellation, cooldown, release, and blur verified; no browser errors.`);
-      await runWideMiningPreviewBrowserSmoke(browser, url, mode);
-    } else if (process.argv.includes('--challenge')) {
-      await runChallengeBrowserSmoke(browser, url, mode, true);
-    } else if (process.argv.includes('--tower-evolution')) {
-      await runTowerEvolutionBrowserSmoke(browser, url, mode);
-    } else if (process.argv.includes('--building-balance')) {
-      await runBuildingBalanceBrowserSmoke(browser, url, mode);
-    } else if (process.argv.includes('--midgame')) {
-      await runMidgameBrowserSmoke(browser, url, mode);
-    } else if (process.argv.includes('--pressure-outcomes')) {
-      await runPressureOutcomesBrowserSmoke(browser, url, mode, true);
-    } else if (process.argv.includes('--pressure-alerts')) {
-      await runPressureAlertsBrowserSmoke(browser, url, mode);
-    } else if (process.argv.includes('--pressure-economy')) {
-      await runPressureEconomyBrowserSmoke(browser, url, mode);
-    } else if (process.argv.includes('--pressure-combat')) {
-      await runPressureCombatBrowserSmoke(browser, url, mode);
-    } else if (process.argv.includes('--contacts')) {
-      await runContactBrowserSmoke(browser, url, mode);
-    } else if (process.argv.includes('--pressure-profiles')) {
-      await runPressureProfilesBrowserSmoke(browser, url, mode, true);
-    } else if (process.argv.includes('--fix01-a')) {
-      await runCardFeedbackBrowserSmoke(browser, url, mode);
-    } else if (process.argv.includes('--fix01-b')) {
-      await runBuildRangeBrowserSmoke(browser, url, mode);
-      await withSmokePage(browser, { width: 1280, height: 900 },
-        (page) => runSynthesisSmoke(page, `${url}/?mode=defense&seed=12`));
-      console.log(`Edge smoke (${mode}, FIX01-B legacy defense): passed; original remote debug building and synthesis retained; no browser errors.`);
-    } else if (process.argv.includes('--fix01-c')) {
-      await runStrataBrowserSmoke(browser, url, mode);
-    } else {
-      await runStandardBrowserSmoke(browser, url, mode);
-      await runContactBrowserSmoke(browser, url, mode);
-      await runPressureProfilesBrowserSmoke(browser, url, mode, process.argv.includes('--normal-round'));
-      await runPressureCombatBrowserSmoke(browser, url, mode);
-      await runPressureEconomyBrowserSmoke(browser, url, mode);
-      await runPressureAlertsBrowserSmoke(browser, url, mode);
-      await runPressureOutcomesBrowserSmoke(browser, url, mode, process.argv.includes('--normal-round'));
-      await runCardFeedbackBrowserSmoke(browser, url, mode);
-      await runBuildRangeBrowserSmoke(browser, url, mode);
-      await runChallengeBrowserSmoke(browser, url, mode, false);
-      await runTowerEvolutionBrowserSmoke(browser, url, mode);
+    } finally {
+      await browser.close();
     }
   } finally {
-    await browser.close();
+    await close();
   }
-} finally {
-  await close();
 }
 
 async function runTowerEvolutionBrowserSmoke(browser, url, mode) {

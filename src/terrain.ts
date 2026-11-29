@@ -324,7 +324,16 @@ export class TerrainMap implements TerrainReader {
   }
 
   applyDigDamage(from: GridPosition, target: GridPosition, damage: number, toolLevel = 1): DigResult {
-    const cell = this.getDigTarget(from, target, toolLevel);
+    return this.damageSoil(target, this.getDigTarget(from, target, toolLevel), damage);
+  }
+
+  /** The caller's projectile trace provides reach and verifies that this is the first impact. */
+  applyProjectileDamage(target: GridPosition, damage: number, terrainLevel = 1): DigResult {
+    return this.damageSoil(target, this.getSoilTarget(this.getCell(target), terrainLevel), damage);
+  }
+
+  private damageSoil(target: GridPosition, cell: Extract<TerrainCell, { terrain: "dirt" }> | DigFailure,
+    damage: number): DigResult {
     if (typeof cell === "string") {
       return { effective: false, damage: 0, hp: this.getCell(target)?.hp ?? null, cleared: false, reason: cell };
     }
@@ -349,6 +358,12 @@ export class TerrainMap implements TerrainReader {
 
     const distance = Math.abs(from.col - target.col) + Math.abs(from.row - target.row);
     if (distance !== 1) return "out-of-reach";
+    return this.getSoilTarget(cell, toolLevel);
+  }
+
+  private getSoilTarget(cell: TerrainCell | undefined, toolLevel: number):
+  Extract<TerrainCell, { terrain: "dirt" }> | DigFailure {
+    if (!cell) return "out-of-bounds";
     if (cell.terrain === "rock") return "rock";
     if (cell.terrain === "water") return "water";
     if (cell.terrain === "empty") return "empty";
