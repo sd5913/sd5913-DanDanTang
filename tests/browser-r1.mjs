@@ -14,7 +14,10 @@ const spawn = at(19, 92);
 const camp = at(29, 92);
 const frontWall = at(23, 92);
 const frontTower = at(23, 91);
-const backupTower = at(23, 93);
+const groundFront = at(22, 92);
+const excavatedGround = at(20, 91);
+const expandedGround = at(21, 91);
+const shelter = at(20, 90);
 const oreCells = [at(18, 92), at(19, 91), at(19, 93), at(20, 91), at(20, 93)];
 const reserveOre = [at(17, 92), at(18, 91), at(18, 93)];
 const select = { tower: "#r1-buy-tower", wall: "#r1-buy-wall", salvage: "#r1-salvage" };
@@ -23,7 +26,9 @@ const knownNumbers = ["viewWidth", "viewHeight", "cameraX", "cameraY", "scale",
   "elapsedMs", "shotsFired", "towerHits", "towerFirstHitAt", "departed", "firstSpawnAt", "firstDepartureAt",
   "firstWallHitAt", "firstBreachAt", "peakWallAttackers", "wallHits", "campHp", "campDestroyedAt",
   "enemyCount", "spawned", "killed", "mining", "kills", "refunds", "spending", "firstIncomeAt", "firstMiningAt", "firstTowerAt",
-  "firstWallAt", "firstArrivalAt", "firstEnemyHitAt", "firstCampHitAt", "pistolHits", "pistolKills"];
+  "firstWallAt", "firstArrivalAt", "firstEnemyHitAt", "firstCampHitAt", "pistolHits", "pistolKills",
+  "hoverTowerHp", "hoverTowerDismantlesAt", "groundTowerHits", "firstGroundTowerHitAt", "groundTowerDamage",
+  "lastGroundTowerHitAt", "lastGroundTowerHitEnemyId", "groundTowersDestroyed", "lastGroundTowerDestroyedAt"];
 
 async function snapshot(page) {
   return page.evaluate(({ numberFields }) => {
@@ -42,7 +47,10 @@ async function snapshot(page) {
     result.ammo = text("r1-ammo");
     result.campText = text("r1-camp");
     result.feedback = text("r1-feedback");
+    result.mode = text("r1-mode");
+    result.inspect = text("r1-hover");
     result.visibleEnemies = JSON.parse(node?.dataset.visibleEnemies ?? "[]");
+    if (result.latestTowerShot) result.latestTowerShot = JSON.parse(result.latestTowerShot);
     return result;
   }, { numberFields: knownNumbers });
 }
@@ -69,7 +77,11 @@ async function openRound(page, baseUrl, seed, metrics = true) {
   assert.equal(initial.playerRow, spawn.row);
   assert.match(initial.campText, /沉睡/);
   for (const id of Object.values(select)) assert.equal(await page.locator(id).count(), 1);
-  if (metrics) assert.equal(initial.shotsFired, 0, "A fresh production round has not fired");
+  if (metrics) {
+    assert.equal(initial.shotsFired, 0, "A fresh production round has not fired");
+    assert.equal(initial.groundTowerHits, 0);
+    assert.equal(initial.refunds, 0);
+  }
   return initial;
 }
 
@@ -160,13 +172,15 @@ async function chooseAndApply(page, kind, position, expectedCost) {
   assert.equal(after.spending, before.spending + expectedCost, "Only a successful purchase increases expenditure");
   assert.equal(after.gold, after.mining + after.kills + after.refunds - after.spending, "Wallet reconciles with actual earnings");
   assert.equal(after.shotsFired, before.shotsFired, "Selecting and placing does not fire the pistol");
+  if (expectedCost > 0) assert.equal(after.mode, "射击模式", "A paid placement consumes the build selection");
   return after;
 }
 
 function recordMoment(trace, stage, state) {
   trace.push({ stage, elapsedMs: state.elapsedMs, currentGold: state.gold, health: state.health,
     shotsFired: state.shotsFired, campHp: state.campHp, wallHp: state.wallHp, enemyCount: state.enemyCount,
-    wallHits: state.wallHits, towerHits: state.towerHits });
+    wallHits: state.wallHits, towerHits: state.towerHits, groundTowerHits: state.groundTowerHits,
+    groundTowersDestroyed: state.groundTowersDestroyed });
 }
 
 async function fundFirstBuild(page, trace, partialCheck = false) {
@@ -197,8 +211,11 @@ async function checkInvalidPlacements(page) {
   assert.ok(farWall.hoverBuilding === "" || farWall.hoverBuilding === "none" || farWall.hoverBuilding === undefined,
     "The attempted far wall did not occupy its cell: " + JSON.stringify(farWall));
   await page.keyboard.press("Escape");
-  const invalidTower = await chooseAndApply(page, "tower", frontWall, 0);
+  const rock = at(22, 91);
+  assert.equal((await hover(page, rock)).hoverTerrain, "rock");
+  const invalidTower = await chooseAndApply(page, "tower", rock, 0);
   assert.ok(!invalidTower.hoverBuilding || invalidTower.hoverBuilding === "none");
+  assert.match(invalidTower.feedback, /地形/);
   await page.keyboard.press("Escape");
 }
 
@@ -208,11 +225,27 @@ async function buyInitialDefense(page, trace) {
   return buyWall(page, trace);
 }
 
-async function buyTower(page, trace) {
+async function buyTower(page, trace, soilHp = 5) {
   const tower = await chooseAndApply(page, "tower", frontTower, 5);
   assert.equal(tower.hoverBuilding, "tower");
-  assert.equal(tower.hoverHp, 5, "Paying for a tower preserves the soil foundation");
+  assert.equal(tower.hoverHp, soilHp, "Paying for a tower preserves the soil foundation");
+  assert.equal(tower.hoverTowerHp, 12);
+  assert.equal(tower.hoverTowerSupport, "soil");
   recordMoment(trace, "first paid tower", tower);
+  return tower;
+}
+
+async function buyGroundTower(page, trace, position, label) {
+  const ground = await hover(page, position);
+  assert.equal(ground.hoverTerrain, "empty");
+  assert.equal(ground.hoverHp, 0);
+  const tower = await chooseAndApply(page, "tower", position, 5);
+  assert.equal(tower.hoverBuilding, "tower");
+  assert.equal(tower.hoverTerrain, "empty");
+  assert.equal(tower.hoverHp, 0);
+  assert.equal(tower.hoverTowerSupport, "ground");
+  assert.equal(tower.hoverTowerHp, 12);
+  recordMoment(trace, label, tower);
   return tower;
 }
 
@@ -326,6 +359,8 @@ async function victory(page, baseUrl, seed) {
   await fundFirstBuild(page, trace, true);
   for (const position of reserveOre) await digFive(page, position);
   await checkInvalidPlacements(page);
+  await walk(page, at(20, 92));
+  await digFive(page, expandedGround);
   await buyWall(page, trace);
   await walk(page, at(20, 92));
   await takeFrameSamples(page, 56_000);
@@ -334,7 +369,16 @@ async function victory(page, baseUrl, seed) {
   recordMoment(trace, "first natural squad", firstSquad);
   assert.equal(firstSquad.departed, 6);
   assert.ok(firstSquad.firstSpawnAt >= 60_850 && firstSquad.firstDepartureAt > firstSquad.firstSpawnAt);
-  await buyTower(page, trace);
+  await buyGroundTower(page, trace, groundFront, "paid tower behind wall");
+  await walk(page, shelter);
+  await untilField(page, "towerHits", 1, 10_000);
+  const fullWallShot = await snapshot(page);
+  recordMoment(trace, "center shot hits through full-health wall", fullWallShot);
+  assert.equal(fullWallShot.wallHp, 60);
+  assert.equal(fullWallShot.wallHits, 0);
+  assert.deepEqual(fullWallShot.latestTowerShot?.from, center(groundFront));
+  assert.equal(fullWallShot.latestTowerShot?.hit, "enemy");
+  assert.ok(fullWallShot.latestTowerShot?.to.x > (frontWall.col + 1) * TILE);
   await untilField(page, "wallHits", 1, 20_000);
   const firstWall = await snapshot(page);
   recordMoment(trace, "first actual wall contact", firstWall);
@@ -345,10 +389,31 @@ async function victory(page, baseUrl, seed) {
   recordMoment(trace, "wall breached", breach);
   assert.ok(breach.towerHits > 0 && breach.towerFirstHitAt < breach.firstWallHitAt,
     "An actual tower hit predates the first wall impact: " + JSON.stringify(breach));
-  if (breach.gold >= 5) {
-    const support = await chooseAndApply(page, "tower", backupTower, 5);
-    assert.equal(support.hoverBuilding, "tower");
-  }
+  await untilField(page, "firstGroundTowerHitAt", breach.firstBreachAt, 12_000);
+  const groundContact = await hover(page, groundFront);
+  recordMoment(trace, "ground tower contacted after breach", groundContact);
+  assert.ok(groundContact.firstGroundTowerHitAt > breach.firstBreachAt);
+  assert.ok(groundContact.groundTowerDamage > 0);
+  await untilField(page, "groundTowersDestroyed", 1, 24_000);
+  const destroyed = await hover(page, groundFront);
+  recordMoment(trace, "enemy destroys ground tower", destroyed);
+  assert.equal(destroyed.lastGroundTowerDestroyedAt, destroyed.lastGroundTowerHitAt);
+  assert.equal(destroyed.groundTowerDamage, 12);
+  assert.equal(destroyed.refunds, 0);
+  assert.equal(destroyed.hoverTerrain, "empty");
+  assert.equal(destroyed.hoverBuilding, "");
+  const attacker = destroyed.visibleEnemies.find(({ id }) => id === destroyed.lastGroundTowerHitEnemyId);
+  assert.ok(attacker, "The enemy that destroyed the tower is still alive");
+  await page.waitForFunction(({ id, x, y }) => {
+    const bodies = JSON.parse(document.getElementById("r1-status")?.dataset.visibleEnemies ?? "[]");
+    const body = bodies.find((enemy) => enemy.id === id);
+    return !!body && Math.hypot(body.x - x, body.y - y) > 2 && body.stance !== "tower";
+  }, { id: attacker.id, x: attacker.x, y: attacker.y }, { timeout: 3500 });
+  const continued = await snapshot(page);
+  const moved = continued.visibleEnemies.find(({ id }) => id === attacker.id);
+  assert.equal(continued.kills, destroyed.kills, "Tower destruction cannot pay out as a kill");
+  await buyGroundTower(page, trace, expandedGround, "paid tower in excavated clearing");
+  await walk(page, at(20, 92));
   const terminal = await attackUntilVictory(page, trace);
   const frames = await frameEvidence(page);
   assert.ok(frames.nativeFrames && frames.samples > 250 && frames.endMs - frames.startMs > 10_000);
@@ -360,8 +425,11 @@ async function victory(page, baseUrl, seed) {
   assert.equal(restarted.shotsFired, 0);
   assert.equal(restarted.campHp, initial.campHp);
   assert.equal(restarted.enemyCount, 0);
+  assert.equal(restarted.refunds, 0);
+  assert.equal(restarted.groundTowersDestroyed, 0);
   assert.equal((await hover(page, oreCells[0])).hoverHp, 5);
-  return { seed, initial, trace, terminal, restarted, nativeFrames: frames };
+  return { seed, initial, trace, terminal, restarted, nativeFrames: frames,
+    defense: { fullWallShot, groundContact, destroyed, attacker, moved } };
 }
 
 async function defeat(page, baseUrl, seed) {
@@ -414,9 +482,61 @@ async function opening(page, baseUrl, seed) {
   assert.equal(bare.health, initial.health);
   assert.equal(bare.bundle, initial.bundle);
   await fundFirstBuild(page, trace);
-  const built = await buyInitialDefense(page, trace);
-  assert.ok(built.elapsedMs < 60_000 && built.spending === 10);
-  return { seed, initial, trace, built };
+  for (const position of reserveOre) await digFive(page, position);
+  await checkInvalidPlacements(page);
+  const occupied = await chooseAndApply(page, "tower", spawn, 0);
+  assert.equal(occupied.hoverBuilding, "");
+  assert.match(occupied.feedback, /占用/);
+  await page.keyboard.press("Escape");
+  const natural = await buyGroundTower(page, trace, groundFront, "paid distant natural ground tower");
+  const excavated = await buyGroundTower(page, trace, excavatedGround, "paid excavated ground tower");
+  const passed = await walk(page, at(24, 92));
+  assert.ok(passed.playerX > center(groundFront).x, "Player walks through the paid tower in the one-tile lane");
+  await walk(page, at(23, 92));
+  await shootOnce(page, center(frontTower));
+  await shootOnce(page, center(frontTower));
+  assert.equal((await hover(page, frontTower)).hoverHp, 3);
+  await walk(page, spawn);
+  const soil = await buyTower(page, trace, 3);
+  assert.ok(soil.elapsedMs < 60_000 && soil.spending === 15);
+  await walk(page, at(21, 92));
+  const pending = await chooseAndApply(page, "salvage", groundFront, 0);
+  assert.ok(pending.hoverTowerDismantlesAt > pending.elapsedMs);
+  await untilField(page, "refunds", 2);
+  const salvaged = await hover(page, groundFront);
+  assert.equal(salvaged.hoverBuilding, "");
+  assert.equal(salvaged.hoverTerrain, "empty");
+  assert.equal(salvaged.hoverHp, 0);
+  assert.equal(salvaged.refunds, 2);
+  const secondAttempt = await chooseAndApply(page, "salvage", groundFront, 0);
+  assert.equal(secondAttempt.refunds, 2);
+  assert.equal(secondAttempt.hoverBuilding, "");
+  await page.keyboard.press("Escape");
+  await walk(page, at(23, 92));
+  await chooseAndApply(page, "salvage", frontTower, 0);
+  await untilField(page, "refunds", 4);
+  const clearedSoil = await hover(page, frontTower);
+  assert.equal(clearedSoil.hoverBuilding, "");
+  assert.equal(clearedSoil.hoverTerrain, "dirt");
+  assert.equal(clearedSoil.hoverHp, 3);
+  await page.waitForTimeout(875);
+  const unchanged = await snapshot(page);
+  assert.equal(unchanged.refunds, 4);
+  assert.equal(unchanged.mining, natural.mining);
+  await walk(page, at(20, 92));
+  const secondPending = await chooseAndApply(page, "salvage", excavatedGround, 0);
+  assert.ok(secondPending.hoverTowerDismantlesAt > secondPending.elapsedMs);
+  await page.keyboard.press("R");
+  await untilField(page, "viewWidth", 1);
+  const restarted = await snapshot(page);
+  assert.equal(restarted.gold, 0);
+  assert.equal(restarted.refunds, 0);
+  assert.equal(restarted.spending, 0);
+  assert.equal((await hover(page, excavatedGround)).hoverTerrain, "dirt");
+  assert.equal((await hover(page, groundFront)).hoverBuilding, "");
+  await page.waitForTimeout(400);
+  assert.equal((await snapshot(page)).refunds, 0);
+  return { seed, initial, trace, built: soil, natural, excavated, passed, pending, salvaged, clearedSoil, unchanged, restarted };
 }
 
 async function onPage(browser, run) {

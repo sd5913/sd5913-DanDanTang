@@ -23,7 +23,8 @@ export interface ChunkId {
 }
 
 export type TerrainType = "empty" | "dirt" | "rock" | "water";
-export type TowerPlacement = "empty" | "soil";
+export type TowerPlacement = "empty" | "soil" | "dual";
+export type TowerSupport = "soil" | "ground";
 
 interface TerrainCellFields {
   readonly terrainLevel: number;
@@ -97,11 +98,14 @@ export interface TerrainOptions {
   readonly towerPlacement?: TowerPlacement;
 }
 
+function towerSupport(cell: TerrainCell | undefined, placement: TowerPlacement): TowerSupport | undefined {
+  if (cell?.terrain === "dirt" && cell.hp > 0 && placement !== "empty") return "soil";
+  if (cell?.terrain === "empty" && placement !== "soil") return "ground";
+}
+
 export function supportsBuildingTerrain(cell: TerrainCell | undefined, kind: BuildingKind,
   towerPlacement: TowerPlacement = "empty"): boolean {
-  return kind === "tower" && towerPlacement === "soil"
-    ? cell?.terrain === "dirt" && cell.hp > 0
-    : cell?.terrain === "empty";
+  return kind === "tower" ? towerSupport(cell, towerPlacement) !== undefined : cell?.terrain === "empty";
 }
 
 function chunkRowFor(row: number): number {
@@ -163,7 +167,7 @@ export class TerrainMap implements TerrainReader {
     return this.#revision;
   }
 
-  /** Soil-mounted tower changes do not invalidate enemy route fields. */
+  /** Only changes to movement blockers invalidate enemy route fields. */
   get navigationRevision(): number {
     return this.#navigationRevision;
   }
@@ -202,8 +206,9 @@ export class TerrainMap implements TerrainReader {
   }
 
   isWalkable(position: GridPosition): boolean {
-    const cell = this.getCell(position);
-    return cell?.terrain === "empty" && cell.buildingId === null;
+    if (!this.isInside(position) || this.cellRow(position.row)[position.col].terrain !== "empty") return false;
+    const building = this.#buildings.get(position);
+    return !building || this.isGroundTower(building);
   }
 
   getWalkableNeighbors({ col, row }: GridPosition): GridPosition[] {
@@ -234,14 +239,28 @@ export class TerrainMap implements TerrainReader {
     return this.#buildings.values();
   }
 
+  /** The tile determines support. A construction mode cannot turn empty ground into soil. */
+  towerSupportAt(cell: GridPosition): TowerSupport | undefined {
+    if (!this.isInside(cell)) return;
+    return towerSupport(this.cellRow(cell.row)[cell.col], this.towerPlacement);
+  }
+
   isMountedTower(building: Building): boolean {
-    return building.kind === "tower" && this.towerPlacement === "soil"
-      && this.isInside(building.cell) && this.cellRow(building.cell.row)[building.cell.col].terrain === "dirt";
+    return building.kind === "tower" && this.towerSupportAt(building.cell) === "soil";
+  }
+
+  isGroundTower(building: Building): boolean {
+    return building.kind === "tower" && this.towerPlacement === "dual" && this.towerSupportAt(building.cell) === "ground";
+  }
+
+  private changesMovementBlocker(building: Building): boolean {
+    return !this.isMountedTower(building) && !this.isGroundTower(building);
   }
 
   getAttackableBuilding(position: GridPosition): Building | undefined {
     const building = this.getBuilding(position);
-    return building && building.dismantlesAt === undefined && !this.isMountedTower(building) ? building : undefined;
+    if (!building || this.isMountedTower(building)) return;
+    if (building.dismantlesAt === undefined || this.isGroundTower(building)) return building;
   }
 
   canPlaceBuilding(kind: BuildingKind, position: GridPosition): boolean {
@@ -251,7 +270,7 @@ export class TerrainMap implements TerrainReader {
 
   markTowerDismantling(cell: GridPosition, expectedId: string, endsAtMs: number): Building | undefined {
     const tower = this.getBuilding(cell);
-    if (!tower || !this.isMountedTower(tower)) return undefined;
+    if (!tower || (!this.isMountedTower(tower) && !this.isGroundTower(tower))) return undefined;
     const marked = this.#buildings.markTowerDismantling(cell, expectedId, endsAtMs);
     if (marked) this.advanceRevision(false);
     return marked;
@@ -277,7 +296,7 @@ export class TerrainMap implements TerrainReader {
     if (this.#autoMerge || !this.isInside(expected.retained)) return { success: false, reason: "invalid" };
     if (!this.isWalkable(player)) return { success: false, reason: "out-of-range" };
     const result = this.#buildings.executeReadySynthesis(expected, player);
-    if (result.success) this.advanceRevision(!this.isMountedTower(result.building));
+    if (result.success) this.advanceRevision(this.changesMovementBlocker(result.building));
     return result;
   }
 
@@ -286,21 +305,21 @@ export class TerrainMap implements TerrainReader {
     const building = this.#buildings.place(kind, position, hp);
     if (!building) return undefined;
     const merged = this.#autoMerge ? this.#buildings.synthesize(position) : undefined;
-    this.advanceRevision(!this.isMountedTower(building));
+    this.advanceRevision(this.changesMovementBlocker(building));
     return merged ?? building;
   }
 
   synthesizeBuilding(position: GridPosition): Building | undefined {
     if (!this.isInside(position)) return undefined;
     const merged = this.#buildings.synthesize(position);
-    if (merged) this.advanceRevision(!this.isMountedTower(merged));
+    if (merged) this.advanceRevision(this.changesMovementBlocker(merged));
     return merged;
   }
 
   removeBuilding(position: GridPosition, expectedId?: string): Building | undefined {
     if (!this.isInside(position)) return undefined;
     const building = this.#buildings.remove(position, expectedId);
-    if (building) this.advanceRevision(!this.isMountedTower(building));
+    if (building) this.advanceRevision(this.changesMovementBlocker(building));
     return building;
   }
 
@@ -312,9 +331,10 @@ export class TerrainMap implements TerrainReader {
   }
 
   damageBuilding(position: GridPosition, buildingId: string, damage: number): BuildingImpact | undefined {
-    if (this.getAttackableBuilding(position)?.id !== buildingId) return undefined;
+    const building = this.getAttackableBuilding(position);
+    if (building?.id !== buildingId) return undefined;
     const impact = this.#buildings.damageBuilding(position, buildingId, damage);
-    if (impact?.destroyed) this.advanceRevision(true);
+    if (impact?.destroyed) this.advanceRevision(this.changesMovementBlocker(building));
     return impact;
   }
 

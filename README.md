@@ -2,7 +2,7 @@
 
 Excavation Survival Tower Defense is a top-down browser prototype. Shoot through soft ground, earn gold, build a defense in the southern battlefield, and counterattack the enemy camp.
 
-I want excavating a route to change how both sides can move and fight. I chose to mount towers on intact soil so placing a defense can be a separate decision from opening a passage.
+I want excavating a route to change how both sides can move and fight. I chose to let players build the same tower on intact soil or open ground so they can defend both narrow passages and open areas.
 
 ## Play locally
 
@@ -21,15 +21,17 @@ Open Vite's local address. The root page starts the R1 combat drill. Add `?seed=
 | Mouse and left button | Aim and fire. Hold to keep firing as the pistol cycles. |
 | F | Reload. |
 | Building button and a map click | Spend gold on a valid site. Esc cancels the preview. |
-| 拆卸塔 and a map click | Dismantle a nearby soil-mounted tower for a partial refund. |
+| 拆卸塔 and a map click | Dismantle a nearby tower for a partial refund. |
 | R or 重试当前种子 | Restart with the same seed. |
 | 新开一局 | Start with a different seed. |
 
 ## R1 combat drill
 
-You start with a pistol, 12 HP, and zero gold. Five shots break a soft soil tile and pay 2 gold. An enemy kill pays 1 gold. A basic tower and a wall each cost 5 gold. Place towers on soil currently in sight and walls on empty spaces in the eight neighboring cells.
+You start with a pistol, 12 HP, and zero gold. Five shots break a soft soil tile and pay 2 gold. An enemy kill pays 1 gold. A basic tower and a wall each cost 5 gold. Build towers on intact excavatable soil or empty ground in current sight, including ground you have dug out. Walls require empty spaces in the eight neighboring cells. Both buildings require a free building slot and clearance from units.
 
-Towers keep their soil foundation and fire from exposed side barrels through friendly walls and open water. The pistol stops at a friendly wall and leaves its HP intact. Both weapons stop at intact soil or rock. Hover a tower to see its firing zone. Dismantling a tower preserves the soil and refunds 2 gold after a short delay.
+Soil-mounted towers keep their intact foundations and fire from exposed side barrels. Ground towers fire from the cell center and leave the route walkable. Enemies can select and attack a ground tower in close range. They keep moving after destroying it. Both tower placements use the same 12 HP candidate and fire 2-damage shots every 550 ms at up to 144 world pixels. Tower fire passes through friendly walls, ground towers and open water. The pistol also passes through ground towers and still stops at friendly walls. Intact soil and rock block fire. Hover a tower to see its firing zone.
+
+Dismantle a visible neighboring tower to recover 2 gold after 350 ms, with an 800 ms redeployment lock on the cell. Enemy destruction pays no refund. Both forms of removal preserve the terrain beneath the tower.
 
 The camp sleeps for 60 seconds, then gathers a group of six soldiers. Attacking the camp or its defenders can start local self-defense early. The camp keeps producing while dispatched enemies are active. Enemies gather outside walls and continue attacking until the wall falls. Four ordinary soldiers can occupy one tile. Heavier soldiers occupy the full tile and enter the roster later.
 
@@ -45,7 +47,7 @@ npm run test:browser -- --playtest
 npm run preview
 ```
 
-The Edge playtest suite runs zero-resource opening, paid defense, victory, and defeat scenarios against `dist/` with normal game timing. Run `node tests/browser-r1.mjs --record` to keep local evidence. Historical browser suites use their own builds through `--normal-round`, `--legacy-playtest`, or `--legacy-soil-playtest`.
+The Edge playtest suite runs a zero-resource opening with paid soil and ground towers, wall defense, tower destruction, victory, and defeat scenarios against `dist/` with normal game timing. Run `node tests/browser-r1.mjs --record` to keep local evidence. Historical browser suites use their own builds through `--normal-round`, `--legacy-playtest`, or `--legacy-soil-playtest`.
 
 ## Rule replay and engine migration
 
@@ -55,7 +57,7 @@ Grid positions are zero-based `{ col, row }`. The origin is the top-left, with r
 
 The expedition generator and the R1 southern-opening recipe are both at version 1. The map uses `lcg32-numerical-recipes` v1. Advance unsigned state as `(1664525 * state + 1013904223) mod 2^32`, then select an index with `floor(state / 2^32 * limit)`. The map samples include requested and effective seeds, fallback state, selected tile contents and FNV-1a 32-bit fingerprints of the final row-major layout markers, with no row separators. Reproducing a layout in Godot requires matching the generator and recipe in addition to the PRNG.
 
-The portable fixtures describe [R1 rule cases](tests/fixtures/r1-portable-rules-v1.json), [world samples and random vectors](tests/fixtures/r1-world-v1.json), and [profile settlement](tests/fixtures/progression-settlement-v1.json). Run `npm test` to replay them in TypeScript. Movement, collisions, enemy pathfinding, storage and export still need implementation and verification on the Godot target.
+The portable fixtures describe both tower supports and same-step destruction and refund outcomes in [R1 rule cases](tests/fixtures/r1-portable-rules-v1.json), [world samples and random vectors](tests/fixtures/r1-world-v1.json), and [profile settlement](tests/fixtures/progression-settlement-v1.json). Run `npm test` to replay them in TypeScript. Movement, collisions, enemy pathfinding, storage and export still need implementation and verification on the Godot target.
 
 ## Project records
 

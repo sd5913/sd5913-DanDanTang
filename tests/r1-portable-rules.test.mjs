@@ -27,7 +27,7 @@ function makeMap({ mapId, playerCell: [column, row], tiles = [] }) {
   for (const { row, tiles } of rowOverrides) layout[row] = [...tiles];
   for (const { cell: [x, y], marker } of tiles) layout[y][x] = marker;
   layout[row][column] = "S";
-  return new TerrainMap(layout.map((row) => row.join("")), { towerPlacement: "soil", autoMerge: false });
+  return new TerrainMap(layout.map((row) => row.join("")), { towerPlacement: "dual", autoMerge: false });
 }
 
 function checkFields(actual, expected, label) {
@@ -63,11 +63,18 @@ function armoryCase({ setup, commands }) {
       const preview = armory.placement(kind, target, player, command.visible, bodies);
       denial = armory.build(kind, target, player, command.visible, bodies, atMs);
       assert.equal(denial, preview, "Preview and confirmation share the same validation");
+    } else if (action === "damageTower") {
+      const target = grid(command.cell);
+      const tower = map.getBuilding(target);
+      assert.ok(tower && map.isGroundTower(tower));
+      const impact = map.damageBuilding(target, tower.id, command.damage);
+      assert.equal(impact?.destroyed, expect.destroyed);
     } else if (action === "creditDeaths") {
       for (const id of command.enemyInstanceIds) armory.creditKill(id);
     } else {
       assert.equal(action, "advance");
     }
+    armory.settleSalvage(atMs);
     if (Object.hasOwn(expect, "denial")) assert.equal(denial ?? null, expect.denial);
     if (expect.hit) assert.equal(armory.shots.at(-1)?.hit, expect.hit);
     if (expect.wallet) checkFields({ gold: armory.gold, ...armory.ledger }, expect.wallet, action + " wallet");
@@ -77,6 +84,7 @@ function armoryCase({ setup, commands }) {
       checkFields({
         ...map.getCell(position), walkable: map.isWalkable(position),
         buildingContentId: building ? buildingIds[building.kind] : null, buildingHp: building?.hp ?? null,
+        towerSupport: building?.kind === "tower" ? map.towerSupportAt(position) : null,
       }, state, "tile " + cell.join(","));
     }
   }

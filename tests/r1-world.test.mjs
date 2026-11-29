@@ -52,6 +52,10 @@ test("terminal R1 rule actions leave the run unchanged", () => {
   const soil = { col: 18, row: 92 };
   run.shoot(cellCenter(soil));
   while (run.time < R1.pistol.intervalMs) run.step(0, 0, undefined);
+  const neighbor = { col: 20, row: 92 };
+  for (let id = 100; id < 100 + R1.tower.cost; id += 1) run.armory.creditKill(id);
+  assert.equal(run.confirm("tower", neighbor), undefined);
+  assert.equal(run.confirm("salvage", neighbor), undefined);
   run.health = 0;
   run.step(0, 0, undefined);
   assert.equal(run.phase, "lost");
@@ -63,4 +67,63 @@ test("terminal R1 rule actions leave the run unchanged", () => {
   assert.equal(run.armory.ammo, ammo);
   assert.equal(run.armory.reloadUntil, 0);
   assert.equal(run.field.map.getCell(soil).hp, 4);
+  assert.equal(run.field.map.getBuilding(neighbor)?.hp, R1.tower.hp);
+  assert.equal(run.field.map.getBuilding(neighbor)?.dismantlesAt, undefined);
+  assert.equal(run.armory.ledger.refunds, 0);
 });
+
+for (const lethal of [false, true]) {
+  test("R1 settles " + (lethal ? "tower destruction before a due refund" : "a due refund and releases the enemy target") + " in one step", () => {
+    const run = new R1Run(38);
+    const { map } = run.field;
+    const cell = { col: 27, row: 92 };
+    const nearby = { col: 26, row: 92 };
+    const step = () => run.step(0, 0, undefined);
+
+    // Isolate the lifecycle race with a funded build and one genuine camp-spawned soldier.
+    run.player.reset(nearby);
+    step();
+    for (let id = 100; id < 100 + R1.tower.cost; id += 1) run.armory.creditKill(id);
+    assert.equal(run.confirm("tower", cell), undefined);
+    const tower = map.getBuilding(cell);
+    assert.ok(tower);
+
+    run.player.reset(map.spawn);
+    run.forces.hitCamp(R1.pistol.damage, run.time);
+    step();
+    run.forces.hitCamp(R1.camp.hp, run.time);
+    while (run.forces.stats.groundTowerHits === 0 && run.time < 500) step();
+    const soldier = run.forces.enemies[0];
+    assert.equal(run.forces.stats.groundTowerHits, 1);
+    assert.equal(soldier.tower?.id, tower.id);
+    if (lethal) {
+      const hp = map.getBuilding(cell).hp;
+      assert.equal(map.damageBuilding(cell, tower.id, hp - R1.enemy.soldier.wallDamage)?.destroyed, false);
+    }
+
+    const due = run.forces.stats.firstGroundTowerHitAt + R1.enemy.wallAttackMs;
+    const beforeMark = due - R1.salvage.durationMs - R1.stepMs;
+    while (run.time < beforeMark) step();
+    run.player.reset(nearby);
+    step();
+    assert.equal(run.confirm("salvage", cell), undefined);
+    assert.equal(map.getBuilding(cell)?.dismantlesAt, due);
+    while (run.time < due - R1.stepMs) step();
+    assert.equal(run.armory.ledger.refunds, 0);
+    assert.equal(soldier.tower?.id, tower.id);
+
+    step();
+    const refund = lethal ? 0 : R1.salvage.refund;
+    assert.equal(run.time, due);
+    assert.equal(run.forces.stats.lastGroundTowerHitAt, due);
+    assert.equal(run.forces.stats.groundTowersDestroyed, lethal ? 1 : 0);
+    assert.equal(run.armory.ledger.refunds, refund);
+    assert.equal(run.armory.ledger.kills, R1.tower.cost);
+    assert.equal(map.getBuilding(cell), undefined);
+    assert.equal(map.isWalkable(cell), true);
+    assert.equal(soldier.tower, undefined);
+    assert.equal(run.forces.enemies[0], soldier);
+    step();
+    assert.equal(run.armory.ledger.refunds, refund);
+  });
+}

@@ -1,10 +1,10 @@
-import type { Building } from "./buildings.ts";
-import { PLAYER_HALF_SIZE, TILE_SIZE, worldToCell } from "./player.ts";
+import { cellCenter, PLAYER_HALF_SIZE, TILE_SIZE, worldToCell } from "./player.ts";
 import type { Point } from "./player.ts";
 import { R1 } from "./r1-config.ts";
 import type { R1Body, R1Shot } from "./r1-types.ts";
 import type { GridPosition, TerrainMap } from "./terrain.ts";
 import { terrainTowerCoverage, terrainTowerMuzzles } from "./terrain-tower-attack.ts";
+import type { TowerFiringOrigin } from "./terrain-tower-attack.ts";
 import { traceTowerRay } from "./tower-attack.ts";
 
 type Construction = "tower" | "wall" | "salvage";
@@ -86,7 +86,7 @@ export class R1Armory {
   private readonly rewarded = new Set<number>();
   private readonly readyAt = new Map<number, number>();
   private readonly redeployAt = new Map<number, number>();
-  private readonly pendingSalvage = new Map<string, Building>();
+  private readonly pendingSalvage = new Map<string, GridPosition>();
   private readonly traces: R1Shot[] = [];
   private towerCoverage?: { key: number; revision: number; sectors: readonly (readonly Point[])[] };
   private nextPistolAt = 0;
@@ -124,11 +124,12 @@ export class R1Armory {
     const distance = Math.max(Math.abs(current.col - target.col), Math.abs(current.row - target.row));
     if (kind === "salvage") {
       const tower = this.map.getBuilding(target);
-      if (!tower || !this.map.isMountedTower(tower)) return "no-tower";
+      if (!tower || (!this.map.isMountedTower(tower) && !this.map.isGroundTower(tower))) return "no-tower";
       if (tower.dismantlesAt !== undefined) return "dismantling";
-      return distance > R1.salvage.reach ? "too-far" : undefined;
+      return distance < 1 || distance > R1.salvage.reach ? "too-far" : undefined;
     }
     if (kind === "wall" && distance !== 1) return "too-far";
+    if (this.map.getBuilding(target)) return "occupied";
     if (!this.map.canPlaceBuilding(kind, target)) return "invalid-terrain";
     if (kind === "tower" && this.redeployAt.has(this.cellKey(target))) return "redeploying";
     if (tileContainsBodies(target, player, enemies)) return "occupied";
@@ -145,11 +146,11 @@ export class R1Armory {
       if (!tower) return "no-tower";
       const marked = this.map.markTowerDismantling(target, tower.id, now + R1.salvage.durationMs);
       if (!marked) return "invalid-terrain";
-      this.pendingSalvage.set(marked.id, marked);
+      this.pendingSalvage.set(marked.id, marked.cell);
       return;
     }
 
-    const building = this.map.placeBuilding(kind, target, kind === "wall" ? R1.wall.hp : 1);
+    const building = this.map.placeBuilding(kind, target, R1[kind].hp);
     if (!building) return "invalid-terrain";
     this.transactions.spending += R1[kind].cost;
     if (kind === "tower") {
@@ -168,20 +169,31 @@ export class R1Armory {
     }
     while (this.traces.length && now - this.traces[0].at > SHOT_LIFETIME_MS) this.traces.shift();
 
-    for (const [id, tower] of this.pendingSalvage) {
-      const due = tower.dismantlesAt;
-      if (due === undefined || now < due) continue;
-      this.pendingSalvage.delete(id);
-      if (!this.map.removeBuilding(tower.cell, id)) continue;
-      this.transactions.refunds += R1.salvage.refund;
-      const key = this.cellKey(tower.cell);
-      const redeploy = due + R1.salvage.redeployMs;
-      if (redeploy > now) this.redeployAt.set(key, redeploy);
-      this.readyAt.set(key, Math.max(this.readyAt.get(key) ?? 0, redeploy));
-    }
     for (const [key, due] of this.redeployAt) {
       if (due <= now) this.redeployAt.delete(key);
     }
+  }
+
+  /** Resolve refunds after enemy contact in the same simulation step. */
+  settleSalvage(now: number, onRemoved?: (id: string) => void): void {
+    for (const [id, cell] of this.pendingSalvage) {
+      const tower = this.map.getBuilding(cell);
+      const due = tower?.id === id ? tower.dismantlesAt : undefined;
+      if (due !== undefined && now < due) continue;
+      this.pendingSalvage.delete(id);
+      if (due === undefined || !this.map.removeBuilding(cell, id)) continue;
+      this.transactions.refunds += R1.salvage.refund;
+      const key = this.cellKey(cell);
+      const redeploy = due + R1.salvage.redeployMs;
+      if (redeploy > now) this.redeployAt.set(key, redeploy);
+      this.readyAt.set(key, Math.max(this.readyAt.get(key) ?? 0, redeploy));
+      onRemoved?.(id);
+    }
+  }
+
+  cancelSalvage(): void {
+    for (const [id, cell] of this.pendingSalvage) this.map.cancelTowerDismantling(cell, id);
+    this.pendingSalvage.clear();
   }
 
   reload(now: number): void {
@@ -242,12 +254,16 @@ export class R1Armory {
     this.record("pistol", soil.effective ? "soil" : "blocked", origin, contact, now);
   }
 
+  towerOrigins(cell: GridPosition): readonly TowerFiringOrigin[] {
+    return this.firingPoints(cell).map(({ origin, normal }) => ({ origin: toWorld(origin), normal }));
+  }
+
   towerPreview(cell: GridPosition): readonly (readonly Point[])[] {
     const key = this.cellKey(cell);
     if (this.towerCoverage?.key === key && this.towerCoverage.revision === this.map.revision) {
       return this.towerCoverage.sectors;
     }
-    const sectors = terrainTowerMuzzles(this.map, cell).map((muzzle) =>
+    const sectors = this.firingPoints(cell).map((muzzle) =>
       terrainTowerCoverage(this.map, muzzle, R1.tower.range / TILE_SIZE).map(toWorld)).filter((sector) => sector.length > 1);
     this.towerCoverage = { key, revision: this.map.revision, sectors };
     return sectors;
@@ -255,7 +271,7 @@ export class R1Armory {
 
   stepTowers(now: number, targets: R1Targets): void {
     for (const tower of this.map.getBuildings()) {
-      if (!this.map.isMountedTower(tower) || tower.dismantlesAt !== undefined) continue;
+      if ((!this.map.isMountedTower(tower) && !this.map.isGroundTower(tower)) || tower.dismantlesAt !== undefined) continue;
       const key = this.cellKey(tower.cell);
       if (now < (this.readyAt.get(key) ?? 0)) continue;
       const shot = this.aimTower(tower.cell, targets.enemies);
@@ -268,23 +284,32 @@ export class R1Armory {
     }
   }
 
+  private firingPoints(cell: GridPosition): readonly TowerFiringOrigin[] {
+    const support = this.map.towerSupportAt(cell);
+    if (support === "soil") return terrainTowerMuzzles(this.map, cell);
+    if (support === "ground" && this.map.towerPlacement === "dual") {
+      return [{ origin: toTiles(cellCenter(cell)) }];
+    }
+    return [];
+  }
+
   private aimTower(cell: GridPosition, enemies: readonly R1Body[]): TowerShot | undefined {
     let nearest: TowerShot | undefined;
-    const muzzles = terrainTowerMuzzles(this.map, cell);
+    const muzzles = this.firingPoints(cell);
     for (const muzzle of muzzles) {
       const from = toWorld(muzzle.origin);
       for (const target of enemies) {
         if (target.hp <= 0) continue;
         const dx = target.point.x - from.x;
         const dy = target.point.y - from.y;
-        if (dx * muzzle.normal.x + dy * muzzle.normal.y <= EPSILON) continue;
+        if (muzzle.normal && dx * muzzle.normal.x + dy * muzzle.normal.y <= EPSILON) continue;
         const distance = Math.hypot(dx, dy);
         if (distance > R1.tower.range + target.radius + EPSILON) continue;
         const reach = Math.min(R1.tower.range, Math.max(0, distance - target.radius));
         const distanceSquared = reach ** 2;
         if (nearest && (distanceSquared > nearest.distanceSquared + EPSILON
           || (Math.abs(distanceSquared - nearest.distanceSquared) <= EPSILON && target.id >= nearest.id))) continue;
-        const to = { x: from.x + dx * reach / distance, y: from.y + dy * reach / distance };
+        const to = reach === 0 ? from : { x: from.x + dx * reach / distance, y: from.y + dy * reach / distance };
         if (traceTowerRay(this.map, muzzle.origin, toTiles(to), true, true)) continue;
         // The nearest unobstructed body entry across the legal barrels is the first hit.
         nearest = { from, to, id: target.id, distanceSquared };

@@ -2,11 +2,15 @@ import type { Point } from "./player.ts";
 import type { GridPosition, TerrainMap } from "./terrain.ts";
 import { PIERCING_BEAM_HALF_WIDTH, TARGET_DISTANCE_EPSILON, TOWER_ENEMY_RADIUS, traceTowerRay } from "./tower-attack.ts";
 
-type RayMap = Pick<TerrainMap, "getCell" | "getBuilding">;
+type RayMap = Pick<TerrainMap, "getCell" | "getBuilding"> & Partial<Pick<TerrainMap, "isGroundTower">>;
 type AttackKind = "standard" | "piercing" | "burst";
 
-export interface TerrainTowerMuzzle {
+export interface TowerFiringOrigin {
   readonly origin: Point;
+  readonly normal?: Point;
+}
+
+export interface TerrainTowerMuzzle extends TowerFiringOrigin {
   readonly normal: Point;
   readonly index: number;
 }
@@ -37,9 +41,8 @@ const ANGLE_EPSILON = 1e-5;
 const PIERCING_TARGET_LIMIT = 4;
 
 function openForRay(map: RayMap, cell: GridPosition): boolean {
-  const tile = map.getCell(cell);
-  return tile?.terrain === "water" || (tile?.terrain === "empty"
-    && (tile.buildingId === null || map.getBuilding(cell)?.kind === "wall"));
+  const center = { x: cell.col + 0.5, y: cell.row + 0.5 };
+  return traceTowerRay(map, center, center, true, true) === undefined;
 }
 
 /** One edge-center barrel per passable terrain face, independent of movement. */
@@ -74,13 +77,14 @@ export function terrainTowerRayEnd(map: RayMap, from: Point, to: Point): Point {
 }
 
 /**
- * Preview one outward visibility sector. Rays sampled about obstructing grid corners prevent filling
- * behind a nearby obstacle. The nominal arc and all clipped endpoints use the same muzzle as firing.
+ * Preview an outward sector or a full circle from a ground tower's center. Rays sampled about
+ * obstructing grid corners prevent filling behind a nearby obstacle.
  */
-export function terrainTowerCoverage(map: RayMap, muzzle: TerrainTowerMuzzle, range: number): readonly Point[] {
-  const { origin, normal } = muzzle;
+export function terrainTowerCoverage(map: RayMap, firingPoint: TowerFiringOrigin, range: number): readonly Point[] {
+  const { origin, normal } = firingPoint;
   if (!openForRay(map, { col: Math.floor(origin.x), row: Math.floor(origin.y) })) return [];
-  const half = Math.PI / 2 - ANGLE_EPSILON;
+  const axis = normal ?? { x: 1, y: 0 };
+  const half = normal ? Math.PI / 2 - ANGLE_EPSILON : Math.PI;
   const angles = new Set(Array.from({ length: COVERAGE_SAMPLES + 1 }, (_, i) =>
     -half + (2 * half * i) / COVERAGE_SAMPLES));
 
@@ -88,11 +92,11 @@ export function terrainTowerCoverage(map: RayMap, muzzle: TerrainTowerMuzzle, ra
     for (let col = Math.ceil(origin.x - range); col <= origin.x + range; col += 1) {
       const dx = col - origin.x;
       const dy = row - origin.y;
-      const forward = dx * normal.x + dy * normal.y;
-      if (forward <= 0 || dx ** 2 + dy ** 2 > range ** 2) continue;
+      const forward = dx * axis.x + dy * axis.y;
+      if ((normal && forward <= 0) || dx ** 2 + dy ** 2 > range ** 2) continue;
       if ([{ col, row }, { col: col - 1, row }, { col, row: row - 1 }, { col: col - 1, row: row - 1 }]
         .every((cell) => openForRay(map, cell))) continue;
-      const angle = Math.atan2(dy * normal.x - dx * normal.y, forward);
+      const angle = Math.atan2(dy * axis.x - dx * axis.y, forward);
       for (const sample of [angle - ANGLE_EPSILON, angle, angle + ANGLE_EPSILON]) {
         if (sample > -half && sample < half) angles.add(sample);
       }
@@ -103,8 +107,8 @@ export function terrainTowerCoverage(map: RayMap, muzzle: TerrainTowerMuzzle, ra
     const cos = Math.cos(angle);
     const sin = Math.sin(angle);
     return terrainTowerRayEnd(map, origin, {
-      x: origin.x + range * (normal.x * cos - normal.y * sin),
-      y: origin.y + range * (normal.y * cos + normal.x * sin),
+      x: origin.x + range * (axis.x * cos - axis.y * sin),
+      y: origin.y + range * (axis.y * cos + axis.x * sin),
     });
   });
   return [origin, ...outline];

@@ -2,7 +2,7 @@ import { worldToCell } from "./player.ts";
 import type { Point } from "./player.ts";
 import { R1 } from "./r1-config.ts";
 import { R1Run } from "./r1-run.ts";
-import type { R1Placement } from "./r1-types.ts";
+import type { R1Placement, R1Shot } from "./r1-types.ts";
 import { R1View } from "./r1-view.ts";
 import { newWorldSeed, selectWorldSeed } from "./world-seed.ts";
 import "./r1.css";
@@ -23,12 +23,12 @@ const placementErrors: Record<string, string> = {
   "not-visible": "目标需要在当前视野内",
   "too-far": "这里超出近身操作距离",
   "out-of-bounds": "这里超出地图边界",
-  "no-tower": "请选择已经建好的土台塔",
+  "no-tower": "请选择已经建好的防御塔",
   "dismantling": "这座塔正在拆卸",
   "occupied": "目标已被占用",
   "invalid-terrain": "这里的地形无法放置该建筑",
   "insufficient-gold": "金币不足",
-  "redeploying": "该土台仍在重新部署冷却中",
+  "redeploying": "该位置仍在重新部署冷却中",
 };
 
 const url = new URL(location.href);
@@ -70,7 +70,7 @@ document.body.innerHTML = `
         <section class="r1-section">
           <h2>操作</h2>
           <p>WASD 移动 · 鼠标瞄准 · 按住左键射击 · F 换弹</p>
-          <p>可见土台建塔 · 身边空地筑墙 · Esc 取消</p>
+          <p>可见土台或空地建塔 · 身边空地筑墙 · Esc 取消</p>
         </section>
         <p id="r1-hover" class="r1-inspect"></p>
         <i id="r1-status" hidden></i>
@@ -109,6 +109,7 @@ let lastFrame: number | undefined;
 let elapsed = 0;
 let previousPhase = run.phase;
 let terminalVisualMs = 0;
+let latestTowerShot: R1Shot | undefined;
 
 function selectedAim(): Point | undefined {
   return pointer && view.toWorld(pointer.x, pointer.y);
@@ -124,7 +125,7 @@ canvas.addEventListener("pointerdown", (event) => {
     const kind = selection;
     const aim = selectedAim()!;
     const error = run.confirm(kind, worldToCell(aim.x, aim.y));
-    if (error === undefined) selection = undefined;
+    if (error === undefined || error === "occupied" || error === "not-visible") selection = undefined;
     message = error ? (placementErrors[error] ?? "当前无法执行") : kind === "salvage" ? "拆卸完成后返还 " + R1.salvage.refund + " 金币" : "已建造" + placementLabels[kind];
     firing = false;
     return;
@@ -197,13 +198,19 @@ function updateHud(aim: Point | undefined): void {
   const building = visible && hover ? field.map.getBuilding(hover) : undefined;
   const terrainLabel = tile?.terrain === "dirt" ? "土 " + tile.hp + "/" + tile.maxHp + " HP"
     : tile?.terrain === "rock" ? "岩石" : tile?.terrain === "water" ? "水面" : "空地";
+  const support = building?.kind === "tower" && hover ? field.map.towerSupportAt(hover) : undefined;
   const placement = hover && selection ? run.placement(selection, hover) : undefined;
   write(inspect, hover && tile ? "(" + hover.col + ", " + hover.row + ") · "
-    + (building?.kind === "wall" ? "围墙 " + building.hp + " HP" : building?.kind === "tower"
-      ? "土台塔 · " + (armory.towerPreview(hover).length ? terrainLabel : "当前无合法炮口") : terrainLabel)
+    + (building?.kind === "wall" ? "围墙 " + building.hp + " HP"
+      : support === "ground" && building ? "空地塔 " + building.hp + "/" + building.maxHp + " HP"
+      : support === "soil" ? "土台塔 · " + (armory.towerOrigins(hover).length ? terrainLabel : "当前无合法炮口")
+      : terrainLabel)
     + (placement ? " · " + (placementErrors[placement] ?? "当前无法执行") : "") : "");
   const { x, y } = run.player.position;
   const { col, row } = run.player.cell;
+  if (showMetrics) {
+    for (const shot of armory.shots) if (shot.source === "tower") latestTowerShot = shot;
+  }
   const hud = {
     viewWidth: view.width, viewHeight: view.height, cameraX: view.cameraX, cameraY: view.cameraY, scale: view.scale,
     playerX: x, playerY: y, playerCol: col, playerRow: row, hoverCol: hover?.col, hoverRow: hover?.row,
@@ -211,6 +218,10 @@ function updateHud(aim: Point | undefined): void {
     hoverWallHp: building?.kind === "wall" ? building.hp : undefined, seed: field.world.effectiveSeed,
     fingerprint: field.fingerprint, version: R1.version,
     ...(showMetrics ? {
+      contentVersion: R1.contentVersion, hoverTowerSupport: support,
+      hoverTowerHp: building?.kind === "tower" ? building.hp : undefined,
+      hoverTowerDismantlesAt: building?.kind === "tower" ? building.dismantlesAt : undefined,
+      latestTowerShot: latestTowerShot ? JSON.stringify(latestTowerShot) : undefined,
       ...forces.stats, ...armory.ledger,
       elapsedMs: run.time, endedAt: run.endedAt, shotsFired: armory.pistolFires,
       firstIncomeAt: armory.firstMiningAt, firstTowerAt: armory.firstTowerAt, firstWallAt: armory.firstWallAt,
@@ -219,7 +230,8 @@ function updateHud(aim: Point | undefined): void {
       departed: camp.departed, firstSpawnAt: camp.firstSpawnAt, firstDepartureAt: camp.firstDepartureAt,
       campHp: camp.hp, enemyCount: forces.enemies.length, wallHp: field.map.getBuilding({ col: 23, row: 92 })?.hp ?? 0,
       visibleEnemies: JSON.stringify(forces.enemies.filter((enemy) => run.isVisible(worldToCell(enemy.point.x, enemy.point.y)))
-        .map((enemy) => ({ id: enemy.id, x: enemy.point.x, y: enemy.point.y, hp: enemy.hp }))),
+        .map((enemy) => ({ id: enemy.id, x: enemy.point.x, y: enemy.point.y, hp: enemy.hp,
+          stance: enemy.stance, towerId: enemy.tower?.id }))),
     } : {}),
   };
   for (const [key, value] of entries(hud)) {

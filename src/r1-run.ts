@@ -94,7 +94,13 @@ export class R1Run {
     });
     const { spawned, killed } = this.forces.stats;
     this.phase = r1Outcome(this.health, this.forces.camp.hp, this.forces.enemies.length, spawned, killed);
-    if (this.phase !== "playing") this.endedAt = this.time;
+    if (this.phase === "playing") {
+      this.armory.settleSalvage(this.time, (id) => this.forces.clearGroundTowerTargets(id));
+    } else {
+      this.endedAt = this.time;
+      this.armory.cancelSalvage();
+      this.forces.clearGroundTowerTargets();
+    }
   }
 
   private reveal(): void {

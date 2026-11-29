@@ -32,7 +32,7 @@ export function createR1World(seed: number) {
   layout[89][28] = "+";
 
   const rows = layout.map((line) => line.join(""));
-  const map = new TerrainMap(rows, { towerPlacement: "soil", autoMerge: false });
+  const map = new TerrainMap(rows, { towerPlacement: "dual", autoMerge: false });
   let fingerprint = 2166136261;
   for (const line of rows) for (const tile of line) fingerprint = Math.imul(fingerprint ^ tile.charCodeAt(0), 16777619);
   const fingerprintHex = (fingerprint >>> 0).toString(16).padStart(8, "0");

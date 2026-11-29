@@ -14,9 +14,12 @@ const POSITION_OFFSETS = [-8, -8 / 3, 8 / 3, 8] as const;
 const directions = [[0, -1], [1, 0], [0, 1], [-1, 0]] as const;
 const { camp: campRules, enemy: rules } = R1;
 
-interface WallTarget {
+interface TowerTarget {
   readonly id: string;
   readonly cell: GridPosition;
+}
+
+interface WallTarget extends TowerTarget {
   readonly side: GridPosition;
   readonly slot: number;
   readonly point: Point;
@@ -27,11 +30,12 @@ interface Unit extends R1Body {
   hp: number;
   readonly kind: "soldier" | "heavy";
   deployed: boolean;
-  stance: "rally" | "moving" | "waiting" | "wall" | "player";
+  stance: "rally" | "moving" | "waiting" | "wall" | "tower" | "player";
   lastAttackAt?: number;
   hitAt?: number;
   attackPoint?: Point;
   wall?: WallTarget;
+  tower?: TowerTarget;
   nextAttackAt: number;
   nextSenseAt: number;
   seesPlayer: boolean;
@@ -69,6 +73,14 @@ interface CombatStats {
   wallAttackers: number;
   wallHits: number;
   wallDamage: number;
+  groundTowerHits: number;
+  groundTowerDamage: number;
+  groundTowersDestroyed: number;
+  firstGroundTowerHitAt?: number;
+  lastGroundTowerHitAt?: number;
+  lastGroundTowerHitEnemyId?: number;
+  lastGroundTowerHitTowerId?: string;
+  lastGroundTowerDestroyedAt?: number;
   firstWallHitAt?: number;
   firstArrivalAt?: number;
   firstBreachAt?: number;
@@ -97,14 +109,23 @@ function isNeighbor(a: GridPosition, b: GridPosition): boolean {
   return Math.abs(a.col - b.col) + Math.abs(a.row - b.row) === 1;
 }
 
+function structureContactPoint(point: Point, center: Point, half: number): Point {
+  return {
+    x: Math.min(center.x + half, Math.max(center.x - half, point.x)),
+    y: Math.min(center.y + half, Math.max(center.y - half, point.y)),
+  };
+}
+
 export class R1Enemies {
   readonly camp: Camp;
   readonly stats: CombatStats = {
     spawned: 0, killed: 0, peakActive: 0, peakWallAttackers: 0, wallAttackers: 0,
-    wallHits: 0, wallDamage: 0, playerHits: 0, pathSearches: 0,
+    wallHits: 0, wallDamage: 0, groundTowerHits: 0, groundTowerDamage: 0, groundTowersDestroyed: 0,
+    playerHits: 0, pathSearches: 0,
   };
   private readonly units: Unit[] = [];
   private readonly navigation: EnemyNavigation;
+  private groundTowerCache?: { revision: number; towers: readonly TowerTarget[] };
   private nextProductionAt = Infinity;
   private departureNoticeUntil = 0;
   private earlyDefenders = 0;
@@ -131,6 +152,12 @@ export class R1Enemies {
 
   get enemies(): readonly Readonly<Unit>[] {
     return this.units;
+  }
+
+  clearGroundTowerTargets(id?: string): void {
+    for (const enemy of this.units) {
+      if (id === undefined || enemy.tower?.id === id) this.releaseTower(enemy);
+    }
   }
 
   hitCamp(damage: number, at: number): void {
@@ -280,7 +307,8 @@ export class R1Enemies {
 
   private advance(enemy: Unit, at: number, elapsedMs: number, player: Point,
     hitPlayer: (damage: number, at: number) => void): void {
-    if (at >= enemy.nextSenseAt) {
+    const sensing = at >= enemy.nextSenseAt;
+    if (sensing) {
       enemy.nextSenseAt = at + VISION_INTERVAL_MS;
       enemy.seesPlayer = distance(enemy.point, player) <= rules.senseRange && this.canSee(enemy.point, player);
       if (enemy.seesPlayer) {
@@ -293,9 +321,25 @@ export class R1Enemies {
       const newlyEngaged = enemy.stance !== "player";
       enemy.stance = "player";
       enemy.wall = undefined;
+      enemy.tower = undefined;
       enemy.waypoint = undefined;
       if (newlyEngaged) enemy.nextAttackAt = Math.max(at, enemy.nextAttackAt);
       this.attackPlayer(enemy, at, player, hitPlayer);
+      return;
+    }
+
+    if (enemy.tower && !this.canTargetTower(enemy, enemy.tower)) this.releaseTower(enemy);
+    const hasWall = enemy.wall && this.map.getBuilding(enemy.wall.cell)?.id === enemy.wall.id;
+    if (!enemy.tower && sensing && !enemy.seesPlayer && !hasWall) {
+      const tower = this.findGroundTower(enemy);
+      if (tower) {
+        enemy.tower = tower;
+        enemy.wall = undefined;
+        enemy.waypoint = undefined;
+      }
+    }
+    if (enemy.tower) {
+      this.advanceTower(enemy, enemy.tower, at, elapsedMs, player);
       return;
     }
 
@@ -348,6 +392,75 @@ export class R1Enemies {
     else enemy.stance = "waiting";
   }
 
+  /** Building changes can update local targets without invalidating the route fields. */
+  private findGroundTower(enemy: Unit): TowerTarget | undefined {
+    if (this.groundTowerCache?.revision !== this.map.revision) {
+      this.groundTowerCache = {
+        revision: this.map.revision,
+        towers: [...this.map.getBuildings()].filter((building) => this.map.isGroundTower(building))
+          .map(({ id, cell }) => ({ id, cell })),
+      };
+    }
+    let closest: TowerTarget | undefined;
+    let nearestDistance: number = rules.senseRange;
+    for (const tower of this.groundTowerCache.towers) {
+      const center = cellCenter(tower.cell);
+      const gap = distance(enemy.point, center);
+      if (gap > nearestDistance || (closest && gap === nearestDistance) || !this.canSee(enemy.point, center)) continue;
+      closest = tower;
+      nearestDistance = gap;
+    }
+    return closest;
+  }
+
+  private canTargetTower(enemy: Unit, tower: TowerTarget): boolean {
+    const building = this.map.getBuilding(tower.cell);
+    const center = cellCenter(tower.cell);
+    return building?.id === tower.id && this.map.isGroundTower(building)
+      && distance(enemy.point, center) <= rules.senseRange && this.canSee(enemy.point, center);
+  }
+
+  private releaseTower(enemy: Unit): void {
+    if (!enemy.tower) return;
+    enemy.tower = undefined;
+    enemy.waypoint = undefined;
+    if (enemy.stance === "tower") enemy.stance = "moving";
+  }
+
+  private advanceTower(enemy: Unit, tower: TowerTarget, at: number, elapsedMs: number, player: Point): void {
+    const center = cellCenter(tower.cell);
+    if (boxDistance(enemy.point, center, R1.tower.groundHalfSize) > enemy.radius + rules.attackRange + EPSILON) {
+      this.follow(enemy, center, elapsedMs, player);
+      return;
+    }
+
+    if (enemy.stance !== "tower") enemy.nextAttackAt = Math.max(at, enemy.nextAttackAt);
+    enemy.stance = "tower";
+    while (enemy.nextAttackAt <= at + EPSILON) {
+      const impact = this.map.damageBuilding(tower.cell, tower.id, rules[enemy.kind].wallDamage);
+      if (!impact) {
+        this.releaseTower(enemy);
+        return;
+      }
+      const attackAt = enemy.nextAttackAt;
+      enemy.lastAttackAt = attackAt;
+      enemy.attackPoint = structureContactPoint(enemy.point, center, R1.tower.groundHalfSize);
+      enemy.nextAttackAt += rules.wallAttackMs;
+      this.stats.firstGroundTowerHitAt ??= attackAt;
+      this.stats.lastGroundTowerHitAt = attackAt;
+      this.stats.lastGroundTowerHitEnemyId = enemy.id;
+      this.stats.lastGroundTowerHitTowerId = tower.id;
+      this.stats.groundTowerHits += 1;
+      this.stats.groundTowerDamage += impact.damage;
+      if (impact.destroyed) {
+        this.stats.groundTowersDestroyed += 1;
+        this.stats.lastGroundTowerDestroyedAt = attackAt;
+        this.clearGroundTowerTargets(tower.id);
+        return;
+      }
+    }
+  }
+
   private searchPoint(enemy: Unit, from: GridPosition, target: GridPosition): Point | undefined {
     const center = cellCenter(from);
     const anchor = cellCenter(target);
@@ -394,12 +507,7 @@ export class R1Enemies {
       if (!impact) return;
       const attackAt = enemy.nextAttackAt;
       enemy.lastAttackAt = attackAt;
-      const center = cellCenter(front.cell);
-      const half = TILE_SIZE / 2;
-      enemy.attackPoint = {
-        x: Math.min(center.x + half, Math.max(center.x - half, enemy.point.x)),
-        y: Math.min(center.y + half, Math.max(center.y - half, enemy.point.y)),
-      };
+      enemy.attackPoint = structureContactPoint(enemy.point, cellCenter(front.cell), TILE_SIZE / 2);
       enemy.nextAttackAt += rules.wallAttackMs;
       this.stats.firstWallHitAt ??= attackAt;
       this.stats.wallHits += 1;

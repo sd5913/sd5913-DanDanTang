@@ -11,7 +11,8 @@ export const PIERCING_FALLBACK = Object.freeze({ range: 3, damage: 2 });
 const CORNER_EPSILON = 1e-9;
 export const TARGET_DISTANCE_EPSILON = 1e-9;
 
-export type TowerRayMap = TerrainReader & Partial<Pick<TerrainMap, "getBuilding">>;
+export type TowerRayMap = TerrainReader & Partial<Pick<TerrainMap, "getBuilding" | "isGroundTower">>;
+type RayCells = Pick<TowerRayMap, "getCell" | "getBuilding" | "isGroundTower">;
 export type TowerRayBlocker =
   | "BLOCKED_BY_FRIENDLY_WALL"
   | "BLOCKED_BY_SOLID_TERRAIN"
@@ -23,7 +24,7 @@ export function piercingFallbackRange(tuning?: TowerTuning): 3 | 4 | 5 {
   return tuning?.piercingFallbackRange ?? PIERCING_FALLBACK.range;
 }
 
-function towerRayBlocker(map: Pick<TowerRayMap, "getCell" | "getBuilding">, cell: GridPosition, wallSynergy: boolean,
+function towerRayBlocker(map: RayCells, cell: GridPosition, wallSynergy: boolean,
   waterTransparent = wallSynergy): TowerRayBlocker | undefined {
   const tile = map.getCell(cell);
   if (!tile) return "BLOCKED_BY_BOUNDARY";
@@ -31,7 +32,9 @@ function towerRayBlocker(map: Pick<TowerRayMap, "getCell" | "getBuilding">, cell
   // Open water remains impassable to units, but does not physically obstruct an attack.
   if (tile.terrain === "water") return waterTransparent ? undefined : "BLOCKED_BY_WATER";
   if (tile.buildingId === null) return;
-  if (map.getBuilding?.(cell)?.kind === "wall") return wallSynergy ? undefined : "BLOCKED_BY_FRIENDLY_WALL";
+  const building = map.getBuilding?.(cell);
+  if (building?.kind === "wall") return wallSynergy ? undefined : "BLOCKED_BY_FRIENDLY_WALL";
+  if (building && map.isGroundTower?.(building)) return;
   return "BLOCKED_BY_STRUCTURE";
 }
 
@@ -136,7 +139,7 @@ export function towerLineOfSightBlocker(map: TowerRayMap, from: Point, to: Point
 }
 
 /** Report the first obstructed grid crossing on the actual centerline. */
-export function traceTowerRay(map: Pick<TowerRayMap, "getCell" | "getBuilding">, from: Point, to: Point,
+export function traceTowerRay(map: RayCells, from: Point, to: Point,
   wallSynergy: boolean, checkOrigin = false, waterTransparent = wallSynergy):
   { blocker: TowerRayBlocker; progress: number; cell: GridPosition } | undefined {
   const blockage = (cell: GridPosition, progress: number) => {

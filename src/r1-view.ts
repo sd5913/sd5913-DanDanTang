@@ -3,7 +3,6 @@ import type { Point } from "./player.ts";
 import { R1 } from "./r1-config.ts";
 import type { R1EnemyKilled, R1Run } from "./r1-run.ts";
 import type { R1Placement } from "./r1-types.ts";
-import { terrainTowerMuzzles } from "./terrain-tower-attack.ts";
 
 const clamp = (value: number, max: number) => Math.min(Math.max(0, max), Math.max(0, value));
 
@@ -109,10 +108,19 @@ export class R1View {
         ctx.strokeRect(x - 10, y - 10, 20, 20);
         this.label(String(building.hp), x, y + 3);
       } else if (building.kind === "tower") {
+        const ground = map.isGroundTower(building);
+        const halfSize = ground ? R1.tower.groundHalfSize : 6;
         ctx.fillStyle = building.dismantlesAt === undefined ? "#72d1bb" : "#ffcd85";
-        ctx.fillRect(x - 6, y - 6, 12, 12);
-        for (const muzzle of terrainTowerMuzzles(map, building.cell)) {
-          this.line({ x, y }, { x: muzzle.origin.x * TILE_SIZE, y: muzzle.origin.y * TILE_SIZE }, "#a9efda", 2);
+        ctx.fillRect(x - halfSize, y - halfSize, halfSize * 2, halfSize * 2);
+        for (const { origin, normal } of run.armory.towerOrigins(building.cell)) {
+          if (normal) this.line({ x, y }, origin, "#a9efda", 2);
+          else this.disk(origin, 3, "#1e5b56", false);
+        }
+        if (ground && building.hp < building.maxHp) {
+          ctx.fillStyle = "#1d2421";
+          ctx.fillRect(x - halfSize, y + halfSize + 2, halfSize * 2, 2);
+          ctx.fillStyle = "#ffb292";
+          ctx.fillRect(x - halfSize, y + halfSize + 2, halfSize * 2 * building.hp / building.maxHp, 2);
         }
       }
     }

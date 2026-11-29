@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "contentVersion": "r1.0",
+  "contentVersion": "r1.1",
   "units": {
     "cell": ["column", "row"],
     "world": ["xPx", "yPx"],
@@ -18,7 +18,7 @@
     "commandOrder": "Array order. Absolute atMs values count from start of the case. After each command, assert all listed expected fields.",
     "terrainMarkers": { "#": "rock", ".": "empty", "+": "soil level 1" },
     "terrainEdits": "Fill map, paint border if present, apply row overrides, apply case tile edits, and finally mark the player spawn.",
-    "armoryCases": "Fixture-only inputs set the player's location, visibility, body positions and replay already-confirmed death IDs. They do not qualify as normal-player acquisition.",
+    "armoryCases": "Fixture-only inputs set the player's location, visibility, body positions and replay already-confirmed death IDs. They do not qualify as normal-player acquisition. damageTower applies fixture damage before settling refunds at the same simulation timestamp.",
     "siegeCases": "Advance at the specified step, using a final partial step to reach an exact deadline. Wait stops on the first completed step matching its condition. Walls with 400 HP are fixture-only so measurement windows cannot end early.",
     "timingTolerance": "Timestamp ranges are inclusive. Shot contact, attack totals and HP are checked independently of frame schedules. Individual continuous positions need not match.",
     "roundCases": "A discarded or inactive unit cannot be counted as a combat death or create a reward."
@@ -71,7 +71,7 @@
         },
         {
           "action": "buy", "atMs": 40, "contentId": "building.basic_tower", "cell": [7, 5], "visible": true,
-          "expect": { "denial": null, "tileStates": [{ "cell": [7, 5], "terrain": "dirt", "hp": 5, "walkable": false, "buildingContentId": "building.basic_tower", "buildingHp": 1 }], "wallet": { "gold": 5, "spending": 5 } }
+          "expect": { "denial": null, "tileStates": [{ "cell": [7, 5], "terrain": "dirt", "hp": 5, "walkable": false, "buildingContentId": "building.basic_tower", "buildingHp": 12, "towerSupport": "soil" }], "wallet": { "gold": 5, "spending": 5 } }
         },
         { "action": "movePlayer", "atMs": 100, "cell": [6, 6] },
         {
@@ -83,6 +83,50 @@
         { "action": "advance", "atMs": 550, "expect": { "tileStates": [{ "cell": [7, 5], "hp": 5, "walkable": false, "buildingContentId": null }], "wallet": { "gold": 2, "refunds": 2, "spending": 10 } } },
         { "action": "buy", "atMs": 551, "contentId": "building.basic_tower", "cell": [7, 5], "visible": true, "expect": { "denial": "redeploying", "wallet": { "gold": 2, "refunds": 2, "spending": 10 } } },
         { "action": "advance", "atMs": 1350, "expect": { "wallet": { "gold": 2, "refunds": 2, "spending": 10 } } }
+      ]
+    },
+    {
+      "id": "r1.build.ground-construction-and-refunds",
+      "setup": {
+        "mapId": "boxed-floor",
+        "playerCell": [2, 5],
+        "tiles": [{ "cell": [4, 5], "marker": "+" }, { "cell": [9, 5], "marker": "#" }]
+      },
+      "commands": [
+        { "action": "creditDeaths", "atMs": 0, "enemyInstanceIds": [101, 102, 103, 104, 105, 106, 107, 108] },
+        { "action": "fire", "atMs": 0, "aimCell": [4, 5], "expect": { "hit": "soil" } },
+        { "action": "fire", "atMs": 200, "aimCell": [4, 5], "expect": { "hit": "soil" } },
+        { "action": "fire", "atMs": 400, "aimCell": [4, 5], "expect": { "hit": "soil" } },
+        { "action": "fire", "atMs": 600, "aimCell": [4, 5], "expect": { "hit": "soil" } },
+        { "action": "fire", "atMs": 800, "aimCell": [4, 5], "expect": { "wallet": { "mining": 2, "gold": 10 } } },
+        { "action": "buy", "atMs": 900, "contentId": "building.basic_tower", "cell": [9, 5], "visible": true, "expect": { "denial": "invalid-terrain", "wallet": { "spending": 0 } } },
+        {
+          "action": "buy", "atMs": 910, "contentId": "building.basic_tower", "cell": [4, 5], "visible": true,
+          "bodies": [{ "id": 109, "contentId": "enemy.soldier", "centerPx": [120.5, 132], "radiusPx": 2.5, "hp": 6 }],
+          "expect": { "denial": "occupied", "wallet": { "spending": 0 } }
+        },
+        {
+          "action": "buy", "atMs": 920, "contentId": "building.basic_tower", "cell": [6, 5], "visible": true,
+          "expect": { "denial": null, "tileStates": [{ "cell": [6, 5], "terrain": "empty", "hp": 0, "walkable": true, "buildingContentId": "building.basic_tower", "buildingHp": 12, "towerSupport": "ground" }], "wallet": { "spending": 5 } }
+        },
+        {
+          "action": "buy", "atMs": 930, "contentId": "building.basic_tower", "cell": [4, 5], "visible": true,
+          "expect": { "denial": null, "tileStates": [{ "cell": [4, 5], "terrain": "empty", "hp": 0, "walkable": true, "buildingContentId": "building.basic_tower", "buildingHp": 12, "towerSupport": "ground" }], "wallet": { "spending": 10, "gold": 0 } }
+        },
+        { "action": "movePlayer", "atMs": 1000, "cell": [4, 5] },
+        { "action": "movePlayer", "atMs": 1100, "cell": [5, 6] },
+        { "action": "dismantle", "atMs": 1200, "cell": [4, 5], "visible": true, "expect": { "denial": null } },
+        {
+          "action": "damageTower", "atMs": 1550, "cell": [4, 5], "damage": 12,
+          "expect": { "destroyed": true, "tileStates": [{ "cell": [4, 5], "terrain": "empty", "hp": 0, "walkable": true, "buildingContentId": null }], "wallet": { "mining": 2, "kills": 8, "refunds": 0, "gold": 0 } }
+        },
+        { "action": "dismantle", "atMs": 1560, "cell": [6, 5], "visible": true, "expect": { "denial": null } },
+        { "action": "dismantle", "atMs": 1570, "cell": [6, 5], "visible": true, "expect": { "denial": "dismantling", "wallet": { "refunds": 0 } } },
+        {
+          "action": "advance", "atMs": 1910,
+          "expect": { "tileStates": [{ "cell": [6, 5], "terrain": "empty", "hp": 0, "walkable": true, "buildingContentId": null }], "wallet": { "mining": 2, "refunds": 2, "gold": 2 } }
+        },
+        { "action": "advance", "atMs": 2600, "expect": { "wallet": { "mining": 2, "refunds": 2, "gold": 2 } } }
       ]
     }
   ],

@@ -234,3 +234,161 @@ test("unseen player positions leave the known activity route unchanged until a p
   floor.movePlayer(cellCenter(floor.map.spawn));
   floor.waitFor(() => floor.playerHits.length > 0, 10_000);
 });
+
+const towerCell = { col: 4, row: 15 };
+const laneWall = { col: 5, row: 15 };
+
+function towerLane() {
+  const rows = Array.from({ length: 32 }, (_, row) => {
+    if (row === 14) return "####+######";
+    if (row === 15) return "#S........#";
+    if (row === 17) return "#.........#";
+    return "###########";
+  });
+  return new TerrainMap(rows, { autoMerge: false, towerPlacement: "dual" });
+}
+
+function soloTowerRun(map, player = cellCenter({ col: 3, row: 17 }), entry = { col: 9, row: 15 }) {
+  const battle = new R1Enemies(map, { col: 10, row: 15 }, entry, map.spawn);
+  const run = timeline(map, battle, player);
+  battle.hitCamp(3, 0);
+  run.advance(50);
+  battle.hitCamp(R1.camp.hp, run.now);
+  for (const { id, hp } of battle.enemies.slice(1)) battle.hitEnemy(id, hp, run.now);
+  assert.equal(battle.enemies.length, 1, "fixture retains a real spawned soldier");
+  return run;
+}
+
+test("ground tower behind a wall takes only real periodic contact damage after breach; its killer continues", () => {
+  const map = towerLane();
+  const tower = map.placeBuilding("tower", towerCell, R1.tower.hp);
+  const wall = map.placeBuilding("wall", laneWall, 6);
+  const soilTower = map.placeBuilding("tower", { col: 4, row: 14 }, R1.tower.hp);
+  assert.ok(tower && wall && soilTower);
+  const { battle, waitFor, advance } = soloTowerRun(map);
+  const soldier = battle.enemies[0];
+  const killedBefore = battle.stats.killed;
+  waitFor(() => battle.stats.wallHits > 0, 4_000);
+  assert.equal(battle.stats.groundTowerHits, 0);
+  assert.equal(map.getBuilding(towerCell).hp, R1.tower.hp);
+  waitFor(() => battle.stats.firstBreachAt !== undefined, 3_000);
+  const revision = map.navigationRevision;
+  waitFor(() => battle.stats.firstGroundTowerHitAt !== undefined, 3_000);
+  assert.equal(soldier.stance, "tower");
+  assert.equal(soldier.tower.id, tower.id);
+  assert.ok(boxDistance(soldier.point, cellCenter(towerCell), R1.tower.groundHalfSize)
+    <= soldier.radius + R1.enemy.attackRange + 0.001);
+  assert.ok(battle.stats.firstGroundTowerHitAt > battle.stats.firstBreachAt);
+  assert.equal(map.getBuilding(towerCell).hp, R1.tower.hp - R1.enemy.soldier.wallDamage);
+
+  const start = battle.stats.firstGroundTowerHitAt;
+  const finishingHit = start + (R1.tower.hp / R1.enemy.soldier.wallDamage - 1) * R1.enemy.wallAttackMs;
+  assert.ok(map.markTowerDismantling(towerCell, tower.id, finishingHit));
+  advance(start + R1.enemy.wallAttackMs - 1);
+  assert.equal(battle.stats.groundTowerHits, 1);
+  advance(finishingHit);
+  assert.equal(battle.stats.groundTowerHits, 6);
+  assert.equal(battle.stats.groundTowerDamage, 12);
+  assert.equal(battle.stats.groundTowersDestroyed, 1);
+  assert.equal(battle.stats.lastGroundTowerDestroyedAt, finishingHit);
+  assert.equal(battle.stats.lastGroundTowerHitEnemyId, soldier.id);
+  assert.equal(battle.stats.lastGroundTowerHitTowerId, tower.id);
+  assert.equal(map.getBuilding(towerCell), undefined);
+  assert.equal(map.getBuilding(soilTower.cell).hp, R1.tower.hp);
+  assert.equal(map.isWalkable(towerCell), true);
+  assert.equal(map.navigationRevision, revision);
+  assert.equal(soldier.tower, undefined);
+  assert.equal(battle.stats.killed, killedBefore);
+  assert.equal(battle.enemies[0], soldier);
+  const x = soldier.point.x;
+  advance(finishingHit + 800);
+  assert.ok(soldier.point.x < x - 10, "survivor keeps moving through the one-tile route");
+  assert.equal(battle.stats.groundTowersDestroyed, 1);
+});
+
+test("an enemy actively pursuing the visible player crosses a nonblocking ground tower without changing targets", () => {
+  const map = towerLane();
+  const first = { col: 7, row: 15 };
+  const second = { col: 6, row: 15 };
+  assert.ok(map.placeBuilding("tower", first, R1.tower.hp));
+  const run = soloTowerRun(map, cellCenter({ col: 5, row: 15 }));
+  const soldier = run.battle.enemies[0];
+  run.waitFor(() => soldier.seesPlayer && soldier.point.x < cellCenter({ col: 9, row: 15 }).x - 8, 1000);
+  assert.ok(map.placeBuilding("tower", second, R1.tower.hp));
+  run.waitFor(() => run.playerHits.length > 0, 3_000);
+  assert.ok(soldier.point.x < cellCenter(second).x - TILE_SIZE / 2);
+  assert.equal(run.battle.stats.groundTowerHits, 0);
+  assert.equal(map.getBuilding(first).hp, R1.tower.hp);
+  assert.equal(map.getBuilding(second).hp, R1.tower.hp);
+});
+
+test("body overlap permits ground tower hits, and player contact shares the existing attack deadline", () => {
+  const map = towerLane();
+  assert.ok(map.placeBuilding("tower", towerCell, R1.tower.hp));
+  const run = soloTowerRun(map, undefined, towerCell);
+  const { battle } = run;
+  run.waitFor(() => battle.stats.groundTowerHits === 1, 500);
+  const soldier = battle.enemies[0];
+  assert.deepEqual(worldToCell(soldier.point.x, soldier.point.y), towerCell);
+  assert.ok(boxDistance(soldier.point, cellCenter(towerCell), R1.tower.groundHalfSize) < soldier.radius);
+  const towerHitAt = battle.stats.lastGroundTowerHitAt;
+  run.movePlayer({ x: soldier.point.x + PLAYER_HALF_SIZE + soldier.radius + 1, y: soldier.point.y });
+  run.advance(towerHitAt + R1.enemy.wallAttackMs - 1);
+  assert.equal(run.playerHits.length, 0);
+  assert.equal(battle.stats.groundTowerHits, 1);
+  run.advance(towerHitAt + R1.enemy.wallAttackMs);
+  assert.equal(run.playerHits.length, 1);
+  assert.equal(battle.stats.groundTowerHits, 1);
+  assert.equal(soldier.tower, undefined);
+});
+
+test("an occluded tower is not a global pursuit target, and a removed tower clears retained targeting", () => {
+  const map = towerLane();
+  const occluded = { col: 6, row: 17 };
+  assert.ok(map.placeBuilding("tower", occluded, R1.tower.hp));
+  const run = soloTowerRun(map);
+  run.advance(1_500);
+  const { battle } = run;
+  const soldier = battle.enemies[0];
+  assert.equal(soldier.tower, undefined);
+  assert.equal(battle.stats.groundTowerHits, 0);
+
+  const tower = map.placeBuilding("tower", towerCell, R1.tower.hp);
+  assert.ok(tower);
+  run.waitFor(() => soldier.tower?.id === tower.id, 1_500);
+  assert.ok(map.removeBuilding(towerCell, tower.id));
+  run.advance(run.now + 25);
+  assert.equal(soldier.tower, undefined);
+  assert.notEqual(soldier.stance, "tower");
+  assert.equal(map.getBuilding(occluded).hp, R1.tower.hp);
+  assert.equal(battle.stats.groundTowersDestroyed, 0);
+});
+
+
+test("a naturally spawned heavy needs three four-damage contacts to destroy a 12 HP tower", () => {
+  const map = towerLane();
+  const tower = map.placeBuilding("tower", towerCell, R1.tower.hp);
+  const wall = map.placeBuilding("wall", laneWall, 10_000);
+  assert.ok(tower && wall);
+  const battle = new R1Enemies(map, { col: 10, row: 15 }, { col: 9, row: 15 }, map.spawn);
+  const run = timeline(map, battle, cellCenter({ col: 3, row: 17 }));
+  run.advance(R1.camp.heavyAfterMs);
+  for (const { id, hp } of [...battle.enemies]) battle.hitEnemy(id, hp, run.now);
+  run.waitFor(() => battle.enemies.some(({ kind }) => kind === "heavy"), R1.camp.productionMs * (R1.camp.heavyEvery + 1));
+  const heavy = battle.enemies.find(({ kind }) => kind === "heavy");
+  battle.hitCamp(R1.camp.hp, run.now);
+  for (const { id, hp } of battle.enemies.filter((enemy) => enemy !== heavy)) battle.hitEnemy(id, hp, run.now);
+  assert.ok(map.removeBuilding(laneWall, wall.id));
+
+  run.waitFor(() => battle.stats.groundTowerHits === 1, 6_000);
+  assert.equal(map.getBuilding(towerCell).hp, 8);
+  run.advance(battle.stats.firstGroundTowerHitAt + R1.enemy.wallAttackMs);
+  assert.equal(map.getBuilding(towerCell).hp, 4);
+  run.advance(battle.stats.firstGroundTowerHitAt + 2 * R1.enemy.wallAttackMs);
+  assert.equal(map.getBuilding(towerCell), undefined);
+  assert.equal(battle.stats.groundTowerHits, 3);
+  assert.equal(battle.stats.groundTowerDamage, 12);
+  assert.equal(battle.stats.groundTowersDestroyed, 1);
+  assert.equal(battle.stats.lastGroundTowerHitEnemyId, heavy.id);
+  assert.equal(battle.enemies[0], heavy);
+});

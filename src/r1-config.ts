@@ -1,12 +1,12 @@
 export const R1 = {
   schemaVersion: 1,
-  contentVersion: "r1.0",
+  contentVersion: "r1.1",
   version: "R1",
   stepMs: 10,
   pistol: { id: "weapon.pistol", damage: 3, soilDamage: 1, terrainLevel: 1, range: 192, intervalMs: 185, magazine: 10, reloadMs: 1_000 },
   player: { id: "actor.player", hp: 12, hurtGraceMs: 450 },
   economy: { soilGold: 2, killGold: 1 },
-  tower: { id: "building.basic_tower", cost: 5, damage: 2, range: 144, intervalMs: 550 },
+  tower: { id: "building.basic_tower", hp: 12, groundHalfSize: 7, cost: 5, damage: 2, range: 144, intervalMs: 550 },
   wall: { id: "building.basic_wall", cost: 5, hp: 60 },
   salvage: { refund: 2, reach: 1, durationMs: 350, redeployMs: 800 },
   camp: {
