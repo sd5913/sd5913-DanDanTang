@@ -1,0 +1,1345 @@
+extends RefCounted
+
+const Rules := preload("res://scripts/combat/combat_rules.gd")
+const MOVE_TICKS := 4
+const MAX_BLOCKER_CACHE := 512
+
+var game
+var units: Dictionary = {}
+var buckets: Dictionary = {}
+var camp: Dictionary = {}
+var waves: Dictionary = {}
+var reports: Dictionary = {}
+var patrol_routes: Dictionary = {}
+var boss_site: Dictionary = {}
+var rally: Array[Vector2i] = []
+var attacks: Dictionary = {}
+var squad_notice: Dictionary = {}
+var killed: Dictionary = {}
+var path_cache: Dictionary = {}
+var blocker_cache: Dictionary = {}
+var blocker_revision := -1
+var route_ids: Array[String] = []
+var rng := RandomNumberGenerator.new()
+var status_cache: Dictionary = {}
+var lone_demon := ""
+
+
+func setup(owner, run: Dictionary) -> void:
+	game = owner
+	rng.seed = int(run.get("map_seed", run.get("seed", 12))) ^ (int(run.get("tier", 1)) * 0x10191) ^ 0x45535444
+	var tier := clampi(int(run.get("tier", 1)), 1, 3)
+	var center: Vector3 = game.world.camp_position()
+	var cell: Vector2i = game.world.cell_at(center)
+	var max_hp: float = Rules.CAMP_HEALTH[tier - 1]
+	camp = {"cell": cell, "position": center, "hp": max_hp, "max_hp": max_hp, "phase": "muster", "start": game.tick,
+		"next_at": game.tick + Rules.FIRST_PRODUCTION, "rest_until": 0, "production_block": "", "serial": 0,
+		"emergency": false, "responded": false, "signal_released": false, "frenzy": false,
+		"fifty": false, "raid": [], "quiet_since": game.tick, "departed": 0, "last_release": 0, "supply_used": 0}
+	register_camp()
+	find_rally()
+	seed_patrols()
+	if game.world.has_method("red_zones"):
+		for site: Dictionary in game.world.red_zones():
+			if site["kind"] != "siege_boss":
+				continue
+			boss_site = site.duplicate(true)
+			var position: Vector3 = game.world.center(site["cell"])
+			var warden := spawn_enemy("boss", "red_zone", "sleeping", position, String(site["id"]), true)
+			if not warden.is_empty():
+				boss_site["unit"] = warden["id"]
+			break
+	update_run(run)
+
+
+func register_camp() -> void:
+	if camp_alive():
+		game.world.set_building(camp["cell"], "camp", true, false, false)
+
+
+func find_rally() -> void:
+	var center: Vector2i = camp["cell"]
+	rally.clear()
+	if game.world.has_method("camp_staging_cells"):
+		rally.assign(game.world.camp_staging_cells())
+		if not rally.is_empty():
+			return
+	var pending: Array[Vector2i] = []
+	for shift: Vector2i in Rules.DIRECTIONS:
+		var next := center + shift
+		if game.world.is_walkable(next) and game.world.same_platform(center, next):
+			pending.append(next)
+	var width := 5
+	while not pending.is_empty():
+		var shore: Vector2i = pending.pop_front()
+		if shore in rally:
+			continue
+		rally.append(shore)
+		var origin: Vector3 = game.world.center(shore)
+		for shift: Vector2i in Rules.DIRECTIONS:
+			var next := shore + shift
+			if maxi(absi(next.x - center.x), absi(next.y - center.y)) <= width and next not in rally and next not in pending and game.world.is_walkable(next):
+				if game.world.can_move(origin, game.world.center(next)):
+					pending.append(next)
+
+
+func seed_patrols() -> void:
+	if not game.world.has_method("patrol_sites"):
+		return
+	var slot := 0
+	for site: Dictionary in game.world.patrol_sites():
+		var cell: Vector2i = site["cell"]
+		var group := String(site["id"])
+		var steps: Array = site.get("waypoints", [])
+		if steps.is_empty():
+			steps = [cell]
+		patrol_routes[group] = steps
+		route_ids.append(group)
+		var roles: Array = site.get("roles", [])
+		if roles.is_empty():
+			roles = ["soldier", "soldier", "soldier"]
+		for role: String in roles:
+			if units.size() >= 36:
+				return
+			var kind := canonical_kind(role)
+			var point := open_position(cell, kind, 2)
+			if point == Rules.DEFAULT_POSE:
+				continue
+			var unit := spawn_enemy(kind, "patrol", "patrol", point, group)
+			if not unit.is_empty():
+				unit["route_index"] = slot % steps.size()
+			slot += 1
+
+
+func canonical_kind(kind: String) -> String:
+	if Rules.ENEMIES.has(kind):
+		return kind
+	if kind in ["breaker", "breacher", "elite"]:
+		return "heavy"
+	return "soldier"
+
+
+func camp_alive() -> bool:
+	return float(camp.get("hp", 0.0)) > 0.0
+
+
+func camp_point() -> Vector3:
+	var p: Vector3 = camp.get("position", Vector3.ZERO)
+	return p + Vector3.UP * 0.54
+
+
+func campaign_cell(cell: Vector2i) -> bool:
+	return (camp_alive() and cell == camp["cell"]) or (not boss_site.is_empty() and cell == boss_site["cell"] and units.has(boss_site.get("unit", "")))
+
+
+func spawn_enemy(kind: String, source: String, duty: String, position: Vector3, squad: String, sleeping: bool = false) -> Dictionary:
+	if units.size() >= Rules.LIVING_LIMIT or (kind != "demon" and units.size() >= Rules.LIVING_LIMIT - 1 and not demon_alive()):
+		return {}
+	var def: Dictionary = Rules.ENEMIES[kind]
+	var cell: Vector2i = game.world.cell_at(position)
+	if not game.world.is_walkable(cell) or space_left(cell) < int(def["cells"]):
+		return {}
+	var id: String = game.next_id("enemy")
+	var rank := 1.0 + 0.12 * float(maxi(0, int(game.run_ref.get("tier", 1)) - 1))
+	var base_health := float(def["hp"]) * rank
+	var boosted := bool(camp.get("frenzy", false)) and kind not in ["demon", "boss"]
+	var max_health := base_health * Rules.CAMP_FRENZY if boosted else base_health
+	var ordinal := int(game.serial)
+	var data := {"id": id, "kind": kind, "source": source, "squad": squad, "duty": duty, "sleeping": sleeping,
+		"position": position, "home": position, "cell": cell, "hp": max_health, "max_hp": max_health, "base_hp": base_health,
+		"boosted": boosted, "born": game.tick, "serial": ordinal, "value": mini(3, int(def["gold"])),
+		"observed": -Rules.MEMORY_TICKS * 10, "last_seen": position, "visible_at": -1, "noticed": -1, "anger": false,
+		"next_look": game.tick + ordinal % Rules.VISION_TICKS, "last_strike": -10000, "player_hits": 0,
+		"target": "", "goal": position, "route_index": 0, "patrol_wait": game.tick,
+		"recover_until": 0, "swing": {}, "slow_until": 0, "fire_next": -1, "fire_until": -1,
+		"search_index": 0, "searching": false, "fear_until": 0, "carry": "", "siege": "", "phase": "sleeping" if sleeping else "active"}
+	units[id] = data
+	if kind == "demon":
+		lone_demon = id
+	index(data)
+	return data
+
+
+func demon_alive() -> bool:
+	return not lone_demon.is_empty()
+
+
+func open_position(origin: Vector2i, kind: String, extra: int = 0) -> Vector3:
+	var required := int(Rules.ENEMIES[kind]["cells"])
+	for ring: int in range(extra + 1):
+		for z: int in range(-ring, ring + 1):
+			for x: int in range(-ring, ring + 1):
+				if maxi(absi(x), absi(z)) != ring:
+					continue
+				var cell := origin + Vector2i(x, z)
+				if not game.world.is_walkable(cell) or space_left(cell) < required:
+					continue
+				var point := free_point(cell, kind)
+				if point != Rules.DEFAULT_POSE:
+					return point
+	return Rules.DEFAULT_POSE
+
+
+func free_point(cell: Vector2i, kind: String) -> Vector3:
+	var floor: Vector3 = game.world.center(cell)
+	var radius := float(Rules.ENEMIES[kind]["radius"])
+	var offsets: Array[Vector2] = [Vector2.ZERO, Vector2(-0.29, -0.29), Vector2(0.28, 0.29), Vector2(0.29, -0.28),
+		Vector2(-0.28, 0.29), Vector2(-0.32, 0.0), Vector2(0.0, -0.32), Vector2(0.33, 0.0), Vector2(0.0, 0.32)]
+	var start := 0 if int(Rules.ENEMIES[kind]["cells"]) >= 8 else rng.randi_range(0, offsets.size() - 1)
+	for ordinal: int in offsets.size():
+		var offset := offsets[(ordinal + start) % offsets.size()]
+		var point := floor + Vector3(offset.x, 0.0, offset.y)
+		point.y = float(game.world.height_at(point))
+		if can_stand(point, radius, ""):
+			return point
+	return Rules.DEFAULT_POSE
+
+
+func index(unit: Dictionary) -> void:
+	var cell: Vector2i = unit["cell"]
+	if not buckets.has(cell):
+		buckets[cell] = []
+	buckets[cell].append(unit["id"])
+
+
+func unindex(unit: Dictionary) -> void:
+	var cell: Vector2i = unit["cell"]
+	var occupants: Array = buckets.get(cell, [])
+	occupants.erase(unit["id"])
+	if occupants.is_empty():
+		buckets.erase(cell)
+
+
+func space_left(cell: Vector2i) -> int:
+	var used := 0
+	for id: String in buckets.get(cell, []):
+		if units.has(id):
+			used += int(Rules.ENEMIES[units[id]["kind"]]["cells"])
+	return Rules.CELL_CAPACITY - used
+
+
+func nearby(point: Vector3, distance: float) -> Array[Dictionary]:
+	var cell: Vector2i = game.world.cell_at(point)
+	var radius := ceili(distance)
+	var limit := distance * distance
+	var result: Array[Dictionary] = []
+	for z: int in range(-radius, radius + 1):
+		for x: int in range(-radius, radius + 1):
+			for id: String in buckets.get(cell + Vector2i(x, z), []):
+				if units.has(id) and Rules.planar_distance_squared(point, units[id]["position"]) <= limit:
+					result.append(units[id])
+	return result
+
+
+func aim_position(unit: Dictionary) -> Vector3:
+	var pos: Vector3 = unit["position"]
+	return pos + Vector3.UP * float(Rules.ENEMIES[unit["kind"]]["height"]) * 0.64
+
+
+func targetable(unit: Dictionary) -> bool:
+	return float(unit["hp"]) > 0.0 and not bool(unit["sleeping"]) and unit["duty"] != "garrison"
+
+
+func can_stand(point: Vector3, radius: float, id: String) -> bool:
+	var reach := (radius + 0.40) * 0.63
+	for z: int in range(floori(point.z - reach), floori(point.z + reach) + 1):
+		for x: int in range(floori(point.x - reach), floori(point.x + reach) + 1):
+			for occupant: String in buckets.get(Vector2i(x, z), []):
+				if occupant == id or not units.has(occupant):
+					continue
+				var other: Dictionary = units[occupant]
+				var origin: Vector3 = other["position"]
+				var clearance := (float(Rules.ENEMIES[other["kind"]]["radius"]) + radius) * 0.63
+				if absf(origin.y - point.y) < 0.43 and Rules.planar_distance_squared(origin, point) < clearance * clearance:
+					return false
+	return true
+
+
+func step(run: Dictionary) -> void:
+	step_camp(run)
+	step_waves()
+	if game.tick % 20 == 0:
+		assign_carriers(run)
+	attacks.clear()
+	for unit: Dictionary in units.values():
+		claim_active_swing(unit)
+	for id: String in units.keys():
+		var unit: Dictionary = units.get(id, {})
+		if unit.is_empty() or bool(unit["sleeping"]):
+			continue
+		if int(unit["fire_next"]) >= 0 and game.tick >= int(unit["fire_next"]):
+			unit["fire_next"] = game.tick + Rules.FIRE_INTERVAL if game.tick + Rules.FIRE_INTERVAL <= int(unit["fire_until"]) else -1
+			damage_enemy(id, 1.0, "fire", unit["position"], run)
+			if not units.has(id):
+				continue
+		step_unit(unit, run)
+	update_run(run)
+
+
+func step_camp(run: Dictionary) -> void:
+	if not camp_alive():
+		return
+	var t: int = game.tick
+	var roster: Array = garrison()
+	if camp["phase"] == "fighting":
+		var present := false
+		var engages := false
+		for id: String in camp["raid"]:
+			if not units.has(id):
+				continue
+			present = true
+			var body: Dictionary = units[id]
+			if t - int(body["observed"]) <= Rules.CAMP_QUIET_TICKS or not String(body["siege"]).is_empty() or not (body["swing"] as Dictionary).is_empty():
+				engages = true
+		if engages:
+			camp["quiet_since"] = t
+		if not present or t - int(camp["quiet_since"]) >= Rules.CAMP_QUIET_TICKS:
+			camp["phase"] = "rest"
+			camp["rest_until"] = t + Rules.REST_TICKS
+	if camp["phase"] == "rest" and t >= int(camp["rest_until"]):
+		camp["phase"] = "muster"
+		camp["responded"] = false
+	if t >= int(camp["next_at"]):
+		var batch := Rules.RESERVE_BURST if bool(camp["emergency"]) or bool(camp["fifty"]) else 1
+		var room := Rules.RAIDER_LIMIT - roster.size()
+		camp["production_block"] = "reserve_full" if room <= 0 else ""
+		var actual := 0
+		var normal := ordinary_alive()
+		for order: int in mini(batch, room):
+			if normal + actual >= Rules.NORMAL_LIMIT:
+				camp["production_block"] = "active_capacity"
+				break
+			var kind := next_camp_kind()
+			var point := find_rally_slot(kind)
+			if point == Rules.DEFAULT_POSE:
+				camp["production_block"] = "rally_blocked"
+				break
+			var soldier := spawn_enemy(kind, "camp", "garrison", point, "camp.reserve")
+			if soldier.is_empty():
+				camp["production_block"] = "active_capacity"
+				break
+			camp["serial"] = int(camp["serial"]) + 1
+			roster.append(soldier)
+			actual += 1
+		if actual > 0:
+			camp["next_at"] = t + (Rules.RESERVE_PRODUCTION if batch > 1 else Rules.FIRST_PRODUCTION)
+		else:
+			camp["next_at"] = t + 35
+	if camp["phase"] == "muster" and roster.size() >= Rules.RAIDER_LIMIT:
+		var goal := patrol_investigation(roster[0])
+		if not reports.is_empty() and int(reports.get("seen", -10000)) + Rules.MEMORY_TICKS > t:
+			goal = reports["point"]
+		depart(roster, goal, false, "raid", true)
+		camp["fifty"] = true
+		game.alert(run, "raid_departed", camp["position"], "敌营 50 名驻军出征")
+
+
+func garrison() -> Array[Dictionary]:
+	var troops: Array[Dictionary] = []
+	for body: Dictionary in units.values():
+		if body["duty"] == "garrison":
+			troops.append(body)
+	return troops
+
+
+func ordinary_alive() -> int:
+	var count := 0
+	for body: Dictionary in units.values():
+		if body["source"] not in ["pioneer", "main", "demon"]:
+			count += 1
+	return count
+
+
+func living_counts() -> Dictionary:
+	var sleeping := 0
+	var gathering := 0
+	for body: Dictionary in units.values():
+		if body["sleeping"]:
+			sleeping += 1
+		elif body["duty"] == "garrison":
+			gathering += 1
+	return {"living": units.size(), "garrison": gathering, "sleeping": sleeping, "active": units.size() - gathering - sleeping}
+
+
+func find_rally_slot(kind: String) -> Vector3:
+	var required := int(Rules.ENEMIES[kind]["cells"])
+	for cell: Vector2i in rally:
+		if game.world.is_walkable(cell) and space_left(cell) >= required and game.world.cell_at(game.player_point(game.run_ref)) != cell:
+			var point := free_point(cell, kind)
+			if point != Rules.DEFAULT_POSE:
+				return point
+	return Rules.DEFAULT_POSE
+
+
+func next_camp_kind() -> String:
+	var next := int(camp["serial"]) + 1
+	var stage := floori(float(game.tick - int(camp["start"])) / Rules.CAMP_PHASE_TICKS) + clampi(int(game.run_ref.get("tier", 1)) - 1, 0, 2)
+	var vulnerable := float(camp["hp"]) < float(camp["max_hp"]) * 0.5
+	if (stage > 0 or vulnerable) and next % (7 if vulnerable else 11) == 0:
+		return "heavy"
+	if (stage > 0 or vulnerable) and next % (9 if vulnerable else 13) == 0:
+		return "ranged"
+	if (stage > 0 or vulnerable) and next % (3 if vulnerable else 5) == 0:
+		return "medium"
+	return "soldier"
+
+
+func depart(roster: Array, point: Vector3, angry: bool, duty: String, advance_camp: bool) -> void:
+	var ids: Array[String] = []
+	var group: String = game.next_id(duty)
+	for unit: Dictionary in roster:
+		if unit["duty"] != "garrison":
+			continue
+		unit["duty"] = duty
+		unit["squad"] = group
+		unit["goal"] = point
+		unit["alarm"] = point
+		unit["alarm_until"] = game.tick + (2000 if duty == "evac" else Rules.MEMORY_TICKS)
+		if duty == "evac":
+			unit["event_goal"] = point
+		unit["anger"] = angry
+		unit["noticed"] = game.tick
+		ids.append(unit["id"])
+	if ids.is_empty():
+		return
+	camp["departed"] = int(camp["departed"]) + ids.size()
+	camp["last_release"] = ids.size()
+	if advance_camp:
+		camp["phase"] = "fighting"
+		camp["raid"] = ids
+		camp["quiet_since"] = game.tick
+
+
+func release_garrison(target: Vector3) -> int:
+	if not camp_alive() or camp["signal_released"]:
+		return 0
+	camp["signal_released"] = true
+	var actual := garrison()
+	depart(actual, target, false, "evac", camp["phase"] == "muster")
+	report_disturbance(target, target)
+	return actual.size()
+
+
+func damage_camp(amount: float, origin: Vector3, run: Dictionary) -> void:
+	if not camp_alive() or amount <= 0.0:
+		return
+	var maximum := float(camp["max_hp"])
+	var actual := minf(amount, float(camp["hp"]))
+	camp["hp"] = float(camp["hp"]) - actual
+	game.visuals.damage_text(camp_point(), actual, game.tick, Color(1.0, 0.84, 0.58))
+	if not camp_alive():
+		camp["phase"] = "destroyed"
+		camp["production_block"] = "camp_destroyed"
+		game.world.clear_building(camp["cell"], "camp")
+		set_frenzy(false)
+		run["camp_destroyed"] = true
+		game.alert(run, "camp_destroyed", camp["position"], "敌营已毁，北站解锁")
+		game.credit(run, 8.0, "camp")
+		for unit: Dictionary in garrison():
+			unit["duty"] = "patrol"
+			unit["goal"] = unit["home"]
+		for item: Dictionary in run.get("items", {}).values():
+			if item.get("location") == "stolen" and item.get("state", {}).get("camp_id") == "camp":
+				release_item(item, camp["position"])
+		return
+	if float(camp["hp"]) < maximum * 0.10:
+		set_frenzy(true)
+	if camp["phase"] == "rest":
+		camp["rest_until"] = maxf(float(game.tick), float(camp["rest_until"]) - actual / maximum * 10000.0)
+	elif camp["phase"] == "muster" and not bool(camp["responded"]):
+		camp["responded"] = true
+		camp["emergency"] = true
+		var actual_garrison := garrison()
+		depart(actual_garrison, origin, true, "raid", true)
+		if not actual_garrison.is_empty():
+			game.alert(run, "raid_alerted", camp["position"], "驻军受袭出动 %d 名" % actual_garrison.size())
+
+
+func set_frenzy(active: bool) -> void:
+	if bool(camp["frenzy"]) == active:
+		return
+	camp["frenzy"] = active
+	for unit: Dictionary in units.values():
+		if unit["kind"] in ["demon", "boss"]:
+			continue
+		var ratio := float(unit["hp"]) / float(unit["max_hp"])
+		unit["max_hp"] = float(unit["base_hp"]) * (Rules.CAMP_FRENZY if active else 1.0)
+		unit["hp"] = ratio * float(unit["max_hp"])
+		unit["boosted"] = active
+
+
+func spawn_wave(kind: String, amount: int, point: Vector3) -> void:
+	if not Rules.WAVE_BUDGETS.has(kind) or waves.has(kind) or amount <= 0:
+		return
+	var count := mini(amount, int(Rules.WAVE_BUDGETS[kind]))
+	var entries: Array = []
+	if kind == "demon":
+		entries = [game.world.cell_at(point)]
+	else:
+		entries = game.world.perimeter_spawn_cells(game.world.cell_at(point), game.player_point(game.run_ref), 3.0)
+	var wave := {"kind": kind, "count": count, "spawned": 0, "killed": 0, "ids": [], "goal": point,
+		"entries": entries, "entry_index": 0, "next_at": game.tick, "block_reason": "", "id": game.next_id("wave")}
+	waves[kind] = wave
+	step_waves()
+
+
+func redirect_demon(origin: Vector3, earliest_tick: int) -> bool:
+	var wave: Dictionary = waves.get("demon", {})
+	if wave.is_empty() or int(wave["spawned"]) != 0 or demon_alive() or wave["block_reason"] not in ["entry_occupied", "no_entry"]:
+		return false
+	var cell: Vector2i = game.world.cell_at(origin)
+	if not game.world.inside(cell) or not game.world.is_walkable(cell) or game.world.is_landing_core(cell) or game.bodies_in_cell(cell, game.run_ref):
+		return false
+	var existing: Array = wave["entries"]
+	if cell in existing:
+		return false
+	wave["goal"] = game.world.center(cell)
+	wave["entries"] = [cell]
+	wave["entry_index"] = 0
+	wave["next_at"] = maxi(game.tick + 1, earliest_tick)
+	wave["block_reason"] = ""
+	return true
+
+
+func step_waves() -> void:
+	for wave: Dictionary in waves.values():
+		var n := int(wave["spawned"])
+		if n >= int(wave["count"]) or game.tick < int(wave["next_at"]):
+			continue
+		var kind: String = wave["kind"]
+		if units.size() >= Rules.LIVING_LIMIT or (kind != "demon" and units.size() >= Rules.LIVING_LIMIT - 1 and not demon_alive()):
+			wave["block_reason"] = "active_capacity"
+			wave["next_at"] = game.tick + 30
+			continue
+		var role := "sapper" if kind == "pioneer" or n % 4 == 0 else ("medium" if n % 9 == 0 else "soldier")
+		if kind == "demon":
+			role = "demon"
+		var entries: Array = wave["entries"]
+		if entries.is_empty() and kind != "demon":
+			entries = game.world.perimeter_spawn_cells(game.world.cell_at(wave["goal"]), game.player_point(game.run_ref), 3.0)
+			wave["entries"] = entries
+		var point := Rules.DEFAULT_POSE
+		for step_index: int in entries.size():
+			var index := (int(wave["entry_index"]) + step_index) % entries.size()
+			if kind == "demon" and game.world.inside(entries[index]) and game.bodies_in_cell(entries[index], game.run_ref):
+				continue
+			point = open_position(entries[index], role)
+			if point == Rules.DEFAULT_POSE:
+				continue
+			if kind != "demon" and Rules.planar_distance(point, game.player_point(game.run_ref)) < 8.0:
+				point = Rules.DEFAULT_POSE
+				continue
+			wave["entry_index"] = (index + 1) % entries.size()
+			break
+		if point == Rules.DEFAULT_POSE:
+			wave["block_reason"] = "entry_occupied" if not entries.is_empty() else "no_entry"
+			wave["next_at"] = game.tick + 40
+			continue
+		var enemy := spawn_enemy(role, kind, "incursion", point, wave["id"])
+		if enemy.is_empty():
+			wave["block_reason"] = "entry_occupied"
+			wave["next_at"] = game.tick + 40
+			continue
+		enemy["goal"] = wave["goal"] if kind != "demon" else point
+		enemy["event_goal"] = enemy["goal"]
+		if kind == "demon":
+			set_demon_patrol(enemy)
+		wave["spawned"] = n + 1
+		wave["ids"].append(enemy["id"])
+		wave["spawn_cell"] = enemy["cell"]
+		wave["block_reason"] = ""
+		wave["next_at"] = game.tick + Rules.HORDE_TICKS
+
+
+func activate_boss(cell: Vector2i, run: Dictionary) -> Dictionary:
+	if boss_site.is_empty() or not units.has(boss_site.get("unit", "")) or cell != boss_site["cell"]:
+		return Rules.result(false, "这里没有可唤醒的攻城巨兽")
+	if not game.world.is_cell_visible(cell) or not game.world.can_reach_near(game.player_point(run), cell):
+		return Rules.result(false, "靠近封印才能开启挑战")
+	var boss: Dictionary = units[boss_site["unit"]]
+	if not bool(boss["sleeping"]):
+		return Rules.result(false, "攻城巨兽已经醒来")
+	boss["sleeping"] = false
+	boss["duty"] = "boss"
+	boss["phase"] = "approach"
+	boss["recover_until"] = game.tick + 100
+	remember(boss, game.player_point(run), game.tick)
+	game.alert(run, "boss_awake", boss["position"], "攻城巨兽苏醒，注意冲撞标记")
+	return Rules.result(true)
+
+
+func step_unit(unit: Dictionary, run: Dictionary) -> void:
+	var t: int = game.tick
+	if unit.has("charge"):
+		step_charge(unit, run)
+		return
+	if t >= int(unit["next_look"]):
+		observe(unit, run)
+		unit["next_look"] = t + Rules.VISION_TICKS
+	var swing: Dictionary = unit["swing"]
+	if not swing.is_empty():
+		if t >= int(swing["at"]):
+			land_attack(unit, swing, run)
+		return
+	if unit["duty"] == "garrison":
+		return
+	if unit["duty"] == "carrying":
+		step_carrier(unit, run)
+		return
+	if t < int(unit["recover_until"]) and unit["kind"] in ["boss", "demon"]:
+		unit["phase"] = "recover"
+		return
+	# Spaced approach decisions preserve immediate resolution for active swings and held contact.
+	if (t + int(unit["serial"])) % MOVE_TICKS != 0 and not bool(unit.get("holds_target", false)):
+		return
+	var self_defense := int(unit["player_hits"]) >= 2 and t - int(unit["last_strike"]) <= Rules.SELF_DEFENSE_TICKS
+	var target: Dictionary = chosen_target(unit, self_defense)
+	var goal: Vector3
+	if target.is_empty():
+		unit["holds_target"] = false
+		goal = mission(unit)
+	else:
+		goal = target["point"]
+		var holding := perform_target(unit, target, run)
+		unit["holds_target"] = holding
+		if holding:
+			return
+	if unit["kind"] in ["boss", "demon"]:
+		unit["phase"] = "approach"
+	move_towards(unit, goal, run)
+
+
+func observe(unit: Dictionary, run: Dictionary) -> void:
+	var t: int = game.tick
+	var player: Vector3 = game.player_point(run)
+	var from := aim_position(unit) + Vector3.UP * 0.10
+	if game.structures.feared(unit["position"]):
+		unit["fear_until"] = t + 65
+	var sees: bool = float(run.get("hp", 0.0)) > 0.0 and Rules.planar_distance_squared(player, from) <= Rules.VISION_RADIUS * Rules.VISION_RADIUS and game.world.clear_ray(from, player + Vector3.UP * 0.53)
+	if sees:
+		remember(unit, player, t)
+		unit["visible_at"] = t
+		if unit["duty"] != "garrison" and unit["kind"] != "demon":
+			record_sighting(unit, player, t)
+	elif bool(unit["anger"]) and t - maxi(int(unit["visible_at"]), int(unit["noticed"])) >= Rules.ANGER_BLOCK_TICKS:
+		unit["anger"] = false
+	if unit["kind"] != "demon" and unit["duty"] != "garrison":
+		var notice: Dictionary = squad_notice.get(unit["squad"], {})
+		if not notice.is_empty() and int(notice["seen"]) > int(unit["observed"]):
+			remember(unit, notice["point"], int(notice["seen"]))
+	if unit["kind"] == "demon":
+		var best := INF
+		for other: Dictionary in nearby(from, Rules.VISION_RADIUS):
+			if other["kind"] == "demon" or other["sleeping"]:
+				continue
+			var body_point := aim_position(other)
+			var distance := from.distance_squared_to(body_point)
+			if distance < best and game.world.clear_ray(from, body_point):
+				unit["rival"] = other["id"]
+				unit["rival_point"] = other["position"]
+				unit["rival_seen"] = t
+				best = distance
+	if unit["duty"] == "garrison" and sees and Rules.planar_distance(from, player) < 0.8:
+		var nearby_guards := nearby(unit["position"], 2.0).filter(func(body: Dictionary) -> bool: return body["duty"] == "garrison")
+		depart(nearby_guards, player, true, "patrol", false)
+	if demon_alive() and unit["kind"] != "demon" and unit["duty"] != "garrison":
+		var rival: Dictionary = units[lone_demon]
+		if Rules.planar_distance_squared(from, rival["position"]) <= Rules.VISION_RADIUS * Rules.VISION_RADIUS and game.world.clear_ray(from, aim_position(rival)):
+			unit["rival"] = lone_demon
+			unit["rival_point"] = rival["position"]
+			unit["rival_seen"] = t
+	var tracks := t - int(unit["observed"]) < Rules.MEMORY_TICKS
+	if tracks or not String(unit["siege"]).is_empty() or unit["duty"] in ["garrison", "carrying"]:
+		return
+	var distance := INF
+	for building: Dictionary in game.structures.by_id.values():
+		var bcell: Vector2i = building["cell"]
+		if building["support"] == "soil" and unit["kind"] != "ranged":
+			continue
+		var target := structure_aim(unit, building, from)
+		var gap := from.distance_squared_to(target)
+		if gap < distance and gap <= Rules.VISION_RADIUS * Rules.VISION_RADIUS and visible_structure(from, target, bcell, String(building["kind"])):
+			unit["siege"] = building["id"]
+			distance = gap
+
+
+func remember(unit: Dictionary, point: Vector3, time: int) -> void:
+	if time < int(unit["observed"]):
+		return
+	unit["observed"] = time
+	unit["last_seen"] = point
+	unit["search_index"] = 0
+	unit["searching"] = false
+
+
+func record_sighting(unit: Dictionary, point: Vector3, time: int) -> void:
+	var id: String = unit["squad"]
+	var previous: Dictionary = squad_notice.get(id, {})
+	squad_notice[id] = {"point": point, "seen": time}
+	reports = {"point": point, "seen": time}
+	if time - int(previous.get("alarm_at", -1000)) < 300:
+		squad_notice[id]["alarm_at"] = previous["alarm_at"]
+		return
+	squad_notice[id]["alarm_at"] = time
+	var chosen: Dictionary = {}
+	for other: Dictionary in nearby(point, 12.0):
+		var group: String = other["squad"]
+		if group == id or other["duty"] != "patrol" or time - int(other["observed"]) < Rules.MEMORY_TICKS or chosen.has(group):
+			continue
+		chosen[group] = true
+		squad_notice[group] = {"point": point, "seen": time, "alarm_at": time}
+		if chosen.size() >= 2:
+			break
+
+
+func report_disturbance(point: Vector3, origin: Vector3) -> void:
+	var squads: Dictionary = {}
+	for body: Dictionary in nearby(point, 12.0):
+		if body["duty"] != "patrol" or squads.has(body["squad"]) or game.tick - int(body["observed"]) < Rules.MEMORY_TICKS:
+			continue
+		squads[body["squad"]] = true
+		body["alarm"] = origin
+		body["alarm_until"] = game.tick + 600
+		if squads.size() >= 2:
+			break
+
+
+func extraction_alert(unit: Dictionary, origin: Vector3) -> void:
+	if unit["duty"] == "garrison":
+		var asleep := nearby(unit["position"], 2.0).filter(func(body: Dictionary) -> bool: return body["duty"] == "garrison")
+		depart(asleep, origin, true, "patrol", false)
+	unit["alarm"] = origin
+	unit["alarm_until"] = game.tick + 600
+	report_disturbance(unit["position"], origin)
+
+
+func chosen_target(unit: Dictionary, self_defense: bool) -> Dictionary:
+	var tracks: bool = game.tick - int(unit["observed"]) < Rules.MEMORY_TICKS
+	var sees: bool = game.tick - int(unit["visible_at"]) < Rules.VISION_TICKS and int(unit["visible_at"]) >= 0
+	var current: Dictionary = game.structures.by_id.get(unit["siege"], {})
+	if not current.is_empty() and not self_defense:
+		var focus: Vector3 = game.world.center(current["cell"])
+		if Rules.planar_distance_squared(unit["position"], focus) <= (Rules.VISION_RADIUS + 2.0) ** 2:
+			return {"kind": "structure", "id": current["id"], "point": focus, "cell": current["cell"]}
+	unit["siege"] = ""
+	var rival: Dictionary = units.get(unit.get("rival", ""), {})
+	if not rival.is_empty() and unit.has("rival_point") and game.tick - int(unit.get("rival_seen", -10000)) < Rules.MEMORY_TICKS:
+		var rival_point: Vector3 = unit["rival_point"]
+		var knows: bool = game.tick - int(unit["rival_seen"]) < Rules.VISION_TICKS
+		if (knows or Rules.planar_distance(unit["position"], rival_point) >= 0.32) and Rules.planar_distance(unit["position"], rival_point) <= Rules.VISION_RADIUS:
+			if not sees or Rules.planar_distance(unit["position"], rival_point) < Rules.planar_distance(unit["position"], unit["last_seen"]):
+				return {"kind": "enemy", "id": rival["id"], "point": rival_point}
+	if sees and tracks:
+		return {"kind": "player", "id": "player", "point": unit["last_seen"]}
+	if tracks:
+		return search_last_observation(unit)
+	return {}
+
+
+func search_last_observation(unit: Dictionary) -> Dictionary:
+	var anchor: Vector3 = unit["last_seen"]
+	var position: Vector3 = unit["position"]
+	if not bool(unit.get("searching", false)) and Rules.planar_distance(position, anchor) > 0.30:
+		return {"kind": "search", "point": anchor}
+	unit["searching"] = true
+	var next := int(unit["search_index"])
+	while next < 8:
+		var direction := Rules.DIRECTIONS[(next + int(unit["serial"])) % 4]
+		var cell: Vector2i = game.world.cell_at(anchor) + direction * (1 if next < 4 else 2)
+		if game.world.is_walkable(cell):
+			var point: Vector3 = game.world.center(cell)
+			if absf(point.y - anchor.y) < 0.55 and Rules.planar_distance(position, point) > 0.20:
+				return {"kind": "search", "point": point}
+		next += 1
+		unit["search_index"] = next
+	return {}
+
+
+func mission(unit: Dictionary) -> Vector3:
+	if unit.has("event_goal") and unit["kind"] != "demon":
+		return unit["event_goal"]
+	if int(unit.get("alarm_until", -1)) >= game.tick:
+		return unit["alarm"]
+	if unit["kind"] == "boss":
+		return unit["home"]
+	return patrol_investigation(unit)
+
+
+func set_demon_patrol(unit: Dictionary) -> void:
+	var from: Vector3 = unit["position"]
+	var nearest := INF
+	for id: String in patrol_routes:
+		var path: Array = patrol_routes[id]
+		if path.is_empty():
+			continue
+		var point: Vector3 = game.world.center(path[0])
+		var distance := from.distance_squared_to(point)
+		if distance < nearest:
+			nearest = distance
+			unit["wandering_route"] = id
+
+
+func patrol_investigation(unit: Dictionary) -> Vector3:
+	var route: Array = patrol_routes.get(unit.get("wandering_route", unit["squad"]), [])
+	if route.is_empty():
+		var group_count := route_ids.size()
+		if group_count == 0:
+			return unit["home"]
+		var district: String = route_ids[int(unit["serial"]) % group_count]
+		route = patrol_routes[district]
+	var index := int(unit["route_index"]) % route.size()
+	var goal: Vector3 = game.world.center(route[index])
+	if Rules.planar_distance(unit["position"], goal) < 0.36 and game.tick >= int(unit["patrol_wait"]):
+		unit["route_index"] = (index + 1) % route.size()
+		unit["patrol_wait"] = game.tick + 60
+	return goal
+
+
+func perform_target(unit: Dictionary, target: Dictionary, run: Dictionary) -> bool:
+	if target["kind"] == "search":
+		return false
+	var kind: String = target["kind"]
+	var id := String(target.get("id", ""))
+	var at: Vector3 = target["point"]
+	var unit_kind: String = unit["kind"]
+	var ready: bool = game.tick >= int(unit["recover_until"])
+	if unit_kind in ["boss", "demon"]:
+		return ready and try_major_attack(unit, target, run)
+	if unit_kind == "ranged":
+		if ready:
+			return try_ranged_attack(unit, target, run)
+		return Rules.planar_distance_squared(unit["position"], at) < (Rules.RANGED_RANGE - 0.2) ** 2
+	if kind == "player" and player_contact(unit, run):
+		if ready:
+			start_attack(unit, "player", id, at)
+		return true
+	if kind == "enemy" and enemy_contact(unit, id):
+		if ready:
+			start_attack(unit, "enemy", id, at)
+		return true
+	if kind == "structure" and structure_contact(unit, id):
+		if ready:
+			start_attack(unit, "structure", id, at)
+		return true
+	return false
+
+
+func player_contact(unit: Dictionary, run: Dictionary) -> bool:
+	var size := float(Rules.ENEMIES[unit["kind"]]["radius"]) + Rules.PLAYER_RADIUS + Rules.MELEE_HAND_REACH
+	var point: Vector3 = game.player_point(run)
+	return reach_body(unit, point, point + Vector3.UP * 0.46, size)
+
+
+func enemy_contact(unit: Dictionary, id: String) -> bool:
+	var target: Dictionary = units.get(id, {})
+	if target.is_empty():
+		return false
+	var size := float(Rules.ENEMIES[unit["kind"]]["radius"]) + float(Rules.ENEMIES[target["kind"]]["radius"]) + Rules.MELEE_HAND_REACH
+	return reach_body(unit, target["position"], aim_position(target), size)
+
+
+func reach_body(unit: Dictionary, floor: Vector3, aim: Vector3, distance: float) -> bool:
+	var from: Vector3 = unit["position"]
+	return absf(from.y - floor.y) < 0.45 and Rules.planar_distance_squared(from, floor) <= distance * distance and game.world.clear_ray(aim_position(unit), aim)
+
+
+func structure_contact(unit: Dictionary, id: String) -> bool:
+	var structure: Dictionary = game.structures.by_id.get(id, {})
+	if structure.is_empty() or structure["support"] == "soil":
+		return false
+	var point: Vector3 = game.world.center(structure["cell"])
+	var unit_pos: Vector3 = unit["position"]
+	var radius := float(Rules.ENEMIES[unit["kind"]]["radius"]) + Rules.MELEE_HAND_REACH
+	var edge := 0.46 if structure["kind"] == "wall" else (0.35 if structure["kind"] == "base" else 0.29)
+	var nearest := Vector3(clampf(unit_pos.x, point.x - edge, point.x + edge), point.y, clampf(unit_pos.z, point.z - edge, point.z + edge))
+	return absf(point.y - unit_pos.y) <= 0.40 and Rules.planar_distance_squared(nearest, unit_pos) <= radius * radius and visible_structure(aim_position(unit), nearest + Vector3.UP * 0.42, structure["cell"], structure["kind"])
+
+
+func visible_structure(from: Vector3, target: Vector3, cell: Vector2i, kind: String) -> bool:
+	if target == Rules.DEFAULT_POSE:
+		return false
+	if kind == "base":
+		return game.world.trace_ray(from, target, cell).is_empty()
+	return game.world.clear_ray(from, target)
+
+
+func structure_aim(unit: Dictionary, structure: Dictionary, from: Vector3) -> Vector3:
+	var point: Vector3 = game.world.center(structure["cell"]) + Vector3.UP * 0.43
+	if structure["support"] != "soil":
+		return point
+	if unit["kind"] != "ranged":
+		return Rules.DEFAULT_POSE
+	var best := INF
+	var seen := Rules.DEFAULT_POSE
+	for muzzle: Vector3 in structure["muzzles"]:
+		var gap := from.distance_squared_to(muzzle)
+		if gap < best and game.world.clear_ray(from, muzzle):
+			best = gap
+			seen = muzzle
+	return seen
+
+
+func start_attack(unit: Dictionary, kind: String, id: String, point: Vector3, cell: Vector2i = Rules.NO_CELL) -> bool:
+	var data: Dictionary = Rules.ENEMIES[unit["kind"]]
+	var key := kind + ":" + id
+	var cap := Rules.PLAYER_SLOTS if kind == "player" else (1 if kind == "soil" else Rules.WALL_SLOTS)
+	var size := mini(int(data["slots"]), cap)
+	if int(attacks.get(key, 0)) + size > cap:
+		return false
+	attacks[key] = int(attacks.get(key, 0)) + size
+	var windup := int(data["windup"])
+	if kind in ["ranged", "major"]:
+		windup = int(data["windup"])
+	unit["swing"] = {"kind": kind, "id": id, "at": game.tick + windup, "point": point, "cell": cell, "slot": key, "size": size}
+	if kind == "soil" or (kind == "structure" and unit["kind"] == "heavy"):
+		game.visuals.pulse(point, 0.32, Color(1.0, 0.47, 0.22), game.tick, windup)
+	return true
+
+
+func claim_active_swing(unit: Dictionary) -> void:
+	var swing: Dictionary = unit["swing"]
+	if not swing.is_empty() and game.tick <= int(swing["at"]):
+		var key: String = swing["slot"]
+		attacks[key] = int(attacks.get(key, 0)) + int(swing["size"])
+
+
+func land_attack(unit: Dictionary, swing: Dictionary, run: Dictionary) -> void:
+	unit["swing"] = {}
+	var kind: String = swing["kind"]
+	var id: String = swing["id"]
+	var attrs: Dictionary = Rules.ENEMIES[unit["kind"]]
+	var attack := float(attrs["player"]) * (Rules.CAMP_FRENZY if bool(unit["boosted"]) else 1.0)
+	var wall := float(attrs["wall"]) * (Rules.CAMP_FRENZY if bool(unit["boosted"]) else 1.0)
+	if int(unit.get("fear_until", 0)) > game.tick or game.structures.feared(unit["position"]):
+		wall *= Rules.FEAR_WALL_MULTIPLIER
+	unit["recover_until"] = game.tick + maxi(1, int(attrs["player_period"] if kind in ["player", "enemy", "ranged"] else attrs["wall_period"]) - int(attrs["windup"]))
+	match kind:
+		"player":
+			if player_contact(unit, run):
+				game.damage_player(attack, unit["position"], run, unit["kind"])
+		"enemy":
+			if enemy_contact(unit, id):
+				damage_enemy(id, attack, "enemy", unit["position"], run)
+		"structure":
+			if structure_contact(unit, id):
+				game.structures.damage(id, wall, run)
+		"soil":
+			if game.world.can_dig_from(unit["position"], swing["cell"], 0.27):
+				game.damage_soil(swing["cell"], float(attrs["dig"]), "demon" if unit["kind"] == "demon" else "horde", run)
+		"ranged":
+			var from := aim_position(unit)
+			var point: Vector3 = swing["point"]
+			var target: Dictionary = game.structures.by_id.get(id, {})
+			if target.is_empty() and id.begins_with("building"):
+				return
+			game.launch_ranged(from, point, id, attack if target.is_empty() else wall, String(unit["id"]))
+		"major":
+			if unit["kind"] == "boss":
+				unit["charge"] = {"from": unit["position"], "until": game.tick + 13, "swing": swing, "wall": wall, "attack": attack}
+				unit["phase"] = "charge"
+			else:
+				resolve_major_attack(unit, swing, wall, attack, run, unit["position"])
+				unit["phase"] = "recover"
+
+
+func try_ranged_attack(unit: Dictionary, target: Dictionary, run: Dictionary) -> bool:
+	var from := aim_position(unit)
+	var aim: Vector3 = target["point"] + Vector3.UP * 0.46
+	var id := String(target.get("id", ""))
+	if target["kind"] == "structure":
+		var structure: Dictionary = game.structures.by_id[id]
+		aim = structure_aim(unit, structure, from)
+		if not visible_structure(from, aim, structure["cell"], structure["kind"]):
+			return false
+	elif target["kind"] == "player":
+		if not game.world.clear_ray(from, game.player_point(run) + Vector3.UP * 0.46):
+			return false
+	elif not game.world.clear_ray(from, aim):
+		return false
+	if from.distance_to(aim) > Rules.RANGED_RANGE or not start_attack(unit, "ranged", id, aim):
+		return false
+	if id == "player" and not game.world.is_cell_visible(unit["cell"]):
+		game.alert(run, "ranged_windup", unit["position"], "远程敌人正在瞄准")
+	game.visuals.tracer(from, aim, Color(1.0, 0.32, 0.35), game.tick, int(Rules.ENEMIES["ranged"]["windup"]))
+	game.visuals.pulse(aim, 0.36, Color(1.0, 0.36, 0.33), game.tick, int(Rules.ENEMIES["ranged"]["windup"]))
+	return true
+
+
+func try_major_attack(unit: Dictionary, target: Dictionary, run: Dictionary) -> bool:
+	var source: Vector3 = unit["position"]
+	var point: Vector3 = target["point"]
+	var range_limit := 2.55 if unit["kind"] == "boss" else 1.75
+	if Rules.planar_distance(source, point) > range_limit or absf(source.y - point.y) > 0.50:
+		return false
+	var id := String(target.get("id", ""))
+	var from := aim_position(unit)
+	var building: Dictionary = game.structures.by_id.get(id, {})
+	var aim := point + Vector3.UP * 0.45
+	if not building.is_empty():
+		if not visible_structure(from, aim, building["cell"], building["kind"]):
+			return false
+	elif not game.world.clear_ray(from, aim):
+		return false
+	if target["kind"] == "player" and not game.world.clear_ray(from, game.player_point(run) + Vector3.UP * 0.53):
+		return false
+	var trajectory := Vector3(point.x - source.x, 0.0, point.z - source.z).normalized()
+	if trajectory.length_squared() < 0.001:
+		trajectory = Vector3.FORWARD
+	var locked := source + trajectory * range_limit
+	if not start_attack(unit, "major", id, locked):
+		return false
+	unit["swing"]["original"] = point
+	unit["phase"] = "windup"
+	var duration := int(Rules.ENEMIES[unit["kind"]]["windup"])
+	var tint := Color(0.99, 0.39, 0.20) if unit["kind"] == "boss" else Color(0.87, 0.32, 0.98)
+	game.visuals.tracer(source + Vector3.UP * 0.13, locked + Vector3.UP * 0.13, tint, game.tick, duration, 0.22)
+	game.visuals.pulse(locked + Vector3.UP * 0.12, 0.61, tint, game.tick, duration)
+	return true
+
+
+func step_charge(unit: Dictionary, run: Dictionary) -> void:
+	var charge: Dictionary = unit["charge"]
+	var end: Vector3 = charge["swing"]["point"]
+	var position: Vector3 = unit["position"]
+	var forward := Vector3(end.x - position.x, 0.0, end.z - position.z).limit_length(0.135)
+	if game.tick < int(charge["until"]) and forward.length_squared() > 0.0001 and try_move(unit, forward, run):
+		return
+	resolve_major_attack(unit, charge["swing"], float(charge["wall"]), float(charge["attack"]), run, charge["from"])
+	unit.erase("charge")
+	unit["phase"] = "recover"
+	unit["recover_until"] = game.tick + int(Rules.ENEMIES["boss"]["wall_period"]) - int(Rules.ENEMIES["boss"]["windup"])
+
+
+func resolve_major_attack(unit: Dictionary, swing: Dictionary, wall: float, attack: float, run: Dictionary, source: Vector3) -> void:
+	var end: Vector3 = swing["point"]
+	var width := 0.61 if unit["kind"] == "boss" else 0.73
+	var from := source + Vector3.UP * float(Rules.ENEMIES[unit["kind"]]["height"]) * 0.64
+	var target_id: String = swing["id"]
+	for building: Dictionary in game.structures.by_id.values():
+		if building["support"] == "soil" or (target_id != building["id"] and building["kind"] != "wall"):
+			continue
+		var point: Vector3 = game.world.center(building["cell"])
+		if lane_contact(source, end, point, width + 0.35) and visible_structure(from, point + Vector3.UP * 0.43, building["cell"], building["kind"]):
+			game.structures.damage(building["id"], wall, run, String(unit["kind"]))
+	var player: Vector3 = game.player_point(run)
+	if lane_contact(source, end, player, width) and game.world.clear_ray(from, player + Vector3.UP * 0.43):
+		game.damage_player(attack, source, run, String(unit["kind"]))
+	if unit["kind"] == "demon":
+		for body: Dictionary in nearby(source, 3.0):
+			if body["id"] != unit["id"] and not body["sleeping"] and lane_contact(source, end, body["position"], width) and game.world.clear_ray(from, aim_position(body)):
+				damage_enemy(body["id"], attack * 3.0, "demon", source, run)
+	game.visuals.pulse(end, width, Color(1.0, 0.26, 0.31), game.tick, 28)
+
+
+func lane_contact(a: Vector3, b: Vector3, point: Vector3, width: float) -> bool:
+	if absf(a.y - point.y) > 0.53:
+		return false
+	var flat := Vector3(point.x, a.y, point.z)
+	return a.lerp(b, Rules.closest_segment_parameter(a, b, flat)).distance_to(flat) <= width
+
+
+func move_towards(unit: Dictionary, goal: Vector3, run: Dictionary) -> void:
+	var serial := int(unit["serial"])
+	if (game.tick + serial) % MOVE_TICKS != 0 or game.tick < int(unit.get("move_wait", 0)):
+		return
+	var position: Vector3 = unit["position"]
+	var from_cell: Vector2i = unit["cell"]
+	var target: Vector2i = game.world.cell_at(goal)
+	if not game.world.inside(target) or Rules.planar_distance_squared(position, goal) < 0.0036:
+		return
+	var def: Dictionary = Rules.ENEMIES[unit["kind"]]
+	var speed := float(def["speed"])
+	if unit["anger"]:
+		speed *= 2.0
+	if game.tick < int(unit["slow_until"]):
+		speed *= Rules.WATER_MULTIPLIER
+	if unit["duty"] == "carrying":
+		speed *= 0.60
+	var dig := float(def["dig"])
+	var dig_dps := dig * 100.0 / float(def["wall_period"])
+	var next := target
+	if from_cell != target and (maxi(absi(target.x - from_cell.x), absi(target.y - from_cell.y)) > 1 or not game.world.can_move(position, goal)):
+		next = path_step(unit, target, dig_dps, float(def["speed"]))
+	if next == from_cell and target != from_cell:
+		var wall := perceived_blocker(unit, target)
+		if not wall.is_empty():
+			unit["siege"] = wall["id"]
+			target = wall["cell"]
+			goal = game.world.center(target)
+			next = path_step(unit, target, dig_dps, float(def["speed"]))
+		else:
+			unit["move_wait"] = game.tick + 8 + serial % 7
+			return
+	if next == from_cell and target != from_cell:
+		unit["move_wait"] = game.tick + 8 + serial % 7
+		return
+	var neighbor: Dictionary = game.structures.by_cell.get(next, {})
+	var solid_wall: bool = neighbor.get("kind") == "wall" and neighbor.get("door") == "closed"
+	if solid_wall and structure_contact(unit, String(neighbor["id"])):
+		if game.tick >= int(unit["recover_until"]):
+			var danger := {"kind": "structure", "id": neighbor["id"], "point": game.world.center(next), "cell": next}
+			perform_target(unit, danger, run)
+		return
+	if dig > 0.0 and next != from_cell and game.world.cell_kind(next) == "soil" and game.world.can_dig_from(position, next, 0.27):
+		if game.tick >= int(unit["recover_until"]):
+			var point: Vector3 = game.world.center(next)
+			start_attack(unit, "soil", str(next), point + Vector3.UP * 0.17, next)
+		return
+	var destination: Vector3 = goal if next == target else game.world.center(next)
+	if next != target:
+		var lane := float((serial % 5) - 2) * 0.09
+		var step_direction := next - from_cell
+		destination += Vector3(-step_direction.y * lane, 0.0, step_direction.x * lane)
+	var direction := Vector3(destination.x - position.x, 0.0, destination.z - position.z)
+	if direction.length_squared() < 0.00001:
+		return
+	var delta := direction.limit_length(speed * Rules.TICK_SECONDS * MOVE_TICKS)
+	if try_move(unit, delta, run):
+		return
+	var alternate := 1.0 if serial % 2 == 0 else -1.0
+	for angle: float in [0.75 * alternate, -0.75 * alternate, 1.55 * alternate]:
+		if try_move(unit, delta.rotated(Vector3.UP, angle), run):
+			return
+	unit["move_wait"] = game.tick + 4 + serial % 4
+
+
+func perceived_blocker(unit: Dictionary, target: Vector2i) -> Dictionary:
+	var revision: int = game.world.terrain_revision
+	if blocker_revision != revision or blocker_cache.size() >= MAX_BLOCKER_CACHE:
+		blocker_cache.clear()
+		blocker_revision = revision
+	var position: Vector2i = unit["cell"]
+	var key := Vector4i(position.x, position.y, target.x, target.y)
+	if blocker_cache.has(key):
+		return game.structures.by_id.get(blocker_cache[key], {})
+	var from := aim_position(unit)
+	var direction: Vector3 = game.world.center(target) - from
+	direction.y = 0.0
+	var line := direction.normalized()
+	var best := Rules.VISION_RADIUS * Rules.VISION_RADIUS
+	var result: Dictionary = {}
+	for structure: Dictionary in game.structures.by_id.values():
+		if structure["kind"] != "wall" or structure["door"] != "closed":
+			continue
+		var point: Vector3 = game.world.center(structure["cell"])
+		var gap := point - from
+		gap.y = 0.0
+		var distance := gap.length_squared()
+		var along := gap.dot(line)
+		if distance >= best or along <= 0.0 or distance - along * along > 1.25 or not game.world.clear_ray(from, point + Vector3.UP * 0.40):
+			continue
+		best = distance
+		result = structure
+	blocker_cache[key] = String(result.get("id", ""))
+	return result
+
+
+func path_step(unit: Dictionary, target: Vector2i, dig_dps: float, speed: float) -> Vector2i:
+	var id: String = unit["id"]
+	var from: Vector2i = unit["cell"]
+	var revision: int = game.world.terrain_revision
+	var known: Dictionary = path_cache.get(id, {})
+	if known.get("from") == from and known.get("goal") == target and int(known["revision"]) == revision and game.tick < int(known["until"]):
+		return known["next"]
+	var shared_speed := speed if dig_dps > 0.0 else 2.0
+	var next: Vector2i = game.world.next_step(from, target, dig_dps, shared_speed)
+	path_cache[id] = {"from": from, "goal": target, "next": next, "revision": revision, "until": game.tick + 7 + int(unit["serial"]) % 6}
+	return next
+
+
+func try_move(unit: Dictionary, delta: Vector3, run: Dictionary) -> bool:
+	var position: Vector3 = unit["position"]
+	var next := position + delta
+	var from_cell: Vector2i = unit["cell"]
+	var cell: Vector2i = game.world.cell_at(next)
+	var def: Dictionary = Rules.ENEMIES[unit["kind"]]
+	if cell != from_cell and space_left(cell) < int(def["cells"]):
+		return false
+	var radius := float(def["radius"])
+	if not can_stand(next, radius, unit["id"]):
+		return false
+	var collision_radius := radius * 0.72
+	if (cell != from_cell or not inside_inset(position, cell, collision_radius) or not inside_inset(next, cell, collision_radius)) and not game.world.can_move(position, next, collision_radius):
+		return false
+	var player: Vector3 = game.player_point(run)
+	var player_clearance := Rules.PLAYER_RADIUS + radius * 0.72
+	var distance := Rules.planar_distance_squared(next, player)
+	if absf(next.y - player.y) < 0.42 and distance < player_clearance * player_clearance and Rules.planar_distance_squared(position, player) > distance:
+		return false
+	next.y = float(game.world.height_at(next))
+	unit["position"] = next
+	if cell != from_cell:
+		unindex(unit)
+		unit["cell"] = cell
+		index(unit)
+	return true
+
+
+func inside_inset(point: Vector3, cell: Vector2i, margin: float) -> bool:
+	return point.x >= cell.x + margin and point.x <= cell.x + 1.0 - margin and point.z >= cell.y + margin and point.z <= cell.y + 1.0 - margin
+
+
+func assign_carriers(run: Dictionary) -> void:
+	if not camp_alive() or not run.has("items"):
+		return
+	var available := 2
+	for unit: Dictionary in units.values():
+		if unit["duty"] == "carrying":
+			available -= 1
+	if available <= 0:
+		return
+	for item: Dictionary in run["items"].values():
+		if item.get("location") != "ground" or item.get("kind") in ["container", "capacity"]:
+			continue
+		var point := Rules.read_position(item.get("position", []))
+		for unit: Dictionary in nearby(point, 0.44):
+			if unit["duty"] != "patrol" or game.tick - int(unit["observed"]) < Rules.MEMORY_TICKS or not String(unit["siege"]).is_empty() or unit["kind"] != "soldier":
+				continue
+			if not game.world.clear_ray(aim_position(unit), point + Vector3.UP * 0.30):
+				continue
+			item["location"] = "carried"
+			if not item.has("state"):
+				item["state"] = {}
+			item["state"]["carrier_id"] = unit["id"]
+			unit["carry"] = item["id"]
+			unit["carry_until"] = game.tick + 2200
+			unit["duty"] = "carrying"
+			game.alert(run, "carrying", point, "这是俺拾嘞")
+			available -= 1
+			break
+		if available <= 0:
+			return
+
+
+func step_carrier(unit: Dictionary, run: Dictionary) -> void:
+	var item: Dictionary = run.get("items", {}).get(unit["carry"], {})
+	if item.get("location") != "carried" or not camp_alive() or game.tick >= int(unit.get("carry_until", -1)):
+		drop_carry(unit, run)
+		return
+	var center: Vector3 = camp["position"]
+	if Rules.planar_distance(unit["position"], center) <= 1.05 and game.world.clear_ray(aim_position(unit), camp_point()):
+		item["location"] = "stolen"
+		item["state"].erase("carrier_id")
+		item["state"]["camp_id"] = "camp"
+		unit["carry"] = ""
+		unit["duty"] = "patrol"
+		return
+	var shore: Vector3 = center
+	if not rally.is_empty():
+		shore = game.world.center(rally[0])
+	move_towards(unit, shore, run)
+
+
+func release_item(item: Dictionary, point: Vector3) -> void:
+	item["location"] = "ground"
+	item["position"] = Rules.write_position(point)
+	item["state"].erase("carrier_id")
+	item["state"].erase("camp_id")
+
+
+func drop_carry(unit: Dictionary, run: Dictionary) -> void:
+	var item: Dictionary = run.get("items", {}).get(unit["carry"], {})
+	if item.get("location") == "carried" and item.get("state", {}).get("carrier_id") == unit["id"]:
+		release_item(item, unit["position"])
+	unit["carry"] = ""
+	unit["duty"] = "patrol"
+
+
+func damage_enemy(id: String, amount: float, source: String, origin: Vector3, run: Dictionary) -> void:
+	var unit: Dictionary = units.get(id, {})
+	if unit.is_empty() or bool(unit["sleeping"]) or amount <= 0.0:
+		return
+	var damage := minf(float(unit["hp"]), amount)
+	unit["hp"] = float(unit["hp"]) - damage
+	if source == "demon" and unit["kind"] != "demon":
+		game.record_metric("demon_vs_enemy_hits")
+	elif source == "enemy" and unit["kind"] == "demon":
+		game.record_metric("enemy_vs_demon_hits")
+	if unit["duty"] == "carrying":
+		drop_carry(unit, run)
+	if unit["duty"] == "garrison" and source in ["demon", "enemy"]:
+		depart([unit], origin, true, "patrol", false)
+	if source == "player" or source == "explosive":
+		if game.tick - int(unit["last_strike"]) > Rules.SELF_DEFENSE_TICKS:
+			unit["player_hits"] = 0
+		if game.tick != int(unit["last_strike"]):
+			unit["player_hits"] = int(unit["player_hits"]) + 1
+			unit["last_strike"] = game.tick
+		if game.world.clear_ray(aim_position(unit), origin):
+			remember(unit, origin, game.tick)
+			if unit["duty"] == "garrison":
+				depart([unit], origin, true, "patrol", false)
+	var point := aim_position(unit)
+	game.visuals.damage_text(point, damage, game.tick, Color(1.0, 0.61, 0.32))
+	if float(unit["hp"]) > 0.0:
+		return
+	game.visuals.pulse(unit["position"] + Vector3.UP * 0.08, 0.33 + float(Rules.ENEMIES[unit["kind"]]["radius"]), Color(1.0, 0.51, 0.27), game.tick, 23)
+	if source in ["player", "tower", "fire", "explosive"]:
+		var gold := float(Rules.ENEMIES[unit["kind"]]["gold"])
+		if gold > 0.0:
+			game.credit(run, gold + float(game.level(run, "kill_reward")), "kills")
+		if unit["kind"] in ["medium", "heavy", "ranged"] and rng.randf() < 0.13:
+			game.drop_fragment(run, unit["position"], "form.blueprint", String(unit["id"]))
+	if unit["kind"] == "boss":
+		boss_site["cleared"] = true
+		if source in ["player", "tower", "fire", "explosive"]:
+			game.drop_fragment(run, unit["position"], "boss.reward", String(unit["id"]))
+			game.alert(run, "boss_defeated", unit["position"], "攻城巨兽败退，奖励已掉落")
+	if waves.has(unit["source"]):
+		var wave: Dictionary = waves[unit["source"]]
+		wave["killed"] = int(wave["killed"]) + 1
+	killed[unit["source"]] = int(killed.get(unit["source"], 0)) + 1
+	unindex(unit)
+	units.erase(id)
+	path_cache.erase(id)
+	if id == lone_demon:
+		lone_demon = ""
+
+
+func apply_elements(id: String, fire: bool, water: bool) -> void:
+	var unit: Dictionary = units.get(id, {})
+	if unit.is_empty() or unit["sleeping"]:
+		return
+	if fire:
+		if int(unit["fire_next"]) < 0:
+			unit["fire_next"] = game.tick + Rules.FIRE_INTERVAL
+		unit["fire_until"] = game.tick + Rules.FIRE_TIME
+	if water:
+		unit["slow_until"] = game.tick + Rules.WATER_TIME
+
+
+func update_run(run: Dictionary) -> void:
+	run["camp_hp"] = float(camp.get("hp", 0.0))
+	run["camp_max_hp"] = float(camp.get("max_hp", 0.0))
+	run["camp_destroyed"] = not camp_alive()
+	if game.tick % 10 != 0 and not status_cache.is_empty():
+		return
+	status_cache = {"phase": camp.get("phase", "destroyed"), "last_release": camp.get("last_release", 0),
+		"rest_in": maxf(0.0, float(camp.get("rest_until", 0)) - game.tick), "departed": camp.get("departed", 0),
+		"blocked": camp.get("production_block", ""), "frenzy": camp.get("frenzy", false), "waves": {}}
+	status_cache.merge(living_counts(), true)
+	for key: String in waves:
+		var wave: Dictionary = waves[key]
+		status_cache["waves"][key] = {"queued": int(wave["count"]) - int(wave["spawned"]), "spawned": wave["spawned"], "killed": wave["killed"], "reason": wave["block_reason"]}
+	run["combat_status"] = status_cache
+
+
+func state() -> Dictionary:
+	return {"units": units, "camp": camp, "waves": waves, "reports": reports, "routes": patrol_routes, "boss": boss_site,
+		"rally": rally, "squad_notice": squad_notice, "kills": killed, "rng": str(rng.state)}
+
+
+func restore(data: Dictionary) -> void:
+	if camp_alive():
+		game.world.clear_building(camp["cell"], "camp")
+	units = data.get("units", {})
+	camp = data.get("camp", {})
+	waves = data.get("waves", {})
+	reports = data.get("reports", {})
+	patrol_routes = data.get("routes", {})
+	route_ids.assign(patrol_routes.keys())
+	boss_site = data.get("boss", {})
+	rally.assign(data.get("rally", []))
+	squad_notice = data.get("squad_notice", {})
+	killed = data.get("kills", {})
+	rng.state = int(data.get("r

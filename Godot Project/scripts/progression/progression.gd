@@ -1,0 +1,809 @@
+extends RefCounted
+
+const Content := preload("res://scripts/progression/progression_content.gd")
+const Pack := preload("res://scripts/inventory/pack_grid.gd")
+
+const CARRIED_LOCATIONS := ["bag", "equipped", "capacity"]
+const KNOWLEDGE_KINDS := ["blueprint", "element", "weapon_part"]
+const COLLECT_DISTANCE := 1.8
+const MAX_NEAR_HEIGHT := 0.8
+
+
+func setup_profile(profile: Dictionary) -> void:
+	for key: String in ["warehouse", "staging", "knowledge", "legacy_forms", "unlimited", "receipts", "titles"]:
+		if not profile.has(key):
+			profile[key] = {}
+
+
+func setup(run: Dictionary, profile: Dictionary) -> void:
+	setup_profile(profile)
+	for key: String in ["items", "equipped", "stats", "discovered", "trial_receipts", "drop_sources", "research", "ledger"]:
+		if not run.has(key):
+			run[key] = {}
+	for key: String in Content.STAT_NAMES:
+		if not run.stats.has(key):
+			run.stats[key] = 0
+	if run.research.is_empty():
+		var seed := int(run.get("world_seed", run.get("seed", 0)))
+		run.research = {"algorithm": Content.RESEARCH_ALGORITHM, "rng": (seed ^ Content.RESEARCH_SALT) & 0xffffffff, "pools": {}}
+	for pool: String in Content.POOLS:
+		if not run.research.pools.has(pool):
+			run.research.pools[pool] = {"purchases": 0, "pending": [], "recent": []}
+	if not run.has("max_hp"):
+		run.max_hp = Content.STARTING_HP + 2.0 * int(run.stats.health)
+	if not run.has("hp"):
+		run.hp = run.max_hp
+	if not run.has("item_sequence"):
+		run.item_sequence = 0
+	if not run.has("weapon_slot"):
+		run.weapon_slot = 1
+	if not run.equipped.has("1"):
+		var id := "%s.pistol" % String(run.get("expedition_id", "expedition.local"))
+		var pistol := _make_item(id, "weapon.pistol", "", "equipped")
+		pistol.state = _weapon_state(Content.PISTOL_MAGAZINE, -1)
+		run.items[id] = pistol
+		run.equipped["1"] = id
+
+
+func command(action: String, payload: Dictionary, run: Dictionary, profile: Dictionary) -> Dictionary:
+	match action:
+		"collect_nearby": return _collect_nearby(payload, run, profile)
+		"research_buy": return _buy_research(payload, run, profile)
+		"research_choose": return _choose_research(payload, run, profile)
+		"craft": return _craft(payload, run, profile)
+		"item_move": return _move_item(payload, run, profile)
+		"item_equip": return _equip_item(String(payload.get("id", "")), run, profile)
+		"item_unequip": return _unequip_item(str(payload.get("slot", 2)), run)
+		"item_drop": return _drop_item(payload, run)
+		"item_expand": return _expand_pack(payload, run)
+		"container_place": return _place_container(payload, run)
+		"container_store", "container_take": return _transfer_container(action, payload, run)
+		"legacy_select":
+			if not run.get("phase", "") in ["SHELTER", "RESULT"]:
+				return _result(false, "本次远征结束后可选择传承。")
+			return _select_legacy(profile, String(payload.get("stat", "")))
+		"item_take", "item_store", "item_discard", "shelter_upgrade_weapon", "shelter_heal", "shelter_repair":
+			if String(run.get("phase", "")) != "SHELTER":
+				return _result(false, "请在安全屋使用仓库终端。")
+			return _shelter_command(action, payload, run, profile)
+	return _result(false, "不可用的操作。")
+
+
+func get_item(run: Dictionary, id: String) -> Dictionary:
+	return run.get("items", {}).get(id, {})
+
+
+func item_available(run: Dictionary, id: String) -> bool:
+	return String(get_item(run, id).get("location", "")) == "bag"
+
+
+func consume(run: Dictionary, id: String) -> bool:
+	if not item_available(run, id):
+		return false
+	run.items.erase(id)
+	return true
+
+
+func mark_deployed(run: Dictionary, id: String) -> bool:
+	if not item_available(run, id):
+		return false
+	Pack.move_to(run.items[id], "deployed")
+	return true
+
+
+func add_drop(run: Dictionary, spec: Dictionary) -> Dictionary:
+	var content_id := String(spec.get("content_id", ""))
+	var source := String(spec.get("source_id", ""))
+	var id := String(spec.get("id", ""))
+	var kind := String(spec.get("kind", Content.kind_for(content_id)))
+	var position: Array = spec.get("position", [])
+	if content_id.is_empty() or kind.is_empty() or not _valid_position(position):
+		return {}
+	if not id.is_empty() and run.items.has(id):
+		var deployed: Dictionary = run.items[id]
+		if deployed.location != "deployed":
+			return {}
+		deployed.state = spec.get("state", {}).duplicate(true)
+		if deployed.kind in Content.BUILDING_COSTS:
+			deployed.state.expedition_id = run.get("expedition_id", "")
+		Pack.move_to(deployed, "ground", position)
+		return deployed
+	if not source.is_empty() and run.drop_sources.has(source):
+		return {}
+	if id.is_empty():
+		id = _next_id(run)
+	var item := _make_item(id, content_id, source, "ground", kind)
+	item.position = position.duplicate()
+	item.rarity = clampi(int(spec.get("rarity", 1)), 1, 3)
+	item.state = spec.get("state", {}).duplicate(true)
+	if item.kind in Content.BUILDING_COSTS:
+		item.state.expedition_id = run.get("expedition_id", "")
+	run.items[id] = item
+	if not source.is_empty():
+		run.drop_sources[source] = true
+	return item
+
+
+func receive_drops(run: Dictionary, _profile: Dictionary) -> Array:
+	var drops: Array = run.get("combat_drops", [])
+	var ids: Array = []
+	for value: Variant in drops:
+		var drop: Dictionary = value
+		var item := add_drop(run, drop)
+		if not item.is_empty():
+			ids.append(item.id)
+	drops.clear()
+	return ids
+
+
+func form_eligible(content_id: String, run: Dictionary, profile: Dictionary) -> bool:
+	if content_id == "form.basic" or content_id.is_empty():
+		return true
+	if not Content.FORMS.has(content_id) or knowledge_count(content_id, run, profile) < Content.KNOWLEDGE_REQUIRED:
+		return false
+	var requirements: Dictionary = Content.FORMS[content_id].requirements
+	for stat: String in requirements:
+		if int(run.stats.get(stat, 0)) < int(requirements[stat]):
+			return false
+	return true
+
+
+func knowledge_count(content_id: String, run: Dictionary, profile: Dictionary, include_run: bool = true) -> int:
+	if profile.get("legacy_forms", {}).has(content_id):
+		return Content.KNOWLEDGE_REQUIRED
+	var sources: Dictionary = profile.get("knowledge", {}).get(content_id, {}).duplicate()
+	if include_run:
+		sources.merge(run.get("discovered", {}).get(content_id, {}))
+	return mini(Content.KNOWLEDGE_REQUIRED, sources.size())
+
+
+func settlement_preview(run: Dictionary, profile: Dictionary, field_buildings: Dictionary = {}) -> Dictionary:
+	var carried: Array[Dictionary] = []
+	var left: Array[Dictionary] = []
+	var archived := {}
+	for value: Variant in run.items.values():
+		var item: Dictionary = value
+		if item.content_id == "weapon.pistol":
+			continue
+		if item.location in CARRIED_LOCATIONS:
+			carried.append(item)
+			if item.kind in KNOWLEDGE_KINDS and not profile.knowledge.get(item.content_id, {}).has(item.source_id):
+				archived[item.content_id] = int(archived.get(item.content_id, 0)) + 1
+		elif not field_buildings.has(item.id):
+			left.append(item)
+	for id: String in field_buildings:
+		var building: Dictionary = field_buildings[id]
+		var kind: String = building.kind
+		left.append({"id": id, "content_id": "building." + kind, "kind": kind, "location": "deployed",
+			"state": {"form": building.get("form", "form.basic")}})
+	return {"carried": carried, "left": left, "new_knowledge": archived}
+
+
+func archive(run: Dictionary, profile: Dictionary, receipt_id: String, field_buildings: Dictionary = {}) -> Dictionary:
+	if receipt_id.is_empty():
+		return _result(false, "撤离回执缺少编号。")
+	if profile.receipts.has(receipt_id):
+		if profile.receipts[receipt_id].expedition_id != run.get("expedition_id", ""):
+			return _result(false, "撤离回执与当前远征不一致。")
+		return {"ok": true, "already_archived": true, "receipt": profile.receipts[receipt_id], "message": "此回执已归档。"}
+	var preview := settlement_preview(run, profile, field_buildings)
+	var returned: Array = preview.carried
+	var names: Array[String] = []
+	var stored: Array[String] = []
+	var staged: Array[String] = []
+	for item: Dictionary in returned:
+		if profile.warehouse.has(item.id) or profile.staging.has(item.id):
+			return _result(false, "物品归属冲突。")
+	for item: Dictionary in returned:
+		names.append(Content.label(item.content_id))
+		if item.kind in KNOWLEDGE_KINDS and not String(item.source_id).is_empty():
+			_register(profile.knowledge, item.content_id, item.source_id)
+		elif item.kind == "title":
+			profile.titles[item.content_id] = true
+		elif item.location != "equipped":
+			var placement := Pack.first_fit(profile.warehouse, "warehouse", item)
+			if placement.is_empty():
+				Pack.move_to(item, "staging")
+				profile.staging[item.id] = item
+				staged.append(item.id)
+			else:
+				Pack.place(item, "warehouse", placement)
+				profile.warehouse[item.id] = item
+				stored.append(item.id)
+		if item.location != "equipped":
+			run.items.erase(item.id)
+	var receipt := {
+		"id": receipt_id, "expedition_id": run.get("expedition_id", ""), "map_instance_id": run.get("map_instance_id", ""),
+		"tier": int(run.tier), "tick": int(run.tick), "returned": names, "stored": stored, "staged": staged,
+		"new_knowledge": preview.new_knowledge, "left_count": preview.left.size(),
+	}
+	profile.receipts[receipt_id] = receipt
+	leave_map(run, profile)
+	return {"ok": true, "already_archived": false, "receipt": receipt, "message": "已带回 %d 件物品。" % names.size()}
+
+
+func leave_map(run: Dictionary, _profile: Dictionary) -> void:
+	for id: String in run.items.keys():
+		if not run.items[id].location in CARRIED_LOCATIONS:
+			run.items.erase(id)
+	run.drop_sources.clear()
+	run.erase("combat_drops")
+
+
+func end_expedition(run: Dictionary, profile: Dictionary, legacy_choice: String = "") -> Dictionary:
+	var choices := legacy_choices(run)
+	if not legacy_choice.is_empty():
+		if not legacy_choice in choices:
+			return _result(false, "请选择本次远征实际获得的一项可传承属性。")
+		profile.legacy_stat = legacy_choice
+	else:
+		profile.pending_legacy_choices = choices
+	run.items.clear()
+	run.equipped.clear()
+	run.drop_sources.clear()
+	return _result(true, "本次远征已结束。")
+
+
+func legacy_choices(run: Dictionary) -> Array[String]:
+	var choices: Array[String] = []
+	for stat: String in Content.LEGACY_STATS:
+		if int(run.get("earned_stats", {}).get(stat, 0)) > 0:
+			choices.append(stat)
+	return choices
+
+
+func apply_legacy(run: Dictionary, profile: Dictionary) -> void:
+	profile.erase("pending_legacy_choices")
+	var stat := String(profile.get("legacy_stat", ""))
+	if stat in Content.LEGACY_STATS:
+		run.stats[stat] = maxi(int(run.stats[stat]), 1)
+		if stat == "health":
+			run.max_hp = Content.STARTING_HP + 2.0 * int(run.stats.health)
+			run.hp = run.max_hp
+
+
+func _select_legacy(profile: Dictionary, stat: String) -> Dictionary:
+	var choices: Array = profile.get("pending_legacy_choices", [])
+	if choices.is_empty() or (not stat.is_empty() and not stat in choices):
+		return _result(false, "没有该传承可供选择。")
+	if not stat.is_empty():
+		profile.legacy_stat = stat
+	profile.erase("pending_legacy_choices")
+	return _result(true, "已保留原有传承。" if stat.is_empty() else "已传承 %s I。" % Content.STAT_NAMES[stat])
+
+
+func research_price(run: Dictionary, pool: String) -> int:
+	return (1 + int(run.research.pools[pool].purchases)) * Content.RESEARCH_BASE_PRICE
+
+
+func repair_price(item: Dictionary) -> int:
+	var state: Dictionary = item.get("state", {})
+	var max_hp := float(state.get("max_hp", 0.0))
+	var high_max := float(state.get("high_max", 0.0))
+	var missing := 0.0 if max_hp <= 0.0 else 1.0 - float(state.get("hp", max_hp)) / max_hp
+	if high_max > 0.0:
+		missing = maxf(missing, 1.0 - float(state.get("high_hp", high_max)) / high_max)
+	return maxi(1, ceili(int(Content.BUILDING_COSTS.get(item.kind, 0)) * missing)) if missing > 0.0 else 0
+
+
+func _buy_research(payload: Dictionary, run: Dictionary, profile: Dictionary) -> Dictionary:
+	var pool := _pool(payload)
+	if not Content.POOLS.has(pool) or not _valid_position(payload.get("base_position", [])):
+		return _result(false, "请靠近一座完好的基地使用研究。")
+	var state: Dictionary = run.research.pools[pool]
+	if not state.pending.is_empty():
+		return _result(false, "请先领取本池已付费的研究。")
+	var price := research_price(run, pool)
+	if int(run.gold) < price:
+		return _result(false, "金币不足，需要 %d 金。" % price)
+	var candidates: Array[Dictionary] = []
+	for id: String in Content.POOLS[pool]:
+		var definition: Dictionary = Content.RESEARCH[id]
+		if id == "research.player.capacity":
+			if Pack.pack_cells(run.items).size() < Pack.PACK_LIMIT:
+				candidates.append({"id": id, "content_id": "item.capacity", "count": 1, "direction": definition.direction})
+		elif int(run.stats[definition.stat]) < int(definition.cap):
+			candidates.append({"id": id, "direction": definition.direction})
+	if pool == "tower" and Content.ELEMENT_PRICE * Content.ELEMENT_PACK_COUNT >= price:
+		for element: String in Content.ELEMENTS:
+			if knowledge_count(element, run, profile) >= Content.KNOWLEDGE_REQUIRED:
+				var module_id := "module." + element.get_slice(".", 1)
+				candidates.append({"id": module_id, "content_id": module_id, "count": Content.ELEMENT_PACK_COUNT,
+					"direction": element, "value": Content.ELEMENT_PRICE * Content.ELEMENT_PACK_COUNT})
+	if candidates.is_empty():
+		return _result(false, "本池研究已完成。")
+	var rng := int(run.research.rng)
+	var selected: Array = []
+	var directions := {}
+	while selected.size() < 3 and not candidates.is_empty():
+		var legal := candidates
+		if selected.size() == 2:
+			var distinct: Array[Dictionary] = []
+			for candidate: Dictionary in candidates:
+				if not directions.has(candidate.direction):
+					distinct.append(candidate)
+			if not distinct.is_empty():
+				legal = distinct
+		var weights: Array[int] = []
+		var total := 0
+		for candidate: Dictionary in legal:
+			var weight := mini(8, 4 + state.recent.count(candidate.direction))
+			weights.append(weight)
+			total += weight
+		rng = Content.next_random(rng)
+		var target := int((rng * total) >> 32)
+		var index := 0
+		while target >= weights[index]:
+			target -= weights[index]
+			index += 1
+		var choice: Dictionary = legal[index]
+		selected.append(choice)
+		directions[choice.direction] = true
+		candidates.erase(choice)
+	state.pending = selected
+	state.purchases += 1
+	state.paid = price
+	run.research.rng = rng
+	_spend(run, "research." + pool, price)
+	return _result(true, "已支付 %d 金。请选择一项研究。" % price)
+
+
+func _choose_research(payload: Dictionary, run: Dictionary, _profile: Dictionary) -> Dictionary:
+	var pool := _pool(payload)
+	var id := String(payload.get("id", ""))
+	if not Content.POOLS.has(pool):
+		return _result(false, "研究类别无效。")
+	var state: Dictionary = run.research.pools[pool]
+	var choice := {}
+	for candidate: Dictionary in state.pending:
+		if candidate.id == id:
+			choice = candidate
+			break
+	if choice.is_empty():
+		return _result(false, "该选项已失效或尚未付费。")
+	if choice.has("content_id"):
+		var position: Array = payload.get("base_position", [])
+		if not _valid_position(position):
+			return _result(false, "请在有合法交付点的基地领取实体奖励。")
+		for index: int in range(int(choice.get("count", 1))):
+			var content_id := String(choice.content_id)
+			var forced_kind := "form" if Content.FORMS.has(content_id) else ""
+			_create_item(run, content_id, forced_kind, "ground", position)
+	else:
+		if not Content.RESEARCH.has(id):
+			return _result(false, "当前版本不支持这项历史研究。")
+		var stat := String(Content.RESEARCH[id].stat)
+		run.stats[stat] = int(run.stats[stat]) + 1
+		if not run.has("earned_stats"):
+			run.earned_stats = {}
+		run.earned_stats[stat] = int(run.earned_stats.get(stat, 0)) + 1
+		if stat == "health":
+			run.max_hp = Content.STARTING_HP + 2.0 * int(run.stats.health)
+			run.hp = minf(float(run.hp) + 2.0, float(run.max_hp))
+	state.recent.append(String(choice.get("direction", "legacy")))
+	if state.recent.size() > Content.RESEARCH_WINDOW:
+		state.recent.pop_front()
+	state.pending = []
+	state.erase("paid")
+	return _result(true, "已领取 %s。" % Content.label(id))
+
+
+func _craft(payload: Dictionary, run: Dictionary, profile: Dictionary) -> Dictionary:
+	var id := String(payload.get("id", ""))
+	var price := 0
+	var kind := Content.kind_for(id)
+	var position: Array = payload.get("drop_position", [])
+	var base_only := Content.CONSUMABLES.has(id)
+	if Content.FORMS.has(id):
+		if not form_eligible(id, run, profile):
+			return _result(false, "需要 4 份蓝图及指定的当次研究等级。")
+		kind = "form"
+		price = int(Content.FORMS[id].price)
+	elif kind == "module":
+		var element := "element." + id.get_slice(".", 1)
+		if knowledge_count(element, run, profile) < Content.KNOWLEDGE_REQUIRED:
+			return _result(false, "需要识读 4 份对应元素碎片。")
+		price = Content.ELEMENT_PRICE
+	elif base_only:
+		price = int(Content.CONSUMABLES[id])
+		position = payload.get("base_position", [])
+		if not _valid_position(position):
+			return _result(false, "请在有合法交付点的基地制造。")
+	else:
+		return _result(false, "没有此制造项目。")
+	if int(run.gold) < price:
+		return _result(false, "金币不足，需要 %d 金。" % price)
+	var item := _make_item("", id, "", "bag", kind)
+	var placement := {} if base_only else Pack.first_fit(run.items, "bag", item)
+	if placement.is_empty() and not _valid_position(position):
+		return _result(false, "没有可用的背包空间或合法落点。")
+	item = _create_item(run, id, kind, "ground", position)
+	if not placement.is_empty():
+		Pack.place(item, "bag", placement)
+	_spend(run, "craft." + id, price)
+	return _result(true, "已制造 %s%s。" % [Content.label(id), "，取自基地交付点" if base_only else ""])
+
+
+func _collect_nearby(payload: Dictionary, run: Dictionary, profile: Dictionary) -> Dictionary:
+	var candidates: Array[Dictionary] = []
+	var player: Array = run.get("player", [])
+	if not _valid_position(player):
+		return _result(false, "当前没有可拾取位置。")
+	for value: Variant in run.items.values():
+		var item: Dictionary = value
+		if not item.location in ["ground", "container_ground"]:
+			continue
+		if payload.has("item_ids") and not item.id in payload.item_ids:
+			continue
+		if not _near(player, item.position):
+			continue
+		candidates.append({"id": item.id, "distance": _distance_squared(player, item.position)})
+	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return a.id < b.id if is_equal_approx(a.distance, b.distance) else a.distance < b.distance)
+	if candidates.is_empty():
+		return _result(false, "附近没有可拾取物品。")
+	var failure := _result(false, "背包没有足够的相邻格。")
+	for entry: Dictionary in candidates:
+		var result := _pickup(get_item(run, entry.id), run, profile)
+		if result.ok:
+			return result
+		failure = result
+	return failure
+
+
+func _pickup(item: Dictionary, run: Dictionary, profile: Dictionary) -> Dictionary:
+	if item.location == "container_ground" and not _container_contents(run, item.id).is_empty():
+		return _result(false, "请先取空地面箱。")
+	if item.kind == "weapon" and not run.equipped.has("2") and item.content_id != "weapon.pistol":
+		_equip(item, run, profile)
+		return _result(true, "已装备 %s。" % Content.label(item.content_id))
+	var placement := Pack.first_fit(run.items, "bag", item)
+	if placement.is_empty():
+		return _result(false, "背包装不下 %s。" % Content.label(item.content_id))
+	if item.content_id == "item.smg_ammo":
+		var smg := _owned_weapon(run, "weapon.smg")
+		if smg.is_empty():
+			return _result(false, "需要携带冲锋枪才能领取备弹。")
+		if int(smg.state.get("reserve", 0)) < 0:
+			return _result(false, "当前冲锋枪已有无限备弹。")
+		smg.state.reserve = int(smg.state.reserve) + Content.AMMO_PACK_ROUNDS
+		run.items.erase(item.id)
+		return _result(true, "冲锋枪备弹 +%d。" % Content.AMMO_PACK_ROUNDS)
+	var redundant: bool = item.kind in ["blueprint", "element"] and not String(item.source_id).is_empty() \
+		and knowledge_count(item.content_id, run, profile, false) >= Content.KNOWLEDGE_REQUIRED \
+		and not profile.knowledge.get(item.content_id, {}).has(item.source_id) \
+		and not run.discovered.get(item.content_id, {}).has(item.source_id)
+	if redundant:
+		_register(run.discovered, item.content_id, item.source_id)
+		run.gold = int(run.gold) + Content.REDUNDANT_BLUEPRINT_GOLD
+		run.ledger["income.redundant_blueprint"] = int(run.ledger.get("income.redundant_blueprint", 0)) + Content.REDUNDANT_BLUEPRINT_GOLD
+		run.items.erase(item.id)
+		return _result(true, "永久收藏已完成，重复碎片兑换 %d 金。" % Content.REDUNDANT_BLUEPRINT_GOLD)
+	Pack.place(item, "bag", placement)
+	if item.kind in KNOWLEDGE_KINDS and not String(item.source_id).is_empty():
+		_register(run.discovered, item.content_id, item.source_id)
+	if item.kind == "weapon_part":
+		_grant_trial(item, run, profile)
+	return {"ok": true, "id": item.id, "message": "已拾取 %s。" % Content.label(item.content_id)}
+
+
+func _grant_trial(component: Dictionary, run: Dictionary, profile: Dictionary) -> void:
+	var source := String(component.source_id)
+	if source.is_empty() or run.trial_receipts.has(source):
+		return
+	var weapon := _owned_weapon(run, "weapon.smg")
+	if weapon.is_empty() and run.equipped.has("2"):
+		# A conflicting equipped weapon is untouched. The trial can be claimed by
+		# freeing the slot and picking up this unclaimed source again.
+		return
+	run.trial_receipts[source] = true
+	var unlimited := bool(profile.unlimited.get("weapon.smg", false))
+	if weapon.is_empty():
+		weapon = _create_item(run, "weapon.smg", "weapon", "equipped")
+		weapon.state = _weapon_state(Content.SMG_MAGAZINE, -1 if unlimited else Content.TRIAL_AMMO)
+		_equip(weapon, run, profile)
+	elif int(weapon.state.get("reserve", 0)) >= 0:
+		weapon.state.reserve = -1 if unlimited else int(weapon.state.reserve) + Content.TRIAL_AMMO
+
+
+func _owned_weapon(run: Dictionary, content_id: String) -> Dictionary:
+	for item: Dictionary in run.items.values():
+		if item.kind == "weapon" and item.content_id == content_id and item.location in ["equipped", "bag"]:
+			return item
+	return {}
+
+
+func _move_item(payload: Dictionary, run: Dictionary, profile: Dictionary) -> Dictionary:
+	var area := String(payload.get("area", "bag"))
+	var inventory: Dictionary = run.items
+	if area == "warehouse" and run.get("phase", "") == "SHELTER":
+		inventory = profile.warehouse
+	elif area != "bag":
+		return _result(false, "请在安全屋整理仓库。")
+	var item: Dictionary = inventory.get(String(payload.get("id", "")), {})
+	if item.is_empty() or item.location != area:
+		return _result(false, "该区域没有此物品。")
+	var cell := _grid_from(payload)
+	var rotated := bool(payload.get("rotated", item.get("rotated", false)))
+	if not Pack.can_place(inventory, area, item, cell, rotated):
+		return _result(false, "这些位置不可用或已被占用。")
+	Pack.place(item, area, {"grid": [cell.x, cell.y], "rotated": rotated})
+	return _result(true, "已整理物品。")
+
+
+func _expand_pack(payload: Dictionary, run: Dictionary) -> Dictionary:
+	var item := get_item(run, String(payload.get("id", "")))
+	if item.is_empty() or item.kind != "capacity":
+		return _result(false, "需要一件实体扩容格。")
+	if item.location == "capacity" and bool(payload.get("remove", false)):
+		if not Pack.can_remove_expansion(run.items, item.id):
+			return _result(false, "先移走依赖这格的物品或扩容格。")
+		var placement := Pack.first_fit(run.items, "bag", item, item.id)
+		if placement.is_empty():
+			return _result(false, "背包没有可收回扩容格的位置。")
+		Pack.place(item, "bag", placement)
+		return _result(true, "已收回扩容格。")
+	var cell := _grid_from(payload)
+	if item.location != "bag" or not Pack.can_expand(run.items, cell):
+		return _result(false, "扩容格必须紧邻背包，最多扩至 18 格。")
+	Pack.place(item, "capacity", {"grid": [cell.x, cell.y], "rotated": false})
+	return _result(true, "新增 1 格背包空间。")
+
+
+func _drop_item(payload: Dictionary, run: Dictionary) -> Dictionary:
+	if String(run.get("phase", "")) != "FIELD":
+		return _result(false, "安全屋物品可存入仓库。")
+	var item := get_item(run, String(payload.get("id", "")))
+	if item.is_empty() or item.content_id == "weapon.pistol" or not item.location in CARRIED_LOCATIONS:
+		return _result(false, "没有可丢下的物品。")
+	if item.location == "capacity" and not Pack.can_remove_expansion(run.items, item.id):
+		return _result(false, "请先清空这格及相连扩容格。")
+	var position: Array = payload.get("position", run.get("player", []))
+	if not _valid_position(position) or not _near(run.get("player", []), position):
+		return _result(false, "落点不在附近。")
+	if item.location == "equipped":
+		_remove_equipment(item.id, run)
+	Pack.move_to(item, "ground", position)
+	return _result(true, "已放下 %s。" % Content.label(item.content_id))
+
+
+func _place_container(payload: Dictionary, run: Dictionary) -> Dictionary:
+	var item := get_item(run, String(payload.get("id", "")))
+	if String(run.get("phase", "")) != "FIELD" or item.is_empty() or item.kind != "capacity" or item.location != "bag":
+		return _result(false, "请在野外选择一个未安装的扩容格。")
+	var position: Array = payload.get("position", run.get("player", []))
+	if not _valid_position(position) or not _near(run.get("player", []), position):
+		return _result(false, "落点不在附近。")
+	for other: Dictionary in run.items.values():
+		if other.location == "container_ground" and _distance_squared(other.position, position) < 1.0:
+			return _result(false, "这里已有一个地面箱。")
+	Pack.move_to(item, "container_ground", position)
+	return _result(true, "已放置地面箱，可存放一件单格实物。")
+
+
+func _transfer_container(action: String, payload: Dictionary, run: Dictionary) -> Dictionary:
+	var container := get_item(run, String(payload.get("container_id", "")))
+	var item := get_item(run, String(payload.get("id", "")))
+	if container.is_empty() or container.location != "container_ground" or item.is_empty() \
+		or not _near(run.get("player", []), container.position):
+		return _result(false, "请靠近该地面箱。")
+	if action == "container_store":
+		if item.location != "bag" or item.kind == "capacity" or Pack.dimensions(item) != Vector2i.ONE \
+			or not _container_contents(run, container.id).is_empty():
+			return _result(false, "地面箱只能存放一件单格非容器物品。")
+		Pack.move_to(item, "container")
+		item.container_id = container.id
+		return _result(true, "已存进地面箱。")
+	if item.location != "container" or item.container_id != container.id:
+		return _result(false, "该物品不在地面箱里。")
+	var placement := Pack.first_fit(run.items, "bag", item)
+	if placement.is_empty():
+		return _result(false, "背包已满。")
+	Pack.place(item, "bag", placement)
+	return _result(true, "已取回 %s。" % Content.label(item.content_id))
+
+
+func _container_contents(run: Dictionary, id: String) -> Array[Dictionary]:
+	var contents: Array[Dictionary] = []
+	for item: Dictionary in run.items.values():
+		if item.location == "container" and item.get("container_id", "") == id:
+			contents.append(item)
+	return contents
+
+
+func _shelter_command(action: String, payload: Dictionary, run: Dictionary, profile: Dictionary) -> Dictionary:
+	var id := String(payload.get("id", ""))
+	var item := _shelter_item(id, run, profile)
+	match action:
+		"item_take":
+			if item.is_empty() or item.location != "warehouse":
+				return _result(false, "请先将暂存实物整理入库。")
+			var placement := Pack.first_fit(run.items, "bag", item)
+			if placement.is_empty():
+				return _result(false, "背包装不下这件物品。")
+			_rescale_building(item, run)
+			profile.warehouse.erase(id)
+			Pack.place(item, "bag", placement)
+			run.items[id] = item
+		"item_store":
+			if item.is_empty() or item.content_id == "weapon.pistol" or not item.location in ["bag", "equipped", "capacity", "staging"]:
+				return _result(false, "这件物品不能入库。")
+			if item.location == "capacity" and not Pack.can_remove_expansion(run.items, id):
+				return _result(false, "请先清空扩容格。")
+			var placement := Pack.first_fit(profile.warehouse, "warehouse", item)
+			if placement.is_empty():
+				return _result(false, "仓库没有合适的空位。")
+			if item.location == "equipped":
+				_remove_equipment(id, run)
+			run.items.erase(id)
+			profile.staging.erase(id)
+			Pack.place(item, "warehouse", placement)
+			profile.warehouse[id] = item
+		"item_discard":
+			if not bool(payload.get("confirm", false)) or item.is_empty() or not item.location in ["warehouse", "staging"]:
+				return _result(false, "请确认处置仓库或暂存实物。")
+			profile.warehouse.erase(id)
+			profile.staging.erase(id)
+		"shelter_heal":
+			if float(run.hp) >= float(run.max_hp) or int(run.gold) < Content.SHELTER_HEAL_COST:
+				return _result(false, "需要受伤且持有 5 金。")
+			run.hp = minf(float(run.max_hp), float(run.hp) + float(run.max_hp) * Content.SHELTER_HEAL_FRACTION)
+			_spend(run, "shelter.heal", Content.SHELTER_HEAL_COST)
+			return _result(true, "已治疗。")
+		"shelter_repair":
+			if item.is_empty() or not Content.BUILDING_COSTS.has(item.kind):
+				return _result(false, "请选择一张建筑卡。")
+			var cost := repair_price(item)
+			if cost == 0 or int(run.gold) < cost:
+				return _result(false, "无需整修或金币不足。")
+			item.state.hp = item.state.max_hp
+			item.state.high_hp = item.state.get("high_max", 0.0)
+			_spend(run, "shelter.repair", cost)
+			return _result(true, "已整修 %s。" % Content.label(item.content_id))
+		"shelter_upgrade_weapon":
+			return _research_weapon(run, profile)
+	return _result(true, "已更新物品归属。")
+
+
+func _research_weapon(run: Dictionary, profile: Dictionary) -> Dictionary:
+	if bool(profile.unlimited.get("weapon.smg", false)):
+		# The former browser edition stored a permanent entitlement without a
+		# physical weapon. A migrated entitlement may issue one legacy instance.
+		if not bool(profile.get("legacy_smg_claim", false)):
+			return _result(false, "冲锋枪无限备弹已研究。")
+		if run.equipped.has("2"):
+			return _result(false, "请先腾出副武器位。")
+		var legacy := _create_item(run, "weapon.smg", "weapon", "equipped")
+		legacy.state = _weapon_state(Content.SMG_MAGAZINE, -1)
+		_equip(legacy, run, profile)
+		profile.legacy_smg_claim = false
+		return _result(true, "已领取旧版冲锋枪，备弹无限。")
+	for part: String in Content.WEAPON_PARTS:
+		if profile.knowledge.get(part, {}).is_empty():
+			return _result(false, "请带回冲锋枪组件 I、II、III。")
+	profile.unlimited["weapon.smg"] = true
+	for inventory: Dictionary in [run.items, profile.warehouse, profile.staging]:
+		for item: Dictionary in inventory.values():
+			if item.content_id == "weapon.smg":
+				item.state.reserve = -1
+	return _result(true, "冲锋枪无限备弹已研究。仍需装填。")
+
+
+func _equip_item(id: String, run: Dictionary, profile: Dictionary) -> Dictionary:
+	var item := get_item(run, id)
+	if item.is_empty() or item.kind != "weapon" or item.location != "bag":
+		return _result(false, "请选择背包里的武器。")
+	if run.equipped.has("2"):
+		return _result(false, "请先卸下当前副武器。")
+	_equip(item, run, profile)
+	return _result(true, "已装备 %s。" % Content.label(item.content_id))
+
+
+func _unequip_item(slot: String, run: Dictionary) -> Dictionary:
+	if slot != "2" or not run.equipped.has(slot):
+		return _result(false, "主武器保持装备。")
+	var item := get_item(run, run.equipped[slot])
+	var placement := Pack.first_fit(run.items, "bag", item)
+	if placement.is_empty():
+		return _result(false, "背包装不下副武器。")
+	_remove_equipment(item.id, run)
+	Pack.place(item, "bag", placement)
+	return _result(true, "副武器已放进背包。")
+
+
+func _equip(item: Dictionary, run: Dictionary, profile: Dictionary) -> void:
+	if bool(profile.unlimited.get(item.content_id, false)):
+		item.state.reserve = -1
+	Pack.move_to(item, "equipped")
+	run.equipped["2"] = item.id
+
+
+func _remove_equipment(id: String, run: Dictionary) -> void:
+	if run.equipped.get("2", "") == id:
+		run.equipped.erase("2")
+		run.weapon_slot = 1
+		run.weapon = "weapon.pistol"
+
+
+func _rescale_building(item: Dictionary, run: Dictionary) -> void:
+	if item.kind != "wall" or item.state.get("expedition_id", "") == run.get("expedition_id", ""):
+		return
+	var old_max := maxf(1.0, float(item.state.get("max_hp", 10.0)))
+	var new_max := 10.0 + 10.0 * int(run.stats.wall)
+	item.state.hp = new_max * clampf(float(item.state.get("hp", old_max)) / old_max, 0.0, 1.0)
+	item.state.max_hp = new_max
+	item.state.expedition_id = run.get("expedition_id", "")
+
+
+func _shelter_item(id: String, run: Dictionary, profile: Dictionary) -> Dictionary:
+	return profile.warehouse.get(id, profile.staging.get(id, get_item(run, id)))
+
+
+func _create_item(run: Dictionary, content_id: String, kind: String, location: String, position: Array = []) -> Dictionary:
+	var id := _next_id(run)
+	var item := _make_item(id, content_id, id, location, kind)
+	item.position = position.duplicate()
+	run.items[id] = item
+	return item
+
+
+func _make_item(id: String, content_id: String, source: String, location: String, kind: String = "") -> Dictionary:
+	return {"id": id, "content_id": content_id, "kind": Content.kind_for(content_id) if kind.is_empty() else kind,
+		"source_id": source, "location": location, "position": [], "state": {}, "rarity": 1, "rotated": false}
+
+
+func _next_id(run: Dictionary) -> String:
+	run.item_sequence = int(run.item_sequence) + 1
+	return "%s.item.%d" % [String(run.get("expedition_id", "expedition.local")), int(run.item_sequence)]
+
+
+func _weapon_state(ammo: int, reserve: int) -> Dictionary:
+	return {"ammo": ammo, "reserve": reserve, "reload_until": 0, "shot_until": 0, "heat": 0.0}
+
+
+func _register(knowledge: Dictionary, content_id: String, source: String) -> void:
+	if not knowledge.has(content_id):
+		knowledge[content_id] = {}
+	knowledge[content_id][source] = true
+
+
+func _pool(payload: Dictionary) -> String:
+	var pool := String(payload.get("pool", ""))
+	if pool == "defense":
+		return "tower"
+	if pool == "personal":
+		return "player"
+	return pool
+
+
+func _spend(run: Dictionary, category: String, amount: int) -> void:
+	run.gold = int(run.gold) - amount
+	run.ledger[category] = int(run.ledger.get(category, 0)) + amount
+
+
+func _grid_from(payload: Dictionary) -> Vector2i:
+	return Vector2i(int(payload.get("x", -1)), int(payload.get("y", -1)))
+
+
+func _near(from: Array, to: Array) -> bool:
+	return _valid_position(from) and _valid_position(to) and absf(float(from[1]) - float(to[1])) <= MAX_NEAR_HEIGHT \
+		and _distance_squared(from, to) <= COLLECT_DISTANCE * COLLECT_DISTANCE
+
+
+func _distance_squared(from: Array, to: Array) -> float:
+	var dx := float(from[0]) - float(to[0])
+	var dz := float(from[2]) - float(to[2])
+	return dx * dx + dz * dz
+
+
+func _valid_position(position: Variant) -> bool:
+	if not position is Array or position.size() != 3:
+		return false
+	for coordinate: Variant in position:
+		if not (coordinate is int or coordinate is float) or not is_finite(float(coordinate)):
+			return false
+	return true
+
+
+func _result(ok: bool, message: String) -> Dictionary:
+	return {"ok": ok, "message": message}

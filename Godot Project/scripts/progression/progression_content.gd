@@ -1,0 +1,101 @@
+extends RefCounted
+
+const RESEARCH_ALGORITHM := "lcg32-numerical-recipes-v1"
+const RESEARCH_SALT := 0x52325f52
+const RESEARCH_BASE_PRICE := 50
+const RESEARCH_WINDOW := 5
+const KNOWLEDGE_REQUIRED := 4
+const REDUNDANT_BLUEPRINT_GOLD := 2
+const STARTING_HP := 12.0
+const TRIAL_AMMO := 48
+const AMMO_PACK_ROUNDS := 24
+const PISTOL_MAGAZINE := 10
+const SMG_MAGAZINE := 24
+const SHELTER_HEAL_COST := 5
+const SHELTER_HEAL_FRACTION := 0.25
+const REPAIR_FRACTION := 0.5
+const LEGACY_STATS := ["mining", "movement", "health", "wall"]
+const WEAPON_PARTS := ["blueprint.smg.i", "blueprint.smg.ii", "blueprint.smg.iii"]
+const ELEMENTS := ["element.gold", "element.wood", "element.water", "element.fire", "element.earth"]
+const FORMS := {
+	"form.shotgun": {"requirements": {"attack": 3}, "price": 10, "effect": "近距离群体爆发"},
+	"form.extractor": {"requirements": {"speed": 3}, "price": 10, "effect": "从目标有限提取金币"},
+	"form.lookout": {"requirements": {"range": 3}, "price": 10, "effect": "侦察与恐慌 · 持续 10 秒 / 冷却 30 秒"},
+	"form.gatling": {"requirements": {"attack": 5, "speed": 5}, "price": 20, "effect": "近距离连续压制"},
+	"form.sniper": {"requirements": {"attack": 5, "range": 5}, "price": 20, "effect": "远距离优先攻击危险敌人"},
+}
+const ELEMENT_PRICE := 15
+const ELEMENT_PACK_COUNT := 4
+const BUILDING_COSTS := {"wall": 5, "tower": 5, "base": 20}
+const CONSUMABLES := {"item.signal": 5, "item.repair": 5, "item.explosive": 8}
+const POOLS := {
+	"tower": ["research.tower.attack", "research.tower.speed", "research.tower.range", "research.tower.wall"],
+	"player": ["research.player.vision", "research.player.mining", "research.player.movement", "research.player.health",
+		"research.player.reload", "research.player.capacity"],
+	"economy": ["research.economy.mining", "research.economy.kills", "research.economy.production", "research.economy.extraction"],
+}
+const RESEARCH := {
+	"research.tower.attack": {"stat": "attack", "cap": 10, "direction": "firepower", "effect": "提高塔的攻击伤害"},
+	"research.tower.speed": {"stat": "speed", "cap": 10, "direction": "firepower", "effect": "缩短塔的攻击间隔"},
+	"research.tower.range": {"stat": "range", "cap": 10, "direction": "coverage", "effect": "扩大塔的锁定范围"},
+	"research.tower.wall": {"stat": "wall", "cap": 5, "direction": "fortify", "effect": "围墙最大耐久 +10，保留已受损伤"},
+	"research.player.vision": {"stat": "vision", "cap": 3, "direction": "survey", "effect": "扩大可见范围"},
+	"research.player.mining": {"stat": "mining", "cap": 3, "direction": "survey", "effect": "每次有效对土命中 +1 伤害"},
+	"research.player.movement": {"stat": "movement", "cap": 3, "direction": "mobility", "effect": "移动速度 +10% 基础值"},
+	"research.player.health": {"stat": "health", "cap": 3, "direction": "survival", "effect": "最大生命和当前生命 +2"},
+	"research.player.reload": {"stat": "reload", "cap": 5, "direction": "firepower", "effect": "装填时间缩短 5%"},
+	"research.player.capacity": {"stat": "", "cap": 0, "direction": "cargo", "effect": "实体扩容格 ×1"},
+	"research.economy.mining": {"stat": "mining_reward", "cap": 3, "direction": "mining", "effect": "采空土格金币 +1"},
+	"research.economy.kills": {"stat": "kill_reward", "cap": 3, "direction": "combat", "effect": "玩家和炮塔的有效击杀金币 +1"},
+	"research.economy.production": {"stat": "production", "cap": 3, "direction": "industry", "effect": "缩短基地生产周期"},
+	"research.economy.extraction": {"stat": "extraction", "cap": 3, "direction": "extraction", "effect": "提高捞钱塔的提取效率"},
+}
+const STAT_NAMES := {
+	"attack": "塔攻击", "speed": "塔攻速", "range": "塔射程", "wall": "围墙耐久",
+	"vision": "视野", "mining": "采掘伤害", "movement": "移动速度", "health": "生命",
+	"reload": "快速装填", "mining_reward": "开采收益", "kill_reward": "击杀收益",
+	"production": "基地生产", "extraction": "提取效率",
+}
+const LABELS := {
+	"weapon.pistol": "手枪", "weapon.smg": "冲锋枪",
+	"blueprint.smg.i": "冲锋枪组件 I", "blueprint.smg.ii": "冲锋枪组件 II", "blueprint.smg.iii": "冲锋枪组件 III",
+	"form.basic": "基础塔", "form.shotgun": "霰弹塔", "form.extractor": "捞钱塔",
+	"form.lookout": "瞭望塔", "form.gatling": "加特林塔", "form.sniper": "狙击塔",
+	"element.gold": "金", "element.wood": "木", "element.water": "水", "element.fire": "火", "element.earth": "土",
+	"module.gold": "金模块", "module.wood": "木模块", "module.water": "水模块", "module.fire": "火模块",
+	"module.earth": "土模块", "building.tower": "塔卡", "building.wall": "墙卡", "building.base": "基地卡",
+	"item.signal": "信号弹", "item.explosive": "炸药", "item.repair": "修墙卡", "item.capacity": "扩容格",
+	"item.smg_ammo": "冲锋枪备弹",
+	"item.title.warden": "称号 · 破阵者",
+}
+const POOL_NAMES := {"tower": "防御", "player": "个人", "economy": "经济"}
+
+
+static func label(content_id: String) -> String:
+	if RESEARCH.has(content_id):
+		return String(STAT_NAMES.get(RESEARCH[content_id].stat, "扩容"))
+	return String(LABELS.get(content_id, content_id))
+
+
+static func kind_for(content_id: String) -> String:
+	if FORMS.has(content_id):
+		return "blueprint"
+	if content_id in ELEMENTS:
+		return "element"
+	if content_id in WEAPON_PARTS:
+		return "weapon_part"
+	if not LABELS.has(content_id):
+		return ""
+	if content_id.begins_with("weapon."):
+		return "weapon"
+	if content_id.begins_with("module."):
+		return "module"
+	if content_id == "item.smg_ammo":
+		return "ammo"
+	if content_id == "item.title.warden":
+		return "title"
+	return content_id.get_slice(".", 1) if content_id.begins_with("item.") or content_id.begins_with("building.") else ""
+
+
+static func next_random(state: int) -> int:
+	return (1664525 * state + 1013904223) & 0xffffffff

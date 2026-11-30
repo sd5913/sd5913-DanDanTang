@@ -1,0 +1,101 @@
+extends Node
+
+var host:Node
+var target: String
+var stamps:=PackedInt64Array()
+var frames:=PackedInt32Array()
+var segments:=PackedByteArray()
+var logic_us:=PackedInt32Array()
+var entities:=PackedInt32Array()
+var memory_mb:=PackedFloat32Array()
+var node_count:=PackedInt32Array()
+var count:=0
+var last_logic:=0
+var last_nav:=0
+var last_combat:=0
+var nav_us:=PackedInt32Array()
+var combat_us:=PackedInt32Array()
+var cpu_render_us:=PackedInt32Array()
+var gpu_render_us:=PackedInt32Array()
+var physics_us:=PackedInt32Array()
+var calls:=PackedInt32Array()
+var simulated_ticks:=PackedInt64Array()
+var annotations:Array[Dictionary]=[]
+var last_sample_tick:=-1
+var cached_memory:=0.0
+var cached_nodes:=0
+
+func setup(owner_node:Node,destination:String) -> void:
+	host=owner_node
+	target=destination
+	grow_buffers(1500000)
+	RenderingServer.viewport_set_measure_render_time(host.get_viewport().get_viewport_rid(),true)
+	RenderingServer.frame_post_draw.connect(record_drawn_frame)
+
+func grow_buffers(capacity:int) -> void:
+	stamps.resize(capacity)
+	frames.resize(capacity)
+	segments.resize(capacity)
+	logic_us.resize(capacity)
+	entities.resize(capacity)
+	memory_mb.resize(capacity)
+	node_count.resize(capacity)
+	nav_us.resize(capacity)
+	combat_us.resize(capacity)
+	cpu_render_us.resize(capacity)
+	gpu_render_us.resize(capacity)
+	physics_us.resize(capacity)
+	calls.resize(capacity)
+	simulated_ticks.resize(capacity)
+
+func record_drawn_frame() -> void:
+	if not is_instance_valid(host): return
+	if count>=stamps.size(): grow_buffers(count+100000)
+	stamps[count]=Time.get_ticks_usec()
+	frames[count]=Engine.get_frames_drawn()
+	segments[count]=1 if host.phase=="FIELD" and not host.paused_sim and host.warming_frames==0 else 0
+	logic_us[count]=last_logic
+	last_logic=0
+	nav_us[count]=last_nav
+	combat_us[count]=last_combat
+	last_nav=0
+	last_combat=0
+	var viewport:RID=host.get_viewport().get_viewport_rid()
+	cpu_render_us[count]=roundi(RenderingServer.viewport_get_measured_render_time_cpu(viewport)*1000.0)
+	gpu_render_us[count]=roundi(RenderingServer.viewport_get_measured_render_time_gpu(viewport)*1000.0)
+	physics_us[count]=roundi(Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)*1000000.0)
+	calls[count]=RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
+	simulated_ticks[count]=int(host.run.get("tick",0))
+	if count%30==0:
+		cached_nodes=int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
+		cached_memory=OS.get_static_memory_usage()/1048576.0
+	memory_mb[count]=cached_memory
+	node_count[count]=cached_nodes
+	entities[count]=int(host.run.get("combat_status",{}).get("active",0))
+	if segments[count]==1 and simulated_ticks[count]>=last_sample_tick+100 and is_instance_valid(host.combat):
+		last_sample_tick=simulated_ticks[count]
+		annotations.append({"time_us":stamps[count],"tick":last_sample_tick,"map":host.run.get("map_instance_id",""),
+			"metrics":host.combat.metrics_snapshot(),"status":host.run.get("combat_status",{}).duplicate(true)})
+	count+=1
+
+func _exit_tree() -> void:
+	if RenderingServer.frame_post_draw.is_connected(record_drawn_frame):
+		RenderingServer.frame_post_draw.disconnect(record_drawn_frame)
+	flush()
+
+func mark(label:String) -> void:
+	annotations.append({"time_us":Time.get_ticks_usec(),"phase":host.phase,
+		"map":host.run.get("map_instance_id",""),"tick":host.run.get("tick",0),"operation":label})
+
+func flush() -> void:
+	if target.is_empty() or count<2: return
+	var f:=FileAccess.open(target,FileAccess.WRITE)
+	if not f:
+		push_error("Frame capture write failed: "+error_string(FileAccess.get_open_error()))
+		return
+	f.store_line("time_us,drawn_frame,field,simulation_us,live_entities,engine_static_mb,nodes,nav_us,combat_us,render_cpu_us,render_gpu_us,engine_physics_us,draw_calls,simulation_tick")
+	for i in count:
+		f.store_line("%d,%d,%d,%d,%d,%.2f,%d,%d,%d,%d,%d,%d,%d,%d"%[stamps[i],frames[i],segments[i],logic_us[i],entities[i],memory_mb[i],node_count[i],nav_us[i],combat_us[i],cpu_render_us[i],gpu_render_us[i],physics_us[i],calls[i],simulated_ticks[i]])
+	f.close()
+	var notes:=FileAccess.open(target+".events.json",FileAccess.WRITE)
+	if notes: notes.store_string(JSON.stringify(annotations))

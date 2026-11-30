@@ -1,0 +1,710 @@
+extends Node3D
+
+signal shot_fired(origin: Vector3, impact: Vector3)
+
+const Rules := preload("res://scripts/combat/combat_rules.gd")
+const Structures := preload("res://scripts/combat/structures.gd")
+const Forces := preload("res://scripts/actors/forces.gd")
+const Visuals := preload("res://scripts/combat/combat_visuals.gd")
+const Growth := preload("res://scripts/progression/progression.gd")
+const Content := preload("res://scripts/progression/progression_content.gd")
+const SaveState := preload("res://scripts/combat/combat_snapshot.gd")
+
+var world
+var run_ref: Dictionary
+var structures = Structures.new()
+var forces = Forces.new()
+var visuals: Node3D
+var growth = Growth.new()
+var tick: int = 0
+var serial: int = 0
+var drop_rng: int = 0
+var jobs: Array[Dictionary] = []
+var fallback_weapons: Dictionary = {}
+var options: Dictionary = {}
+var profile_timing: bool = false
+var metrics: Dictionary = {"demon_vs_enemy_hits": 0, "enemy_vs_demon_hits": 0, "demon_hit_player_or_building": 0}
+
+
+func setup(field: Node3D, run: Dictionary) -> void:
+	world = field
+	run_ref = run
+	tick = int(run.get("tick", 0))
+	drop_rng = (int(run.get("map_seed", run.get("seed", 12))) ^ 0x45535449) & 0xffffffff
+	if not run.has("combat_drops"):
+		run["combat_drops"] = []
+	if not run.has("gold"):
+		run["gold"] = 0
+	visuals = Visuals.new()
+	visuals.name = "CombatVisuals"
+	add_child(visuals)
+	visuals.setup(self)
+	structures.setup(self)
+	forces.setup(self, run)
+
+
+func command(action: String, cell: Vector2i, run: Dictionary) -> Dictionary:
+	if float(run.get("hp", 0.0)) <= 0.0:
+		return Rules.result(false, "本次战斗已经结束")
+	match action:
+		"activate_boss": return forces.activate_boss(cell, run)
+		"throw_explosive":
+			for item: Dictionary in run.get("items", {}).values():
+				if item.get("content_id") == "item.explosive" and item.get("location") == "bag":
+					return consume_explosive(cell, String(item["id"]), run)
+			return Rules.result(false, "背包里没有炸药，可到基地制造")
+		"interact":
+			if not forces.boss_site.is_empty() and cell == forces.boss_site["cell"] and forces.units.has(forces.boss_site.get("unit", "")):
+				return forces.activate_boss(cell, run)
+	return structures.command(action, cell, run)
+
+
+func use_item(action: String, payload: Dictionary, run: Dictionary, profile: Dictionary) -> Dictionary:
+	var cell := Rules.read_cell(payload.get("cell", Rules.NO_CELL))
+	if action == "item_detach":
+		return detach_module(cell, run)
+	var id := String(payload.get("id", payload.get("item_id", "")))
+	if float(run.get("hp", 0.0)) <= 0.0 or not growth.item_available(run, id):
+		return Rules.result(false, "这件物品需要在当前背包内")
+	var card: Dictionary = growth.get_item(run, id)
+	var kind: String = card["kind"]
+	if kind == "explosive":
+		return consume_explosive(cell, id, run)
+	if Rules.BUILDINGS.has(kind):
+		var form := String(card.get("state", {}).get("form", "form.basic"))
+		if kind == "tower" and not growth.form_eligible(form, run, profile):
+			return Rules.result(false, "当前远征的蓝图识读或研究不满足该塔型")
+		var deployment := deploy_card(cell, card, run)
+		if deployment["ok"]:
+			growth.mark_deployed(run, id)
+		return deployment
+	if kind == "form" and not growth.form_eligible(String(card["content_id"]), run, profile):
+		return Rules.result(false, "当前远征的蓝图识读或研究不满足该塔型")
+	var effect := apply_card(cell, card, run)
+	if effect["ok"]:
+		if kind == "module":
+			growth.mark_deployed(run, id)
+		else:
+			growth.consume(run, id)
+	return effect
+
+
+func deploy_card(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dictionary:
+	return structures.deploy_card(cell, card, run)
+
+
+func apply_card(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dictionary:
+	return structures.apply_card(cell, card, run)
+
+
+func detach_module(cell: Vector2i, run: Dictionary) -> Dictionary:
+	return structures.detach_module(cell, run)
+
+
+func nearest_base(location: Vector3) -> Vector2i:
+	return structures.nearest_base(location)
+
+
+func occupies(cell: Vector2i) -> bool:
+	return structures.by_cell.has(cell) or structures.modules.has(cell) or forces.campaign_cell(cell)
+
+
+func structure_at(cell: Vector2i) -> Dictionary:
+	var stored: Dictionary = structures.by_cell.get(cell, {})
+	return stored.duplicate(true)
+
+
+func building_summary(cell: Vector2i) -> Dictionary:
+	var building := structure_at(cell)
+	if building.is_empty() and structures.modules.has(cell):
+		var module: Dictionary = structures.modules[cell]
+		var owner: Dictionary = structures.by_id.get(module["host"], {})
+		var item := module.duplicate(true)
+		item["kind"] = "module"
+		item["display_id"] = "module." + String(item["element"])
+		item["shape"] = owner.get("groups", {}).get(module["element"], "")
+		item["reason"] = owner.get("group_errors", {}).get(module["element"], "")
+		return item
+	if building.get("kind") == "tower":
+		building["stats"] = structures.tower_stats(building, run_ref)
+		building["display_id"] = building["form"]
+		var ready := int(building["lookout_at"]) if building["form"] == "form.lookout" else int(building["ready_at"])
+		building["cooldown_remaining"] = maxi(0, ready - tick)
+	elif not building.is_empty():
+		building["display_id"] = Rules.BUILDINGS[building["kind"]]["id"]
+		building.erase("form")
+	if not building.is_empty():
+		building["active_high_hp"] = float(building["high_hp"]) if building["highland"] else 0.0
+	return building
+
+
+func tactical_snapshot() -> Dictionary:
+	var known: Array[Dictionary] = []
+	var contacts: Array[Vector2i] = []
+	for unit: Dictionary in forces.units.values():
+		var cell: Vector2i = unit["cell"]
+		if world.is_cell_visible(cell):
+			contacts.append(cell)
+	for structure: Dictionary in structures.by_id.values():
+		known.append({"cell": structure["cell"], "kind": structure["kind"]})
+	if forces.camp_alive() and world.is_explored(forces.camp["cell"]):
+		known.append({"cell": forces.camp["cell"], "kind": "camp"})
+	return {"structures": known, "contacts": contacts}
+
+
+func summary() -> Dictionary:
+	return run_ref.get("combat_status", {}).duplicate(true)
+
+
+func step(run: Dictionary, input: Dictionary) -> void:
+	run_ref = run
+	tick = int(run.get("tick", tick + 1))
+	var mark := Time.get_ticks_usec() if profile_timing else 0
+	step_jobs(run)
+	if float(run.get("hp", 0.0)) <= 0.0:
+		return
+	step_weapon(run, bool(input.get("fire", false)), bool(input.get("reload", false)))
+	mark = record_phase("weapons_us", mark)
+	structures.step(run)
+	mark = record_phase("structures_us", mark)
+	forces.step(run)
+	mark = record_phase("forces_us", mark)
+	structures.complete_recoveries(run)
+	record_phase("recoveries_us", mark)
+
+
+func record_metric(key: String, amount: float = 1.0) -> void:
+	metrics[key] = float(metrics.get(key, 0.0)) + amount
+
+
+func record_run_event(run: Dictionary, category: String, id: String) -> void:
+	if not run.has(category):
+		run[category] = {}
+	var counts: Dictionary = run[category]
+	counts[id] = int(counts.get(id, 0)) + 1
+
+
+func record_phase(key: String, start: int) -> int:
+	if start == 0:
+		return 0
+	var done := Time.get_ticks_usec()
+	record_metric(key, float(done - start))
+	return done
+
+
+func metrics_snapshot() -> Dictionary:
+	var result := metrics.duplicate()
+	result.merge(forces.living_counts(), true)
+	result["last_release"] = int(forces.camp.get("last_release", 0))
+	return result
+
+
+func spawn_wave(kind: String, count: int, origin: Vector3) -> void:
+	forces.spawn_wave(kind, count, origin)
+
+
+func release_garrison(target: Vector3) -> int:
+	return forces.release_garrison(target)
+
+
+func wave_status(kind: String) -> Dictionary:
+	var wave: Dictionary = forces.waves.get(kind, {})
+	if wave.is_empty():
+		return {}
+	var entries: Array = wave["entries"]
+	var requested: Vector2i = entries[0] if not entries.is_empty() else Rules.NO_CELL
+	return {"id": wave["id"], "spawned": int(wave["spawned"]), "queued": int(wave["count"]) - int(wave["spawned"]),
+		"killed": int(wave["killed"]), "reason": wave["block_reason"], "cell": wave.get("spawn_cell", requested),
+		"next_at": int(wave["next_at"])}
+
+
+func redirect_demon(origin: Vector3, earliest_tick: int) -> bool:
+	return forces.redirect_demon(origin, earliest_tick)
+
+
+func player_point(run: Dictionary) -> Vector3:
+	return Rules.read_position(run.get("player", []))
+
+
+func aim_point(run: Dictionary) -> Vector3:
+	return Rules.read_position(run.get("aim", []), player_point(run))
+
+
+func level(run: Dictionary, stat: String) -> int:
+	return int(run.get("stats", {}).get(stat, 0))
+
+
+func next_id(category: String) -> String:
+	serial += 1
+	return "%s.%s.%d" % [String(run_ref.get("map_instance_id", "map.local")), category, serial]
+
+
+func credit(run: Dictionary, amount: float, reason: String) -> void:
+	if amount <= 0.0:
+		return
+	var value := amount
+	if reason == "extraction":
+		value += float(run.get("extraction_remainder", 0.0))
+		run["extraction_remainder"] = value - floorf(value)
+	var whole := floori(value)
+	if whole <= 0:
+		return
+	run["gold"] = int(run.get("gold", 0)) + whole
+	if not run.has("ledger"):
+		run["ledger"] = {}
+	run["ledger"]["gain." + reason] = int(run["ledger"].get("gain." + reason, 0)) + whole
+
+
+func spend(run: Dictionary, amount: int, reason: String) -> void:
+	run["gold"] = int(run.get("gold", 0)) - amount
+	if not run.has("ledger"):
+		run["ledger"] = {}
+	run["ledger"]["spend." + reason] = int(run["ledger"].get("spend." + reason, 0)) + amount
+
+
+func alert(run: Dictionary, kind: String, position: Vector3, message: String) -> void:
+	var previous: Dictionary = run.get("combat_alert", {})
+	if previous.get("kind") == kind and tick - int(previous.get("tick", -100)) < 90:
+		return
+	var delta := position - player_point(run)
+	var bearing := "东" if delta.x >= 0.0 else "西"
+	if absf(delta.z) >= absf(delta.x):
+		bearing = "南" if delta.z >= 0.0 else "北"
+	run["combat_alert"] = {"kind": kind, "tick": tick, "text": message, "direction": bearing}
+
+
+func blocks_movement(from: Vector3, to: Vector3) -> bool:
+	for unit: Dictionary in forces.nearby(to, 0.75):
+		var point: Vector3 = unit["position"]
+		var radius := float(Rules.ENEMIES[unit["kind"]]["radius"]) * 0.72 + Rules.PLAYER_RADIUS
+		var dist := Rules.planar_distance(to, point)
+		if absf(to.y - point.y) < 0.42 and dist < radius and dist < Rules.planar_distance(from, point):
+			return true
+	return false
+
+
+func bodies_in_cell(cell: Vector2i, run: Dictionary) -> bool:
+	var center: Vector3 = world.center(cell)
+	if body_touches_cell(player_point(run), Rules.PLAYER_RADIUS, center):
+		return true
+	for unit: Dictionary in forces.nearby(center, 1.3):
+		if body_touches_cell(unit["position"], float(Rules.ENEMIES[unit["kind"]]["radius"]), center):
+			return true
+	return false
+
+
+func body_touches_cell(point: Vector3, radius: float, center: Vector3) -> bool:
+	if absf(point.y - center.y) > 0.47:
+		return false
+	var direction := Vector2(maxf(absf(point.x - center.x) - 0.48, 0.0), maxf(absf(point.z - center.z) - 0.48, 0.0))
+	return direction.length_squared() < radius * radius
+
+
+func weapon_data(run: Dictionary) -> Dictionary:
+	var number := String.num_int64(int(run.get("weapon_slot", 1)))
+	var record: Dictionary = run.get("items", {}).get(run.get("equipped", {}).get(number, ""), {})
+	var id := String(record.get("content_id", run.get("weapon", "weapon.pistol")))
+	if id == "pistol" or id == "smg":
+		id = "weapon." + id
+	if not Rules.WEAPONS.has(id):
+		id = "weapon.pistol"
+	if not record.is_empty():
+		return {"id": id, "state": record["state"]}
+	if not fallback_weapons.has(id):
+		fallback_weapons[id] = {"ammo": Rules.WEAPONS[id]["magazine"], "reserve": -1 if id == "weapon.pistol" else 48,
+			"reload_until": 0, "shot_until": 0, "heat": 0.0}
+	return {"id": id, "state": fallback_weapons[id]}
+
+
+func step_weapon(run: Dictionary, fire: bool, reload: bool) -> void:
+	var equipped := weapon_data(run)
+	var id: String = equipped["id"]
+	var state: Dictionary = equipped["state"]
+	var rule: Dictionary = Rules.WEAPONS[id]
+	var magazine := int(rule["magazine"])
+	var is_pistol := id == "weapon.pistol"
+	run["weapon"] = id
+	if not is_pistol:
+		var due := int(state.get("reload_until", 0))
+		if due > 0 and tick >= due:
+			var missing := maxi(0, magazine - int(state["ammo"]))
+			var reserve := int(state["reserve"])
+			var amount := missing if reserve < 0 else mini(missing, reserve)
+			state["ammo"] = int(state["ammo"]) + amount
+			if reserve >= 0:
+				state["reserve"] = reserve - amount
+			state["reload_until"] = 0
+		if (reload or (fire and int(state["ammo"]) == 0)) and int(state["reload_until"]) == 0 and int(state["ammo"]) < magazine and int(state["reserve"]) != 0:
+			var multiplier := 1.0 - 0.05 * clampi(level(run, "reload"), 0, 5)
+			state["reload_until"] = tick + roundi(float(rule["reload_ticks"]) * multiplier)
+	if not fire or tick < int(state.get("shot_until", 0)) or int(state.get("reload_until", 0)) > 0 or (not is_pistol and int(state["ammo"]) <= 0):
+		return
+	var from := player_point(run) + Vector3.UP * 0.46
+	var aim := aim_point(run)
+	var cell: Vector2i = world.cell_at(aim)
+	if not world.inside(cell):
+		return
+	if world.cell_kind(cell) == "soil":
+		var floor: Vector3 = world.center(cell)
+		aim.y = clampf(aim.y, floor.y + 0.21, floor.y + 0.49)
+	else:
+		aim.y += 0.46
+	var direction := aim - from
+	if direction.length_squared() < 0.0001:
+		return
+	var to := from + direction.normalized() * float(rule["range"])
+	state["shot_until"] = tick + int(rule["cooldown_ticks"])
+	if not is_pistol:
+		state["ammo"] = int(state["ammo"]) - 1
+	fire_ray(from, to, rule, run)
+
+
+func fire_ray(from: Vector3, to: Vector3, rule: Dictionary, run: Dictionary) -> void:
+	var terrain: Dictionary = world.trace_ray(from, to)
+	var fraction := float(terrain.get("fraction", 1.0))
+	var target := ""
+	for unit: Dictionary in forces.nearby(from, float(rule["range"]) + 0.55):
+		if bool(unit["sleeping"]):
+			continue
+		var radius := float(Rules.ENEMIES[unit["kind"]]["radius"]) + 0.075
+		var touch := Rules.body_contact(from, to, forces.aim_position(unit), radius)
+		if touch < fraction:
+			fraction = touch
+			target = unit["id"]
+	if forces.camp_alive():
+		var touch := Rules.body_contact(from, to, forces.camp_point(), 0.50)
+		if touch < fraction:
+			fraction = touch
+			target = "camp"
+	var impact := from.lerp(to, fraction)
+	if target == "camp":
+		forces.damage_camp(float(rule["damage"]), from, run)
+	elif not target.is_empty():
+		forces.damage_enemy(target, float(rule["damage"]), "player", from, run)
+	elif terrain.get("kind") == "soil":
+		var cell: Vector2i = terrain["cell"]
+		var soil := float(rule["soil"]) + level(run, "mining") + structures.mining_support(cell, from)
+		damage_soil(cell, soil, "player", run)
+	else:
+		visuals.pulse(impact, 0.12, Color("c1a082"), tick, 9)
+	visuals.tracer(from, impact, Color("ffe1a1"), tick, 6)
+	shot_fired.emit(from, impact)
+
+
+func soil_shot_preview(cell: Vector2i, run: Dictionary) -> Dictionary:
+	if not world.inside(cell) or world.cell_kind(cell) != "soil":
+		return {}
+	var weapon := weapon_data(run)
+	var hp: float = world.soil_hp(cell)
+	var damage := float(Rules.WEAPONS[weapon["id"]]["soil"]) + level(run, "mining") + structures.mining_support(cell, player_point(run) + Vector3.UP * 0.46)
+	return {"hp": hp, "damage": damage, "shots": ceili(hp / damage)}
+
+
+func damage_soil(cell: Vector2i, amount: float, source: String, run: Dictionary) -> Dictionary:
+	var result: Dictionary = world.dig(cell, amount, source)
+	if not result.get("ok", false):
+		return result
+	record_metric("soil_hits")
+	var point: Vector3 = result.get("impact", world.center(cell))
+	if bool(result.get("destroyed", false)):
+		record_metric("soil_destroyed")
+		visuals.pulse(point + Vector3.UP * 0.12, 0.48, Color("bd8b61"), tick, 21)
+		structures.invalidate_terrain()
+		if source in ["player", "explosive"]:
+			credit(run, float(result.get("reward", 0)) + level(run, "mining_reward"), "mining")
+			if roll_drop() < 0.035:
+				drop_fragment(run, point, "form.blueprint", "soil.%d.%d" % [cell.x, cell.y])
+	elif source == "player":
+		visuals.pulse(point + Vector3.UP * 0.40, 0.16, Color("be936e"), tick, 11)
+	return result
+
+
+func damage_player(amount: float, origin: Vector3, run: Dictionary, cause: String) -> void:
+	var previous := int(run.get("hit_tick", -1))
+	if amount <= 0.0 or float(run.get("hp", 0.0)) <= 0.0 or (previous >= 0 and tick - previous < Rules.HIT_GRACE):
+		return
+	run["hit_tick"] = tick
+	run["hp"] = maxf(0.0, float(run["hp"]) - amount)
+	run["last_damage_source"] = cause
+	if cause == "demon":
+		record_metric("demon_hit_player_or_building")
+	if float(run["hp"]) <= 3.0:
+		alert(run, "player_low", origin, "生命濒危")
+	visuals.damage_text(player_point(run) + Vector3.UP * 0.50, amount, tick, Color("f68172"))
+
+
+func consume_explosive(cell: Vector2i, id: String, run: Dictionary) -> Dictionary:
+	if not growth.item_available(run, id) or growth.get_item(run, id).get("content_id") != "item.explosive":
+		return Rules.result(false, "没有可用的炸药")
+	var toss := throw_explosive(cell, run)
+	if toss["ok"]:
+		growth.consume(run, id)
+	return toss
+
+
+func throw_explosive(cell: Vector2i, run: Dictionary) -> Dictionary:
+	if not world.inside(cell) or not world.is_explored(cell):
+		return Rules.result(false, "投掷落点必须已经探索")
+	var from := player_point(run) + Vector3.UP * 0.49
+	var target: Vector3 = world.surface_center(cell) + Vector3.UP * 0.11
+	if Rules.planar_distance(from, target) > float(Rules.BLAST["range"]) or absf(from.y - target.y) > 1.9:
+		return Rules.result(false, "落点超出炸药的五格投掷范围")
+	if world.cell_kind(cell) == "water":
+		return Rules.result(false, "请选择有地面支撑的落点")
+	var payload := {"id": next_id("blast"), "kind": "blast", "from": from, "to": target, "start": tick,
+		"until": tick + int(Rules.BLAST["flight"]), "last": from}
+	jobs.append(payload)
+	visuals.pulse(target, float(Rules.BLAST["radius"]), Color("f5bc61"), tick, int(Rules.BLAST["flight"]))
+	return {"ok": true, "message": "炸药已投掷", "id": payload["id"]}
+
+
+func launch_ranged(from: Vector3, aim: Vector3, target: String, damage: float, shooter: String) -> void:
+	var span := from.distance_to(aim)
+	var duration := maxi(10, ceili(span * 100.0 / Rules.RANGED_SPEED))
+	jobs.append({"id": next_id("bolt"), "kind": "bolt", "from": from, "to": aim, "damage": damage, "target": target,
+		"source": shooter, "start": tick, "until": tick + duration, "last": from})
+
+
+func projectile_position(projectile: Dictionary, time: int) -> Vector3:
+	var from: Vector3 = projectile["from"]
+	var to: Vector3 = projectile["to"]
+	var fraction := clampf(float(time - int(projectile["start"])) / maxf(1.0, float(projectile["until"] - projectile["start"])), 0.0, 1.0)
+	var position := from.lerp(to, fraction)
+	if projectile["kind"] == "blast":
+		position.y += 4.0 * float(Rules.BLAST["height"]) * fraction * (1.0 - fraction)
+	return position
+
+
+func step_jobs(run: Dictionary) -> void:
+	for index: int in range(jobs.size() - 1, -1, -1):
+		var job := jobs[index]
+		var previous: Vector3 = job["last"]
+		var aim := projectile_position(job, tick)
+		var block: Dictionary = world.trace_ray(previous, aim)
+		var collision := float(block.get("fraction", INF))
+		var finished := tick >= int(job["until"])
+		if job["kind"] == "blast":
+			if finished or collision < INF:
+				resolve_blast(block.get("position", aim), run)
+				jobs.remove_at(index)
+				continue
+		else:
+			if resolve_bolt(job, previous, aim, block, finished, run) or finished or collision < INF:
+				jobs.remove_at(index)
+				continue
+		job["last"] = aim
+
+
+func resolve_blast(point: Vector3, run: Dictionary) -> void:
+	var radius := float(Rules.BLAST["radius"])
+	visuals.pulse(point, radius, Rules.IMPACT_TINT, tick, 28)
+	var center: Vector2i = world.cell_at(point)
+	for z: int in range(-2, 3):
+		for x: int in range(-2, 3):
+			var cell := center + Vector2i(x, z)
+			if not world.inside(cell) or world.cell_kind(cell) != "soil":
+				continue
+			var target: Vector3 = world.center(cell)
+			var closest := Vector3(clampf(point.x, target.x - 0.43, target.x + 0.43), target.y + 0.38, clampf(point.z, target.z - 0.43, target.z + 0.43))
+			if point.distance_to(closest) <= radius and structures.reaches_soil(point, cell):
+				damage_soil(cell, float(Rules.BLAST["soil_damage"]), "explosive", run)
+	for enemy: Dictionary in forces.nearby(point, radius + 0.35):
+		var body: Vector3 = forces.aim_position(enemy)
+		if point.distance_to(body) <= radius and world.clear_ray(point, body):
+			forces.damage_enemy(String(enemy["id"]), float(Rules.BLAST["enemy_damage"]), "explosive", point, run)
+	if forces.camp_alive() and point.distance_to(forces.camp_point()) <= radius and world.clear_ray(point, forces.camp_point()):
+		forces.damage_camp(float(Rules.BLAST["enemy_damage"]), point, run)
+
+
+func resolve_bolt(job: Dictionary, previous: Vector3, aim: Vector3, block: Dictionary, finished: bool, run: Dictionary) -> bool:
+	var id: String = job["target"]
+	var damage := float(job["damage"])
+	var limit := float(block.get("fraction", INF))
+	var body := player_point(run) + Vector3.UP * 0.43
+	if id == "player":
+		var t := Rules.body_contact(previous, aim, body, Rules.PLAYER_RADIUS + 0.05)
+		if t < limit:
+			damage_player(damage, job["from"], run, "ranged")
+			return true
+		return false
+	var target: Dictionary = structures.by_id.get(id, {})
+	if not target.is_empty():
+		var trace_cell: Vector2i = block.get("cell", Rules.NO_CELL)
+		if (finished and block.is_empty()) or (trace_cell == target["cell"] and block.get("kind") == "building"):
+			structures.damage(id, damage, run)
+			return true
+	var enemy: Dictionary = forces.units.get(id, {})
+	if not enemy.is_empty():
+		var t := Rules.body_contact(previous, aim, forces.aim_position(enemy), float(Rules.ENEMIES[enemy["kind"]]["radius"]) + 0.05)
+		if t < limit:
+			forces.damage_enemy(id, damage, "enemy", job["from"], run)
+			return true
+	return false
+
+
+func discard_deployed_item(run: Dictionary, id: String) -> void:
+	var items: Dictionary = run.get("items", {})
+	if items.get(id, {}).get("location") == "deployed":
+		items.erase(id)
+
+
+func drop_card(run: Dictionary, card: Dictionary) -> void:
+	if not run.has("combat_drops"):
+		run["combat_drops"] = []
+	run["combat_drops"].append(card)
+
+
+func drop_location(cell: Vector2i, preferred: Vector3 = Rules.DEFAULT_POSE) -> Vector3:
+	if world.floor_support(cell) == "ground" and world.is_walkable(cell):
+		return world.center(cell)
+	if preferred != Rules.DEFAULT_POSE and world.can_reach_near(preferred, cell):
+		return preferred
+	for shift: Vector2i in Rules.DIRECTIONS:
+		var near := cell + shift
+		if world.is_walkable(near) and world.same_platform(cell, near):
+			return world.center(near)
+	return world.surface_center(cell)
+
+
+func roll_drop() -> float:
+	drop_rng = (1664525 * drop_rng + 1013904223) & 0xffffffff
+	return float(drop_rng) / 4294967296.0
+
+
+func drop_fragment(run: Dictionary, position: Vector3, kind: String, source: String) -> void:
+	if kind == "boss.reward":
+		drop_boss_reward(run, position, source)
+		return
+	var forms := Content.FORMS.keys()
+	var selection := mini(forms.size() - 1, floori(roll_drop() * forms.size()))
+	drop_card(run, {"kind": "blueprint", "content_id": forms[selection], "source_id": "%s.combat.%s.0" % [run.get("map_instance_id", "map.local"), source],
+		"position": Rules.write_position(position), "rarity": 1})
+
+
+func drop_boss_reward(run: Dictionary, position: Vector3, source: String) -> void:
+	var site_id := String(forces.boss_site.get("id", "red.siege"))
+	var rewards: Array = forces.boss_site.get("reward_ids", []).duplicate()
+	rewards.append("item.title.warden")
+	for index: int in rewards.size():
+		var id: String = rewards[index]
+		var kind := "title" if id == "item.title.warden" else Content.kind_for(id)
+		if kind.is_empty():
+			continue
+		drop_card(run, {"kind": kind, "content_id": id, "source_id": "%s.combat.%s.%d" % [run.get("map_instance_id", "map.local"), source, index],
+			"position": Rules.write_position(position + Vector3(float(index) * 0.11, 0.0, 0.0)), "rarity": 1})
+	if not run.has("consumed_sites"):
+		run["consumed_sites"] = {}
+	run["consumed_sites"][site_id] = true
+	world.set_poi_consumed(site_id, true)
+	run["warden_defeated"] = true
+
+
+func register_reveal(area: Dictionary) -> void:
+	if world.has_method("reveal_area"):
+		world.reveal_area(area["center"], float(area["radius"]), int(area["until"]))
+	visuals.pulse(area["center"], float(area["radius"]), Color("d7bb66"), tick, maxi(1, int(area["until"]) - tick))
+
+
+func reduce_flash() -> bool:
+	return bool(options.get("low_flash", false))
+
+
+func float_density() -> int:
+	return int(options.get("float_density", 12))
+
+
+func float_font() -> int:
+	return int(options.get("float_font", 27))
+
+
+func snapshot() -> Dictionary:
+	return pack({"version": SaveState.VERSION, "serial": serial, "tick": tick, "drop_rng": drop_rng,
+		"structures": structures.state(), "forces": forces.state(), "jobs": jobs, "fallback_weapons": fallback_weapons})
+
+
+static func validate_snapshot(encoded: Variant) -> bool:
+	return SaveState.validate(encoded)
+
+
+func restore(encoded: Dictionary) -> bool:
+	if not validate_snapshot(encoded):
+		return false
+	var state: Dictionary = unpack(encoded)
+	if not compatible_with_world(state):
+		return false
+	serial = int(state.get("serial", 0))
+	tick = int(state.get("tick", run_ref.get("tick", 0)))
+	drop_rng = int(state.get("drop_rng", drop_rng))
+	jobs.assign(state.get("jobs", []))
+	fallback_weapons = state.get("fallback_weapons", {})
+	forces.restore(state["forces"])
+	structures.restore(state["structures"])
+	visuals.restore_telegraphs(forces.units)
+	return true
+
+
+func compatible_with_world(data: Dictionary) -> bool:
+	var camp: Dictionary = data["forces"]["camp"]
+	if camp["cell"] != world.cell_at(world.camp_position()) or int(data["tick"]) != int(run_ref.get("tick", data["tick"])):
+		return false
+	if not (camp["position"] as Vector3).is_equal_approx(world.camp_position()):
+		return false
+	var closed: Dictionary = {}
+	for building: Dictionary in data["structures"]["buildings"]:
+		var support: String = world.floor_support(building["cell"])
+		if support not in ["ground", "soil"] or (building["kind"] != "tower" and support != "ground") or (camp["phase"] != "destroyed" and building["cell"] == camp["cell"]):
+			return false
+		if world.is_landing_core(building["cell"]):
+			return false
+		if building["kind"] == "wall" and building["door"] == "closed":
+			closed[building["cell"]] = true
+	for module: Dictionary in data["structures"]["modules"]:
+		if String(world.floor_support(module["cell"])) not in ["ground", "soil"] or world.is_landing_core(module["cell"]):
+			return false
+	for unit: Dictionary in data["forces"]["units"].values():
+		var point: Vector3 = unit["position"]
+		if closed.has(unit["cell"]) or world.cell_kind(unit["cell"]) != "ground" or absf(point.y - float(world.height_at(point))) > 0.15:
+			return false
+	return true
+
+
+func pack(value: Variant) -> Variant:
+	if value is Vector2i:
+		return {"@cell": [value.x, value.y]}
+	if value is Vector3:
+		return {"@position": Rules.write_position(value)}
+	if value is Dictionary:
+		var mapped := {}
+		for key: Variant in value:
+			var storage_key := "@cell/%d/%d" % [key.x, key.y] if key is Vector2i else String(key)
+			if storage_key == "muzzles":
+				continue
+			mapped[storage_key] = pack(value[key])
+		return mapped
+	if value is Array:
+		var result: Array = []
+		for entry: Variant in value:
+			result.append(pack(entry))
+		return result
+	return value
+
+
+func unpack(value: Variant) -> Variant:
+	if value is Dictionary:
+		if value.has("@cell"):
+			return Rules.read_cell(value["@cell"])
+		if value.has("@position"):
+			return Rules.read_position(value["@position"])
+		var result := {}
+		for key: String in value:
+			var decoded: Variant = key
+			if key.begins_with("@cell/"):
+				decoded = Vector2i(int(key.get_slice("/", 1)), int(key.get_slice("/", 2)))
+			result[decoded] = unpack(value[key])
+		return result
+	if value is Array:
+		var result: Array = []
+		for entry: Variant in value:
+			result.append(unpack(entry))
+		return result
+	return valu

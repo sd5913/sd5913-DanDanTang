@@ -1,0 +1,956 @@
+extends Node3D
+## Single-surface 3D world and the authoritative facts that collision, aiming and fog share.
+const Layout = preload("res://scripts/world/world_layout.gd")
+const Navigation = preload("res://scripts/navigation/grid_navigation.gd")
+const Presentation = preload("res://scripts/world/world_presentation.gd")
+const SAVE_VERSION := 1
+const DEFAULT_VISION := 3.5
+const EPSILON := 0.00001
+const MOVE_HEIGHT_MARGIN := 0.65
+const TERRAIN_SOURCE_PLAYER := ["player", "explosive"]
+const TERRAIN_SOURCE_ENEMY := ["horde", "demon"]
+const TERRAIN_NAMES := ["ground", "soil", "rock", "water"]
+const BLOCK_MOVE := 1
+const BLOCK_RAY := 2
+const PROTECT_SOIL := 4
+
+@export var render_geometry := true
+var width: int = Layout.WIDTH
+var height: int = Layout.HEIGHT
+var terrain_revision := 0
+var visibility_revision := 0
+var layout_fingerprint := ""
+
+var _layout: Layout
+var _navigation := Navigation.new()
+var _presentation: Presentation
+var _kind := PackedByteArray()
+var _soil := PackedFloat64Array()
+var _edges := PackedInt32Array()
+var _region := PackedInt32Array()
+var _flags := PackedByteArray()
+var _building_ids: Dictionary = {}
+var _soil_changes: Dictionary = {}
+var _consumed: Dictionary = {}
+var _landing := Layout.INVALID
+
+var _explored := PackedByteArray()
+var _visible_mask := PackedByteArray()
+var _observed_kind := PackedByteArray()
+var _seen_now := PackedInt32Array()
+var _known_ids:=PackedInt32Array()
+var _reveals: Array[Dictionary] = []
+var _last_view := Vector3.INF
+var _last_radius := -1.0
+var _last_seen_terrain := -1
+var _visibility_pending := false
+var _view_tick := 0
+
+
+func setup(seed_value: int, tier: int) -> void:
+	_install(Layout.new(seed_value, tier), {})
+	if not layout_validation().valid:
+		var fallback := Layout.new(12, tier)
+		fallback.seed_requested = seed_value
+		fallback.used_fallback = true
+		_install(fallback, {})
+	tick_visibility(spawn_position(), DEFAULT_VISION, 0)
+	_build_presentation()
+
+
+func _install(layout: Layout, soil_changes: Dictionary) -> void:
+	_layout = layout
+	layout_fingerprint = layout.fingerprint
+	_kind = layout.kind.duplicate()
+	_soil.resize(Layout.SIZE)
+	for id in Layout.SIZE:
+		_soil[id] = Layout.SOIL_HP[layout.grade[id]]
+	for id: int in soil_changes:
+		_soil[id] = soil_changes[id]
+		if _soil[id] == 0.0:
+			_kind[id] = Layout.Terrain.GROUND
+	_soil_changes = soil_changes
+	_building_ids.clear()
+	_flags.resize(Layout.SIZE)
+	_flags.fill(0)
+	_landing = Layout.INVALID
+	_consumed.clear()
+	_setup_edges()
+	_setup_regions()
+	_navigation.configure(_edges, _kind, _soil)
+	_explored.resize(Layout.SIZE)
+	_explored.fill(0)
+	_known_ids.clear()
+	_visible_mask.resize(Layout.SIZE)
+	_visible_mask.fill(0)
+	_observed_kind.resize(Layout.SIZE)
+	_observed_kind.fill(0)
+	_seen_now.clear()
+	_reveals.clear()
+	_last_view = Vector3.INF
+	_last_radius = -1.0
+	_last_seen_terrain = -1
+	_view_tick = 0
+	terrain_revision += 1
+	visibility_revision += 1
+	if is_instance_valid(_presentation):
+		_presentation.free()
+		_presentation = null
+
+
+func _build_presentation() -> void:
+	if not render_geometry or not is_inside_tree():
+		return
+	_presentation = Presentation.new()
+	_presentation.name = "Terrain"
+	add_child(_presentation)
+	_presentation.setup(_layout, _kind, _soil, _explored, _visible_mask)
+	for id: String in _consumed:
+		_presentation.set_poi_consumed(id, true)
+
+
+func spawn_position() -> Vector3:
+	return center(Layout.START)
+
+
+func camp_position() -> Vector3:
+	return center(Layout.CAMP)
+
+
+func north_position() -> Vector3:
+	return center(Layout.NORTH_STATION)
+
+
+func camp_staging_cells() -> Array[Vector2i]:
+	return _layout.rally_cells.duplicate()
+
+
+func camp_exit_cells() -> Array[Vector2i]:
+	return _layout.exits.duplicate()
+
+
+func inside(cell: Vector2i) -> bool:
+	return Layout.inside(cell)
+
+
+func cell_at(pos: Vector3) -> Vector2i:
+	if not pos.is_finite():
+		return Layout.INVALID
+	return Vector2i(floori(pos.x), floori(pos.z))
+
+
+func center(cell: Vector2i) -> Vector3:
+	if not inside(cell):
+		return Vector3.INF
+	var id := Layout.index(cell)
+	var y := Layout.support_height(_layout.level[id], _layout.slopes[id], 0.5, 0.5)
+	return Vector3(cell.x + 0.5, y, cell.y + 0.5)
+
+
+func height_at(pos: Vector3) -> float:
+	var cell := cell_at(pos)
+	if not inside(cell):
+		return 0.0
+	var id := Layout.index(cell)
+	return Layout.support_height(_layout.level[id], _layout.slopes[id], pos.x - cell.x, pos.z - cell.y)
+
+
+func surface_center(cell: Vector2i) -> Vector3:
+	var point := center(cell)
+	if point.is_finite():
+		point.y += _terrain_rise(Layout.index(cell))
+	return point
+
+
+func cell_kind(cell: Vector2i) -> String:
+	if not inside(cell):
+		return "outside"
+	return TERRAIN_NAMES[_kind[Layout.index(cell)]]
+
+
+func soil_grade(cell: Vector2i) -> int:
+	if not inside(cell):
+		return 0
+	var id := Layout.index(cell)
+	return _layout.grade[id] if _soil[id] > 0.0 else 0
+
+
+func soil_hp(cell: Vector2i) -> float:
+	return _soil[Layout.index(cell)] if inside(cell) else 0.0
+
+
+func soil_max_hp(cell: Vector2i) -> float:
+	return Layout.SOIL_HP[soil_grade(cell)]
+
+
+func zone_at(cell: Vector2i) -> int:
+	return _layout.zone[Layout.index(cell)] if inside(cell) else 0
+
+
+func is_highland(cell: Vector2i) -> bool:
+	if not inside(cell):
+		return false
+	var id := Layout.index(cell)
+	return _layout.level[id] > 0 and _layout.slopes[id] == Layout.Slope.FLAT
+
+
+func is_plain(cell: Vector2i) -> bool:
+	return inside(cell) and _layout.biome[Layout.index(cell)] == Layout.Biome.PLAIN
+
+
+func floor_support(cell: Vector2i) -> String:
+	if not inside(cell):
+		return ""
+	var id := Layout.index(cell)
+	if _layout.slopes[id] != Layout.Slope.FLAT or _kind[id] > Layout.Terrain.SOIL:
+		return ""
+	return TERRAIN_NAMES[_kind[id]]
+
+
+func same_platform(a: Vector2i, b: Vector2i) -> bool:
+	if floor_support(a).is_empty() or floor_support(b).is_empty():
+		return false
+	var a_id := Layout.index(a)
+	var b_id := Layout.index(b)
+	if a == b:
+		return true
+	# The element caller checks one orthogonal link at a time.
+	var delta := b - a
+	var direction := Layout.DIRECTIONS.find(delta)
+	return direction >= 0 and _edges[a_id * 4 + direction] == b_id
+
+
+func is_walkable(cell: Vector2i) -> bool:
+	return inside(cell) and _walkable(Layout.index(cell))
+
+
+func _walkable(id: int) -> bool:
+	return _kind[id] == Layout.Terrain.GROUND and (_flags[id] & BLOCK_MOVE) == 0
+
+
+func can_move(from_pos: Vector3, to_pos: Vector3, radius: float = 0.0) -> bool:
+	if not _move_sweep(from_pos, to_pos):
+		return false
+	if radius <= 0.0:
+		return true
+	for dir: Vector2i in Layout.DIRECTIONS:
+		var offset := Vector3(dir.x, 0.0, dir.y) * radius
+		if not _move_sweep(from_pos + offset, to_pos + offset):
+			return false
+	return true
+
+
+func _move_sweep(from: Vector3, to: Vector3) -> bool:
+	var cell := cell_at(from)
+	var destination := cell_at(to)
+	if not is_walkable(cell) or not is_walkable(destination):
+		return false
+	if cell == destination:
+		return true
+	var path := to - from
+	var step_x := int(signf(path.x))
+	var step_z := int(signf(path.z))
+	var advance_x := INF if step_x == 0 else absf(1.0 / path.x)
+	var advance_z := INF if step_z == 0 else absf(1.0 / path.z)
+	var next_x := INF if step_x == 0 else (cell.x + int(step_x > 0) - from.x) / path.x
+	var next_z := INF if step_z == 0 else (cell.y + int(step_z > 0) - from.z) / path.z
+	while cell != destination:
+		if cell.x == destination.x:
+			next_x = INF
+		if cell.y == destination.y:
+			next_z = INF
+		if absf(next_x - next_z) <= EPSILON:
+			var horizontal := cell + Vector2i(step_x, 0)
+			var vertical := cell + Vector2i(0, step_z)
+			var diagonal := cell + Vector2i(step_x, step_z)
+			if not _step_open(cell, horizontal) or not _step_open(cell, vertical):
+				return false
+			if not _step_open(horizontal, diagonal) or not _step_open(vertical, diagonal):
+				return false
+			cell = diagonal
+			next_x += advance_x
+			next_z += advance_z
+		else:
+			var next := cell
+			if next_x < next_z:
+				next.x += step_x
+				next_x += advance_x
+			else:
+				next.y += step_z
+				next_z += advance_z
+			if not _step_open(cell, next):
+				return false
+			cell = next
+	return true
+
+
+func _step_open(from: Vector2i, to: Vector2i) -> bool:
+	return is_walkable(to) and _connected_edge(from, to)
+
+
+func _connected_edge(from: Vector2i, to: Vector2i) -> bool:
+	if not inside(from) or not inside(to):
+		return false
+	var direction := Layout.DIRECTIONS.find(to - from)
+	return direction >= 0 and _edges[Layout.index(from) * 4 + direction] == Layout.index(to)
+
+
+func can_reach_near(from: Vector3, cell: Vector2i) -> bool:
+	var at := cell_at(from)
+	if not is_walkable(at) or not inside(cell) or absf(from.y - height_at(from)) > MOVE_HEIGHT_MARGIN:
+		return false
+	if at == cell:
+		return true
+	var delta := cell - at
+	if absi(delta.x) + absi(delta.y) == 1:
+		return _connected_edge(at, cell)
+	if absi(delta.x) != 1 or absi(delta.y) != 1:
+		return false
+	for middle in [at + Vector2i(delta.x, 0), at + Vector2i(0, delta.y)]:
+		if _step_open(at, middle) and _connected_edge(middle, cell):
+			return true
+	return false
+
+
+func can_dig_from(from: Vector3, cell: Vector2i, reach: float = 0.25) -> bool:
+	var at := cell_at(from)
+	if soil_hp(cell) <= 0.0 or not is_walkable(at) or not _connected_edge(at, cell):
+		return false
+	if absf(from.y - height_at(from)) > MOVE_HEIGHT_MARGIN:
+		return false
+	var target := Vector2(clampf(from.x, cell.x, cell.x + 1.0), clampf(from.z, cell.y, cell.y + 1.0))
+	return target.distance_squared_to(Vector2(from.x, from.z)) <= reach * reach
+
+
+func _setup_edges() -> void:
+	_edges.resize(Layout.SIZE * 4)
+	_edges.fill(-1)
+	for y in height:
+		for x in width:
+			var cell := Vector2i(x, y)
+			var id := Layout.index(cell)
+			if x + 1 < width and _surfaces_join(id, id + 1, true):
+				_edges[id * 4 + 1] = id + 1
+				_edges[(id + 1) * 4 + 3] = id
+			if y + 1 < height and _surfaces_join(id, id + width, false):
+				_edges[id * 4 + 2] = id + width
+				_edges[(id + width) * 4] = id
+
+
+func _surfaces_join(a: int, b: int, across_x: bool) -> bool:
+	var first_slope := _layout.slopes[a]
+	var second_slope := _layout.slopes[b]
+	if first_slope == Layout.Slope.FLAT and second_slope == Layout.Slope.FLAT:
+		return _layout.level[a] == _layout.level[b]
+	if across_x:
+		return is_equal_approx(_support(a, 1.0, 0.0), _support(b, 0.0, 0.0)) \
+			and is_equal_approx(_support(a, 1.0, 1.0), _support(b, 0.0, 1.0))
+	return is_equal_approx(_support(a, 0.0, 1.0), _support(b, 0.0, 0.0)) \
+		and is_equal_approx(_support(a, 1.0, 1.0), _support(b, 1.0, 0.0))
+
+
+func _setup_regions() -> void:
+	_region.resize(Layout.SIZE)
+	_region.fill(-1)
+	var pocket := 0
+	for id in Layout.SIZE:
+		if _region[id] >= 0 or _kind[id] > Layout.Terrain.SOIL:
+			continue
+		var frontier := PackedInt32Array([id])
+		_region[id] = pocket
+		var cursor := 0
+		while cursor < frontier.size():
+			var here := frontier[cursor]
+			cursor += 1
+			for direction in 4:
+				var adjacent := _edges[here * 4 + direction]
+				if adjacent >= 0 and _region[adjacent] < 0 and _kind[adjacent] <= Layout.Terrain.SOIL:
+					_region[adjacent] = pocket
+					frontier.append(adjacent)
+		pocket += 1
+
+
+func _support(id: int, local_x: float, local_z: float) -> float:
+	return Layout.support_height(_layout.level[id], _layout.slopes[id], local_x, local_z)
+
+
+func _terrain_rise(id: int) -> float:
+	if _kind[id] == Layout.Terrain.WATER:
+		return -Layout.WATER_DEPTH
+	return Layout.obstacle_height(_kind[id], _layout.grade[id])
+
+
+func set_building(cell: Vector2i, id: String, blocks_move: bool = false, blocks_ray: bool = false,
+		protects_soil: bool = false) -> void:
+	if not inside(cell) or id.is_empty():
+		return
+	var slot := Layout.index(cell)
+	var existing: String = _building_ids.get(slot, "")
+	if not existing.is_empty() and existing != id:
+		return
+	var flags := int(blocks_move) * BLOCK_MOVE | int(blocks_ray) * BLOCK_RAY | int(protects_soil) * PROTECT_SOIL
+	if existing == id and _flags[slot] == flags:
+		return
+	_building_ids[slot] = id
+	_flags[slot] = flags
+	terrain_revision += 1
+	_navigation.change_cell(slot, _kind[slot], _soil[slot], blocks_move)
+
+
+func clear_building(cell: Vector2i, id: String) -> void:
+	if not inside(cell):
+		return
+	var slot := Layout.index(cell)
+	if _building_ids.get(slot) != id:
+		return
+	_building_ids.erase(slot)
+	_flags[slot] = 0
+	terrain_revision += 1
+	_navigation.change_cell(slot, _kind[slot], _soil[slot], false)
+
+
+func building_at(cell: Vector2i) -> String:
+	return _building_ids.get(Layout.index(cell), "") if inside(cell) else ""
+
+
+func placement_reason(cell: Vector2i, kind: String) -> String:
+	if not inside(cell):
+		return "outside"
+	if not is_cell_visible(cell):
+		return "not_visible"
+	var id := Layout.index(cell)
+	if _layout.reserved[id] > 0 or _inside_landing(cell):
+		return "reserved"
+	if _building_ids.has(id):
+		return "occupied"
+	var support := floor_support(cell)
+	if support.is_empty():
+		return "terrain"
+	if support == "soil" and kind not in ["tower", "module", "building.tower", "building.basic_tower"]:
+		return "needs_ground"
+	return ""
+
+
+func tower_muzzles(cell: Vector2i) -> PackedVector3Array:
+	var candidates := PackedVector3Array()
+	var support := floor_support(cell)
+	if support.is_empty():
+		return candidates
+	var origin := center(cell)
+	if support == "ground":
+		candidates.append(origin + Vector3.UP * 0.66)
+		return candidates
+	for dir: Vector2i in Layout.DIRECTIONS:
+		var adjacent := cell + dir
+		if not is_walkable(adjacent) or not _connected_edge(cell, adjacent):
+			continue
+		candidates.append(origin + Vector3(dir.x * 0.515, 0.73, dir.y * 0.515))
+	return candidates
+
+
+func dig(cell: Vector2i, amount: float, source: String) -> Dictionary:
+	var id := Layout.index(cell)
+	var result := {
+		"ok": false, "reason": "", "cell": cell, "hp": soil_hp(cell), "max_hp": soil_max_hp(cell),
+		"destroyed": false, "reward": 0, "old_support": floor_support(cell), "new_support": floor_support(cell),
+		"building_id": building_at(cell),
+	}
+	if not inside(cell) or _kind[id] != Layout.Terrain.SOIL:
+		result.reason = "not_soil"
+		return result
+	if not is_finite(amount) or amount <= 0.0:
+		result.reason = "invalid_damage"
+		return result
+	var is_player := source in TERRAIN_SOURCE_PLAYER
+	if not is_player and source not in TERRAIN_SOURCE_ENEMY:
+		result.reason = "invalid_source"
+		return result
+	if is_player and (_flags[id] & PROTECT_SOIL) != 0:
+		result.reason = "tower_foundation"
+		return result
+
+	var remaining := snappedf(maxf(0.0, _soil[id] - amount), 0.001)
+	if remaining == _soil[id]:
+		result.reason = "invalid_damage"
+		return result
+	_soil[id] = remaining
+	_soil_changes[id] = remaining
+	result.ok = true
+	result.hp = remaining
+	if remaining == 0.0:
+		var grade := _layout.grade[id]
+		_kind[id] = Layout.Terrain.GROUND
+		terrain_revision += 1
+		result.destroyed = true
+		result.new_support = "ground"
+		result.reward = Layout.SOIL_REWARD[grade] if is_player else 0
+	_navigation.change_cell(id, _kind[id], remaining, (_flags[id] & BLOCK_MOVE) != 0)
+	if is_instance_valid(_presentation):
+		_presentation.soil_changed(cell, _kind[id], remaining)
+	return result
+
+
+func clear_ray(a: Vector3, b: Vector3) -> bool:
+	if not inside(cell_at(a)) or not inside(cell_at(b)):
+		return false
+	return _trace_columns(a, b, -1).x >= 1.0 - EPSILON
+
+
+func trace_ray(a: Vector3, b: Vector3, ignore_cell: Vector2i = Layout.INVALID) -> Dictionary:
+	var ignore_id := Layout.index(ignore_cell) if inside(ignore_cell) else -1
+	var hit := _trace_columns(a, b, ignore_id)
+	if hit.x == INF:
+		return {}
+	var cell := Vector2i(roundi(hit.y), roundi(hit.z))
+	var point := a.lerp(b, hit.x)
+	var id := Layout.index(cell)
+	var shape := _support(id, point.x - cell.x, point.z - cell.y) + _terrain_rise(id)
+	var kind: String = TERRAIN_NAMES[_kind[id]]
+	if id != ignore_id and (_flags[id] & BLOCK_RAY) != 0 and point.y > shape + EPSILON:
+		kind = "building"
+	return {
+		"cell": cell, "kind": kind, "position": point, "fraction": hit.x,
+		"building_id": _building_ids.get(id, "") if kind == "building" else "",
+	}
+
+
+func pick_surface(ray_origin: Vector3, ray_dir: Vector3) -> Vector3:
+	if ray_dir.length_squared() <= EPSILON:
+		return Vector3.INF
+	var end := ray_origin + ray_dir.normalized() * 256.0
+	var trace := _trace_columns(ray_origin, end, -1)
+	if trace.x == INF:
+		return Vector3.INF
+	var result := ray_origin.lerp(end, trace.x)
+	result.x = clampf(result.x, trace.y + 0.0001, trace.y + 0.9999)
+	result.z = clampf(result.z, trace.z + 0.0001, trace.z + 0.9999)
+	return result
+
+
+func _trace_columns(a: Vector3, b: Vector3, ignore_id: int) -> Vector3:
+	if not a.is_finite() or not b.is_finite():
+		return Vector3.INF
+	var path := b - a
+	var bounds := Vector2(0.0, 1.0)
+	if not inside(cell_at(a)) or not inside(cell_at(b)):
+		bounds = _clip_to_map(a, path)
+		if bounds.x > bounds.y:
+			return Vector3.INF
+	var segment_start := a + path * bounds.x
+	var cell := Vector2i(clampi(floori(segment_start.x), 0, width - 1), clampi(floori(segment_start.z), 0, height - 1))
+	var step_x := int(signf(path.x))
+	var step_z := int(signf(path.z))
+	var advance_x := INF if step_x == 0 else absf(1.0 / path.x)
+	var advance_z := INF if step_z == 0 else absf(1.0 / path.z)
+	var next_x := INF if step_x == 0 else (cell.x + int(step_x > 0) - a.x) / path.x
+	var next_z := INF if step_z == 0 else (cell.y + int(step_z > 0) - a.z) / path.z
+	var t := bounds.x
+	while t <= bounds.y and inside(cell):
+		var end := minf(minf(next_x, next_z), bounds.y)
+		var hit := _column_hit(a, path, cell, t, end, ignore_id)
+		if hit != INF:
+			return Vector3(hit, cell.x, cell.y)
+		if end >= bounds.y:
+			break
+		if absf(next_x - next_z) <= EPSILON:
+			var neighbors := [cell + Vector2i(step_x, 0), cell + Vector2i(0, step_z)]
+			for corner: Vector2i in neighbors:
+				if inside(corner) and _column_hit(a, path, corner, end, end, ignore_id) != INF:
+					return Vector3(end, corner.x, corner.y)
+			cell += Vector2i(step_x, step_z)
+			next_x += advance_x
+			next_z += advance_z
+		elif next_x < next_z:
+			cell.x += step_x
+			next_x += advance_x
+		else:
+			cell.y += step_z
+			next_z += advance_z
+		t = end
+	return Vector3.INF
+
+
+func _clip_to_map(a: Vector3, path: Vector3) -> Vector2:
+	var bounds := Vector2(0.0, 1.0)
+	for axis in [0, 2]:
+		var limit: int = width if axis == 0 else height
+		if is_zero_approx(path[axis]):
+			if a[axis] < 0.0 or a[axis] >= limit:
+				return Vector2(1.0, 0.0)
+			continue
+		var start: float = -a[axis] / path[axis]
+		var end: float = (float(limit) - a[axis]) / path[axis]
+		bounds.x = maxf(bounds.x, minf(start, end))
+		bounds.y = minf(bounds.y, maxf(start, end))
+	return bounds
+
+
+func _column_hit(a: Vector3, delta: Vector3, cell: Vector2i, start: float, end: float, ignore: int) -> float:
+	var id := Layout.index(cell)
+	var lift := _terrain_rise(id)
+	if id != ignore and (_flags[id] & BLOCK_RAY) != 0:
+		lift += 1.25
+	var from := a + delta * start
+	var depth := _support(id, from.x - cell.x, from.z - cell.y) + lift - from.y
+	if depth > EPSILON:
+		return start
+	var to := a + delta * end
+	var end_depth := _support(id, to.x - cell.x, to.z - cell.y) + lift - to.y
+	if end_depth >= -EPSILON and end_depth > depth + EPSILON:
+		return lerpf(start, end, clampf(-depth / (end_depth - depth), 0.0, 1.0))
+	return INF
+
+
+func next_step(from: Vector2i, goal: Vector2i, dig_dps: float = 0.0, move_speed: float = 3.0) -> Vector2i:
+	if not inside(from) or not inside(goal):
+		return from
+	var step := _navigation.next_step(Layout.index(from), Layout.index(goal), dig_dps, move_speed)
+	return Layout.coordinate(step)
+
+
+func tick_navigation(budget: int = 112) -> int:
+	return _navigation.tick(maxi(0, budget))
+
+
+func poi_sites() -> Array[Dictionary]:
+	return _layout.sites.duplicate(true)
+
+
+func red_zones() -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for site in _layout.sites:
+		if site.zone == 4 and site.kind in ["armory", "vault", "siege_boss"]:
+			result.append(site.duplicate(true))
+	return result
+
+
+func patrol_sites() -> Array[Dictionary]:
+	return _layout.patrols.duplicate(true)
+
+
+func route_cells() -> Dictionary:
+	return _layout.routes.duplicate(true)
+
+
+func layout_validation() -> Dictionary:
+	var start_region := _region[Layout.index(Layout.START)]
+	var north_reachable := start_region >= 0 and start_region == _region[Layout.index(Layout.NORTH_STATION)]
+	var reachable_landings := landing_candidates(spawn_position()).size()
+	var valid_routes: Dictionary = {}
+	for route: String in _layout.routes:
+		var cells: Array[Vector2i] = _layout.routes[route]
+		var usable: bool = cells.front() == Layout.START and cells.back() == Layout.NORTH_STATION
+		for i in range(1, cells.size()):
+			if not _connected_edge(cells[i - 1], cells[i]) or _kind[Layout.index(cells[i])] > Layout.Terrain.SOIL:
+				usable = false
+				break
+		valid_routes[route] = usable
+	var missing: Array[String] = []
+	for site in _layout.sites:
+		if start_region != _region[Layout.index(site.cell)]:
+			missing.append(site.id)
+	var valid := north_reachable and reachable_landings > 0 and valid_routes.values().count(true) >= 2 and missing.is_empty()
+	return {
+		"valid": valid, "north_reachable": north_reachable, "landings": reachable_landings,
+		"routes": valid_routes, "unreachable_sites": missing, "fallback": _layout.used_fallback,
+	}
+
+
+func set_poi_consumed(id: String, consumed: bool = true) -> void:
+	if consumed:
+		_consumed[id] = true
+	else:
+		_consumed.erase(id)
+	if is_instance_valid(_presentation):
+		_presentation.set_poi_consumed(id, consumed)
+
+
+func landing_candidates(from: Vector3) -> Array[Vector2i]:
+	var result: Array[Vector2i] = []
+	var origin := cell_at(from)
+	if not inside(origin):
+		return result
+	var region_id := _region[Layout.index(origin)]
+	if region_id < 0:
+		return result
+	for pad in _layout.pads:
+		if _region[Layout.index(pad)] == region_id and _valid_pad(pad):
+			result.append(pad)
+	return result
+
+
+func reserve_landing(cell: Vector2i) -> bool:
+	if cell not in _layout.pads or not _valid_pad(cell):
+		return false
+	_landing = cell
+	return true
+
+
+func _inside_landing(cell: Vector2i) -> bool:
+	return _landing != Layout.INVALID and absi(cell.x - _landing.x) <= 1 and absi(cell.y - _landing.y) <= 1
+
+
+func is_landing_core(cell: Vector2i) -> bool:
+	return _inside_landing(cell)
+
+
+func _valid_pad(pad: Vector2i) -> bool:
+	var support := center(pad).y
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			var cell := pad + Vector2i(dx, dz)
+			if not is_walkable(cell) or _building_ids.has(Layout.index(cell)) or floor_support(cell) != "ground":
+				return false
+			if not is_equal_approx(center(cell).y, support):
+				return false
+	return true
+
+
+func perimeter_spawn_cells(target: Vector2i, away_from: Vector3, dig_dps: float = 0.0) -> Array[Vector2i]:
+	var related: Array[Vector2i] = []
+	for entrance in _layout.entrances:
+		var cell: Vector2i = entrance.cell
+		if entrance.pad != target or (entrance.requires_dig and dig_dps <= 0.0) or not is_walkable(cell):
+			continue
+		if center(cell).distance_squared_to(away_from) < 100.0:
+			continue
+		if _region[Layout.index(cell)] == _region[Layout.index(target)]:
+			related.append(cell)
+	return related
+
+
+func demon_spawn_cells(target: Vector2i, away_from: Vector3) -> Array[Vector2i]:
+	var result: Array[Vector2i] = []
+	for pad in _layout.pads:
+		if pad.distance_squared_to(target) <= 64:
+			continue
+		for cell in perimeter_spawn_cells(pad, away_from, 6.0):
+			result.append(cell)
+	return result
+
+
+func is_cell_visible(cell: Vector2i) -> bool:
+	return inside(cell) and _visible_mask[Layout.index(cell)] != 0
+
+
+func is_explored(cell: Vector2i) -> bool:
+	return inside(cell) and _explored[Layout.index(cell)] != 0
+
+
+func reveal_area(pos: Vector3, radius: float, expiry_tick: int) -> void:
+	if radius <= 0.0 or expiry_tick <= _view_tick or not inside(cell_at(pos)):
+		return
+	_reveals.append({"position": pos, "radius": radius, "expiry": expiry_tick})
+	_visibility_pending = true
+
+
+func tick_visibility(pos: Vector3, radius: float, tick: int = -1) -> void:
+	if not inside(cell_at(pos)):
+		return
+	if tick >= 0:
+		_view_tick = tick
+	for i in range(_reveals.size() - 1, -1, -1):
+		if _reveals[i].expiry <= _view_tick:
+			_reveals.remove_at(i)
+			_visibility_pending = true
+	if not _visibility_pending and _last_seen_terrain == terrain_revision and radius == _last_radius \
+			and _last_view.distance_squared_to(pos) < 0.0225:
+		return
+	_last_view = pos
+	_last_radius = radius
+	_last_seen_terrain = terrain_revision
+	_visibility_pending = false
+	for id in _seen_now:
+		_visible_mask[id] = 0
+	_seen_now.clear()
+	_sight_pocket(pos + Vector3.UP * 0.72, maxf(0.0, radius))
+	for reveal in _reveals:
+		_sight_pocket(reveal.position + Vector3.UP * 0.72, reveal.radius)
+	visibility_revision += 1
+	if is_instance_valid(_presentation):
+		_presentation.update_fog(_explored, _visible_mask)
+
+
+func _sight_pocket(eye: Vector3, radius: float) -> void:
+	var from := Vector2(eye.x, eye.z)
+	var radius_squared := radius * radius
+	var first_x := maxi(floori(eye.x - radius), 0)
+	var last_x := mini(ceili(eye.x + radius), width - 1)
+	var first_z := maxi(floori(eye.z - radius), 0)
+	var last_z := mini(ceili(eye.z + radius), height - 1)
+	for z in range(first_z, last_z + 1):
+		for x in range(first_x, last_x + 1):
+			if from.distance_squared_to(Vector2(x + 0.5, z + 0.5)) > radius_squared:
+				continue
+			var id := z * width + x
+			if _visible_mask[id] != 0:
+				continue
+			var target := surface_center(Vector2i(x, z)) + Vector3.UP * 0.08
+			var hit := _trace_columns(eye, target, -1)
+			if hit.x != INF and (roundi(hit.y) != x or roundi(hit.z) != z):
+				continue
+			_visible_mask[id] = 1
+			if _explored[id]==0: _known_ids.append(id)
+			_explored[id] = 1
+			_observed_kind[id] = _kind[id]
+			_seen_now.append(id)
+
+
+func minimap_updates(known_count:int,previous_visible:PackedInt32Array) -> Dictionary:
+	var dirty:=_known_ids.slice(clampi(known_count,0,_known_ids.size()))
+	dirty.append_array(previous_visible)
+	dirty.append_array(_seen_now)
+	var cells:=PackedInt32Array()
+	cells.resize(dirty.size())
+	for i in dirty.size():
+		var id:=dirty[i]
+		cells[i]=id | (int(_observed_kind[id])<<14) | (int(_visible_mask[id])<<17) | (int(_layout.level[id])<<18)
+	return {"cells":cells,"count":_known_ids.size(),"visible":_seen_now.duplicate(),"landmarks":known_landmarks()}
+
+func known_landmarks() -> Array[Dictionary]:
+	var markers:Array[Dictionary]=[]
+	for site in _layout.sites:
+		if is_explored(site.cell): markers.append({"id":site.id,"kind":site.kind,"cell":site.cell,"zone":site.zone})
+	if is_explored(Layout.NORTH_STATION): markers.append({"id":"north","kind":"north","cell":Layout.NORTH_STATION,"zone":3})
+	markers.append({"id":"start","kind":"start","cell":Layout.START,"zone":1})
+	return markers
+
+func minimap_snapshot() -> Dictionary:
+	var map_heights := PackedByteArray()
+	map_heights.resize(Layout.SIZE)
+	var map_zones := PackedByteArray()
+	map_zones.resize(Layout.SIZE)
+	for id in Layout.SIZE:
+		if _explored[id] != 0:
+			map_heights[id] = _layout.level[id]
+			map_zones[id] = _layout.zone[id]
+	var markers:=known_landmarks()
+	return {
+		"width": width, "height": height, "revision": visibility_revision,
+		"seen": _explored.duplicate(), "visible": _visible_mask.duplicate(), "kind": _observed_kind.duplicate(),
+		"height_map": map_heights, "zone": map_zones, "landmarks": markers,
+	}
+
+
+func snapshot() -> Dictionary:
+	var changes: Array[Array] = []
+	var ids := _soil_changes.keys()
+	ids.sort()
+	for id in ids:
+		changes.append([id, _soil_changes[id]])
+	var fog: Array[Array] = []
+	for id in Layout.SIZE:
+		if _explored[id] != 0:
+			fog.append([id, _observed_kind[id]])
+	var reveals: Array[Dictionary] = []
+	for reveal in _reveals:
+		var pos: Vector3 = reveal.position
+		reveals.append({"pos": [pos.x, pos.y, pos.z], "radius": reveal.radius, "expiry": reveal.expiry})
+	return {
+		"version": SAVE_VERSION, "generator": Layout.GENERATOR_ID, "generator_version": Layout.GENERATOR_VERSION,
+		"recipe_version": _layout.recipe_version, "fingerprint": layout_fingerprint, "tier": _layout.tier,
+		"requested_seed": _layout.seed_requested, "effective_seed": _layout.seed_effective, "fallback": _layout.used_fallback,
+		"random_algorithm": Layout.RANDOM_ID, "random_version": Layout.RANDOM_VERSION,
+		"random_states": _layout.random_states.duplicate(), "soil": changes, "fog": fog, "reveals": reveals,
+		"view_tick": _view_tick, "landing": [_landing.x, _landing.y], "consumed": _consumed.keys(),
+	}
+
+
+static func integral(value:Variant,low:int,high:int) -> bool:
+	return typeof(value) in [TYPE_INT,TYPE_FLOAT] and is_finite(float(value)) and float(value)==floor(float(value)) and value>=low and value<=high
+
+static func validate_snapshot(data:Dictionary,verify_layout:bool=false) -> bool:
+	if data.get("version")!=SAVE_VERSION or data.get("generator")!=Layout.GENERATOR_ID or data.get("generator_version")!=Layout.GENERATOR_VERSION or not integral(data.get("recipe_version"),1,Layout.RECIPE_VERSION) or data.get("random_version")!=Layout.RANDOM_VERSION or data.get("random_algorithm")!=Layout.RANDOM_ID: return false
+	if not integral(data.get("requested_seed"),-2147483648,4294967295) or not integral(data.get("effective_seed"),0,4294967295) or not integral(data.get("tier"),1,3) or not integral(data.get("view_tick"),0,9007199254740991): return false
+	if not data.get("fingerprint") is String or data.fingerprint.length()!=8 or not data.fingerprint.is_valid_hex_number(false) or not data.get("fallback") is bool: return false
+	if not data.get("random_states") is Dictionary: return false
+	for key in ["terrain","events","encounters","extraction"]:
+		if not integral(data.random_states.get(key),0,4294967295): return false
+	for key in ["soil","fog","reveals","landing","consumed"]:
+		if not data.get(key) is Array or data[key].size()>Layout.SIZE: return false
+	for key in ["soil","fog"]:
+		var found:Dictionary={}
+		for row in data[key]:
+			if not row is Array or row.size()!=2 or not integral(row[0],0,Layout.SIZE-1) or found.has(int(row[0])): return false
+			found[int(row[0])]=true
+			if key=="fog" and not integral(row[1],0,TERRAIN_NAMES.size()-1): return false
+			if key=="soil" and (typeof(row[1]) not in [TYPE_FLOAT,TYPE_INT] or not is_finite(float(row[1])) or row[1]<0 or row[1]>Layout.SOIL_HP.max()): return false
+	var landing:Array=data.landing
+	if landing.size()!=2: return false
+	if not (landing[0]==-1 and landing[1]==-1) and (not integral(landing[0],0,Layout.WIDTH-1) or not integral(landing[1],0,Layout.HEIGHT-1)): return false
+	for reveal in data.reveals:
+		if not reveal is Dictionary or not reveal.get("pos") is Array or reveal.pos.size()!=3 or not integral(reveal.get("expiry"),0,9007199254740991): return false
+		if typeof(reveal.get("radius")) not in [TYPE_FLOAT,TYPE_INT] or not is_finite(float(reveal.radius)) or reveal.radius<=0 or reveal.radius>Layout.HEIGHT: return false
+		for q in reveal.pos:
+			if typeof(q) not in [TYPE_INT,TYPE_FLOAT] or not is_finite(float(q)): return false
+	for id in data.consumed:
+		if not id is String or id.is_empty(): return false
+	if verify_layout:
+		var test_layout:=Layout.new(12 if data.fallback else int(data.requested_seed),int(data.tier),int(data.recipe_version))
+		if data.fingerprint!=test_layout.fingerprint or int(data.effective_seed)!=test_layout.seed_effective or not _validated_soil(data.soil,test_layout).valid: return false
+		if landing[0]>=0 and not Vector2i(int(landing[0]),int(landing[1])) in test_layout.pads: return false
+		var ids:Dictionary={}
+		for site in test_layout.sites: ids[site.id]=true
+		for id in data.consumed:
+			if not ids.has(id): return false
+	return true
+
+func restore(data: Dictionary) -> bool:
+	if not validate_snapshot(data): return false
+	if int(data.get("version", 0)) != SAVE_VERSION or data.get("generator") != Layout.GENERATOR_ID \
+			or int(data.get("generator_version", 0)) != Layout.GENERATOR_VERSION \
+			or not integral(data.get("recipe_version"),1,Layout.RECIPE_VERSION):
+		return false
+	var tier := int(data.get("tier", 0))
+	if tier < 1 or tier > 3:
+		return false
+	var requested := int(data.get("requested_seed", 0))
+	var fallback := bool(data.get("fallback", false))
+	var layout := Layout.new(12 if fallback else requested, tier,int(data.recipe_version))
+	layout.seed_requested = requested
+	layout.used_fallback = fallback
+	if data.get("fingerprint") != layout.fingerprint or int(data.get("effective_seed", -1)) != layout.seed_effective:
+		return false
+	var changes := _validated_soil(data.get("soil", []), layout)
+	if not bool(changes.get("valid", false)):
+		return false
+
+	_install(layout, changes["values"])
+	for record in data.get("fog", []):
+		if record is Array and record.size() == 2:
+			var id := int(record[0])
+			var kind := int(record[1])
+			if id >= 0 and id < Layout.SIZE and kind >= 0 and kind < TERRAIN_NAMES.size():
+				_known_ids.append(id)
+				_explored[id] = 1
+				_observed_kind[id] = kind
+	_view_tick = maxi(0, int(data.get("view_tick", 0)))
+	for record in data.get("reveals", []):
+		if record is Dictionary and record.get("pos") is Array and record.pos.size() == 3:
+			var array: Array = record.pos
+			var point := Vector3(float(array[0]), float(array[1]), float(array[2]))
+			reveal_area(point, float(record.get("radius", 0.0)), int(record.get("expiry", 0)))
+	var saved_landing: Array = data.get("landing", [])
+	if saved_landing.size() == 2:
+		reserve_landing(Vector2i(int(saved_landing[0]), int(saved_landing[1])))
+	for id in data.get("consumed", []):
+		if id is String:
+			_consumed[id] = true
+	_build_presentation()
+	return true
+
+
+static func _validated_soil(records: Variant, layout: Layout) -> Dictionary:
+	if not records is Array or records.size() > Layout.SIZE:
+		return {"valid": false}
+	var values: Dictionary = {}
+	for record in records:
+		if not record is Array or record.size() != 2:
+			return {"valid": false}
+		var id := int(record[0])
+		var hp := float(record[1])
+		if id < 0 or id >= Layout.SIZE or values.has(id) or layout.kind[id] != Layout.Terrain.SOIL \
+				or not is_finite(hp) or hp < 0.0 or hp > Layout.SOIL_HP[layout.grade[id]]:
+			return {"valid": false}
+		values[id] = hp
+	return {"valid": true, "values": values}

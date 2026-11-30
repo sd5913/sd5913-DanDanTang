@@ -1,0 +1,796 @@
+extends RefCounted
+
+const Rules := preload("res://scripts/combat/combat_rules.gd")
+
+var game
+var by_cell: Dictionary = {}
+var by_id: Dictionary = {}
+var modules: Dictionary = {}
+var retired_cells: Dictionary = {}
+var excavated_value: Dictionary = {}
+var lookout_fields: Array = []
+var last_revision: int = -1
+
+
+func setup(owner) -> void:
+	game = owner
+
+
+func command(action: String, cell: Vector2i, run: Dictionary) -> Dictionary:
+	match action:
+		"build_tower", "tower": return purchase("tower", cell, run)
+		"build_wall", "wall": return purchase("wall", cell, run)
+		"build_base", "base": return purchase("base", cell, run)
+		"toggle_door", "door": return toggle_door(cell, run)
+		"recover", "salvage":
+			if modules.has(cell):
+				return detach_module(cell, run)
+			return recover(cell, run)
+		"lookout", "flare_tower": return illuminate(cell, game.aim_point(run), run)
+		"interact":
+			var structure: Dictionary = by_cell.get(cell, {})
+			if structure.get("kind") == "wall":
+				return toggle_door(cell, run)
+			if structure.get("kind") == "base" and service_available(cell, run):
+				return {"ok": true, "kind": "base", "id": structure["id"]}
+			if structure.get("form") == "form.lookout":
+				return illuminate(cell, game.aim_point(run), run)
+	return Rules.result(false, "这里没有可使用的建筑")
+
+
+func purchase(kind: String, cell: Vector2i, run: Dictionary) -> Dictionary:
+	var definition: Dictionary = Rules.BUILDINGS[kind]
+	var validation := check_site(kind, cell, run)
+	if not validation["ok"]:
+		return validation
+	if float(run.get("gold", 0.0)) < int(definition["cost"]):
+		return Rules.result(false, "金币不足，需要 %s 金" % definition["cost"])
+	var id: String = game.next_id("building")
+	var structure := create_building(kind, cell, id, id, {}, run)
+	game.spend(run, int(definition["cost"]), "building")
+	return {"ok": true, "id": id, "kind": kind, "structure": structure}
+
+
+func check_site(kind: String, cell: Vector2i, run: Dictionary) -> Dictionary:
+	var world = game.world
+	if by_cell.has(cell) or modules.has(cell) or game.forces.campaign_cell(cell):
+		return Rules.result(false, "格子已被占用")
+	var placement := placement_check(cell, kind)
+	if not placement["ok"]:
+		return placement
+	if kind == "wall" and not world.can_reach_near(game.player_point(run), cell):
+		return Rules.result(false, "围墙必须建在可接近的八邻格")
+	if int(retired_cells.get(cell, 0)) > game.tick:
+		return Rules.result(false, "该格仍在清理，稍后重试")
+	if game.bodies_in_cell(cell, run):
+		return Rules.result(false, "格子里有单位")
+	return Rules.result(true)
+
+
+func placement_check(cell: Vector2i, kind: String) -> Dictionary:
+	match String(game.world.placement_reason(cell, kind)):
+		"outside", "not_visible": return Rules.result(false, "格子必须在当前视野内")
+		"reserved": return Rules.result(false, "这里是任务区域，需要留出空地")
+		"occupied": return Rules.result(false, "格子已被占用")
+		"terrain", "needs_ground": return Rules.result(false, "需要可承载的空地或土台" if kind in ["tower", "module"] else "这里需要可行走的空地")
+	return Rules.result(true)
+
+
+func deploy_card(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dictionary:
+	var kind: String = String(card.get("kind", ""))
+	var id: String = String(card.get("id", ""))
+	var state: Dictionary = card.get("state", {})
+	if not Rules.BUILDINGS.has(kind) or id.is_empty() or by_id.has(id):
+		return Rules.result(false, "这张建筑卡无法部署")
+	if kind == "tower" and not meets_requirements(String(state.get("form", "form.basic")), run):
+		return Rules.result(false, "当前远征的塔型研究等级不足")
+	var validation := check_site(kind, cell, run)
+	if not validation["ok"]:
+		return validation
+	create_building(kind, cell, id, String(card.get("source_id", id)), state, run)
+	return {"ok": true, "id": id, "kind": kind}
+
+
+func create_building(kind: String, cell: Vector2i, id: String, source: String, state: Dictionary, run: Dictionary) -> Dictionary:
+	var max_hp := max_health(kind, run)
+	var high_max := max_hp * Rules.HIGHLAND_MULTIPLIER
+	var old_hp := float(state.get("max_hp", max_hp))
+	var old_high := float(state.get("high_max", high_max))
+	var structure := {
+		"id": id, "source_id": source, "kind": kind, "cell": cell, "form": String(state.get("form", "form.basic")),
+		"hp": clampf(max_hp * float(state.get("hp", old_hp)) / maxf(0.01, old_hp), 0.001, max_hp), "max_hp": max_hp,
+		"high_hp": clampf(high_max * float(state.get("high_hp", old_high)) / maxf(0.01, old_high), 0.0, high_max), "high_max": high_max,
+		"highland": game.world.is_highland(cell), "support": game.world.floor_support(cell),
+		"door": String(state.get("door", "closed")), "close_at": game.tick + int(state.get("close_in", 0)),
+		"ready_at": game.tick + int(state.get("ready_in", 0)), "produce_at": game.tick + int(state.get("produce_in", base_period(run))),
+		"lookout_at": game.tick + int(state.get("lookout_in", 0)), "aura_at": game.tick + int(state.get("aura_in", 0)),
+		"recover_at": -1, "reason": "", "groups": {}, "group_errors": {}, "muzzles": PackedVector3Array(),
+		"expedition_id": String(run.get("expedition_id", "")),
+	}
+	if kind == "wall" and old_hp != max_hp and not state.is_empty() and state.get("expedition_id", "") == structure["expedition_id"]:
+		structure["hp"] = clampf(max_hp - (old_hp - float(state.get("hp", old_hp))), 0.001, max_hp)
+	by_cell[cell] = structure
+	by_id[id] = structure
+	register(structure)
+	invalidate_terrain()
+	return structure
+
+
+func register(structure: Dictionary) -> void:
+	var kind: String = structure["kind"]
+	game.world.set_building(structure["cell"], structure["id"], kind == "wall" and structure["door"] == "closed", kind == "base", kind == "tower")
+
+
+func service_available(cell: Vector2i, run: Dictionary) -> bool:
+	var structure: Dictionary = by_cell.get(cell, {})
+	return structure.get("kind") == "base" and int(structure.get("recover_at", -1)) < 0 and game.world.is_cell_visible(cell) and game.world.can_reach_near(game.player_point(run), cell)
+
+
+func nearest_base(position: Vector3) -> Vector2i:
+	var closest: Vector2i = Rules.NO_CELL
+	var distance := INF
+	for structure: Dictionary in by_id.values():
+		if structure["kind"] != "base" or int(structure["recover_at"]) >= 0:
+			continue
+		var point: Vector3 = game.world.center(structure["cell"])
+		var length: float = position.distance_squared_to(point)
+		if length < distance:
+			closest = structure["cell"]
+			distance = length
+	return closest
+
+
+func toggle_door(cell: Vector2i, run: Dictionary) -> Dictionary:
+	var structure: Dictionary = by_cell.get(cell, {})
+	if structure.get("kind") != "wall" or not near(cell, run):
+		return Rules.result(false, "靠近可见围墙才能开关门")
+	if int(structure["recover_at"]) >= 0:
+		return Rules.result(false, "围墙正在回收")
+	var closing: bool = structure["door"] == "open"
+	structure["door"] = "closing" if closing else "open"
+	structure["close_at"] = game.tick + Rules.DOOR_TICKS if closing else 0
+	register(structure)
+	return {"ok": true, "door": structure["door"], "id": structure["id"]}
+
+
+func recover(cell: Vector2i, run: Dictionary) -> Dictionary:
+	var structure: Dictionary = by_cell.get(cell, {})
+	if structure.is_empty() or not near(cell, run):
+		return Rules.result(false, "回收目标必须在可接近的可见八邻格")
+	if int(structure["recover_at"]) >= 0:
+		return Rules.result(false, "已经在回收")
+	if not attached_cells(String(structure["id"])).is_empty():
+		return Rules.result(false, "先拆下元素模块")
+	structure["recover_at"] = game.tick + Rules.SALVAGE_TICKS
+	return {"ok": true, "pending": true, "id": structure["id"]}
+
+
+func near(cell: Vector2i, run: Dictionary) -> bool:
+	return game.world.is_cell_visible(cell) and game.world.can_reach_near(game.player_point(run), cell)
+
+
+func meets_requirements(form: String, run: Dictionary) -> bool:
+	if not Rules.FORM_RESEARCH.has(form):
+		return false
+	var requirements: Dictionary = Rules.FORM_RESEARCH[form]
+	for id: String in requirements:
+		if game.level(run, id) < int(requirements[id]):
+			return false
+	return true
+
+
+func apply_card(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dictionary:
+	if not game.world.inside(cell) or not game.world.is_cell_visible(cell):
+		return Rules.result(false, "目标必须在当前视野内")
+	var structure: Dictionary = by_cell.get(cell, {})
+	match String(card.get("kind", "")):
+		"repair":
+			if structure.get("kind") != "wall" or int(structure.get("recover_at", -1)) >= 0:
+				return Rules.result(false, "修理卡只用于可见的受损墙")
+			var missing := float(structure["max_hp"]) - float(structure["hp"])
+			if missing < 0.001:
+				return Rules.result(false, "围墙真实生命已满")
+			var repaired := minf(float(structure["max_hp"]) * Rules.WALL_REPAIR_FRACTION, missing)
+			structure["hp"] = float(structure["hp"]) + repaired
+			return {"ok": true, "repaired": repaired}
+		"form":
+			var form: String = String(card.get("content_id", ""))
+			if structure.get("kind") != "tower" or int(structure.get("recover_at", -1)) >= 0:
+				return Rules.result(false, "改造卡需要一座可用的塔")
+			if structure.get("form") == form or form == "form.basic" or not meets_requirements(form, run):
+				return Rules.result(false, "形态相同或当前研究未达门槛")
+			if not Rules.FORMS[form]["modules"] and not attached_cells(String(structure["id"])).is_empty():
+				return Rules.result(false, "该塔型无法保留模块，请先拆下它们")
+			structure["form"] = form
+			return {"ok": true, "form": form, "id": structure["id"]}
+		"module": return install_module(cell, card)
+	return Rules.result(false, "这张卡无法使用在这里")
+
+
+func install_module(cell: Vector2i, card: Dictionary) -> Dictionary:
+	var id := String(card.get("id", ""))
+	var label := String(card.get("content_id", "")).trim_prefix("module.").trim_prefix("element.")
+	if id.is_empty() or label not in Rules.ELEMENTS or by_cell.has(cell) or modules.has(cell) or game.forces.campaign_cell(cell):
+		return Rules.result(false, "模块需要未占用的位置")
+	var placement := placement_check(cell, "module")
+	if not placement["ok"]:
+		return placement
+	var forced_host := String(card.get("tower_id", ""))
+	var specified_cell := Rules.read_cell(card.get("host", Rules.NO_CELL))
+	if by_cell.has(specified_cell):
+		forced_host = String(by_cell[specified_cell]["id"])
+	var host: Dictionary = {}
+	var nearest := 5
+	for tower: Dictionary in by_id.values():
+		if tower["kind"] != "tower" or int(tower["recover_at"]) >= 0 or not Rules.FORMS[tower["form"]]["modules"]:
+			continue
+		if not forced_host.is_empty() and tower["id"] != forced_host:
+			continue
+		var origin: Vector2i = tower["cell"]
+		var distance := absi(cell.x - origin.x) + absi(cell.y - origin.y)
+		if distance >= nearest or not shares_module_platform(origin, cell):
+			continue
+		var groups := groups_for(String(tower["id"]))
+		if groups.has(label) and groups[label].size() >= 4:
+			continue
+		if not groups.has(label) and groups.size() >= 2:
+			continue
+		host = tower
+		nearest = distance
+	if host.is_empty():
+		return Rules.result(false, "同一平台附近没有可连接的塔或模块组已满")
+	modules[cell] = {"id": id, "source_id": String(card.get("source_id", id)), "element": label, "host": host["id"], "cell": cell}
+	game.world.set_building(cell, id)
+	refresh_groups(host)
+	return {"ok": true, "host": host["id"], "groups": host["groups"].duplicate(), "inactive": host["group_errors"].duplicate()}
+
+
+func shares_module_platform(origin: Vector2i, target: Vector2i) -> bool:
+	var frontier: Array[Vector2i] = [origin]
+	var distances := {origin: 0}
+	var index := 0
+	while index < frontier.size():
+		var cell := frontier[index]
+		index += 1
+		if int(distances[cell]) == 4:
+			continue
+		for direction: Vector2i in Rules.DIRECTIONS:
+			var next := cell + direction
+			if distances.has(next) or not game.world.same_platform(cell, next):
+				continue
+			if next == target:
+				return true
+			distances[next] = int(distances[cell]) + 1
+			frontier.append(next)
+	return false
+
+
+func detach_module(cell: Vector2i, run: Dictionary) -> Dictionary:
+	if not modules.has(cell) or not near(cell, run):
+		return Rules.result(false, "靠近可见模块才能拆下")
+	var module: Dictionary = modules[cell]
+	game.world.clear_building(cell, module["id"])
+	modules.erase(cell)
+	var host: Dictionary = by_id.get(module["host"], {})
+	if not host.is_empty():
+		refresh_groups(host)
+	var card := module_card(module, game.player_point(run))
+	game.drop_card(run, card)
+	return {"ok": true, "card": card, "queued_drop": true}
+
+
+func module_card(module: Dictionary, preferred: Vector3 = Rules.DEFAULT_POSE) -> Dictionary:
+	return {"id": module["id"], "source_id": module["source_id"], "kind": "module", "content_id": "module." + String(module["element"]),
+		"position": Rules.write_position(game.drop_location(module["cell"], preferred)), "state": {}}
+
+
+func attached_cells(host_id: String) -> Array[Vector2i]:
+	var cells: Array[Vector2i] = []
+	for cell: Vector2i in modules:
+		if modules[cell]["host"] == host_id:
+			cells.append(cell)
+	return cells
+
+
+func groups_for(host_id: String) -> Dictionary:
+	var groups: Dictionary = {}
+	for cell: Vector2i in attached_cells(host_id):
+		var element: String = modules[cell]["element"]
+		if not groups.has(element):
+			groups[element] = []
+		groups[element].append(cell)
+	return groups
+
+
+func refresh_groups(tower: Dictionary) -> void:
+	game.record_metric("group_checks")
+	var active: Dictionary = {}
+	var inactive: Dictionary = {}
+	var origin: Vector2i = tower["cell"]
+	var groups := groups_for(String(tower["id"]))
+	for element: String in groups:
+		var shape := group_shape(origin, groups[element], element)
+		if shape == "":
+			inactive[element] = "需要四个同元素模块在同一平台正交连通并接触塔"
+		elif shape == "pattern":
+			inactive[element] = "需要 2×2 方阵或四格直线"
+		else:
+			active[element] = shape
+	tower["groups"] = active
+	tower["group_errors"] = inactive
+
+
+func group_shape(origin: Vector2i, cells: Array, element: String) -> String:
+	if cells.size() != 4:
+		return ""
+	var connected: Array[Vector2i] = []
+	for offset: Vector2i in Rules.DIRECTIONS:
+		var adjacent := origin + offset
+		if adjacent in cells and game.world.same_platform(origin, adjacent):
+			connected.append(adjacent)
+			break
+	var next := 0
+	while next < connected.size():
+		var from_cell := connected[next]
+		next += 1
+		for offset: Vector2i in Rules.DIRECTIONS:
+			var adjacent := from_cell + offset
+			if adjacent in cells and adjacent not in connected and game.world.same_platform(from_cell, adjacent):
+				connected.append(adjacent)
+	if connected.size() != 4:
+		return ""
+	if element == "wood" or element == "earth":
+		return "connected"
+	var bounds := Rect2i(connected[0], Vector2i.ONE)
+	for cell: Vector2i in connected:
+		bounds = bounds.merge(Rect2i(cell, Vector2i.ONE))
+	if bounds.size == Vector2i(2, 2):
+		return "square"
+	if bounds.size == Vector2i(4, 1) or bounds.size == Vector2i(1, 4):
+		return "line"
+	return "pattern"
+
+
+func invalidate_terrain() -> void:
+	last_revision = -1
+
+
+func refresh_terrain() -> void:
+	if last_revision == int(game.world.terrain_revision):
+		return
+	last_revision = int(game.world.terrain_revision)
+	for structure: Dictionary in by_id.values():
+		if structure["kind"] == "tower":
+			structure["support"] = game.world.floor_support(structure["cell"])
+			structure["muzzles"] = game.world.tower_muzzles(structure["cell"])
+			refresh_groups(structure)
+
+
+func max_health(kind: String, run: Dictionary) -> float:
+	var base := float(Rules.BUILDINGS[kind]["hp"])
+	return base + float(game.level(run, "wall")) * Rules.WALL_HP_PER_LEVEL if kind == "wall" else base
+
+
+func base_period(run: Dictionary) -> int:
+	return int(Rules.BASE_PERIODS[clampi(game.level(run, "production"), 0, Rules.BASE_PERIODS.size() - 1)])
+
+
+func step(run: Dictionary) -> void:
+	refresh_terrain()
+	var t: int = game.tick
+	var heals: Dictionary = {}
+	for structure: Dictionary in by_id.values():
+		update_building(structure, run)
+		if int(structure["recover_at"]) >= 0:
+			continue
+		match structure["kind"]:
+			"base":
+				if t >= int(structure["produce_at"]):
+					game.credit(run, 1.0, "production")
+					structure["produce_at"] = t + base_period(run)
+			"tower": step_tower(structure, run, heals)
+	for target: String in heals:
+		var amount: float = heals[target] * Rules.TICK_SECONDS
+		game.record_metric("heal_ticks")
+		game.record_metric("heal_hp", amount)
+		if target == "player":
+			run["hp"] = minf(float(run["max_hp"]), float(run["hp"]) + amount)
+		elif by_id.has(target):
+			var building: Dictionary = by_id[target]
+			building["hp"] = minf(float(building["max_hp"]), float(building["hp"]) + amount)
+	if not lookout_fields.is_empty():
+		lookout_fields = lookout_fields.filter(func(field: Dictionary) -> bool: return t < int(field["until"]))
+
+
+func update_building(structure: Dictionary, run: Dictionary) -> void:
+	if structure["kind"] != "wall":
+		return
+	var hp := max_health("wall", run)
+	var old_hp := float(structure["max_hp"])
+	if hp != old_hp:
+		var high_max := hp * Rules.HIGHLAND_MULTIPLIER
+		structure["hp"] = clampf(float(structure["hp"]) + hp - old_hp, 0.001, hp)
+		structure["high_hp"] = float(structure["high_hp"]) * high_max / float(structure["high_max"])
+		structure["max_hp"] = hp
+		structure["high_max"] = high_max
+	if structure["door"] == "closing" and game.tick >= int(structure["close_at"]):
+		if game.bodies_in_cell(structure["cell"], run):
+			structure["reason"] = "门口仍有单位，等待清空"
+			return
+		structure["door"] = "closed"
+		structure["reason"] = ""
+		register(structure)
+
+
+func complete_recoveries(run: Dictionary) -> void:
+	for structure: Dictionary in by_id.values():
+		var at := int(structure["recover_at"])
+		if at < 0 or game.tick < at:
+			continue
+		var cell: Vector2i = structure["cell"]
+		if float(run.get("hp", 0.0)) <= 0.0 or not near(cell, run) or not attached_cells(String(structure["id"])).is_empty():
+			structure["recover_at"] = -1
+			continue
+		remove_building(structure)
+		var card := card_for(structure, game.player_point(run))
+		retired_cells[cell] = game.tick + Rules.REDEPLOY_TICKS
+		game.drop_card(run, card)
+
+
+func card_for(structure: Dictionary, preferred: Vector3 = Rules.DEFAULT_POSE) -> Dictionary:
+	var t: int = game.tick
+	var state := {
+		"hp": structure["hp"], "max_hp": structure["max_hp"], "high_hp": structure["high_hp"], "high_max": structure["high_max"],
+		"form": structure["form"], "expedition_id": structure["expedition_id"], "door": structure["door"],
+		"ready_in": maxi(0, int(structure["ready_at"]) - t), "close_in": maxi(0, int(structure["close_at"]) - t),
+		"produce_in": maxi(0, int(structure["produce_at"]) - t), "lookout_in": maxi(0, int(structure["lookout_at"]) - t),
+		"aura_in": maxi(0, int(structure["aura_at"]) - t),
+	}
+	return {"id": structure["id"], "source_id": structure["source_id"], "kind": structure["kind"], "state": state,
+		"content_id": Rules.BUILDINGS[structure["kind"]]["id"], "position": Rules.write_position(game.drop_location(structure["cell"], preferred))}
+
+
+func damage(id: String, amount: float, run: Dictionary, cause: String = "") -> void:
+	var structure: Dictionary = by_id.get(id, {})
+	if structure.is_empty() or amount <= 0.0:
+		return
+	if cause == "demon":
+		game.record_metric("demon_hit_player_or_building")
+	if bool(structure["highland"]):
+		var absorbed := minf(amount, float(structure["high_hp"]))
+		structure["high_hp"] = float(structure["high_hp"]) - absorbed
+		amount -= absorbed
+	structure["hp"] = maxf(0.0, float(structure["hp"]) - amount)
+	if structure["kind"] == "wall":
+		game.record_metric("wall_hits")
+	if float(structure["hp"]) > 0.0:
+		return
+	var at: Vector3 = game.world.center(structure["cell"])
+	game.visuals.pulse(at, 0.6, Color(1.0, 0.38, 0.21), game.tick, 30)
+	if structure["kind"] == "wall" and not run.has("first_breach_tick"):
+		run["first_breach_tick"] = game.tick
+	if structure["kind"] == "wall":
+		game.record_metric("wall_destroyed")
+	game.record_run_event(run, "structure_losses", structure["kind"])
+	game.alert(run, "base_lost" if structure["kind"] == "base" else "structure_lost", at, "基地停产" if structure["kind"] == "base" else "建筑损毁")
+	game.discard_deployed_item(run, id)
+	for cell: Vector2i in attached_cells(id):
+		game.drop_card(run, module_card(modules[cell]))
+		game.world.clear_building(cell, modules[cell]["id"])
+		modules.erase(cell)
+	remove_building(structure)
+
+
+func remove_building(structure: Dictionary) -> void:
+	game.world.clear_building(structure["cell"], structure["id"])
+	by_cell.erase(structure["cell"])
+	by_id.erase(structure["id"])
+	invalidate_terrain()
+
+
+func tower_stats(tower: Dictionary, run: Dictionary) -> Dictionary:
+	var form: String = tower["form"]
+	var source: Dictionary = Rules.FORMS[form]
+	var attack: int = game.level(run, "attack")
+	var speed: int = game.level(run, "speed")
+	var radius: int = game.level(run, "range")
+	var cooldown := maxi(10, roundi(float(source["cooldown"]) - speed * float(source["cooldown_gain"])))
+	if form == "form.basic":
+		cooldown = int(Rules.TOWER_PERIODS[clampi(speed, 0, Rules.TOWER_PERIODS.size() - 1)])
+	return {"damage": float(source["damage"]) + attack * float(source["attack_gain"]), "range": float(source["range"]) + radius * float(source["range_gain"]),
+		"cooldown": cooldown, "base_damage": source["damage"], "base_range": source["range"], "base_cooldown": source["cooldown"],
+		"research_attack": attack, "research_speed": speed, "research_range": radius,
+		"highland_hp": float(tower["high_hp"]) if tower["highland"] else 0.0}
+
+
+func step_tower(tower: Dictionary, run: Dictionary, heals: Dictionary) -> void:
+	var muzzles: PackedVector3Array = tower["muzzles"]
+	if muzzles.is_empty():
+		tower["reason"] = "没有暴露炮口"
+		return
+	var groups: Dictionary = tower["groups"]
+	if groups.has("wood"):
+		gather_wood_heals(tower, run, heals)
+	if groups.get("fire") == "square" or groups.get("water") == "square":
+		if game.tick >= int(tower["aura_at"]):
+			apply_auras(tower)
+			tower["aura_at"] = game.tick + Rules.AURA_INTERVAL
+	if tower["form"] == "form.lookout":
+		tower["reason"] = "冷却中" if game.tick < int(tower["lookout_at"]) else "可投射侦察照明"
+		return
+	if game.tick < int(tower["ready_at"]):
+		tower["reason"] = "冷却中"
+		return
+	var stats := tower_stats(tower, run)
+	if tower["form"] == "form.extractor":
+		if extract(tower, stats, run):
+			tower["ready_at"] = game.tick + int(stats["cooldown"])
+			game.record_run_event(run, "turret_forms_used", tower["form"])
+		else:
+			tower["ready_at"] = game.tick + 15
+			tower["reason"] = "射界内没有剩余可提取价值"
+		return
+	var primary := best_target(tower, float(stats["range"]))
+	if primary.is_empty():
+		tower["reason"] = "无射界内可攻击目标"
+		tower["ready_at"] = game.tick + 4
+		return
+	tower["reason"] = "射击"
+	tower["ready_at"] = game.tick + int(stats["cooldown"])
+	game.record_metric("tower_shots")
+	game.record_run_event(run, "turret_forms_used", tower["form"])
+	strike(tower, primary, float(stats["damage"]), float(stats["range"]), run)
+
+
+func find_muzzle(tower: Dictionary, target: Vector3, shot_range: float) -> Vector3:
+	var closest := Rules.DEFAULT_POSE
+	var best := shot_range * shot_range
+	for muzzle: Vector3 in tower["muzzles"]:
+		var length := muzzle.distance_squared_to(target)
+		if length <= best and game.world.clear_ray(muzzle, target):
+			best = length
+			closest = muzzle
+	return closest
+
+
+func best_target(tower: Dictionary, attack_range: float) -> Dictionary:
+	var origin: Vector3 = game.world.center(tower["cell"])
+	var chosen: Dictionary = {}
+	for body: Dictionary in game.forces.nearby(origin, attack_range + 0.75):
+		if not game.forces.targetable(body):
+			continue
+		var target: Vector3 = game.forces.aim_position(body)
+		var from := find_muzzle(tower, target, attack_range + 0.10)
+		if from == Rules.DEFAULT_POSE:
+			continue
+		var distance := from.distance_to(target)
+		var candidate := {"id": body["id"], "point": target, "from": from, "distance": distance, "hp": body["hp"],
+			"danger": 1 if body["kind"] in ["heavy", "ranged", "boss", "demon"] else 0}
+		if chosen.is_empty() or precedes(candidate, chosen, tower["form"] == "form.sniper"):
+			chosen = candidate
+	if chosen.is_empty() and game.forces.camp_alive():
+		var camp_point: Vector3 = game.forces.camp_point()
+		var muzzle := find_muzzle(tower, camp_point, attack_range + 0.40)
+		if muzzle != Rules.DEFAULT_POSE:
+			chosen = {"id": "camp", "point": camp_point, "from": muzzle, "distance": muzzle.distance_to(camp_point)}
+	return chosen
+
+
+func precedes(a: Dictionary, b: Dictionary, sniper: bool) -> bool:
+	if sniper:
+		if int(a["danger"]) != int(b["danger"]):
+			return int(a["danger"]) > int(b["danger"])
+		if not is_equal_approx(float(a["hp"]), float(b["hp"])):
+			return float(a["hp"]) > float(b["hp"])
+		if not is_equal_approx(float(a["distance"]), float(b["distance"])):
+			return float(a["distance"]) > float(b["distance"])
+	elif not is_equal_approx(float(a["distance"]), float(b["distance"])):
+		return float(a["distance"]) < float(b["distance"])
+	return String(a["id"]) < String(b["id"])
+
+
+func strike(tower: Dictionary, primary: Dictionary, damage: float, attack_range: float, run: Dictionary) -> void:
+	var from: Vector3 = primary["from"]
+	var impact: Vector3 = primary["point"]
+	var id: String = primary["id"]
+	var groups: Dictionary = tower["groups"]
+	var gold: String = groups.get("gold", "")
+	var hit: Dictionary = {id: damage}
+	var shotgun: bool = tower["form"] == "form.shotgun"
+	var end := impact
+	if shotgun or gold == "square":
+		var radius := Rules.GOLD_RADIUS
+		if shotgun:
+			radius = Rules.SHOTGUN_GOLD_COVERAGE if gold == "square" else Rules.SHOTGUN_COVERAGE
+		for body: Dictionary in game.forces.nearby(impact, radius):
+			var victim: Vector3 = game.forces.aim_position(body)
+			if body["id"] != id and game.forces.targetable(body) and impact.distance_to(victim) <= radius and game.world.clear_ray(impact, victim):
+				hit[body["id"]] = damage if shotgun else damage * Rules.GOLD_MULTIPLIER
+		game.visuals.pulse(impact, radius, Rules.IMPACT_TINT, game.tick, 15)
+	if gold == "line" and from != impact:
+		end = from + (impact - from).normalized() * attack_range
+		var blocked: Dictionary = game.world.trace_ray(from, end)
+		var limit := float(blocked.get("fraction", 1.0))
+		var choices: Array = []
+		for body: Dictionary in game.forces.nearby(from, attack_range + 1.0):
+			if hit.has(body["id"]) or not game.forces.targetable(body):
+				continue
+			var contact := Rules.body_contact(from, end, game.forces.aim_position(body), float(Rules.ENEMIES[body["kind"]]["radius"]) + 0.075)
+			if contact <= limit:
+				choices.append({"fraction": contact, "id": body["id"]})
+		choices.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["fraction"]) < float(b["fraction"]) if a["fraction"] != b["fraction"] else String(a["id"]) < String(b["id"]))
+		for index: int in mini(choices.size(), Rules.GOLD_PIERCE_TARGETS - 1):
+			hit[choices[index]["id"]] = damage * Rules.GOLD_MULTIPLIER
+		end = from.lerp(end, limit)
+	game.visuals.tracer(from, end, Color(1.0, 0.67, 0.22), game.tick, 9)
+	for target: String in hit:
+		if target == "camp":
+			game.forces.damage_camp(float(hit[target]), from, run)
+		else:
+			game.forces.damage_enemy(target, float(hit[target]), "tower", from, run)
+			game.forces.apply_elements(target, groups.get("fire") == "line", groups.get("water") == "line")
+
+
+func apply_auras(tower: Dictionary) -> void:
+	var origin: Vector3 = game.world.center(tower["cell"])
+	for body: Dictionary in game.forces.nearby(origin, Rules.AURA_RADIUS + 0.50):
+		if game.forces.targetable(body) and find_muzzle(tower, game.forces.aim_position(body), Rules.AURA_RADIUS) != Rules.DEFAULT_POSE:
+			game.forces.apply_elements(String(body["id"]), tower["groups"].get("fire") == "square", tower["groups"].get("water") == "square")
+
+
+func gather_wood_heals(tower: Dictionary, run: Dictionary, heals: Dictionary) -> void:
+	var candidates: Array = []
+	for other: Dictionary in by_id.values():
+		if other["id"] == tower["id"] or int(other["recover_at"]) >= 0:
+			continue
+		var aim: Vector3 = game.world.center(other["cell"]) + Vector3.UP * 0.43
+		if other["kind"] == "tower" and other["support"] == "soil":
+			var muzzles: PackedVector3Array = other["muzzles"]
+			if muzzles.is_empty():
+				continue
+			aim = muzzles[0]
+		append_heal(candidates, tower, String(other["id"]), float(other["hp"]), float(other["max_hp"]), aim)
+	append_heal(candidates, tower, "player", float(run.get("hp", 0.0)), float(run.get("max_hp", 1.0)), game.player_point(run) + Vector3.UP * 0.38)
+	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a["ratio"] != b["ratio"]: return float(a["ratio"]) < float(b["ratio"])
+		if a["distance"] != b["distance"]: return float(a["distance"]) < float(b["distance"])
+		return String(a["id"]) < String(b["id"]))
+	var chosen := candidates.slice(0, 2)
+	var count := 0
+	for row: Dictionary in chosen:
+		if row["id"] != "player":
+			count += 1
+	for row: Dictionary in chosen:
+		var id: String = row["id"]
+		var rate := 0.1 if id == "player" else 1.0 / float(maxi(1, count))
+		heals[id] = maxf(rate, float(heals.get(id, 0.0)))
+		if game.tick % 12 == 0:
+			game.visuals.tracer(row["muzzle"], row["point"], Color(0.34, 0.87, 0.57), game.tick, 14)
+
+
+func append_heal(candidates: Array, tower: Dictionary, id: String, hp: float, maximum: float, point: Vector3) -> void:
+	if hp <= 0.0 or hp + 0.0001 >= maximum:
+		return
+	var from := find_muzzle(tower, point, Rules.SUPPORT_RADIUS)
+	if from != Rules.DEFAULT_POSE:
+		candidates.append({"id": id, "ratio": hp / maximum, "distance": from.distance_to(point), "muzzle": from, "point": point})
+
+
+func mining_support(cell: Vector2i, origin: Vector3) -> float:
+	refresh_terrain()
+	for tower: Dictionary in by_id.values():
+		if tower["kind"] != "tower" or not tower["groups"].has("earth") or int(tower["recover_at"]) >= 0:
+			continue
+		var target: Vector3 = game.world.center(cell)
+		if find_muzzle(tower, origin, Rules.SUPPORT_RADIUS) == Rules.DEFAULT_POSE:
+			continue
+		for muzzle: Vector3 in tower["muzzles"]:
+			if Rules.planar_distance(target, muzzle) <= Rules.SUPPORT_RADIUS and reaches_soil(muzzle, cell):
+				return 1.0
+	return 0.0
+
+
+func reaches_soil(origin: Vector3, cell: Vector2i) -> bool:
+	var target: Vector3 = game.world.center(cell) + Vector3.UP * 0.43
+	var trace: Dictionary = game.world.trace_ray(origin, target)
+	return trace.is_empty() or trace.get("cell") == cell
+
+
+func extract(tower: Dictionary, stats: Dictionary, run: Dictionary) -> bool:
+	var origin: Vector3 = game.world.center(tower["cell"])
+	var reach := float(stats["range"])
+	var shares := 2
+	var removed := 0
+	for body: Dictionary in game.forces.nearby(origin, reach + 0.7):
+		if float(body["hp"]) <= 0.0 or int(body["value"]) <= 0 or body["kind"] == "demon" or bool(body["sleeping"]):
+			continue
+		var point: Vector3 = game.forces.aim_position(body)
+		var muzzle := find_muzzle(tower, point, reach)
+		if muzzle == Rules.DEFAULT_POSE:
+			continue
+		body["value"] = int(body["value"]) - 1
+		removed += 1
+		game.forces.extraction_alert(body, muzzle)
+		game.visuals.tracer(muzzle, point, Color(1.0, 0.88, 0.32), game.tick, 16)
+		if removed >= shares:
+			break
+	if removed < shares:
+		var start: Vector2i = tower["cell"]
+		for step_radius: int in range(1, ceili(reach) + 1):
+			for z: int in range(-step_radius, step_radius + 1):
+				for x: int in range(-step_radius, step_radius + 1):
+					if maxi(absi(x), absi(z)) != step_radius or removed >= shares:
+						continue
+					var cell := start + Vector2i(x, z)
+					if not game.world.inside(cell) or game.world.cell_kind(cell) != "soil" or excavated_value.has(cell):
+						continue
+					var point: Vector3 = game.world.center(cell)
+					for muzzle: Vector3 in tower["muzzles"]:
+						if Rules.planar_distance(point, muzzle) <= reach and reaches_soil(muzzle, cell):
+							excavated_value[cell] = true
+							removed += 1
+							game.visuals.tracer(muzzle, point + Vector3.UP * 0.45, Color(1.0, 0.88, 0.32), game.tick, 16)
+							game.forces.report_disturbance(point, muzzle)
+							break
+	if removed <= 0:
+		return false
+	game.credit(run, float(removed) * (1.0 + float(game.level(run, "extraction")) * 0.25), "extraction")
+	tower["reason"] = "提取：%d" % removed
+	return true
+
+
+func illuminate(cell: Vector2i, aim: Vector3, run: Dictionary) -> Dictionary:
+	refresh_terrain()
+	var tower: Dictionary = by_cell.get(cell, {})
+	if tower.get("form") != "form.lookout" or not game.world.is_cell_visible(cell) or int(tower["recover_at"]) >= 0:
+		return Rules.result(false, "请选择视野内的瞭望塔")
+	if game.tick < int(tower["lookout_at"]):
+		return Rules.result(false, "照明仍在冷却")
+	var stats := tower_stats(tower, run)
+	var point := aim + Vector3.UP * 0.42
+	if find_muzzle(tower, point, float(stats["range"])) == Rules.DEFAULT_POSE:
+		return Rules.result(false, "照明落点超出射程或被遮挡")
+	var radius := Rules.LOOKOUT_RADIUS + float(game.level(run, "range")) / 5.0
+	var field := {"center": aim, "radius": radius, "until": game.tick + Rules.LOOKOUT_TIME, "id": tower["id"]}
+	lookout_fields.append(field)
+	tower["lookout_at"] = game.tick + int(stats["cooldown"])
+	game.register_reveal(field)
+	game.record_run_event(run, "turret_forms_used", tower["form"])
+	return {"ok": true, "at": Rules.write_position(aim), "until": field["until"]}
+
+
+func feared(point: Vector3) -> bool:
+	for area: Dictionary in lookout_fields:
+		if game.tick < int(area["until"]) and Rules.planar_distance(point, area["center"]) <= float(area["radius"]):
+			return true
+	return false
+
+
+func state() -> Dictionary:
+	return {"buildings": by_id.values(), "modules": modules.values(), "retired": retired_cells,
+		"extraction": excavated_value, "lookout_fields": lookout_fields}
+
+
+func restore(data: Dictionary) -> void:
+	for item: Dictionary in by_id.values():
+		game.world.clear_building(item["cell"], item["id"])
+	for item: Dictionary in modules.values():
+		game.world.clear_building(item["cell"], item["id"])
+	by_cell.clear()
+	by_id.clear()
+	modules.clear()
+	for item: Dictionary in data.get("buildings", []):
+		item["muzzles"] = PackedVector3Array()
+		by_cell[item["cell"]] = item
+		by_id[item["id"]] = item
+		register(item)
+	for item: Dictionary in data.get("modules", []):
+		modules[item["cell"]] = item
+		game.world.set_building(item["cell"], item["id"])
+	retired_cells = data.get("retired", {})
+	excavated_value = data.get("extraction", {})
+	lookout_fields = data.get("lookout_fields", [])
+	game.visuals.restore_reveals(lookout_fields)
+	invalidate_terrain()
+	refresh_terrain()
+    
