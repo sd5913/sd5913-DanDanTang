@@ -4,7 +4,11 @@ Excavation Survival Tower Defense is a top-down browser prototype. Shoot through
 
 I want excavating a route to change how both sides can move and fight. I chose to let players build the same tower on intact soil or open ground so they can defend both narrow passages and open areas.
 
-## Play locally
+## Play on Windows
+
+Pull the latest `main`, then double-click **[Play ESTD.exe](./Play%20ESTD.exe)** in the repository folder. The launcher includes the game, starts a local server and opens your default browser at `http://127.0.0.1:5175/`. Click **开始探索** in the safehouse. Keep the launcher window open while playing and close it before pulling the next update. Use the same browser profile to keep your collection. If that port is occupied by another version, close its launcher or preview window and try again.
+
+## Run from source
 
 Use Node.js 22.18 or later in the 22.x series, or Node.js 24 or later, with npm. From the project directory run:
 
@@ -59,6 +63,8 @@ Approach the northern device and press **E** to extract for three seconds. Movin
 A successful extraction saves blueprint IDs, fragment progress, eligible cards, titles and threat unlocks to the browser profile for this origin. Gold, field buildings, cards and research levels belong to the sortie. Stay on the same host and port to keep using that profile. A failed save remains on the result screen for retry or export. The preparation screen can import an exported result. A restart or defeat discards unarchived discoveries. The browser prototype has no mid-run resume. Ramp-up, combat pressure and balance remain playtest candidates.
 
 ## Build and test
+
+To refresh the Windows executable after changing the game, run `npm run package:windows` on Windows with npm dependencies and a .NET SDK installed. Commit the updated executable with its matching game changes. Players can use the checked-in copy directly.
 
 ```sh
 npm test
