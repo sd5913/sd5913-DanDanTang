@@ -390,6 +390,8 @@ function scenario(seed) {
       movementMultiplier: run.build.movementMultiplier(slowed().id, run.time) });
   }
   if (cache.element === "element.wood") {
+    // Give the wood-equipped tower time to mark an enemy before another tower kills it.
+    driver.salvageAuxiliaryTowers(owner.id);
     driver.go(driver.map.isWalkable(workshop) ? workshop : southern.wallPlacement);
     driver.repelFor(() => run.build.metrics.woodHeals > 0, 30_000, true,
       ({ id }) => run.build.enemyStatus(id).marked);

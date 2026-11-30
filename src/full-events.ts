@@ -10,11 +10,13 @@ import type { R1CampDestroyed, R1Enemies } from "./r1-enemies.ts";
 import type { R1Body } from "./r1-types.ts";
 import type { GridPosition, TerrainMap } from "./terrain.ts";
 import { traceTowerRay } from "./tower-attack.ts";
+import { boxDistance } from "./enemy-contact.ts";
 
 export const FULL_BOSS_ID = Number.MAX_SAFE_INTEGER;
 export const FULL_BOSS = {
   id: "boss.warden", title: "title.warden", radius: 11, interactionRadius: 36,
-  activationMs: 1_200, tellMs: 1_000,
+  activationMs: 1_200, firstAttackMs: 450, tellMs: 1_000,
+  position: { noticeRadius: 192, memoryMs: 4_000, thinkMs: 250, blockedMs: 650, steps: 3, speed: 72 },
   threats: {
     "threat.base": { hp: 585, sweepDamage: 3, pulseDamage: 2, buildingDamage: 7, gold: 85, waves: 3, perWave: 2 },
     "threat.high": { hp: 790, sweepDamage: 4, pulseDamage: 3, buildingDamage: 9, gold: 125, waves: 4, perWave: 3 },
@@ -25,6 +27,7 @@ export const FULL_BOSS = {
   },
 } as const;
 
+const BOSS_GEOMETRY_EPSILON = 1e-7;
 const CACHE_REWARDS = { missingBlueprint: 12, blueprintsComplete: 35, elementFragments: 2, elementGold: 45 };
 
 type Visibility = (cell: GridPosition) => boolean;
@@ -52,7 +55,7 @@ type BossPhase = "dormant" | "activating" | "fighting" | "defeated" | "lost";
 
 interface Boss {
   readonly site: FullBossSite;
-  readonly point: Point;
+  point: Point;
   readonly maxHp: number;
   hp: number;
   phase: BossPhase;
@@ -76,11 +79,30 @@ export interface FullBossTell {
   readonly gates: readonly GridPosition[];
 }
 
-interface BossAttack {
-  readonly tell: FullBossTell;
-  readonly stage: Boss["stage"];
-  readonly revision: number;
+type BossTarget = { readonly kind: "player"; readonly cell: GridPosition }
+  | { readonly kind: "building"; readonly cell: GridPosition; readonly id: string };
+
+interface BossMove {
+  readonly kind: "repositioning";
+  readonly route: readonly GridPosition[];
+  index: number;
+  lastAt: number;
 }
+
+type BossAction = { readonly kind: "seeking" | "recovering"; readonly readyAt: number }
+  | BossMove
+  | { readonly kind: "warning"; tell: FullBossTell; revision: number; readonly readyAt: number };
+
+export type FullBossDiagnostic =
+  | { readonly kind: "warning"; readonly at: number; readonly stage: Boss["stage"];
+      readonly target: BossTarget; readonly tell: FullBossTell }
+  | { readonly kind: "impact"; readonly at: number; readonly attack: FullBossTell["kind"];
+      readonly playerCell: GridPosition; readonly playerHit: boolean; readonly buildingHits: number;
+      readonly buildingDamage: number; readonly spawned: number }
+  | { readonly kind: "reposition"; readonly at: number; readonly from: Point; readonly route: readonly GridPosition[];
+      readonly reason: "range" | "cover" | "last-observation" | "return" }
+  | { readonly kind: "move-end"; readonly at: number; readonly point: Point; readonly outcome: "arrived" | "blocked" }
+  | { readonly kind: "wait"; readonly at: number; readonly reason: "no-target" | "no-position" };
 
 interface BossStats {
   sweeps: number;
@@ -108,9 +130,10 @@ export class FullEvents {
   private readonly earned: FullEventReward[] = [];
   private readonly warden: Boss;
   private readonly rules: typeof FULL_BOSS.threats[FullThreatId];
-  private attack?: BossAttack;
-  private nextAttackAt = Infinity;
+  private action: BossAction = { kind: "seeking", readyAt: Infinity };
   private nextKind: FullBossTell["kind"] = "sweep";
+  private lastObservation?: { readonly cell: GridPosition; readonly at: number };
+  private diagnostics?: FullBossDiagnostic[];
   readonly bossStats: BossStats = { sweeps: 0, pulses: 0, playerHits: 0, buildingHits: 0, buildingDamage: 0 };
 
   private readonly field: FullWorld;
@@ -132,7 +155,14 @@ export class FullEvents {
 
   get boss(): Readonly<Boss> { return this.warden; }
   get claims(): readonly FullEventReward[] { return this.earned; }
-  get tell(): FullBossTell | undefined { return this.attack?.tell; }
+  get bossAction(): BossAction["kind"] | undefined {
+    return this.warden.phase === "fighting" ? this.action.kind : undefined;
+  }
+  get tell(): FullBossTell | undefined { return this.action.kind === "warning" ? this.action.tell : undefined; }
+  get bossDiagnostics(): readonly FullBossDiagnostic[] | undefined { return this.diagnostics; }
+
+  enableBossDiagnostics(): void { this.diagnostics ??= []; }
+
   get pickups(): readonly FullPickupSite[] {
     return this.field.pickups.filter(({ id, cell }) => !this.claimed.has(id) && this.field.map.isActive(cell));
   }
@@ -141,8 +171,8 @@ export class FullEvents {
       && (kind === "boss" ? this.warden.phase !== "lost" : !this.claimed.has(id)));
   }
   get bossBody(): R1Body | undefined {
-    const { point, phase, hp, maxHp, hitAt, site } = this.warden;
-    if (phase !== "fighting" || !this.field.map.isActive(site.lair)) return;
+    const { point, phase, hp, maxHp, hitAt } = this.warden;
+    if (phase !== "fighting" || !this.bossTerrainActive()) return;
     return { id: FULL_BOSS_ID, point, hp, maxHp, hitAt, radius: FULL_BOSS.radius, kind: "heavy", role: "boss", threat: 4 };
   }
 
@@ -177,28 +207,30 @@ export class FullEvents {
     return true;
   }
 
-  step(now: number, player: Point, hitPlayer: HitPlayer): void {
+  step(now: number, player: Point, hitPlayer: HitPlayer, movementMultiplier = 1): void {
     this.discardInvalidTerrain();
     if (this.warden.phase === "activating" && now >= (this.warden.activatesAt ?? Infinity) && this.forces.canDeployBoss()) {
       this.warden.phase = "fighting";
       this.warden.fightingAt = now;
-      this.nextAttackAt = now + 450;
+      this.action = { kind: "seeking", readyAt: now + FULL_BOSS.firstAttackMs };
       this.forces.setBossBody(this.bossBody);
     }
     if (this.warden.phase !== "fighting") return;
 
-    const attack = this.attack;
-    if (attack && attack.revision !== this.field.map.revision) {
-      this.attack = this.withCurrentTerrain(attack);
+    const action = this.action;
+    if (action.kind === "warning") {
+      if (action.revision !== this.field.map.revision) {
+        action.tell = this.withCurrentTerrain(action.tell);
+        action.revision = this.field.map.revision;
+      }
+      if (now < action.tell.resolvesAt) return;
+      this.action = { kind: "recovering", readyAt: action.readyAt };
+      this.resolve(action.tell, player, hitPlayer);
+    } else if (action.kind === "repositioning") {
+      this.advancePosition(action, now, player, movementMultiplier);
+      return;
     }
-    if (this.attack && now >= this.attack.tell.resolvesAt) {
-      this.resolve(this.attack.tell, player, hitPlayer);
-      this.attack = undefined;
-    }
-    if (this.attack || now < this.nextAttackAt) return;
-    const target = this.aimAt(player);
-    if (target) this.prepareAttack(now, target);
-    else this.nextAttackAt = now + 250;
+    if (now >= action.readyAt) this.selectAction(now, player);
   }
 
   hitBoss(id: number, damage: number, at: number): boolean {
@@ -209,7 +241,7 @@ export class FullEvents {
     if (boss.hp <= 0) {
       boss.phase = "defeated";
       boss.defeatedAt = at;
-      this.attack = undefined;
+      this.action = { kind: "seeking", readyAt: Infinity };
       this.forces.setBossBody(undefined);
       this.grant({ sourceId: boss.site.id, kind: "boss", title: FULL_BOSS.title, bossId: FULL_BOSS.id, gold: this.rules.gold });
       return true;
@@ -223,10 +255,16 @@ export class FullEvents {
 
   discardInvalidTerrain(): void {
     const boss = this.warden;
-    if (this.field.map.isActive(boss.site.lair)) return;
-    if (boss.phase !== "defeated") boss.phase = "lost";
-    this.attack = undefined;
+    if (this.bossTerrainActive() || boss.phase === "lost" || boss.phase === "defeated") return;
+    boss.phase = "lost";
+    this.action = { kind: "seeking", readyAt: Infinity };
     this.forces.setBossBody(undefined);
+  }
+
+  private bossTerrainActive(): boolean {
+    const { map } = this.field;
+    const { site, point } = this.warden;
+    return map.isActive(site.lair) && point.y + FULL_BOSS.radius <= map.firstInvalidRow * TILE_SIZE;
   }
 
   private blocker(site: FullPickupSite | FullEventSite): FullInteraction["reason"] {
@@ -270,57 +308,171 @@ export class FullEvents {
     return cell.col >= left && cell.col <= right && cell.row >= top && cell.row <= bottom;
   }
 
-  private exposed(cell: GridPosition): boolean {
+  private exposed(from: Point, cell: GridPosition): boolean {
     const tile = this.field.map.getCell(cell);
     if (tile?.terrain !== "empty") return false;
-    const impact = traceTowerRay(this.field.map, toTiles(this.warden.point), toTiles(cellCenter(cell)), false);
+    const impact = traceTowerRay(this.field.map, toTiles(from), toTiles(cellCenter(cell)), false);
     return !impact || (impact.blocker === "BLOCKED_BY_FRIENDLY_WALL" && sameCell(impact.cell, cell));
   }
 
-  private aimAt(player: Point): Point | undefined {
+  private inAttackRange(from: Point, cell: GridPosition): boolean {
+    const rules = FULL_BOSS.stages[this.warden.stage];
+    const reach = this.nextKind === "sweep" ? rules.sweepReach : rules.pulseRadius;
+    return pointDistance(from, cellCenter(cell)) <= reach;
+  }
+
+  private canStrike(from: Point, cell: GridPosition): boolean {
+    return this.inAttackRange(from, cell) && this.exposed(from, cell);
+  }
+
+  private observePlayer(player: Point): GridPosition | undefined {
     const cell = worldToCell(player.x, player.y);
-    if (this.insideArena(cell) && this.field.map.isWalkable(cell)) return cellCenter(cell);
+    const from = this.warden.point;
+    if (!this.insideArena(cell) || !this.field.map.isWalkable(cell)
+      || pointDistance(from, player) > FULL_BOSS.position.noticeRadius
+      || traceTowerRay(this.field.map, toTiles(from), toTiles(player), false)) return;
+    return cell;
+  }
+
+  private exposedBuilding(from: Point): BossTarget | undefined {
+    const { left, right, top, bottom } = this.warden.site.arena;
     let closest = Infinity;
-    let target: Point | undefined;
-    for (const building of this.field.map.getBuildings()) {
-      if (!this.insideArena(building.cell) || !this.exposed(building.cell)) continue;
-      const point = cellCenter(building.cell);
-      const gap = pointDistance(point, this.warden.point);
-      if (gap >= closest) continue;
-      target = point;
-      closest = gap;
+    let target: BossTarget | undefined;
+    for (let row = top; row <= bottom; row += 1) {
+      for (let col = left; col <= right; col += 1) {
+        const cell = { col, row };
+        const building = this.field.map.getAttackableBuilding(cell);
+        if (!building) continue;
+        const gap = pointDistance(cellCenter(cell), from);
+        if (gap >= closest || !this.canStrike(from, cell)) continue;
+        target = { kind: "building", cell, id: building.id };
+        closest = gap;
+      }
     }
     return target;
   }
 
-  private prepareAttack(now: number, target: Point): void {
-    const { stage, point, site, reinforcementWaves } = this.warden;
-    const kind = this.nextKind;
-    const rules = FULL_BOSS.stages[stage];
-    const dx = target.x - point.x;
-    const dy = target.y - point.y;
-    const gap = Math.hypot(dx, dy);
-    const to = kind === "sweep" ? {
-      x: point.x + (gap > 0 ? dx / gap : 0) * rules.sweepReach,
-      y: point.y + (gap > 0 ? dy / gap : 1) * rules.sweepReach,
-    } : undefined;
-    const gates = kind === "pulse" && reinforcementWaves < this.rules.waves ? site.reinforcements : [];
-    this.attack = this.withCurrentTerrain({
-      tell: { kind, startsAt: now, resolvesAt: now + FULL_BOSS.tellMs, cells: [], from: point, to, gates },
-      stage,
-      revision: this.field.map.revision,
-    });
-    this.nextKind = kind === "sweep" ? "pulse" : "sweep";
-    this.nextAttackAt = now + rules.intervalMs;
+  private selectAction(now: number, player: Point): void {
+    const { point, site } = this.warden;
+    const { position } = FULL_BOSS;
+    const current = this.observePlayer(player);
+    if (current) this.lastObservation = { cell: current, at: now };
+
+    const target: BossTarget | undefined = current && this.canStrike(point, current)
+      ? { kind: "player", cell: current }
+      : this.exposedBuilding(point);
+    if (target) {
+      this.prepareAttack(now, target);
+      return;
+    }
+
+    const observation = this.lastObservation;
+    const known = observation && now - observation.at <= position.memoryMs ? observation.cell : undefined;
+    const toward = known && !this.canStrike(point, known) ? known : undefined;
+    const awayFromLair = pointDistance(point, cellCenter(site.lair)) > BOSS_GEOMETRY_EPSILON;
+    const route = toward || (!current && awayFromLair) ? this.localRoute(player, toward) : undefined;
+    if (route?.length) {
+      this.action = { kind: "repositioning", route, index: 0, lastAt: now };
+      if (this.diagnostics) {
+        const reason = !toward ? "return" : !current ? "last-observation"
+          : this.inAttackRange(point, current) ? "cover" : "range";
+        this.record({ kind: "reposition", at: now, from: point, route, reason });
+      }
+      return;
+    }
+    const hasDestination = toward !== undefined || awayFromLair;
+    this.action = { kind: "seeking", readyAt: now + (hasDestination ? position.blockedMs : position.thinkMs) };
+    if (this.diagnostics) this.record({ kind: "wait", at: now, reason: hasDestination ? "no-position" : "no-target" });
   }
 
-  private withCurrentTerrain(attack: BossAttack): BossAttack {
-    const { tell, stage } = attack;
-    const { from, to } = tell;
-    const { sweepWidth, sweepReach, pulseRadius } = FULL_BOSS.stages[stage];
-    const directionX = to ? (to.x - from.x) / sweepReach : 0;
-    const directionY = to ? (to.y - from.y) / sweepReach : 0;
-    const { left, right, top, bottom } = this.warden.site.arena;
+  /** Search the nearby walkable arena in stable order with at most three steps per move. */
+  private localRoute(player: Point, toward?: GridPosition): readonly GridPosition[] | undefined {
+    const { map } = this.field;
+    const { point, site } = this.warden;
+    const start = worldToCell(point.x, point.y);
+    const key = ({ col, row }: GridPosition) => row * map.columns + col;
+    const visited = new Set([key(start)]);
+    const queue: { cell: GridPosition; path: readonly GridPosition[] }[] = [{ cell: start, path: [] }];
+    const from = cellCenter(start);
+    const destination = cellCenter(toward ?? site.lair);
+    const align = pointDistance(point, from) > BOSS_GEOMETRY_EPSILON ? [start] : [];
+    if (align.length && !this.canOccupy(from, player)) return;
+    if (align.length && toward && this.canStrike(from, toward)) return align;
+    let bestGap = pointDistance(point, destination);
+    let bestRoute: readonly GridPosition[] | undefined;
+    if (align.length && pointDistance(from, destination) < bestGap) {
+      bestGap = pointDistance(from, destination);
+      bestRoute = align;
+    }
+    for (const { cell, path } of queue) {
+      if (path.length + align.length >= FULL_BOSS.position.steps) continue;
+      for (const next of map.getWalkableNeighbors(cell)) {
+        if (visited.has(key(next)) || !this.insideArena(next)) continue;
+        visited.add(key(next));
+        const candidate = cellCenter(next);
+        if (!this.canOccupy(candidate, player)) continue;
+        const nextPath = [...path, next];
+        if (toward && this.canStrike(candidate, toward)) return [...align, ...nextPath];
+        const gap = pointDistance(candidate, destination);
+        if (gap < bestGap) {
+          bestGap = gap;
+          bestRoute = [...align, ...nextPath];
+        }
+        queue.push({ cell: next, path: nextPath });
+      }
+    }
+    return bestRoute;
+  }
+
+  private canOccupy(point: Point, player: Point): boolean {
+    const { radius } = FULL_BOSS;
+    const cell = worldToCell(point.x, point.y);
+    const first = worldToCell(point.x - radius, point.y - radius);
+    const last = worldToCell(point.x + radius, point.y + radius);
+    for (let row = first.row; row <= last.row; row += 1) {
+      for (let col = first.col; col <= last.col; col += 1) {
+        const tile = { col, row };
+        if ((!this.insideArena(tile) || !this.field.map.isWalkable(tile))
+          && boxDistance(point, cellCenter(tile), TILE_SIZE / 2) < radius) return false;
+      }
+    }
+    return boxDistance(point, player, PLAYER_HALF_SIZE) >= radius
+      && !this.forces.enemies.some((other) => sameCell(cell, worldToCell(other.point.x, other.point.y))
+        || pointDistance(other.point, point) < other.radius + radius);
+  }
+
+  private advancePosition(move: BossMove, now: number, player: Point, movementMultiplier: number): void {
+    const from = this.warden.point;
+    const to = cellCenter(move.route[move.index]);
+    const gap = pointDistance(from, to);
+    const elapsed = Math.max(0, Math.min(50, now - move.lastAt));
+    const stride = Math.min(gap, FULL_BOSS.position.speed * movementMultiplier * elapsed / 1_000);
+    move.lastAt = now;
+    const point = stride < gap
+      ? { x: from.x + (to.x - from.x) * stride / gap, y: from.y + (to.y - from.y) * stride / gap }
+      : to;
+    const clear = this.canOccupy(point, player);
+    if (clear) {
+      this.warden.point = point;
+      this.forces.setBossBody(this.bossBody);
+      if (stride === gap) move.index += 1;
+      if (move.index < move.route.length) return;
+    }
+    this.action = { kind: "seeking", readyAt: now + (clear ? 0 : FULL_BOSS.position.blockedMs) };
+    if (this.diagnostics) this.record({ kind: "move-end", at: now, point: this.warden.point, outcome: clear ? "arrived" : "blocked" });
+  }
+
+  private prepareAttack(now: number, target: BossTarget): void {
+    const { stage, point: from, site, reinforcementWaves } = this.warden;
+    const kind = this.nextKind;
+    const { intervalMs, sweepReach, sweepWidth, pulseRadius } = FULL_BOSS.stages[stage];
+    const aim = cellCenter(target.cell);
+    const gap = pointDistance(aim, from);
+    const directionX = gap ? (aim.x - from.x) / gap : 0;
+    const directionY = gap ? (aim.y - from.y) / gap : 1;
+    const to = kind === "sweep" ? { x: from.x + directionX * sweepReach, y: from.y + directionY * sweepReach } : undefined;
+    const gates = kind === "pulse" && reinforcementWaves < this.rules.waves ? site.reinforcements : [];
+    const { left, right, top, bottom } = site.arena;
     const cells: GridPosition[] = [];
     for (let row = top; row <= bottom; row += 1) {
       for (let col = left; col <= right; col += 1) {
@@ -330,16 +482,22 @@ export class FullEvents {
         const dy = center.y - from.y;
         const forward = dx * directionX + dy * directionY;
         const side = Math.abs(dy * directionX - dx * directionY);
-        const inShape = tell.kind === "sweep"
-          ? forward >= 0 && forward <= sweepReach && side <= sweepWidth
+        const inShape = kind === "sweep"
+          ? forward >= -BOSS_GEOMETRY_EPSILON && forward <= sweepReach + BOSS_GEOMETRY_EPSILON && side <= sweepWidth
           : Math.hypot(dx, dy) <= pulseRadius;
-        if (inShape && this.exposed(cell)) cells.push(cell);
+        if (inShape) cells.push(cell);
       }
     }
-    return {
-      tell: { ...tell, cells, gates: tell.gates.filter((gate) => this.field.map.isWalkable(gate)) },
-      stage, revision: this.field.map.revision,
-    };
+    const tell = this.withCurrentTerrain({ kind, startsAt: now, resolvesAt: now + FULL_BOSS.tellMs, cells, from, to, gates });
+    this.action = { kind: "warning", tell, revision: this.field.map.revision, readyAt: now + intervalMs };
+    this.nextKind = kind === "sweep" ? "pulse" : "sweep";
+    if (this.diagnostics) this.record({ kind: "warning", at: now, stage, target, tell });
+  }
+
+  private withCurrentTerrain(tell: FullBossTell): FullBossTell {
+    // Fresh cover can shield a warned cell. Breaking cover cannot add unannounced danger to this attack.
+    return { ...tell, cells: tell.cells.filter((cell) => this.exposed(tell.from, cell)),
+      gates: tell.gates.filter((gate) => this.field.map.isWalkable(gate)) };
   }
 
   private resolve(tell: FullBossTell, player: Point, hitPlayer: HitPlayer): void {
@@ -347,24 +505,28 @@ export class FullEvents {
     if (kind === "sweep") this.bossStats.sweeps += 1;
     else this.bossStats.pulses += 1;
     const playerCell = worldToCell(player.x, player.y);
-    if (cells.some((cell) => sameCell(cell, playerCell))) {
+    const playerHit = cells.some((cell) => sameCell(cell, playerCell));
+    if (playerHit) {
       hitPlayer(kind === "sweep" ? this.rules.sweepDamage : this.rules.pulseDamage, resolvesAt);
       this.bossStats.playerHits += 1;
     }
+    let buildingHits = 0;
+    let buildingDamage = 0;
     for (const cell of cells) {
-      const building = this.field.map.getBuilding(cell);
+      const building = this.field.map.getAttackableBuilding(cell);
       if (!building) continue;
       const damage = kind === "sweep" ? this.rules.buildingDamage : this.rules.buildingDamage - 2;
       const impact = building.kind === "wall"
         ? this.field.map.impactWall(cell, building.id, this.forces.wallDamageAt(tell.from, resolvesAt, damage))
         : this.field.map.damageBuilding(cell, building.id, damage);
       if (!impact) continue;
-      this.bossStats.buildingHits += 1;
-      this.bossStats.buildingDamage += impact.damage;
+      buildingHits += 1;
+      buildingDamage += impact.damage;
     }
-    if (!gates.length) return;
+    this.bossStats.buildingHits += buildingHits;
+    this.bossStats.buildingDamage += buildingDamage;
     let spawned = 0;
-    for (let index = 0; index < this.rules.perWave; index += 1) {
+    for (let index = 0; gates.length && index < this.rules.perWave; index += 1) {
       const entry = gates[index % gates.length];
       const lair = this.warden.site.lair;
       const route = [entry, { col: entry.col, row: lair.row }, { col: lair.col, row: entry.row }];
@@ -372,6 +534,14 @@ export class FullEvents {
     }
     if (spawned) this.warden.reinforcementWaves += 1;
     this.warden.reinforcements += spawned;
+    if (this.diagnostics) this.record({ kind: "impact", at: resolvesAt, attack: kind, playerCell,
+      playerHit, buildingHits, buildingDamage, spawned });
+  }
+
+  private record(event: FullBossDiagnostic): void {
+    if (!this.diagnostics) return;
+    if (this.diagnostics.length >= 128) this.diagnostics.shift();
+    this.diagnostics.push(event);
   }
 }
 

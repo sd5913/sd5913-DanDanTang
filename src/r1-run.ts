@@ -63,13 +63,13 @@ export class R1Run {
     this.targets = {
       get enemies() { return run.combatBodies(); },
       get camp() { return run.forces.camp; },
-      hitCamp(damage, at) { run.forces.hitCamp(damage, at); },
+      hitCamp(damage, at, origin) { run.forces.hitCamp(damage, at, origin); },
       healPlayer(amount) { run.health = Math.min(run.armory.progression?.effects.maxHp ?? R1.player.hp, run.health + amount); },
-      hitEnemy(id, damage, at) {
+      hitEnemy(id, damage, at, _source, origin) {
         const special = run.hitSpecial(id, damage, at);
         if (special !== undefined) return special;
         const body = run.forces.enemies.find((enemy) => enemy.id === id);
-        if (body && run.forces.hitEnemy(id, damage, at)) {
+        if (body && run.forces.hitEnemy(id, damage, at, origin)) {
           run.armory.creditKill(id);
           onEnemyKilled?.({ id, point: { ...body.point }, at });
           return true;

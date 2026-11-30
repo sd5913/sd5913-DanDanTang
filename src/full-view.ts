@@ -1,5 +1,5 @@
 import type { FullRun } from "./full-run.ts";
-import { cellCenter, TILE_SIZE } from "./player.ts";
+import { cellCenter, TILE_SIZE, worldToCell } from "./player.ts";
 import type { GridPosition } from "./terrain.ts";
 
 const t = TILE_SIZE;
@@ -47,20 +47,7 @@ export function drawFullField(ctx: CanvasRenderingContext2D, run: FullRun, previ
     ctx.beginPath();ctx.arc(center.x,center.y,flare.radius*t,0,Math.PI*2);ctx.stroke();
     label(flare.cell,"✦","#fff1a8");
   }
-  const tell=run.events.tell;
-  if (tell) {
-    ctx.fillStyle=tell.kind==="sweep"?"#ff976047":"#b48bff4a"; ctx.strokeStyle="#ffd19b"; ctx.lineWidth=.8;
-    for (const c of tell.cells) {ctx.fillRect(c.col*t,c.row*t,t,t);ctx.strokeRect(c.col*t+1,c.row*t+1,t-2,t-2);}
-    for (const c of tell.gates) label(c,"!","#ffb394");
-  }
-  const body=run.events.bossBody;
-  if (body) {
-    const {x,y}=body.point;
-    ctx.fillStyle=run.time-(body.hitAt ?? -1000)<100?"#fff6e3":"#925c99";
-    ctx.beginPath();ctx.arc(x,y,body.radius,0,Math.PI*2);ctx.fill();ctx.strokeStyle="#f1b7a3";ctx.lineWidth=2;ctx.stroke();
-    ctx.fillStyle="#362d39";ctx.fillRect(x-14,y-body.radius-6,28,3);ctx.fillStyle="#e99c96";
-    ctx.fillRect(x-14,y-body.radius-6,28*body.hp/run.events.boss.maxHp,3);
-  }
+  drawWarden(ctx, run, label);
   for (const enemy of run.forces.enemies) {
     const s=run.build.enemyStatus(enemy.id,run.time);
     if (!(s.burning || s.slowed || s.marked || enemy.role==="elite")) continue;
@@ -82,4 +69,70 @@ export function drawFullField(ctx: CanvasRenderingContext2D, run: FullRun, previ
     ctx.lineWidth=2;ctx.strokeStyle=preview.reason?"#ff7f73":preview.repeatsEffect?"#edc679":"#a7efb9";
     ctx.strokeRect(cell.col*t+1,cell.row*t+1,t-2,t-2);
   }
+}
+
+function drawWarden(ctx: CanvasRenderingContext2D, run: FullRun,
+  label: (cell: GridPosition, text: string, ink: string, size?: number) => void): void {
+  const tell = run.events.tell;
+  const body = run.events.bossBody;
+  if (!tell && !body) return;
+  ctx.save();
+  if (tell) {
+    const progress = Math.min(1, Math.max(0, (run.time - tell.startsAt) / (tell.resolvesAt - tell.startsAt)));
+    const sweep = tell.kind === "sweep";
+    const ink = sweep ? "#ffa36e" : "#c6a2ff";
+    const angle = tell.to ? Math.atan2(tell.to.y - tell.from.y, tell.to.x - tell.from.x) : 0;
+    const dx = Math.cos(angle) * 5;
+    const dy = Math.sin(angle) * 5;
+    ctx.fillStyle = ink;
+    ctx.strokeStyle = ink;
+    for (const cell of tell.cells) {
+      if (!run.isVisible(cell)) continue;
+      const { x, y } = cellCenter(cell);
+      ctx.globalAlpha = .22 + .26 * progress;
+      ctx.fillRect(cell.col * t, cell.row * t, t, t);
+      ctx.globalAlpha = .9;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(cell.col * t + 1, cell.row * t + 1, t - 2, t - 2);
+      ctx.beginPath();
+      if (sweep) {
+        ctx.moveTo(x - dx - dy, y - dy + dx);
+        ctx.lineTo(x + dx, y + dy);
+        ctx.lineTo(x - dx + dy, y - dy - dx);
+      } else {
+        ctx.arc(x, y, 3 + 5 * progress, 0, Math.PI * 2);
+      }
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    for (const cell of tell.gates) if (run.isVisible(cell)) label(cell, "!", "#ffb394");
+  }
+  if (body && run.isVisible(worldToCell(body.point.x, body.point.y))) {
+    const { x, y } = body.point;
+    const { stage, stageChangedAt, maxHp } = run.events.boss;
+    const recovering = run.events.bossAction === "recovering";
+    const accent = stage === 2 ? "#ffb194" : "#f1c1df";
+    ctx.fillStyle = run.time - (body.hitAt ?? -1000) < 100 ? "#fff6e3"
+      : recovering ? "#694d74" : stage === 2 ? "#b15d7f" : "#925c99";
+    ctx.beginPath();
+    ctx.arc(x, y, body.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = recovering ? 1 : 2;
+    ctx.stroke();
+    if (stageChangedAt !== undefined && run.time - stageChangedAt < 650) {
+      const progress = (run.time - stageChangedAt) / 650;
+      ctx.globalAlpha = 1 - progress;
+      ctx.beginPath();
+      ctx.arc(x, y, body.radius + 2 + 11 * progress, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+    ctx.fillStyle = "#362d39";
+    ctx.fillRect(x - 14, y - body.radius - 6, 28, 3);
+    ctx.fillStyle = accent;
+    ctx.fillRect(x - 14, y - body.radius - 6, 28 * body.hp / maxHp, 3);
+  }
+  ctx.restore();
 }

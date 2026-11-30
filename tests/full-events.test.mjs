@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { FullEvents, FULL_BOSS, FULL_BOSS_ID } from "../src/full-events.ts";
 import { createFullWorld } from "../src/full-world.ts";
-import { cellCenter } from "../src/player.ts";
+import { Player, cellCenter, TILE_SIZE, worldToCell } from "../src/player.ts";
+import { drawFullField } from "../src/full-view.ts";
 import { R1 } from "../src/r1-config.ts";
 import { R1Enemies } from "../src/r1-enemies.ts";
 import { BLUEPRINT_IDS } from "../src/r2-config.ts";
@@ -135,6 +136,206 @@ test("Warden requires activation, shows exact tells, damages structures, shifts 
   assert.equal(events.bossBody, undefined);
   assert.equal(events.hitBoss(FULL_BOSS_ID, 9, now + 2_001), false);
   assert.deepEqual(claims, [{ sourceId: site.id, kind: "boss", title: "title.warden", bossId: "boss.warden", gold: 85 }]);
+});
+
+test("the same Warden warnings punish standing still and permit real sidesteps", () => {
+  function replay(kind, dodge) {
+    const { events, sites, map } = fixture();
+    const { cell, lair, arena } = sites.boss;
+    const player = new Player({ col: lair.col, row: lair.row + (kind === "sweep" ? 3 : 5) });
+    assert.equal(events.bossDiagnostics, undefined);
+    events.enableBossDiagnostics();
+    assert.ok(events.interact(0, cellCenter(cell), visible));
+    let warning;
+    let previous = cellCenter(lair);
+    const hits = [];
+    for (let now = 10; now <= 10_000; now += 10) {
+      const tell = events.tell;
+      if (tell?.kind === kind) {
+        warning ??= tell;
+        // Move only after seeing and standing inside the warning, using real terrain collision.
+        if (dodge && covers(tell, player.cell)) {
+          player.move(kind === "sweep" ? 1 : 0, kind === "pulse" ? 1 : 0, 10, map);
+        }
+      }
+      events.step(now, player.position, (damage, at) => hits.push({ damage, at }));
+      const point = events.boss.point;
+      const here = worldToCell(point.x, point.y);
+      assert.ok(Math.hypot(point.x - previous.x, point.y - previous.y) <= FULL_BOSS.position.speed / 100 + 1e-7);
+      assert.ok(here.col >= arena.left && here.col <= arena.right && here.row >= arena.top && here.row <= arena.bottom);
+      assert.ok(map.isWalkable(here));
+      previous = point;
+      if (warning && now === warning.resolvesAt) {
+        assert.equal(events.bossAction, "recovering");
+        assert.equal(events.tell, undefined);
+        break;
+      }
+    }
+    assert.ok(warning);
+    assert.equal(warning.resolvesAt - warning.startsAt, FULL_BOSS.tellMs);
+    return { warning, playerCell: player.cell, hits, diagnostics: events.bossDiagnostics, lair };
+  }
+
+  for (const kind of ["sweep", "pulse"]) {
+    const standing = replay(kind, false);
+    const dodging = replay(kind, true);
+    assert.deepEqual(standing.warning, dodging.warning);
+    assert.equal(covers(standing.warning, standing.playerCell), true);
+    assert.equal(covers(dodging.warning, dodging.playerCell), false);
+    assert.equal(standing.hits.find(({ at }) => at === standing.warning.resolvesAt)?.damage,
+      kind === "sweep" ? FULL_BOSS.threats["threat.base"].sweepDamage : FULL_BOSS.threats["threat.base"].pulseDamage);
+    assert.ok(!dodging.hits.some(({ at }) => at === dodging.warning.resolvesAt));
+    if (kind === "pulse") {
+      const move = standing.diagnostics.find(({ kind: eventKind }) => eventKind === "reposition");
+      assert.equal(move.reason, "range");
+      assert.equal(move.route.length, 2);
+      assert.deepEqual(standing.warning.from, cellCenter({ col: standing.lair.col, row: standing.lair.row + 2 }));
+    }
+  }
+});
+
+test("new cover can protect the warned area, while removing cover cannot add an unwarned hit", () => {
+  for (const placedBeforeWarning of [false, true]) {
+    const { map, events, sites } = fixture();
+    const { cell, lair } = sites.boss;
+    const playerCell = { col: lair.col, row: lair.row + 3 };
+    const wallCell = { col: lair.col, row: lair.row + 2 };
+    const player = cellCenter(playerCell);
+    const towerCell = { col: lair.col, row: lair.row + 1 };
+    const hits = [];
+    const hitPlayer = (damage, at) => hits.push({ damage, at });
+    const buildWall = () => map.placeBuilding("wall", wallCell, R1.wall.hp);
+    const tower = map.placeBuilding("tower", towerCell, R1.tower.hp);
+    assert.ok(tower);
+    if (placedBeforeWarning) assert.ok(buildWall());
+    assert.ok(events.interact(0, cellCenter(cell), visible));
+    events.step(FULL_BOSS.activationMs, player, hitPlayer);
+    const startsAt = FULL_BOSS.activationMs + FULL_BOSS.firstAttackMs;
+    events.step(startsAt, player, hitPlayer);
+    const tell = events.tell;
+    assert.ok(tell);
+    assert.equal(covers(tell, playerCell), !placedBeforeWarning);
+    const wall = placedBeforeWarning ? map.removeBuilding(wallCell) : buildWall();
+    assert.ok(wall);
+    assert.ok(map.removeBuilding(towerCell));
+    const newTower = map.placeBuilding("tower", towerCell, R1.tower.hp);
+    assert.notEqual(tower.id, newTower.id);
+    events.step(startsAt + 10, player, hitPlayer);
+    assert.deepEqual(events.tell.from, tell.from);
+    assert.deepEqual(events.tell.to, tell.to);
+    assert.equal(events.tell.resolvesAt, tell.resolvesAt);
+    assert.equal(covers(events.tell, playerCell), false);
+    events.step(tell.resolvesAt, player, hitPlayer);
+    assert.deepEqual(hits, []);
+    assert.equal(map.getBuilding(towerCell).hp, newTower.hp - FULL_BOSS.threats["threat.base"].buildingDamage);
+    if (!placedBeforeWarning) {
+      assert.equal(map.getBuilding(wallCell).hp, wall.hp - FULL_BOSS.threats["threat.base"].buildingDamage);
+    }
+  }
+});
+
+test("obscured players cannot steer the Warden through walls", () => {
+  function warningBehindCover(dx, dy) {
+    const { map, sites, events } = fixture();
+    const { lair, cell } = sites.boss;
+    const eastWall = map.placeBuilding("wall", { col: lair.col + 2, row: lair.row }, R1.wall.hp);
+    assert.ok(eastWall);
+    assert.ok(map.placeBuilding("wall", { col: lair.col, row: lair.row + 2 }, R1.wall.hp));
+    const hidden = { col: lair.col + dx, row: lair.row + dy };
+    const player = cellCenter(hidden);
+    assert.ok(events.interact(0, cellCenter(cell), visible));
+    events.enableBossDiagnostics();
+    events.step(FULL_BOSS.activationMs, player, () => {});
+    events.step(FULL_BOSS.activationMs + FULL_BOSS.firstAttackMs, player, () => {});
+    const warning = events.bossDiagnostics.find(({ kind }) => kind === "warning");
+    assert.deepEqual(warning.target, { kind: "building", cell: eastWall.cell, id: eastWall.id });
+    assert.equal(covers(warning.tell, hidden), false);
+    return warning.tell;
+  }
+  assert.deepEqual(warningBehindCover(4, 0), warningBehindCover(0, 4));
+});
+
+test("the Warden closes a longer gap in short arena moves and returns when the player leaves", () => {
+  const { sites, events, map } = fixture();
+  const { lair, cell, arena } = sites.boss;
+  const player = new Player({ col: lair.col + 3, row: lair.row + 3 });
+  const home = cellCenter(lair);
+  events.enableBossDiagnostics();
+  assert.ok(events.interact(0, cellCenter(cell), visible));
+  let pulse;
+  let firstTellAt;
+  let departed;
+  for (let now = 10; now <= 16_000; now += 10) {
+    if (events.tell?.kind === "sweep") firstTellAt ??= events.tell.startsAt;
+    if (firstTellAt !== undefined && now >= firstTellAt + 1_200 && now < firstTellAt + 1_800) {
+      player.move(1, 1, 10, map);
+    }
+    pulse ??= events.tell?.kind === "pulse" ? events.tell : undefined;
+    if (pulse && !departed) {
+      // The player leaves the arena in this fixture after the locked warning. Continued pursuit is invalid.
+      player.reset({ col: arena.left - 2, row: lair.row });
+      departed = true;
+    }
+    events.step(now, player.position, () => {});
+    if (departed && events.boss.point.x === home.x && events.boss.point.y === home.y) break;
+  }
+  assert.ok(pulse);
+  const moves = events.bossDiagnostics.filter(({ kind }) => kind === "reposition");
+  assert.ok(moves.filter(({ reason }) => reason === "range").length > 1);
+  assert.ok(moves.some(({ reason }) => reason === "return"));
+  assert.ok(moves.every(({ route }) => route.length <= FULL_BOSS.position.steps));
+  assert.deepEqual(events.boss.point, home);
+});
+
+test("a wall across the path interrupts a committed Warden move before overlap", () => {
+  const { map, sites, events } = fixture();
+  const { lair, cell } = sites.boss;
+  const player = cellCenter({ col: lair.col, row: lair.row + 5 });
+  events.enableBossDiagnostics();
+  assert.ok(events.interact(0, cellCenter(cell), visible));
+  const firstAttackAt = FULL_BOSS.activationMs + FULL_BOSS.firstAttackMs;
+  const pulseReadyAt = firstAttackAt + FULL_BOSS.stages[1].intervalMs;
+  for (let now = 10; now <= pulseReadyAt; now += 10) events.step(now, player, () => {});
+  assert.equal(events.bossAction, "repositioning");
+  const { route } = events.bossDiagnostics.find(({ kind }) => kind === "reposition");
+  const wall = map.placeBuilding("wall", route[0], R1.wall.hp);
+  assert.ok(wall);
+  for (let now = pulseReadyAt + 10; now <= pulseReadyAt + 100; now += 10) events.step(now, player, () => {});
+  assert.equal(events.bossAction, "seeking");
+  assert.equal(events.bossDiagnostics.at(-1).outcome, "blocked");
+  assert.ok(events.boss.point.y + FULL_BOSS.radius <= route[0].row * TILE_SIZE);
+  assert.equal(events.tell, undefined);
+});
+
+test("Warden canvas cues use only currently visible warning cells, entrances and body", () => {
+  const here = { col: 3, row: 4 };
+  const hidden = { col: 7, row: 8 };
+  const from = cellCenter(hidden);
+  for (const kind of ["sweep", "pulse"]) {
+    const run = {
+      time: 500, markers: [], forces: { enemies: [] }, collapse: {},
+      build: { groups: [], cards: [], activeFlares: [], attackEffects: [] },
+      field: { map: { getBuildings: () => [] } },
+      events: {
+        sites: [], pickups: [],
+        tell: { kind, startsAt: 0, resolvesAt: 1_000, from, to: cellCenter(here), cells: [here, hidden], gates: [here, hidden] },
+        bossBody: { point: from, radius: FULL_BOSS.radius, hp: 585 },
+        boss: { maxHp: 585, stage: 1 },
+      },
+      isVisible: ({ col, row }) => col === here.col && row === here.row,
+    };
+    const calls = [];
+    const ctx = Object.fromEntries(["save", "restore", "beginPath", "fill", "stroke", "fillRect", "strokeRect",
+      "moveTo", "lineTo", "arc", "fillText"].map((name) => [name, (...args) => calls.push([name, ...args])]));
+    drawFullField(ctx, run);
+    assert.deepEqual(calls.filter(([name]) => name === "fillRect"), [
+      ["fillRect", here.col * TILE_SIZE, here.row * TILE_SIZE, TILE_SIZE, TILE_SIZE],
+      ["fillRect", cellCenter(here).x - 8, cellCenter(here).y - 8, 16, 16],
+    ]);
+    assert.deepEqual(calls.filter(([name]) => name === "fillText"), [["fillText", "!", cellCenter(here).x, cellCenter(here).y + 4]]);
+    assert.equal(calls.filter(([name]) => name === "arc").length, kind === "pulse" ? 1 : 0);
+    assert.equal(calls.filter(([name]) => name === "moveTo").length, kind === "sweep" ? 1 : 0);
+  }
 });
 
 test("finite pressure scales newborns, keeps authentic survivors and never rewards a collapsed Warden", () => {

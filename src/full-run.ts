@@ -11,9 +11,11 @@ import type { FullCardGrant, FullChoiceId, FullElementId } from "./full-build-co
 import { FullBuild } from "./full-build.ts";
 import type { FullThreatId } from "./full-world.ts";
 import { createFullWorld, FULL_WORLD } from "./full-world.ts";
-import { FullEvents } from "./full-events.ts";
+import { FULL_BOSS_ID, FullEvents } from "./full-events.ts";
 import type { FullEventReward } from "./full-events.ts";
 import { FullCollapse } from "./full-events.ts";
+
+export const FULL_PLAYTEST_VERSION = "1.1";
 
 export class FullRun extends R2Run {
   readonly fullWorld: ReturnType<typeof createFullWorld>;
@@ -30,7 +32,7 @@ export class FullRun extends R2Run {
   private fogKey = "";
 
   constructor(seed: number, runId: RunId, history: Discoveries, carry: boolean, requestedThreat: FullThreatId,
-    onKill?: (event: R1EnemyKilled) => void) {
+    onKill?: (event: R1EnemyKilled) => void, options?: { readonly tactics?: boolean }) {
     const threat = requestedThreat === "threat.high" && history.unlockedContentIds.includes(requestedThreat)
       ? requestedThreat : "threat.base";
     const field = createFullWorld(seed, threat);
@@ -39,7 +41,7 @@ export class FullRun extends R2Run {
     const weapons = new R2Weapons(known, carry);
     super(seed, runId, known, carry, onKill, {
       field: { ...field, pickups: [] }, weapons, progression: research,
-      camp: field.camp, entry: field.entry, pressure: field.pressure,
+      camp: field.camp, entry: field.entry, pressure: { ...field.pressure, tactics: options?.tactics ?? true },
     });
     this.fullWorld = field;
     this.threatId = threat;
@@ -191,7 +193,8 @@ export class FullRun extends R2Run {
   protected override resolveStep(dt: number): void {
     if (this.campDestruction) this.collapse.start(this.campDestruction);
     this.build.advance(this.time);
-    this.events.step(this.time, this.player.position, (damage, at) => this.receiveDamage(damage, at));
+    this.events.step(this.time, this.player.position, (damage, at) => this.receiveDamage(damage, at),
+      this.build.movementMultiplier(FULL_BOSS_ID, this.time));
     this.reveal();
     if (this.collapse.contains(this.player.position)) {
       this.lossCause = "collapse";

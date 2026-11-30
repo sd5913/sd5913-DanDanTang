@@ -170,6 +170,17 @@ export class R1View {
     ctx.strokeStyle = camp.hp ? "#f69f84" : "#88898d";
     ctx.strokeRect(campCenter.x - 10.5, campCenter.y - 10.5, 21, 21);
     this.label(camp.hp ? String(camp.hp) : "×", campCenter.x, campCenter.y + 3);
+    if (camp.hp && camp.lastAlarmAt !== undefined && visualTime - camp.lastAlarmAt < 1500) {
+      const elapsed = visualTime - camp.lastAlarmAt;
+      ctx.globalAlpha = 1 - elapsed / 1500;
+      this.disk(campCenter, 16 + 17 * elapsed / 1500, "#ffbe76", false);
+      ctx.globalAlpha = 1;
+    }
+    if (run.forces.stats.lastBreachCell && run.forces.stats.lastBreachAt !== undefined && visualTime - run.forces.stats.lastBreachAt < 1800) {
+      const breach = cellCenter(run.forces.stats.lastBreachCell);
+      this.disk(breach, 10, "#ffb280", false);
+      this.label("!", breach.x, breach.y + 3);
+    }
 
     if (aim) {
       const hover = worldToCell(aim.x, aim.y);
@@ -208,7 +219,17 @@ export class R1View {
     for (const enemy of run.forces.enemies) {
       const flash = enemy.hitAt !== undefined && visualTime - enemy.hitAt < 95;
       this.disk(enemy.point, enemy.radius, flash ? "#fff9da" : enemy.kind === "heavy" ? "#f0ad58" : "#ee7965");
-      if (enemy.kind === "heavy") this.disk(enemy.point, enemy.radius, "#ffdb98", false);
+      if (enemy.kind === "heavy") {
+        this.disk(enemy.point, enemy.radius, "#ffdb98", false);
+        if (run instanceof FullRun) {
+          const { x, y } = enemy.point;
+          ctx.beginPath();
+          ctx.moveTo(x, y - 4); ctx.lineTo(x + 4, y); ctx.lineTo(x, y + 4); ctx.lineTo(x - 4, y);
+          ctx.closePath();
+          ctx.strokeStyle = "#4a2925"; ctx.lineWidth = 1.3; ctx.stroke();
+        }
+      }
+      if (enemy.swing) this.disk(enemy.point, enemy.radius + 3, "#ffc67d", false);
       if (enemy.lastAttackAt !== undefined && enemy.attackPoint && visualTime - enemy.lastAttackAt < 140) {
         this.line(enemy.point, enemy.attackPoint, "#ff9660", 1.5);
       }

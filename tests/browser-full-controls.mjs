@@ -137,9 +137,13 @@ export async function walk(page, target, engage) {
   // allows just five world pixels of lateral error in a one-tile corridor.
   if (initial.playerRow === target.row && initial.playerCol !== target.col) axes.reverse();
   for (const [field, value, keys] of axes) {
+    let corrections = 0;
     for (;;) {
-      const current = (await snapshot(page))[field];
-      if (Math.abs(current - value) < TILE_SIZE / 8) break;
+      const state = await snapshot(page);
+      assert.equal(state.phase, "playing", JSON.stringify({ target, phase: state.phase, point: position(state) }));
+      const current = state[field];
+      if (Math.abs(current - value) <= TILE_SIZE / 6) break;
+      assert.ok(corrections < 7, JSON.stringify({ target, field, value, current, corrections }));
       const direction = Math.sign(value - current);
       const movement = keys[direction > 0 ? 1 : 0];
       await page.keyboard.down(movement);
@@ -163,8 +167,8 @@ export async function walk(page, target, engage) {
       }
       const outcome = await stopped.jsonValue();
       await stopped.dispose();
-      if (outcome !== "patrol") break;
-      await engage();
+      if (outcome === "patrol") await engage();
+      else corrections += 1;
     }
   }
   const state = await snapshot(page);

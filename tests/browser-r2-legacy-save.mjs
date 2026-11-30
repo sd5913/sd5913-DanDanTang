@@ -47,15 +47,16 @@ async function accessOldDatabase(page, initial) {
 const service = process.env.ESTD_PLAYTEST_URL ? { url: process.env.ESTD_PLAYTEST_URL, close: async () => {} }
   : await openBrowserTestServer({ playtest: true });
 const stage = process.argv[2];
+const preparing = stage === "prepare" || stage === "prepare-v1";
 let browser;
 async function replay() {
   const origin = new URL("/", service.url).href;
   let page;
-  if (stage === "prepare" || stage === "recover") {
+  if (preparing || stage === "recover") {
     const record = process.env.ESTD_UPGRADE_RECORD;
     assert.ok(record && process.env.ESTD_PLAYTEST_URL, "Specify a local test record path and the existing origin");
     let directory;
-    if (stage === "prepare") {
+    if (preparing) {
       directory = await mkdtemp(join(tmpdir(),"estd-upgrade-"));
       await writeFile(record,JSON.stringify({ directory,origin }),{flag:"wx"});
     } else {
@@ -81,9 +82,10 @@ async function replay() {
   }
   await page.locator("#r2-retry-save:visible").waitFor();
   assert.match(await page.locator("#r2-archive-ids").innerText(), /1\/3/);
-  if (stage === "prepare") {
-    assert.equal(await page.locator("#full-shelter-map").count(),0);
-    console.log(JSON.stringify({stage,origin,legacyProfile:true,pending:true}));
+  if (preparing) {
+    assert.equal(await page.locator("#full-shelter-map").count(), stage === "prepare-v1" ? 1 : 0);
+    const source = await bundleName(page);
+    console.log(JSON.stringify({stage,origin,bundle:source,legacyProfile:true,pending:true}));
     return;
   }
   if (stage === "recover") assert.equal(await page.locator("#full-shelter-map").count(),1);
@@ -105,13 +107,18 @@ async function replay() {
   assert.equal(await accessOldDatabase(page), once);
   assert.equal(await page.locator("#r2-carry").isEnabled(), true);
   assert.deepEqual(errors, []);
+  const bundle = await bundleName(page);
+  console.log(JSON.stringify({ browser: stage ? browser.browser().version() : browser.version(), origin, bundle, initialBlueprints: 1, recoveredBlueprints: 3,
+    totalReceipts: result.receipts.length, repeatIdentical: true, pendingCleared: true }));
+}
+async function bundleName(page) {
   const bundle = await page.evaluate(() => performance.getEntriesByType("resource").map(({ name }) => new URL(name).pathname)
     .find((path) => /\/assets\/r1-main-[^/]+\.js$/.test(path)));
   assert.ok(bundle);
   if (process.env.ESTD_R2_EXPECT_BUNDLE) assert.equal(bundle, "/assets/" + process.env.ESTD_R2_EXPECT_BUNDLE);
-  console.log(JSON.stringify({ browser: stage ? browser.browser().version() : browser.version(), origin, bundle, initialBlueprints: 1, recoveredBlueprints: 3,
-    totalReceipts: result.receipts.length, repeatIdentical: true, pendingCleared: true }));
+  return bundle;
 }
+
 try { await replay(); } finally {
   try { await browser?.close(); } finally { await service.close(); }
 }

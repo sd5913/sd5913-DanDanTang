@@ -10,7 +10,7 @@ I use these reports to record the design choices, implementations, and tests beh
 | [2026-W46](2026-W46.md) | 9–15 November | Integrated experience scheduled in the course template. Team delivery and review remain unverified. |
 | [2026-W47](2026-W47.md) | 16–22 November | Inspectable prototype checkpoints on 19–21 November. Challenge, manual merging, evacuation, and evolved tower targeting. |
 | [2026-W48](2026-W48.md) | 23–29 November | Reconstructed armored wall charge and P0-L terrain-mounted towers. Timing, usability, and balance await human playtesting. |
-| [2026-W49](2026-W49.md) | 30 November–6 December | R1 tower placement, R2 extraction and mining speed, and the full prototype’s tower cards, elemental modules, expeditions and archive. |
+| [2026-W49](2026-W49.md) | 30 November–6 December | R1 tower placement, R2 extraction and mining speed, the full prototype’s expeditions and archive, and the v1.1 enemy tactics update. |
 
 ## Development at a glance
 

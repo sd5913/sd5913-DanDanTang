@@ -8,7 +8,7 @@ import { R2Ui } from "./r2-ui.ts";
 import type { R1Placement, R1Shot } from "./r1-types.ts";
 import { R1View } from "./r1-view.ts";
 import { newWorldSeed, selectWorldSeed } from "./world-seed.ts";
-import { FullRun } from "./full-run.ts";
+import { FULL_PLAYTEST_VERSION, FullRun } from "./full-run.ts";
 import { FullFieldUi } from "./full-field-ui.ts";
 import { FullAudio } from "./full-audio.ts";
 import { fullMetrics } from "./full-metrics.ts";
@@ -46,12 +46,12 @@ const fullMode = exploration && import.meta.env.MODE !== "r2-regression";
 const seed = selectWorldSeed(url.searchParams.get("seed"));
 url.searchParams.set("seed", String(seed));
 history.replaceState(history.state, "", url);
-document.title = fullMode ? "掘进式生存塔防 · 完整原型 v1.0" : exploration ? "掘进式生存塔防 · R2 探索与撤离" : "掘进式生存塔防 · R1 基础攻防试玩";
+document.title = fullMode ? "掘进式生存塔防 · 完整原型 v" + FULL_PLAYTEST_VERSION : exploration ? "掘进式生存塔防 · R2 探索与撤离" : "掘进式生存塔防 · R1 基础攻防试玩";
 document.documentElement.classList.add("r1-page");
 document.body.innerHTML = `
   <main class="r1-workbench">
     <header class="r1-header">
-      <div><h1>掘进式生存塔防</h1><p>${fullMode ? "完整试玩 v1.0" : exploration ? "R2 探索与撤离" : "R1 基础攻防试玩"} · 种子 <span id="r1-seed"></span></p></div>
+      <div><h1>掘进式生存塔防</h1><p>${fullMode ? "完整试玩 v" + FULL_PLAYTEST_VERSION : exploration ? "R2 探索与撤离" : "R1 基础攻防试玩"} · 种子 <span id="r1-seed"></span></p></div>
       <div class="r1-actions">
         <button type="button" id="retry-round">重试当前种子</button>
         <button type="button" id="new-round">新开一局</button>
@@ -70,7 +70,7 @@ document.body.innerHTML = `
           <div><dt id="r1-weapon">手枪</dt><dd id="r1-ammo"></dd></div>
         </dl>
         <section class="r1-section">
-          <h2>敌营</h2><p id="r1-camp"></p><p id="r1-camp-hint"></p>
+          <h2>敌营</h2><p id="r1-camp"></p><p id="r1-camp-hint" aria-live="polite"></p>
         </section>
         <section class="r1-section">
           <h2>建设</h2>
@@ -99,6 +99,7 @@ const canvas = element<HTMLCanvasElement>("r1-canvas");
 const view = new R1View(canvas);
 let run: R1Run | undefined = exploration ? undefined : new R1Run(seed, (result) => view.recordDeath(result));
 const showMetrics = url.searchParams.get("r1metrics") === "1";
+const showTactics = showMetrics && url.searchParams.get("tacticsmetrics") === "1";
 const keys = new Set<string>();
 const controls: Partial<Record<R1Placement, HTMLButtonElement>> = {
   tower: element<HTMLButtonElement>("r1-buy-tower"), wall: element<HTMLButtonElement>("r1-buy-wall"),
@@ -132,6 +133,10 @@ const r2Ui = exploration ? new R2Ui((id, ids, carry, history, threat) => {
   const onKill = (event: Parameters<R1View["recordDeath"]>[0]) => view.recordDeath(event);
   const round = fullMode ? new FullRun(seed,id,history,carry,threat,onKill) : new R2Run(seed,id,ids,carry,onKill);
   run = round;
+  if (showTactics && round instanceof FullRun) {
+    round.forces.setTacticsDiagnostics(true);
+    round.events.enableBossDiagnostics();
+  }
   previousPhase = round.phase;
   write(element("r1-seed"), String(round.field.world.effectiveSeed));
   const layout = document.querySelector<HTMLElement>(".r1-layout")!;
@@ -238,7 +243,15 @@ function updateHud(run: R1Run, aim: Point | undefined): void {
   const nearest = camp.phase === "destroyed" && forces.enemies.length
     ? forces.enemies.filter((enemy) => run.isVisible(worldToCell(enemy.point.x, enemy.point.y))).sort((a, b) => Math.hypot(a.point.x - run.player.position.x, a.point.y - run.player.position.y)
       - Math.hypot(b.point.x - run.player.position.x, b.point.y - run.player.position.y))[0] : undefined;
-  if (nearest) {
+  const breach = forces.stats.lastBreachCell;
+  const freshBreach = breach && forces.stats.lastBreachAt !== undefined && run.time - forces.stats.lastBreachAt < 2500 && run.isVisible(breach);
+  const visibleCamp = run.isVisible(camp.cell);
+  const freshAlarm = camp.lastAlarmAt !== undefined && run.time - camp.lastAlarmAt < 2800 && visibleCamp;
+  const freshDeparture = camp.lastDepartureAt !== undefined && run.time - camp.lastDepartureAt < 1600 && visibleCamp;
+  if (freshBreach) write(campHint, "防线出现缺口");
+  else if (freshAlarm) write(campHint, "敌营遇袭 · 守军出动");
+  else if (freshDeparture) write(campHint, "敌方小队已出征");
+  else if (nearest) {
     const dx = nearest.point.x - run.player.position.x;
     const dy = nearest.point.y - run.player.position.y;
     write(campHint, "沿既有道路搜索" + (Math.abs(dx) >= Math.abs(dy) ? dx < 0 ? "西侧" : "东侧" : dy < 0 ? "北侧" : "南侧"));
@@ -295,9 +308,9 @@ function updateHud(run: R1Run, aim: Point | undefined): void {
     playerX: x, playerY: y, playerCol: col, playerRow: row, hoverCol: hover?.col, hoverRow: hover?.row,
     hoverVisible: visible, hoverTerrain: tile?.terrain, hoverHp: tile?.hp, hoverBuilding: building?.kind,
     hoverWallHp: building?.kind === "wall" ? building.hp : undefined, seed: field.world.effectiveSeed,
-    fingerprint: field.fingerprint, version: run instanceof FullRun ? "1.0" : r2Run ? "R2" : R1.version,
+    fingerprint: field.fingerprint, version: run instanceof FullRun ? FULL_PLAYTEST_VERSION : r2Run ? "R2" : R1.version,
     ...(showMetrics ? {
-      contentVersion: run instanceof FullRun ? "full.1" : r2Run ? R2.contentVersion : R1.contentVersion, hoverTowerSupport: support,
+      contentVersion: run instanceof FullRun ? "full.2" : r2Run ? R2.contentVersion : R1.contentVersion, hoverTowerSupport: support,
       hoverTerrainLevel: tile?.terrainLevel, hoverMaxHp: tile?.maxHp, hoverSoilDamage: aimedDamage,
       hoverTowerHp: building?.kind === "tower" ? building.hp : undefined,
       hoverTowerDismantlesAt: building?.kind === "tower" ? building.dismantlesAt : undefined,
@@ -334,6 +347,7 @@ function updateHud(run: R1Run, aim: Point | undefined): void {
       lastMetricsAt = run.time;
       const snapshot = JSON.stringify(fullMetrics(run));
       if (status.dataset.full !== snapshot) status.dataset.full = snapshot;
+      if (showTactics) status.dataset.tactics = JSON.stringify({ enemies: forces.tacticsSnapshot(), boss: run.events.bossDiagnostics });
     }
   }
   for (const [key, value] of entries(hud)) {

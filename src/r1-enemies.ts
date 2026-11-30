@@ -1,8 +1,11 @@
 import { boxDistance } from "./enemy-contact.ts";
+import { alternateAttackFace, cardinalCells, gridDistance, gridKey, observedAttackFace, observedPath,
+  observedRoutes, TACTICS } from "./enemy-tactics.ts";
+import type { DiscoveredStructure, EnemyObservation, EnemyOrder, ObservedRoutes, PlayerSighting, SeenCell } from "./enemy-tactics.ts";
 import { EnemyNavigation } from "./enemy-navigation.ts";
 import { cellCenter, PLAYER_HALF_SIZE, TILE_SIZE, worldToCell } from "./player.ts";
 import type { Point } from "./player.ts";
-import { hasTowerLineOfSight } from "./tower-attack.ts";
+import { hasTowerLineOfSight, traceTowerRay } from "./tower-attack.ts";
 import type { GridPosition, TerrainMap } from "./terrain.ts";
 import { R1 } from "./r1-config.ts";
 import { R2 } from "./r2-config.ts";
@@ -53,6 +56,7 @@ interface R1StrengthStage {
 }
 
 export interface R1EnemyPressure {
+  readonly tactics?: boolean;
   readonly campHp: number;
   readonly productionMs: number;
   readonly earlyGuardSize: number;
@@ -91,12 +95,89 @@ interface Unit extends R1Body {
   lastSeenAt?: number;
   waypoint?: Point;
   waypointRevision?: number;
+  waypointAlong?: "x" | "y";
   patrolIndex: number;
   readonly wallDamage: number;
   readonly playerDamage: number;
   readonly home?: R1PatrolRoute;
   homeIndex: number;
   nextPathAt: number;
+  readonly bornAt?: number;
+  readonly stageAt?: number;
+  squadId?: number;
+  departedAt?: number;
+  squadOrder?: EnemyOrder;
+  sensedCell?: GridPosition;
+  sensedRevision?: number;
+  reservationUntil?: number;
+  rejectedSlot?: { readonly id: string; readonly slot: number; readonly until: number };
+  waitReason?: string;
+  waitSince?: number;
+  firstEngagementAt?: number;
+  firstContactAt?: number;
+  firstDamageAt?: number;
+  crossedBreachAt?: number;
+  swing?: { readonly resolvesAt: number; readonly from: Point; readonly target: Point };
+}
+
+interface SquadPlan {
+  readonly order: EnemyOrder;
+  readonly route: ObservedRoutes;
+  readonly revision: number;
+}
+
+interface SquadDetachment extends SquadPlan {
+  readonly members: readonly number[];
+}
+
+interface SquadFlank extends SquadDetachment {
+  readonly path: readonly GridPosition[];
+  readonly avoid: ReadonlySet<number>;
+}
+
+interface Squad {
+  readonly id: number;
+  readonly source: R1EnemySource;
+  readonly sourceId: string;
+  readonly formedAt: number;
+  readonly home?: R1PatrolRoute;
+  readonly cells: Map<number, { readonly cell: GridPosition; readonly kind: SeenCell }>;
+  readonly structures: Map<number, DiscoveredStructure>;
+  readonly visited: Map<number, number>;
+  revision: number;
+  decisionAt: number;
+  patrolIndex: number;
+  scanIndex: number;
+  task?: SquadPlan;
+  flank?: SquadFlank;
+  regroup?: SquadDetachment;
+  flankCheck?: string;
+  lastSeen?: PlayerSighting;
+  alert?: EnemyObservation;
+  breach?: { readonly observation: EnemyObservation; readonly from: GridPosition };
+  anchorRoutes?: { readonly cell: GridPosition; readonly revision: number; readonly routes: ObservedRoutes };
+  waitingUntil?: number;
+  searchVisits: number;
+}
+
+interface TacticEvent {
+  readonly type: string;
+  readonly at: number;
+  readonly squadId?: number;
+  readonly enemyId?: number;
+  readonly source?: R1EnemySource;
+  readonly sourceId?: string;
+  readonly reason?: string;
+  readonly cell?: GridPosition;
+  readonly targetId?: string;
+  readonly from?: Point;
+  readonly to?: Point;
+  readonly damage?: number;
+  readonly hp?: number;
+  readonly stageAt?: number;
+  readonly wallDamage?: number;
+  readonly playerDamage?: number;
+  readonly members?: readonly number[];
 }
 
 type CampPhase = "sleeping" | "rallying" | "departing" | "destroyed";
@@ -116,6 +197,8 @@ interface Camp {
   wakeAt: number;
   firstSpawnAt?: number;
   firstDepartureAt?: number;
+  lastDepartureAt?: number;
+  lastAlarmAt?: number;
 }
 
 interface CombatStats {
@@ -142,6 +225,8 @@ interface CombatStats {
   firstWallHitAt?: number;
   firstArrivalAt?: number;
   firstBreachAt?: number;
+  lastBreachAt?: number;
+  lastBreachCell?: GridPosition;
   playerHits: number;
   campDestroyedAt?: number;
   pathSearches: number;
@@ -190,6 +275,19 @@ export class R1Enemies {
   private nextProductionAt = Infinity;
   private departureNoticeUntil = 0;
   private earlyDefenders = 0;
+  private readonly squads = new Map<number, Squad>();
+  private nextSquadId = 1;
+  private firstRallyAt?: number;
+  private alarmSquadId?: number;
+  private lastCampHitAt?: number;
+  private campAlert?: EnemyObservation;
+  private diagnosticsEnabled = false;
+  private readonly tacticEvents: TacticEvent[] = [];
+  private eventStart = 0;
+  private blockedProductionLogAt = 0;
+  private lastUpdateAt = 0;
+  private readonly decisionStats = { decisions: 0, routes: 0, decisionTimeMs: 0, routeTimeMs: 0, productionBlocked: 0,
+    attacksStarted: 0, attacksCancelled: 0, diedWithoutAttack: 0, ralliedWaves: 0, flankAssignments: 0, crossedBreaches: 0 };
   readonly sources: Record<R1EnemySource, { spawned: number; killed: number; collapsed: number }> = {
     camp: { spawned: 0, killed: 0, collapsed: 0 },
     patrol: { spawned: 0, killed: 0, collapsed: 0 },
@@ -226,6 +324,59 @@ export class R1Enemies {
     return this.units;
   }
 
+  get navigationTimeMs(): number { return this.navigation.searchTimeMs + this.decisionStats.routeTimeMs; }
+
+  setTacticsDiagnostics(enabled: boolean): void {
+    this.diagnosticsEnabled = this.pressure?.tactics === true && enabled;
+    if (!this.diagnosticsEnabled) {
+      this.tacticEvents.length = 0;
+      this.eventStart = 0;
+    }
+  }
+
+  tacticsSnapshot() {
+    if (!this.pressure?.tactics) return undefined;
+    return {
+      stats: { ...this.decisionStats },
+      firstRallyAt: this.firstRallyAt,
+      nextProductionAt: Number.isFinite(this.nextProductionAt) ? this.nextProductionAt : undefined,
+      earlyDefendersRemaining: this.earlyDefenders,
+      squads: Array.from(this.squads.values(), (squad) => ({
+        id: squad.id, source: squad.source, sourceId: squad.sourceId, formedAt: squad.formedAt,
+        memberIds: this.units.filter((enemy) => enemy.squadId === squad.id).map(({ id }) => id),
+        task: squad.task?.order,
+        path: squad.task && this.snapshotPath(squad.task),
+        flank: squad.flank && { task: squad.flank.order, memberIds: squad.flank.members, path: squad.flank.path },
+        regroup: squad.regroup && { task: squad.regroup.order, memberIds: squad.regroup.members },
+        lastSeen: squad.lastSeen, alert: squad.alert, breach: squad.breach, exploredCount: squad.visited.size,
+        discovered: Array.from(squad.structures.values()),
+      })),
+      units: this.units.map((unit) => ({
+        id: unit.id, source: unit.source, sourceId: unit.sourceId, squadId: unit.squadId,
+        bornAt: unit.bornAt, departedAt: unit.departedAt, stageAt: unit.stageAt, kind: unit.kind,
+        hp: unit.hp, maxHp: unit.maxHp, wallDamage: unit.wallDamage, playerDamage: unit.playerDamage,
+        stance: unit.stance, point: unit.point, waitReason: unit.waitReason, waitSince: unit.waitSince,
+        waypoint: unit.waypoint, wall: unit.wall, firstEngagementAt: unit.firstEngagementAt,
+        firstContactAt: unit.firstContactAt, firstDamageAt: unit.firstDamageAt, nextAttackAt: unit.nextAttackAt, swing: unit.swing,
+      })),
+      events: [...this.tacticEvents.slice(this.eventStart), ...this.tacticEvents.slice(0, this.eventStart)],
+    };
+  }
+
+  private snapshotPath(plan: SquadPlan): GridPosition[] {
+    const unit = this.units.find(({ squadOrder }) => squadOrder === plan.order);
+    return unit ? observedPath(plan.route, tileAt(unit.point), this.map.columns).reverse() : [];
+  }
+
+  private recordTactic(event: TacticEvent): void {
+    if (!this.diagnosticsEnabled) return;
+    if (this.tacticEvents.length < 1_000) this.tacticEvents.push(event);
+    else {
+      this.tacticEvents[this.eventStart] = event;
+      this.eventStart = (this.eventStart + 1) % this.tacticEvents.length;
+    }
+  }
+
   setModifiers(modifiers: R1EnemyModifiers): void {
     this.modifiers = modifiers;
   }
@@ -256,12 +407,13 @@ export class R1Enemies {
   }
 
   /** A collapse removes actors without invoking the combat kill path. */
-  discardInvalidTerrain(): void {
+  discardInvalidTerrain(at?: number): void {
     for (let index = this.units.length - 1; index >= 0; index -= 1) {
       const enemy = this.units[index];
       if (enemy.point.y + enemy.radius <= this.map.firstInvalidRow * TILE_SIZE) continue;
       this.units.splice(index, 1);
       if (enemy.source) this.sources[enemy.source].collapsed += 1;
+      if (this.pressure?.tactics) this.tacticalRemoval(enemy, "collapse", at ?? this.lastUpdateAt);
     }
     for (const enemy of this.units) {
       if (enemy.wall && !this.map.getBuilding(enemy.wall.cell)) enemy.wall = undefined;
@@ -277,22 +429,23 @@ export class R1Enemies {
     }
   }
 
-  hitCamp(damage: number, at: number): void {
+  hitCamp(damage: number, at: number, origin?: Point): void {
     if (this.camp.hp === 0 || !Number.isSafeInteger(damage) || damage <= 0) return;
     this.camp.hp = Math.max(0, this.camp.hp - damage);
+    if (this.pressure?.tactics) this.soundCampAlarm(at, origin);
     if (this.camp.hp === 0) {
       this.camp.phase = "destroyed";
       this.stats.campDestroyedAt = at;
       this.nextProductionAt = Infinity;
       this.earlyDefenders = 0;
-      this.deploy(at, this.units.filter(({ deployed }) => !deployed));
+      this.deploy(at, this.units.filter(({ deployed }) => !deployed), this.pressure?.tactics === true);
       this.onCampDestroyed?.({ type: "camp-destroyed", at, cell: this.camp.cell });
       return;
     }
     this.callDefenders(at);
   }
 
-  hitEnemy(id: number, damage: number, at: number): boolean {
+  hitEnemy(id: number, damage: number, at: number, origin?: Point): boolean {
     if (!Number.isFinite(damage) || damage <= 0 || (!this.pressure && !Number.isSafeInteger(damage))) return false;
     const index = this.units.findIndex((enemy) => enemy.id === id);
     if (index < 0) return false;
@@ -304,29 +457,42 @@ export class R1Enemies {
       this.units.splice(index, 1);
       this.stats.killed += 1;
       if (enemy.source) this.sources[enemy.source].killed += 1;
+      if (this.pressure?.tactics) this.tacticalRemoval(enemy, "killed", at);
       this.countRally();
     }
-    if (!enemy.deployed) this.callDefenders(at);
+    if (!enemy.deployed) {
+      if (this.pressure?.tactics) this.soundCampAlarm(at, origin);
+      this.callDefenders(at);
+    } else if (this.pressure?.tactics && origin && enemy.squadId !== undefined) {
+      const squad = this.squads.get(enemy.squadId);
+      if (squad && (!squad.alert || at - squad.alert.at >= TACTICS.commitmentMs)) {
+        squad.alert = this.impactBearing(enemy.point, origin, at, enemy.id);
+      }
+    }
     return killed;
   }
 
   update(now: number, deltaMs: number, player: Point, hitPlayer: (damage: number, at: number) => void,
     isVisible?: (cell: GridPosition) => boolean): void {
     if (!Number.isFinite(now) || !Number.isFinite(deltaMs) || deltaMs <= 0) return;
+    this.lastUpdateAt = now;
     let at = now - deltaMs;
     while (at < now - EPSILON) {
       const end = Math.min(now, at + STEP_MS);
       this.produce(end, player);
       this.producePatrols(end, player, isVisible);
-      for (const enemy of this.units) {
-        if (enemy.deployed) this.advance(enemy, end, end - at, player, hitPlayer);
+      if (this.pressure?.tactics) this.updateTacticalSquads(end, end - at, player, hitPlayer);
+      else {
+        for (const enemy of this.units) {
+          if (enemy.deployed) this.advance(enemy, end, end - at, player, hitPlayer);
+        }
       }
       this.stats.wallAttackers = this.units.filter((enemy) => enemy.stance === "wall" && !!enemy.wall
         && this.map.getBuilding(enemy.wall.cell)?.id === enemy.wall.id).length;
       this.stats.peakWallAttackers = Math.max(this.stats.peakWallAttackers, this.stats.wallAttackers);
       at = end;
     }
-    this.stats.pathSearches = this.navigation.searchCount;
+    this.stats.pathSearches = this.navigation.searchCount + this.decisionStats.routes;
   }
 
   private callDefenders(at: number): void {
@@ -335,7 +501,39 @@ export class R1Enemies {
       this.wake(at);
       this.earlyDefenders = this.pressure?.earlyGuardSize ?? campRules.earlyGuardSize;
     }
-    this.deploy(at, this.units.filter(({ deployed }) => !deployed));
+    this.deploy(at, this.units.filter(({ deployed }) => !deployed), this.pressure?.tactics === true);
+  }
+
+  private impactBearing(from: Point, to: Point | undefined, at: number, by: EnemyObservation["by"]): EnemyObservation {
+    const range = to ? distance(from, to) : 0;
+    const probe = range > EPSILON && to
+      ? { x: from.x + (to.x - from.x) / range * TILE_SIZE * 4, y: from.y + (to.y - from.y) / range * TILE_SIZE * 4 }
+      : cellCenter(this.entry);
+    return { at, by, source: "impact-bearing", cell: tileAt(probe) };
+  }
+
+  private soundCampAlarm(at: number, origin: Point | undefined): void {
+    const newAlarm = this.lastCampHitAt === undefined || at - this.lastCampHitAt >= rules.lastSeenMs;
+    this.lastCampHitAt = at;
+    if (!newAlarm) return;
+    this.camp.lastAlarmAt = at;
+    this.campAlert = this.impactBearing(cellCenter(this.camp.cell), origin, at, "camp");
+    this.recordTactic({ type: "camp-alarm", source: "camp", sourceId: campRules.id, at, cell: this.campAlert.cell });
+    for (const enemy of this.units) {
+      if (enemy.source !== "camp" || enemy.squadId === undefined
+        || distance(enemy.point, cellCenter(this.camp.cell)) > TILE_SIZE * 7) continue;
+      const squad = this.squads.get(enemy.squadId);
+      if (squad && squad.alert !== this.campAlert) {
+        squad.alert = this.campAlert;
+        squad.decisionAt = Math.min(squad.decisionAt, at);
+      }
+    }
+  }
+
+  private tacticalRemoval(enemy: Unit, reason: "killed" | "collapse", at: number): void {
+    if (reason === "killed" && enemy.lastAttackAt === undefined) this.decisionStats.diedWithoutAttack += 1;
+    this.recordTactic({ type: "removal", at, enemyId: enemy.id, squadId: enemy.squadId, source: enemy.source,
+      sourceId: enemy.sourceId, reason, cell: tileAt(enemy.point) });
   }
 
   private wake(at: number): void {
@@ -356,11 +554,25 @@ export class R1Enemies {
     if (this.earlyDefenders > 0 && this.spawn(at, player, true)) {
       this.earlyDefenders -= 1;
     }
-    if (at >= this.nextProductionAt && this.camp.rally < campRules.reserveLimit && this.spawn(at, player, false)) {
-      this.nextProductionAt = at + (this.pressure?.productionMs ?? campRules.productionMs);
+    if (at >= this.nextProductionAt) {
+      if (this.camp.rally < campRules.reserveLimit && this.spawn(at, player, false)) {
+        this.nextProductionAt = at + (this.pressure?.productionMs ?? campRules.productionMs);
+      } else if (this.diagnosticsEnabled && at >= this.blockedProductionLogAt) {
+        this.blockedProductionLogAt = at + TACTICS.decisionMs;
+        this.decisionStats.productionBlocked += 1;
+        const active = this.units.length + (this.bossBody ? 1 : 0);
+        const reason = this.camp.rally >= campRules.reserveLimit ? "reserve-cap"
+          : active >= this.pressure!.globalLimit ? "active-cap"
+            : this.units.filter(({ source }) => source === "camp").length >= this.pressure!.limits.camp ? "source-cap"
+              : this.map.isWalkable(this.entry) ? "entry-occupied" : "entry-blocked";
+        this.recordTactic({ type: "production-wait", at, source: "camp", sourceId: campRules.id, reason });
+      }
     }
-    if (this.camp.rally >= campRules.rallySize) {
-      this.deploy(at, this.units.filter(({ deployed }) => !deployed).slice(0, campRules.rallySize));
+    const overdue = this.pressure?.tactics && this.firstRallyAt !== undefined && at >= this.firstRallyAt + TACTICS.rallyWaitMs;
+    if (this.camp.rally >= campRules.rallySize || overdue) {
+      if (this.pressure?.tactics) this.decisionStats.ralliedWaves += 1;
+      this.deploy(at, this.units.filter(({ deployed }) => !deployed).slice(0, campRules.rallySize),
+        false, overdue ? "rally-timeout" : "rally-complete");
     }
   }
 
@@ -383,8 +595,19 @@ export class R1Enemies {
     }
   }
 
-  private deploy(at: number, squad: readonly Unit[]): void {
+  private deploy(at: number, squad: readonly Unit[], defend = false, reason = "released"): void {
     if (!squad.length) return;
+    if (this.pressure?.tactics) {
+      const previous = defend && this.alarmSquadId !== undefined ? this.squads.get(this.alarmSquadId) : undefined;
+      const current = previous || this.createSquad(at, "camp", campRules.id);
+      if (defend) {
+        current.alert = this.campAlert;
+        this.alarmSquadId = current.id;
+      }
+      this.joinSquad(current, squad, at);
+      this.recordTactic({ type: "departed", at, source: "camp", sourceId: campRules.id, squadId: current.id,
+        reason: defend ? "camp-alarm" : reason, members: squad.map(({ id }) => id) });
+    }
     for (const enemy of squad) {
       enemy.deployed = true;
       enemy.stance = "moving";
@@ -394,12 +617,14 @@ export class R1Enemies {
       this.departureNoticeUntil = at + 1_000;
     }
     this.camp.firstDepartureAt ??= at;
+    this.camp.lastDepartureAt = at;
     this.camp.departed += squad.length;
     this.countRally();
   }
 
   private countRally(): void {
     this.camp.rally = this.units.filter(({ deployed }) => !deployed).length;
+    if (!this.camp.rally) this.firstRallyAt = undefined;
   }
 
   private spawn(at: number, player: Point, deploy: boolean, source: R1EnemySource = "camp",
@@ -436,6 +661,7 @@ export class R1Enemies {
           if (!this.canOccupy(point, radius, kind, player)) continue;
           const enemy: Unit = {
             id, point, hp, radius, kind, home,
+            bornAt: this.pressure?.tactics ? at : undefined, stageAt: this.pressure?.tactics ? stage?.atMs : undefined,
             maxHp: hp, source, sourceId: home?.id ?? campRules.id,
             role: elite ? "elite" : undefined,
             threat: elite ? 3 : kind === "heavy" ? 2 : 1,
@@ -449,10 +675,25 @@ export class R1Enemies {
           this.stats.spawned += 1;
           this.sources[source].spawned += 1;
           this.stats.peakActive = Math.max(this.stats.peakActive, this.units.length + (this.bossBody ? 1 : 0));
+          if (this.pressure?.tactics) {
+            this.recordTactic({ type: "birth", at, enemyId: id, source, sourceId: enemy.sourceId, cell: tile,
+              hp, stageAt: stage?.atMs, wallDamage: enemy.wallDamage, playerDamage: enemy.playerDamage });
+            if (source !== "camp" && home) {
+              const existing = Array.from(this.squads.values()).find((squad) => squad.source === source && squad.sourceId === home.id);
+              const current = existing ?? this.createSquad(at, source, home.id, home);
+              this.joinSquad(current, [enemy], at);
+            }
+          }
           if (source === "camp") {
             this.camp.firstSpawnAt ??= at;
-            if (deploy) this.deploy(at, [enemy]);
-            else this.countRally();
+            if (deploy) this.deploy(at, [enemy], this.pressure?.tactics === true);
+            else {
+              if (this.pressure?.tactics && this.firstRallyAt === undefined) {
+                this.firstRallyAt = at;
+                this.recordTactic({ type: "rallying", at, enemyId: enemy.id, source, sourceId: enemy.sourceId, cell: tile });
+              }
+              this.countRally();
+            }
           }
           return true;
         }
@@ -471,6 +712,627 @@ export class R1Enemies {
       }
     }
     return queue;
+  }
+
+  private createSquad(at: number, source: R1EnemySource, sourceId: string, home?: R1PatrolRoute): Squad {
+    const id = this.nextSquadId++;
+    const squad: Squad = { id, source, sourceId, formedAt: at, home, cells: new Map(), structures: new Map(),
+      visited: new Map(), revision: 0, decisionAt: at + id % 8 * R1.stepMs, patrolIndex: 0, scanIndex: 0, searchVisits: 0 };
+    this.squads.set(id, squad);
+    return squad;
+  }
+
+  private joinSquad(squad: Squad, members: readonly Unit[], at: number): void {
+    for (const enemy of members) {
+      enemy.squadId = squad.id;
+      enemy.departedAt = at;
+      this.observeCell(squad, enemy, tileAt(enemy.point), at, "contact");
+    }
+  }
+
+  private updateTacticalSquads(at: number, elapsedMs: number, player: Point,
+    hitPlayer: (damage: number, at: number) => void): void {
+    const members = new Map<number, Unit[]>();
+    for (const enemy of this.units) {
+      if (!enemy.deployed || enemy.squadId === undefined) continue;
+      const squad = this.squads.get(enemy.squadId);
+      if (!squad) continue;
+      const mates = members.get(squad.id);
+      if (mates) mates.push(enemy);
+      else members.set(squad.id, [enemy]);
+      if (at < enemy.nextSenseAt) continue;
+      enemy.nextSenseAt = at + VISION_INTERVAL_MS;
+      const cell = tileAt(enemy.point);
+      this.observeCell(squad, enemy, cell, at, "contact");
+      squad.visited.set(this.cellKey(cell), at);
+      if (this.insideHome(squad, tileAt(player)) && distance(enemy.point, player) <= rules.senseRange
+        && this.canSee(enemy.point, player)) this.observePlayer(squad, enemy, player, at);
+    }
+    for (const [id, squad] of this.squads) {
+      const group = members.get(id);
+      if (!group?.length) {
+        if (this.alarmSquadId !== id || this.earlyDefenders === 0) this.squads.delete(id);
+        continue;
+      }
+      if (at >= squad.decisionAt) {
+        squad.decisionAt = at + TACTICS.decisionMs;
+        const begin = this.diagnosticsEnabled ? performance.now() : 0;
+        this.decisionStats.decisions += 1;
+        this.decideSquad(squad, group, at);
+        this.updateRegroup(squad, group, at);
+        if (this.diagnosticsEnabled) this.decisionStats.decisionTimeMs += performance.now() - begin;
+      }
+    }
+    // A heavy already at the frontage can claim an open contact slot before later troops.
+    for (const kind of ["heavy", "soldier"] as const) {
+      for (const enemy of this.units) {
+        if (enemy.kind !== kind || enemy.squadId === undefined) continue;
+        const squad = this.squads.get(enemy.squadId);
+        if (squad) this.advanceTactical(squad, enemy, at, elapsedMs, player, hitPlayer);
+      }
+    }
+  }
+
+  private cellKey(cell: GridPosition): number { return gridKey(cell, this.map.columns); }
+
+  private insideHome(squad: Squad, cell: GridPosition): boolean {
+    return !squad.home || distance(cellCenter(cell), cellCenter(squad.home.entry)) <= TILE_SIZE * 7;
+  }
+
+  private observePlayer(squad: Squad, enemy: Unit, point: Point, at: number): void {
+    const cell = tileAt(point);
+    const previous = squad.lastSeen;
+    this.tacticalEngagement(enemy, at, cell);
+    if (previous?.at === at) return;
+    squad.lastSeen = { point: { ...point }, cell, at, by: enemy.id, source: "sight" };
+    this.observeCell(squad, enemy, cell, at, "sight");
+    if (!previous || !sameCell(previous.cell, cell) || at - previous.at > VISION_INTERVAL_MS * 2) {
+      squad.searchVisits = 0;
+      this.recordTactic({ type: "player-seen", at, enemyId: enemy.id, squadId: squad.id, cell, to: point });
+    }
+  }
+
+  private observeCell(squad: Squad, enemy: Unit, cell: GridPosition, at: number, source: "sight" | "contact" | "breach"): void {
+    if (!this.map.isActive(cell)) return;
+    const key = this.cellKey(cell);
+    const oldCell = squad.cells.get(key);
+    const building = this.map.getAttackableBuilding(cell);
+    const current: SeenCell = this.map.isWalkable(cell) ? "open" : building?.kind === "wall" ? "wall" : "closed";
+    if (oldCell?.kind !== current) {
+      squad.cells.set(key, { cell, kind: current });
+      if (oldCell?.kind === "open" || current === "open") squad.revision += 1;
+      if (oldCell && oldCell.kind !== "open" && current === "open") {
+        this.recordTactic({ type: "opening-discovered", at, enemyId: enemy.id, squadId: squad.id, cell, reason: source });
+      }
+    }
+    const previous = squad.structures.get(key);
+    if (previous?.id === building?.id) return;
+    if (previous) {
+      const objective = squad.task?.order;
+      if (current === "open" && previous.kind === "wall" && objective?.objective?.id === previous.id && source !== "breach") {
+        squad.breach = { observation: { at, by: enemy.id, source: "breach", cell }, from: objective.destination };
+      }
+      squad.structures.delete(key);
+      this.recordTactic({ type: "target-lost", at, squadId: squad.id, enemyId: enemy.id, targetId: previous.id,
+        cell, reason: "confirmed-at-cell" });
+    }
+    if (!building || (building.kind !== "wall" && !this.map.isPassableStructure(building))) return;
+    const kind = building.kind === "wall" ? "wall" : this.map.isBase(building) ? "base" : "tower";
+    squad.structures.set(key, { id: building.id, kind, cell, at, by: enemy.id, source });
+    this.recordTactic({ type: "target-observed", at, squadId: squad.id, enemyId: enemy.id, targetId: building.id, cell, reason: kind });
+  }
+
+  private scanLocalTerrain(squad: Squad, enemy: Unit, at: number): void {
+    const from = tileAt(enemy.point);
+    if (enemy.sensedCell && sameCell(enemy.sensedCell, from) && enemy.sensedRevision === this.map.revision) return;
+    enemy.sensedCell = from;
+    enemy.sensedRevision = this.map.revision;
+    const origin = toTiles(enemy.point);
+    const radius = Math.ceil(rules.senseRange / TILE_SIZE);
+    for (let row = from.row - radius; row <= from.row + radius; row += 1) {
+      for (let col = from.col - radius; col <= from.col + radius; col += 1) {
+        const cell = { col, row };
+        if (!this.map.isActive(cell)) continue;
+        const point = cellCenter(cell);
+        if (distance(enemy.point, point) > rules.senseRange) continue;
+        const ray = traceTowerRay(this.map, origin, toTiles(point), false);
+        if (!ray || sameCell(ray.cell, cell)) this.observeCell(squad, enemy, cell, at, "sight");
+      }
+    }
+  }
+
+  private knownOpen(squad: Squad, cell: GridPosition): boolean {
+    return this.map.isActive(cell) && squad.cells.get(this.cellKey(cell))?.kind === "open" && this.insideHome(squad, cell);
+  }
+
+  private tacticalRoutes(squad: Squad, from: GridPosition, avoid?: ReadonlySet<number>): ObservedRoutes {
+    const begin = this.diagnosticsEnabled ? performance.now() : 0;
+    const result = observedRoutes(from, this.map.columns, (cell) =>
+      this.knownOpen(squad, cell) && !avoid?.has(this.cellKey(cell)));
+    this.decisionStats.routes += 1;
+    if (this.diagnosticsEnabled) this.decisionStats.routeTimeMs += performance.now() - begin;
+    return result;
+  }
+
+  private scoutDestination(squad: Squad, routes: ObservedRoutes, at: number, toward?: GridPosition, searchRadius?: number): GridPosition | undefined {
+    const heading = { col: this.entry.col - this.camp.cell.col, row: this.entry.row - this.camp.cell.row };
+    let best: GridPosition | undefined;
+    let bestScore = -Infinity;
+    for (const { cell, distance: steps } of routes.values()) {
+      if (steps === 0 || steps > TACTICS.scoutSteps) continue;
+      const remaining = toward ? gridDistance(cell, toward) : 0;
+      if (searchRadius !== undefined && remaining > searchRadius) continue;
+      const frontier = cardinalCells(cell).filter((side) => this.map.isActive(side) && this.insideHome(squad, side)
+        && !squad.cells.has(this.cellKey(side))).length;
+      const visitedAt = squad.visited.get(this.cellKey(cell));
+      const recently = visitedAt !== undefined && at - visitedAt < 10_000;
+      const advance = (cell.col - this.entry.col) * heading.col + (cell.row - this.entry.row) * heading.row;
+      const score = steps + frontier * 2 + (toward ? -remaining * 3 : Math.min(2, advance) * 0.25)
+        - (recently ? 12 : visitedAt === undefined ? 0 : 4);
+      if (score > bestScore) {
+        bestScore = score;
+        best = cell;
+      }
+    }
+    return best;
+  }
+
+  private setSquadTask(squad: Squad, order: Omit<EnemyOrder, "issuedAt" | "commitUntil">, at: number): void {
+    const previous = squad.task?.order;
+    if (previous?.kind === order.kind && sameCell(previous.destination, order.destination)
+      && previous.objective?.id === order.objective?.id && previous.reason === order.reason) return;
+    if (previous?.objective?.id !== order.objective?.id || !previous || !sameCell(previous.destination, order.destination)) {
+      this.clearFlank(squad, at, "main-route-changed");
+    }
+    const next = { ...order, issuedAt: at, commitUntil: at + TACTICS.commitmentMs };
+    const avoid = order.objective ? new Set([this.cellKey(order.objective.cell)]) : undefined;
+    squad.task = { order: next, route: this.tacticalRoutes(squad, order.destination, avoid), revision: squad.revision };
+    squad.waitingUntil = undefined;
+    this.recordTactic({ type: "task", at, squadId: squad.id, cell: next.destination, targetId: next.objective?.id, reason: next.reason });
+  }
+
+  private clearFlank(squad: Squad, at: number, reason: string): void {
+    if (!squad.flank) return;
+    this.recordTactic({ type: "flank-ended", at, squadId: squad.id, cell: squad.flank.order.destination, reason,
+      members: squad.flank.members });
+    squad.flank = undefined;
+    squad.flankCheck = undefined;
+  }
+
+  private decideSquad(squad: Squad, members: readonly Unit[], at: number): void {
+    const previous = squad.task?.order;
+    const anchor = previous?.destination ?? squad.home?.entry ?? this.entry;
+    const main = members.filter(({ id }) => !squad.flank?.members.includes(id));
+    const front = main.reduce((closest, member) => distance(member.point, cellCenter(anchor)) < distance(closest.point, cellCenter(anchor))
+      ? member : closest, main[0] ?? members[0]);
+    const wing = members.find(({ id }) => squad.flank?.members.includes(id));
+    this.scanLocalTerrain(squad, front, at);
+    if (wing) this.scanLocalTerrain(squad, wing, at);
+    const scout = members[squad.scanIndex++ % members.length];
+    if (scout !== front && scout !== wing && !sameCell(tileAt(scout.point), tileAt(front.point))) this.scanLocalTerrain(squad, scout, at);
+
+    const from = tileAt(front.point);
+    const fromKey = this.cellKey(from);
+    const opened = squad.breach;
+    const freshBreach = opened && (!previous || (previous.issuedAt <= opened.observation.at && previous.kind !== "cross-breach"));
+    const targetStillKnown = !previous?.objective
+      || squad.structures.get(this.cellKey(previous.objective.cell))?.id === previous.objective.id;
+    const leaderArrived = !!previous && sameCell(from, previous.destination);
+    const destinationKnown = !!previous && this.knownOpen(squad, previous.destination);
+    const freshSighting = squad.lastSeen && at - squad.lastSeen.at <= rules.lastSeenMs
+      && this.map.isActive(squad.lastSeen.cell) ? squad.lastSeen : undefined;
+    const freshAlert = squad.alert && at - squad.alert.at <= rules.lastSeenMs ? squad.alert : undefined;
+    const liveAlert = freshAlert?.by === "camp" && (!previous || (freshAlert.at >= previous.issuedAt && previous.observation !== freshAlert));
+    const staleSearch = previous?.kind === "search" && (previous.observation?.source === "sight"
+      ? !freshSighting || !sameCell(freshSighting.cell, previous.observation.cell) : !freshAlert || !!freshSighting);
+    const fixedTask = previous?.kind === "siege" || previous?.kind === "approach";
+    const hasBreachOrder = previous?.kind === "cross-breach" && at < previous.commitUntil;
+    const speculativePursuit = squad.structures.size > 0 && (previous?.reason === "search-toward-last-sighting"
+      || (previous?.reason === "investigate-impact-bearing" && previous.observation?.by !== "camp"
+        && !sameCell(previous.destination, previous.observation!.cell)));
+    const idle = previous?.kind === "scout" || previous?.kind === "regroup";
+    const discoverable = idle && (!!freshSighting || !!freshAlert || squad.structures.size > 0);
+    const holding = !!previous && previous.kind !== "cross-breach" && !staleSearch
+      && (fixedTask || (!leaderArrived && !discoverable) || at < previous.commitUntil);
+    const checkBypass = previous?.kind === "siege" && squad.task?.revision !== squad.revision
+      && Array.from(squad.structures.values()).some(({ kind }) => kind === "base" || kind === "tower");
+    if (destinationKnown && targetStillKnown && !freshBreach && !liveAlert && !checkBypass && !speculativePursuit
+      && (hasBreachOrder || holding)) {
+      if (squad.task!.revision !== squad.revision && (!leaderArrived || members.some((member) =>
+        !squad.task!.route.has(this.cellKey(tileAt(member.point)))))) {
+        const avoid = previous.objective ? new Set([this.cellKey(previous.objective.cell)]) : undefined;
+        squad.task = { order: previous, route: this.tacticalRoutes(squad, previous.destination, avoid), revision: squad.revision };
+      }
+      if (squad.task!.route.has(fromKey)) {
+        this.updateFlank(squad, members, from, at);
+        return;
+      }
+    }
+
+    let routes = squad.anchorRoutes?.revision === squad.revision && sameCell(squad.anchorRoutes.cell, from)
+      ? squad.anchorRoutes.routes : undefined;
+    if (!routes) {
+      routes = this.tacticalRoutes(squad, from);
+      squad.anchorRoutes = { cell: from, revision: squad.revision, routes };
+    }
+    if (checkBypass && !freshBreach && !liveAlert && destinationKnown && targetStillKnown) {
+      if (this.assignStructure(squad, routes, members, from, at, true)) return;
+      squad.task = { order: previous, route: this.tacticalRoutes(squad, previous.destination), revision: squad.revision };
+      this.updateFlank(squad, members, from, at);
+      return;
+    }
+    if (freshBreach && opened && routes.has(this.cellKey(opened.observation.cell))) {
+      const hole = opened.observation.cell;
+      const beyond = { col: hole.col * 2 - opened.from.col, row: hole.row * 2 - opened.from.row };
+      const destination = this.knownOpen(squad, beyond) ? beyond : hole;
+      this.setSquadTask(squad, { kind: "cross-breach", destination, reason: "wall-breached", observation: opened.observation }, at);
+      return;
+    }
+    if (opened && previous?.kind === "cross-breach" && at >= previous.commitUntil) squad.breach = undefined;
+    if (freshSighting && (freshAlert?.by === "camp" || staleSearch || !fixedTask)
+      && routes.has(this.cellKey(freshSighting.cell)) && this.knownOpen(squad, freshSighting.cell)
+      && this.assignSearch(squad, routes, from, freshSighting, at)) return;
+    if (freshAlert && (freshAlert.by === "camp" || (!fixedTask && routes.has(this.cellKey(freshAlert.cell))
+      && this.knownOpen(squad, freshAlert.cell))) && this.assignSearch(squad, routes, from, freshAlert, at)) return;
+    if (this.assignStructure(squad, routes, members, from, at)) return;
+    if (freshSighting && this.assignSearch(squad, routes, from, freshSighting, at)) return;
+    if (freshAlert && this.assignSearch(squad, routes, from, freshAlert, at)) return;
+
+    if (squad.home) {
+      const next = squad.home.route[squad.patrolIndex % Math.max(1, squad.home.route.length)] ?? squad.home.entry;
+      if (sameCell(from, next)) squad.patrolIndex += 1;
+      const destination = squad.home.route[squad.patrolIndex % Math.max(1, squad.home.route.length)] ?? squad.home.entry;
+      if (routes.has(this.cellKey(destination))) {
+        this.setSquadTask(squad, { kind: "regroup", destination, reason: "patrol-route",
+          observation: { at: squad.formedAt, cell: destination, by: front.id, source: "patrol-route" } }, at);
+        return;
+      }
+    }
+    const destination = this.scoutDestination(squad, routes, at);
+    if (destination) {
+      this.setSquadTask(squad, { kind: "scout", destination, reason: previous && !targetStillKnown
+        ? "target-confirmed-gone" : previous && !destinationKnown ? "route-blocked" : "unexplored-branch" }, at);
+    } else if (!previous || !sameCell(from, previous.destination) || at >= (squad.waitingUntil ?? 0)) {
+      this.setSquadTask(squad, { kind: "regroup", destination: from, reason: "no-connected-observed-route" }, at);
+      squad.waitingUntil = at + TACTICS.regroupMs;
+    }
+  }
+
+  private assignSearch(squad: Squad, routes: ObservedRoutes, from: GridPosition, observation: EnemyObservation, at: number): boolean {
+    const exact = routes.has(this.cellKey(observation.cell)) && this.knownOpen(squad, observation.cell);
+    const atGoal = exact && sameCell(from, observation.cell);
+    const lastSeen = observation.source === "sight";
+    const justSeen = lastSeen && at - observation.at < VISION_INTERVAL_MS * 2;
+    const searchingNearby = lastSeen && !justSeen && (atGoal || squad.searchVisits > 0);
+    if (searchingNearby && squad.searchVisits >= 3) return false;
+    const destination = exact && !searchingNearby && (!atGoal || justSeen) ? observation.cell
+      : this.scoutDestination(squad, routes, at, observation.cell, searchingNearby ? 3 : undefined);
+    if (!destination) return false;
+    if (searchingNearby) squad.searchVisits += 1;
+    const reason = !lastSeen ? "investigate-impact-bearing" : searchingNearby ? "search-around-last-sighting"
+      : exact ? "last-player-sighting" : "search-toward-last-sighting";
+    this.setSquadTask(squad, { kind: "search", destination, reason, observation }, at);
+    return true;
+  }
+
+  private occupiedAt(cell: GridPosition): number {
+    let count = 0;
+    for (const enemy of this.units) {
+      if (sameCell(tileAt(enemy.point), cell)) count += enemy.kind === "heavy" ? rules.cellCapacity : 1;
+    }
+    return count;
+  }
+
+  private assignStructure(squad: Squad, routes: ObservedRoutes, members: readonly Unit[], from: GridPosition, at: number,
+    onlyPassable = false): boolean {
+    let best: { objective: DiscoveredStructure; face: GridPosition; cost: number } | undefined;
+    for (const objective of squad.structures.values()) {
+      if (onlyPassable && objective.kind === "wall") continue;
+      const face = observedAttackFace(routes, objective.cell, this.map.columns);
+      if (!face) continue;
+      const cost = face.distance + (objective.kind === "base" ? 0 : objective.kind === "tower" ? 12 : 24)
+        + this.occupiedAt(face.cell) * 0.25;
+      if (!best || cost < best.cost) best = { objective, face: face.cell, cost };
+    }
+    if (!best) return false;
+    const { objective, face } = best;
+    this.setSquadTask(squad, { kind: objective.kind === "wall" ? "siege" : "approach", destination: face, objective,
+      observation: objective, reason: objective.kind === "wall" ? "known-wall-front" : "known-structure" }, at);
+    this.updateFlank(squad, members, from, at);
+    return true;
+  }
+
+  private updateFlank(squad: Squad, members: readonly Unit[], from: GridPosition, at: number): void {
+    const plan = squad.task;
+    const target = plan?.order.objective;
+    if (!target || members.length < TACTICS.flankSize * 2) {
+      this.clearFlank(squad, at, "too-few-members-or-no-target");
+      return;
+    }
+    const width = this.map.columns;
+    if (squad.flank) {
+      const flank = squad.flank;
+      const living = members.filter(({ id }) => flank.members.includes(id));
+      if (living.length < TACTICS.flankSize || !flank.path.every((cell) => this.knownOpen(squad, cell))) {
+        this.clearFlank(squad, at, living.length < TACTICS.flankSize ? "lost-wing-members" : "observed-flank-blocked");
+      } else {
+        if (flank.revision !== squad.revision) squad.flank = { ...flank, revision: squad.revision,
+          route: this.tacticalRoutes(squad, flank.order.destination, flank.avoid) };
+        return;
+      }
+    }
+    const check = [target.id, this.cellKey(plan.order.destination), squad.revision, members.length].join("/");
+    if (check === squad.flankCheck) return;
+    squad.flankCheck = check;
+    const rear = members.reduce((farthest, member) => gridDistance(tileAt(member.point), plan.order.destination)
+      > gridDistance(tileAt(farthest.point), plan.order.destination) ? member : farthest, members[0]);
+    const root = tileAt(rear.point);
+    const mainPath = observedPath(plan.route, root, width).reverse();
+    if (mainPath.length < 3) return;
+    const begin = this.diagnosticsEnabled ? performance.now() : 0;
+    const alternate = alternateAttackFace(mainPath, target.cell, width, (cell) => this.knownOpen(squad, cell),
+      (cell) => this.occupiedAt(cell));
+    this.decisionStats.routes += 1;
+    if (this.diagnosticsEnabled) this.decisionStats.routeTimeMs += performance.now() - begin;
+    if (!alternate) return;
+    const route = this.tacticalRoutes(squad, alternate.cell, alternate.avoid);
+    const choices = members.filter((member) => member.kind === "soldier" && route.has(this.cellKey(tileAt(member.point))))
+      .sort((a, b) => route.get(this.cellKey(tileAt(a.point)))!.distance - route.get(this.cellKey(tileAt(b.point)))!.distance || a.id - b.id)
+      .slice(0, TACTICS.flankSize);
+    if (choices.length < TACTICS.flankSize || !plan.route.has(this.cellKey(from))) return;
+    const memberIds = choices.map(({ id }) => id);
+    const order: EnemyOrder = { ...plan.order, destination: alternate.cell, issuedAt: at,
+      commitUntil: at + TACTICS.commitmentMs, reason: "observed-distinct-attack-face" };
+    squad.flank = { order, route, revision: squad.revision, members: memberIds, path: alternate.path, avoid: alternate.avoid };
+    this.decisionStats.flankAssignments += 1;
+    this.recordTactic({ type: "flank", at, squadId: squad.id, targetId: target.id, cell: alternate.cell,
+      members: memberIds, reason: order.reason });
+  }
+
+  private updateRegroup(squad: Squad, members: readonly Unit[], at: number): void {
+    if (!squad.task) return;
+    const separated = members.filter((member) => {
+      const order = squad.flank?.members.includes(member.id) ? squad.flank : squad.task;
+      if (order?.route.has(this.cellKey(tileAt(member.point)))) return false;
+      return squad.regroup?.members.includes(member.id)
+        || (member.waitReason === "awaiting-observed-route" && at - (member.waitSince ?? at) >= TACTICS.regroupMs);
+    });
+    if (!separated.length) {
+      squad.regroup = undefined;
+      return;
+    }
+    if (squad.regroup && at < squad.regroup.order.commitUntil) return;
+    const from = tileAt(separated[0].point);
+    const routes = this.tacticalRoutes(squad, from);
+    const destination = this.scoutDestination(squad, routes, at, squad.task.order.destination) ?? from;
+    const group = separated.filter((member) => routes.has(this.cellKey(tileAt(member.point))));
+    const membersToRegroup = group.map(({ id }) => id);
+    const order: EnemyOrder = { kind: "regroup", destination, issuedAt: at, commitUntil: at + TACTICS.regroupMs,
+      reason: "separated-from-squad" };
+    squad.regroup = { order, route: this.tacticalRoutes(squad, destination), revision: squad.revision, members: membersToRegroup };
+    this.recordTactic({ type: "regroup", at, squadId: squad.id, cell: destination, reason: order.reason, members: membersToRegroup });
+  }
+
+  private advanceTactical(squad: Squad, enemy: Unit, at: number, elapsedMs: number, player: Point,
+    hitPlayer: (damage: number, at: number) => void): void {
+    const gap = boxDistance(enemy.point, player, PLAYER_HALF_SIZE) - enemy.radius;
+    const inContact = gap <= rules.attackRange + EPSILON && this.insideHome(squad, tileAt(player)) && this.canSee(enemy.point, player);
+    const pending = enemy.swing;
+    if (pending && at >= pending.resolvesAt) {
+      enemy.swing = undefined;
+      if (inContact) {
+        enemy.lastAttackAt = at;
+        enemy.attackPoint = { ...player };
+        this.stats.playerHits += 1;
+        hitPlayer(enemy.playerDamage, at);
+        this.tacticalImpact(enemy, "player", at, enemy.playerDamage, tileAt(player));
+      } else {
+        this.decisionStats.attacksCancelled += 1;
+        this.recordTactic({ type: "player-swing-missed", at, squadId: squad.id, enemyId: enemy.id,
+          from: enemy.point, to: player, reason: gap > rules.attackRange + EPSILON ? "out-of-range" : "occluded-or-away-from-patrol" });
+      }
+    }
+    if (inContact) {
+      this.observePlayer(squad, enemy, player, at);
+      this.tacticalContact(enemy, "player", at, tileAt(player));
+      enemy.stance = "player";
+      enemy.wall = undefined;
+      enemy.tower = undefined;
+      enemy.waypoint = undefined;
+      this.clearWait(enemy);
+      if (!enemy.swing && at >= enemy.nextAttackAt) {
+        enemy.swing = { resolvesAt: at + TACTICS.swingMs, from: enemy.point, target: { ...player } };
+        enemy.nextAttackAt = at + rules.playerAttackMs;
+        this.decisionStats.attacksStarted += 1;
+        this.recordTactic({ type: "player-swing-started", at, squadId: squad.id, enemyId: enemy.id, from: enemy.point, to: player });
+      }
+      return;
+    }
+
+    const from = tileAt(enemy.point);
+    const directed = squad.flank?.members.includes(enemy.id) ? squad.flank : squad.task;
+    const regroup = squad.regroup?.members.includes(enemy.id) && !directed?.route.has(this.cellKey(from)) ? squad.regroup : undefined;
+    const plan = regroup ?? directed;
+    if (!plan) {
+      this.tacticalWait(enemy, "awaiting-squad-order", at);
+      return;
+    }
+    const order = plan.order;
+    if (enemy.squadOrder !== order) {
+      enemy.squadOrder = order;
+      enemy.waypoint = undefined;
+      enemy.wall = undefined;
+      enemy.tower = undefined;
+      enemy.reservationUntil = undefined;
+    }
+    const objective = order.objective;
+    if (objective && (sameCell(from, order.destination) || sameCell(from, objective.cell))) {
+      this.advanceTacticObjective(squad, enemy, objective, at, elapsedMs, player, from);
+      return;
+    }
+
+    if (order.kind === "cross-breach" && squad.breach) {
+      const hole = squad.breach.observation.cell;
+      if (sameCell(from, hole) && enemy.crossedBreachAt !== squad.breach.observation.at) {
+        enemy.crossedBreachAt = squad.breach.observation.at;
+        this.decisionStats.crossedBreaches += 1;
+        this.recordTactic({ type: "entered-breach", at, squadId: squad.id, enemyId: enemy.id, cell: hole });
+      }
+    }
+    enemy.wall = undefined;
+    enemy.tower = undefined;
+    if (enemy.waypoint && this.shouldFinishTacticalStep(enemy, from, enemy.waypoint)) {
+      this.followTactical(enemy, enemy.waypoint, elapsedMs, player, at);
+      return;
+    }
+    enemy.waypoint = undefined;
+    if (sameCell(from, order.destination)) {
+      const sighting = order.kind === "search" && order.observation?.source === "sight" && squad.lastSeen;
+      if (sighting && sameCell(sighting.cell, from) && at - sighting.at <= rules.lastSeenMs
+        && distance(enemy.point, sighting.point) > enemy.radius + PLAYER_HALF_SIZE + 0.25) {
+        this.followTactical(enemy, sighting.point, elapsedMs, player, at);
+      } else this.tacticalWait(enemy, order.kind === "cross-breach" ? "clearing-breach" : "order-destination-reached", at);
+      return;
+    }
+    const current = plan.route.get(this.cellKey(from));
+    const next = current?.preceding !== undefined ? plan.route.get(current.preceding)?.cell
+      : cardinalCells(from).find((cell) => this.knownOpen(squad, cell) && plan.route.has(this.cellKey(cell)));
+    if (!next) {
+      this.tacticalWait(enemy, "awaiting-observed-route", at);
+      return;
+    }
+    if (!this.map.isWalkable(next)) {
+      this.observeCell(squad, enemy, next, at, "contact");
+      squad.decisionAt = Math.min(squad.decisionAt, at + R1.stepMs);
+      this.tacticalWait(enemy, "observed-route-blocked", at);
+      return;
+    }
+    const center = cellCenter(next);
+    const room = TILE_SIZE / 2 - enemy.radius - 0.25;
+    // Preserve the physical ordering of lanes. Reassigning offsets by ID at a turn can ask
+    // neighbours in a full cell to pass through each other before any can advance.
+    const fit = (value: number, midpoint: number) => Math.min(midpoint + room, Math.max(midpoint - room, value));
+    enemy.waypointAlong = from.row === next.row ? "x" : "y";
+    enemy.waypoint = { x: from.row === next.row ? center.x : fit(enemy.point.x, center.x),
+      y: from.col === next.col ? center.y : fit(enemy.point.y, center.y) };
+    this.followTactical(enemy, enemy.waypoint, elapsedMs, player, at);
+  }
+
+  private shouldFinishTacticalStep(enemy: Unit, from: GridPosition, waypoint: Point): boolean {
+    const destination = tileAt(waypoint);
+    if (!this.map.isWalkable(destination) || distance(enemy.point, waypoint) <= EPSILON) return false;
+    if (!sameCell(from, destination)) return true;
+    const axis = enemy.waypointAlong;
+    return axis !== undefined && Math.abs(enemy.point[axis] - waypoint[axis]) > 1.5;
+  }
+
+  private advanceTacticObjective(squad: Squad, enemy: Unit, objective: DiscoveredStructure, at: number, elapsedMs: number,
+    player: Point, from: GridPosition): void {
+    if (this.map.getAttackableBuilding(objective.cell)?.id !== objective.id) {
+      this.observeCell(squad, enemy, objective.cell, at, "contact");
+      squad.decisionAt = Math.min(squad.decisionAt, at + R1.stepMs);
+      enemy.wall = undefined;
+      this.releaseTower(enemy);
+      this.tacticalWait(enemy, "target-gone", at);
+      return;
+    }
+    if (objective.kind !== "wall") {
+      const tower: PassableTarget = { kind: objective.kind, id: objective.id, cell: objective.cell };
+      const center = cellCenter(tower.cell);
+      const half = tower.kind === "base" ? R2.base.groundHalfSize : R1.tower.groundHalfSize;
+      if (!this.canSee(enemy.point, center)) {
+        this.tacticalWait(enemy, "target-occluded", at);
+        return;
+      }
+      this.tacticalEngagement(enemy, at, objective.cell);
+      if (boxDistance(enemy.point, center, half) <= enemy.radius + rules.attackRange + EPSILON) {
+        this.clearWait(enemy);
+        this.tacticalContact(enemy, tower.kind, at, objective.cell, objective.id);
+        if (!enemy.swing) this.advanceTower(enemy, tower, at, elapsedMs, player);
+      } else this.followTactical(enemy, center, elapsedMs, player, at);
+      return;
+    }
+
+    this.tacticalEngagement(enemy, at, objective.cell);
+    const previous = enemy.wall;
+    if (previous && enemy.reservationUntil !== undefined && at >= enemy.reservationUntil && enemy.stance !== "wall") {
+      enemy.rejectedSlot = { id: previous.id, slot: previous.slot, until: at + TACTICS.wallSlotMs };
+      enemy.wall = undefined;
+      enemy.reservationUntil = undefined;
+      this.recordTactic({ type: "wall-slot-released", at, enemyId: enemy.id, squadId: squad.id, cell: previous.side,
+        targetId: previous.id, reason: "contact-slot-timeout" });
+    }
+    const contact = this.claimWall(enemy, objective.id, objective.cell, from, at);
+    enemy.wall = contact;
+    if (!contact) {
+      this.tacticalWait(enemy, "frontage-full", at);
+      return;
+    }
+    if (contact !== previous) enemy.reservationUntil = at + TACTICS.wallSlotMs;
+    if (distance(enemy.point, contact.point) <= 0.7 && this.touchingWall(enemy, contact)) {
+      this.tacticalContact(enemy, "wall", at, contact.cell, contact.id);
+      if (enemy.stance !== "wall" || previous?.id !== contact.id || previous?.slot !== contact.slot) {
+        enemy.nextAttackAt = Math.max(at, enemy.nextAttackAt);
+      }
+      enemy.stance = "wall";
+      this.clearWait(enemy);
+      if (!enemy.swing) this.attackWall(enemy, contact, at);
+    } else this.followTactical(enemy, contact.point, elapsedMs, player, at);
+  }
+
+  private tacticalEngagement(enemy: Unit, at: number, cell: GridPosition): void {
+    if (enemy.firstEngagementAt !== undefined) return;
+    enemy.firstEngagementAt = at;
+    this.recordTactic({ type: "engagement-entered", at, enemyId: enemy.id, squadId: enemy.squadId, cell });
+  }
+
+  private tacticalContact(enemy: Unit, reason: string, at: number, cell: GridPosition, targetId?: string): void {
+    this.tacticalEngagement(enemy, at, cell);
+    if (enemy.firstContactAt !== undefined) return;
+    enemy.firstContactAt = at;
+    this.recordTactic({ type: "legal-contact", at, enemyId: enemy.id, squadId: enemy.squadId, cell, reason, targetId, from: enemy.point });
+  }
+
+  private tacticalImpact(enemy: Unit, reason: string, at: number, damage: number, cell: GridPosition, targetId?: string): void {
+    enemy.firstDamageAt ??= at;
+    this.recordTactic({ type: "attack-hit", at, enemyId: enemy.id, squadId: enemy.squadId, reason, damage, cell, targetId, from: enemy.point });
+  }
+
+  private tacticalWait(enemy: Unit, reason: string, at: number): void {
+    enemy.stance = "waiting";
+    if (enemy.waitReason === reason) return;
+    enemy.waitSince = at;
+    enemy.waitReason = reason;
+  }
+
+  private clearWait(enemy: Unit): void {
+    enemy.waitSince = undefined;
+    enemy.waitReason = undefined;
+  }
+
+  private followTactical(enemy: Unit, point: Point, elapsedMs: number, player: Point, at: number): void {
+    this.follow(enemy, point, elapsedMs, player, at);
+    if (enemy.stance === "waiting") this.tacticalWait(enemy, "movement-occupied", at);
+    else this.clearWait(enemy);
+  }
+
+  private noteBreach(enemy: Unit, front: WallTarget, at: number): void {
+    if (enemy.squadId === undefined) return;
+    const squad = this.squads.get(enemy.squadId);
+    if (!squad) return;
+    this.stats.lastBreachAt = at;
+    this.stats.lastBreachCell = front.cell;
+    const observation: EnemyObservation = { at, by: enemy.id, source: "breach", cell: front.cell };
+    squad.breach = { observation, from: front.side };
+    squad.decisionAt = Math.min(squad.decisionAt, at + R1.stepMs);
+    this.observeCell(squad, enemy, front.cell, at, "breach");
+    for (const other of this.units) {
+      if (other.wall?.id !== front.id) continue;
+      other.wall = undefined;
+      other.reservationUntil = undefined;
+      if (other.stance === "wall") other.stance = "moving";
+    }
+    this.recordTactic({ type: "wall-breached", at, enemyId: enemy.id, squadId: squad.id, cell: front.cell, targetId: front.id });
   }
 
   private advance(enemy: Unit, at: number, elapsedMs: number, player: Point,
@@ -655,6 +1517,7 @@ export class R1Enemies {
       enemy.lastAttackAt = attackAt;
       enemy.attackPoint = structureContactPoint(enemy.point, center, halfSize);
       enemy.nextAttackAt += rules.wallAttackMs;
+      if (this.pressure?.tactics) this.tacticalImpact(enemy, tower.kind, attackAt, impact.damage, tower.cell, tower.id);
       if (tower.kind === "base") {
         this.stats.firstBaseHitAt ??= attackAt;
         this.stats.baseHits += 1;
@@ -676,6 +1539,11 @@ export class R1Enemies {
         }
       }
       if (impact.destroyed) {
+        const squad = enemy.squadId === undefined ? undefined : this.squads.get(enemy.squadId);
+        if (squad) {
+          this.observeCell(squad, enemy, tower.cell, attackAt, "contact");
+          squad.decisionAt = Math.min(squad.decisionAt, attackAt + R1.stepMs);
+        }
         this.clearGroundTowerTargets(tower.id);
         return;
       }
@@ -694,7 +1562,7 @@ export class R1Enemies {
     }
   }
 
-  private claimWall(enemy: Unit, id: string, tile: GridPosition, side: GridPosition): WallTarget | undefined {
+  private claimWall(enemy: Unit, id: string, tile: GridPosition, side: GridPosition, at?: number): WallTarget | undefined {
     if (!isNeighbor(tile, side)) return;
     const nearby = this.units.filter((other) => other !== enemy && other.wall?.id === id && sameCell(other.wall.side, side));
     if (nearby.some(({ kind }) => kind === "heavy") || (enemy.kind === "heavy" && nearby.length)) return;
@@ -704,7 +1572,8 @@ export class R1Enemies {
     const offsets = enemy.kind === "heavy" ? [0] : POSITION_OFFSETS;
     let nearest: WallTarget | undefined;
     for (const [slot, offset] of offsets.entries()) {
-      if (nearby.some((other) => other.wall?.slot === slot)) continue;
+      if (nearby.some((other) => other.wall?.slot === slot) || (at !== undefined
+        && enemy.rejectedSlot?.id === id && enemy.rejectedSlot.slot === slot && at < enemy.rejectedSlot.until)) continue;
       const xDirection = side.col - tile.col;
       const yDirection = side.row - tile.row;
       const point = { x: center.x + xDirection * touch + Math.abs(yDirection) * offset,
@@ -734,8 +1603,10 @@ export class R1Enemies {
       this.stats.firstWallHitAt ??= attackAt;
       this.stats.wallHits += 1;
       this.stats.wallDamage += impact.damage;
+      if (this.pressure?.tactics) this.tacticalImpact(enemy, "wall", attackAt, impact.damage, front.cell, front.id);
       if (impact.destroyed) {
         this.stats.firstBreachAt ??= attackAt;
+        if (this.pressure?.tactics) this.noteBreach(enemy, front, attackAt);
         enemy.wall = undefined;
         enemy.stance = "moving";
       }

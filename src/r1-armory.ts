@@ -20,8 +20,8 @@ export type R1HitSource = "player" | "tower" | "fire";
 export interface R1Targets {
   readonly enemies: readonly R1Body[];
   readonly camp: { readonly cell: GridPosition; readonly hp: number };
-  hitEnemy(id: number, damage: number, at: number, source?: R1HitSource): boolean | void;
-  hitCamp(damage: number, at: number): void;
+  hitEnemy(id: number, damage: number, at: number, source?: R1HitSource, origin?: Point): boolean | void;
+  hitCamp(damage: number, at: number, origin?: Point): void;
   healPlayer?(amount: number): void;
 }
 
@@ -312,7 +312,7 @@ export class R1Armory {
     if (enemy) {
       this.record(source, "enemy", origin, pointAlong(origin, end, enemy.progress), now);
       this.firstEnemyHitAt ??= now;
-      const killed = targets.hitEnemy(enemy.body.id, weapon.damage, now, "player");
+      const killed = targets.hitEnemy(enemy.body.id, weapon.damage, now, "player", origin);
       if (killed === true) this.fullBuild?.playerKill(enemy.body.id, now, targets.healPlayer?.bind(targets));
       return;
     }
@@ -325,7 +325,7 @@ export class R1Armory {
     if (targets.camp.hp > 0 && sameCell(impact.cell, targets.camp.cell)) {
       this.record(source, "camp", origin, contact, now);
       this.firstCampHitAt ??= now;
-      targets.hitCamp(weapon.damage, now);
+      targets.hitCamp(weapon.damage, now, origin);
       return;
     }
 
@@ -399,7 +399,7 @@ export class R1Armory {
       this.towerHits += 1;
       this.firstTowerHitAt ??= now;
       this.record("tower", "enemy", shot.from, shot.to, now);
-      targets.hitEnemy(shot.id, effects?.towerDamage ?? R1.tower.damage, now);
+      targets.hitEnemy(shot.id, effects?.towerDamage ?? R1.tower.damage, now, "tower", shot.from);
     }
   }
 

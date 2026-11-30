@@ -68,7 +68,7 @@ async function measure(mode, durationMs, api) {
     require(!denial, `${moduleId} at ${at}: ${denial}`);
   };
   const sources = [
-    { name: "camp", entries: [[35, 122], [37, 124], [34, 125]] },
+    { name: "camp", entries: [[38, 122], [35, 122], [37, 124], [34, 125]] },
     { name: "patrol", entries: [[37, 118], [39, 119], [34, 117]] },
     { name: "event", entries: [[39, 125], [40, 124], [39, 126]] },
     { name: "boss-reinforcement", entries: [[29, 126], [31, 126], [26, 125]] },
@@ -92,7 +92,8 @@ async function measure(mode, durationMs, api) {
         const entry = cell(...entries[attempt % entries.length]);
         const route = { id: `perf.${name}`, entry, route: [entry, cell(33, 120), cell(32, 124)], tier: 2 };
         // The private fixture entry bypasses source timing; normal source caps, occupancy and unit rules apply.
-        if (run.forces.spawn(run.time, run.player.position, true, name, route)) {
+        const naturalCampEntry = name === "camp" && entry.col === run.fullWorld.entry.col && entry.row === run.fullWorld.entry.row;
+        if (run.forces.spawn(run.time, run.player.position, true, name, naturalCampEntry ? undefined : route)) {
           present += 1;
           refilled += 1;
         }
@@ -127,6 +128,11 @@ async function measure(mode, durationMs, api) {
     require(notInitiallyVisible, "First flare target was already in current vision");
     morph([27, 118], "form.extractor");
     towerAt([38, 125]);
+    // The camp entrance has rock to either side. Gate the two exits around it
+    // so a cohort must contact the low-HP front wall before it can go west.
+    for (const [col, row, hp] of [[37, 122, 12], [38, 120, 10_000], [38, 124, 10_000]]) {
+      require(map.placeBuilding("wall", cell(col, row), hp), "Fixture wall placement failed");
+    }
     refill();
     require(run.combatBodies().length === pressure.globalLimit, `Fixture could not populate cap, got ${run.combatBodies().length}`);
   } else {
@@ -139,9 +145,9 @@ async function measure(mode, durationMs, api) {
   let hitsApplied = 0;
   let hitsAttempted = 0;
   const hit = run.forces.hitEnemy.bind(run.forces);
-  run.forces.hitEnemy = (id, damage, at) => {
+  run.forces.hitEnemy = (id, damage, at, origin) => {
     const before = run.forces.enemies.find((enemy) => enemy.id === id)?.hp ?? 0;
-    const killed = hit(id, damage, at);
+    const killed = hit(id, damage, at, origin);
     const after = killed ? 0 : (run.forces.enemies.find((enemy) => enemy.id === id)?.hp ?? before);
     hitsAttempted += 1;
     if (before > after) {
@@ -169,9 +175,13 @@ async function measure(mode, durationMs, api) {
   let lastFrame;
   let accumulator = 0;
   let sampleAt;
+  run.forces.setTacticsDiagnostics?.(true);
   const snapshotCounters = () => ({
     build: JSON.parse(JSON.stringify(run.build.metrics)), spawned: run.forces.stats.spawned, killed: run.forces.stats.killed,
-    pathSearches: run.forces.stats.pathSearches, ledger: { ...run.armory.ledger }, damageApplied, hitsApplied, hitsAttempted,
+    pathSearches: run.forces.stats.pathSearches, pathSearchTimeMs: run.forces.navigationTimeMs ?? run.forces.navigation?.searchTimeMs ?? 0,
+    wallHits: run.forces.stats.wallHits, breaches: run.forces.stats.firstBreachAt === undefined ? 0 : 1,
+    tactics: run.forces.tacticsSnapshot?.()?.stats,
+    ledger: { ...run.armory.ledger }, damageApplied, hitsApplied, hitsAttempted,
     refilled, gold: run.armory.gold,
   });
 
@@ -266,6 +276,8 @@ async function measure(mode, durationMs, api) {
     activeBodies: { min: Math.min(...activeSamples), max: Math.max(...activeSamples), p50: percent(activeSamples, .5),
       framesAtCap: activeSamples.filter((count) => count === pressure.globalLimit).length, peakVisible: peakVisibleEnemies },
     spawned: delta("spawned"), killed: delta("killed"), artificialRefills: delta("refilled"), pathSearches: delta("pathSearches"),
+    pathSearchTimeMs: Number(delta("pathSearchTimeMs").toFixed(3)),
+    wallHits: delta("wallHits"), totalWallHits: end.wallHits, breached: end.breaches > 0, tactics: end.tactics,
     appliedHits: delta("hitsApplied"), damageApplied: delta("damageApplied"), hitCounterMatches: true,
     forms, groups: run.build.groups.map(({ recipe }) => recipe), peakAttackEffects, peakFireTargets, peakFlareCount,
     fireTicks: end.build.fireTicks - snapshot.build.fireTicks, framedWithFire, framedWithWater, framedWithFlares, flareVisible,

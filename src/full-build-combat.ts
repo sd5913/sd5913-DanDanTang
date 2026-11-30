@@ -245,7 +245,7 @@ export class FullBuildCombat {
     metrics.hits += damage.size;
     if (damage.size > 1) metrics.multiHitAttacks += 1;
     for (const [bodyId, amount] of damage) {
-      if (targets.hitEnemy(bodyId, amount, now, "tower") === true) {
+      if (targets.hitEnemy(bodyId, amount, now, "tower", aim.muzzle.origin) === true) {
         this.#statuses.delete(bodyId);
         metrics.kills += 1;
       } else {

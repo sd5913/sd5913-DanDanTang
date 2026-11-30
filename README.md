@@ -18,7 +18,7 @@ npm run build
 npm run preview -- --port 5175 --strictPort
 ```
 
-Open [the local playtest](http://127.0.0.1:5175/). The root page opens the v1.0 safehouse. Walk to a terminal with WASD and press **E**, or click it. The archive shows your collection and the trophy stand shows the Warden title. At the sortie terminal, select **开始探索** to start the expedition clock. Add `?seed=12` to repeat a map. In PowerShell use `npm.cmd` if needed.
+Open [the local playtest](http://127.0.0.1:5175/). The root page opens the v1.1 safehouse. Walk to a terminal with WASD and press **E**, or click it. The archive shows your collection and the trophy stand shows the Warden title. At the sortie terminal, select **开始探索** to start the expedition clock. Add `?seed=12` to repeat a map. In PowerShell use `npm.cmd` if needed.
 
 | Input | Action |
 | --- | --- |
@@ -46,7 +46,7 @@ The starting pistol can excavate all four soil tiers. The two main routes cross 
 
 Dismantle a visible neighboring tower or base to recover 2 or 8 gold after 350 ms. The cell has an 800 ms redeployment lock. Enemy destruction pays no refund. The terrain beneath the building is preserved.
 
-The camp sleeps for 60 seconds, then gathers a group of six soldiers. Attacking the camp or its defenders can start local self-defense early. The camp keeps producing while dispatched enemies are active. Enemies gather outside walls and continue attacking until the wall falls. Four ordinary soldiers can occupy one tile. Heavier soldiers occupy the full tile and enter the roster later.
+The camp sleeps for 60 seconds, then gathers a group of six soldiers. Attacking the camp or its defenders can start local self-defense early. The camp keeps producing while dispatched enemies are active. Enemies gather outside walls and continue attacking until the wall falls. Four ordinary soldiers can occupy one tile. Heavier soldiers occupy the full tile and enter the roster later. Heavies have a diamond marker on the battlefield. Squads investigate the firing direction after a camp alarm. They share nearby sightings and retain a discovered building while they approach it. They can send a pair to a second entrance when they have observed a separate route. Watch the approach to an opening after a wall breaks.
 
 Collect a blueprint to try the submachine gun with a 24-round magazine and 48 reserve rounds. Three different blueprints grant unlimited reserve. Archived blueprints count toward the three. You can extract with any number of discoveries and choose to carry the gun on a later sortie once all three have been archived.
 
@@ -56,7 +56,7 @@ Reaching level 10 in damage, speed or range unlocks the shotgun, extractor or lo
 
 The field contains two loose fragments and an element cache with two more of the same element. Four fragments unlock a module and issue four trial cards on the first discovery. Drag the cards into the run inventory to place them as a group, or install them individually. Each tower can support two separate four-cell groups. Each group must touch the tower, and its tiles must share edges. Gold squares add area damage and gold lines pierce targets. Fire burns, water slows, wood can heal a player who finishes a marked enemy, and earth improves nearby excavation. Extractors and lookouts have their own roles and cannot carry modules.
 
-The 64 × 128 map has two main approaches to the northern exit. Red side areas contain caches and the optional Warden encounter. You can prepare defenses before activating the Warden. Its title enters the archive after a successful return.
+The 64 × 128 map has two main approaches to the northern exit. Red side areas contain caches and the optional Warden encounter. You can prepare defenses before activating the Warden. It moves within its arena to find a clear attack. The sweep and pulse lock onto the marked tiles for one second. Move outside the marked area or put solid cover between it and you. Its title enters the archive after a successful return.
 
 Approach the northern device and press **E** to extract for three seconds. Moving out of range, taking damage, shooting, reloading, or placing construction interrupts extraction. Destroying the camp stops its production and patrol replenishment. A twelve-second warning precedes a south-to-north collapse. Prepare an escape route before attacking. Escaping the collapse unlocks high threat for future sorties. Ordinary extraction is available with the camp and Warden alive.
 
@@ -80,11 +80,11 @@ node tests/browser-r2-failure.mjs
 npm run preview -- --port 5175 --strictPort
 ```
 
-The safehouse and full-play tests use isolated Edge profiles and the production bundle. The full-play route runs at normal speed through ordinary extraction, an archived weapon, the Warden, collapse extraction and a later defeat. With the preview running on port 5175, `node tests/browser-full-collapse-route.mjs` replays a prepared escape and checks that a later defeat preserves the archive. To replay the five elemental acquisition routes through the rules, run `node tests/full-field-campaign.mjs`. The historical R2 Edge replay builds a separate R2 entry and uses an isolated browser profile. The archive suite verifies native storage and fault recovery separately. R1's scenarios remain available in an isolated build via `node tests/browser-r1.mjs`.
+The safehouse and full-play tests use isolated Edge profiles and the production bundle. The full-play route runs at normal speed through ordinary extraction, an archived weapon, the Warden, collapse extraction and a later defeat. With the preview running on port 5175, `node tests/browser-full-collapse-route.mjs` replays a prepared escape and checks that a later defeat preserves the archive. With the preview running, set `ESTD_FULL_PLAYTEST_URL` to the tested local origin and run `node tests/browser-enemy-tactics.mjs bearing-fixed bearing-response` to compare camp reactions. The script uses a fresh browser profile for each route. To replay the five elemental acquisition routes through the rules, run `node tests/full-field-campaign.mjs`. The historical R2 Edge replay builds a separate R2 entry and uses an isolated browser profile. The archive suite verifies native storage and fault recovery separately. R1's scenarios remain available in an isolated build via `node tests/browser-r1.mjs`.
 
 ## Rule replay and engine migration
 
-I chose Godot as the target engine for a future migration. The current playable reference is the v1.0 web build. Content definitions use stable IDs and versioned JSON-compatible data. The browser translates input into run actions and draws the resulting state. The R2 profile wraps the v1 archive and stores settlement receipts with the collection. The primary archive and settlement receipts share a single IndexedDB record. A read-write transaction merges and commits each settlement, including when two tabs save at the same time. The small pending recovery packets use local storage.
+I chose Godot as the target engine for a future migration. The current playable reference is the v1.1 web build. Content definitions use stable IDs and versioned JSON-compatible data. The browser translates input into run actions and draws the resulting state. The R2 profile wraps the v1 archive and stores settlement receipts with the collection. The primary archive and settlement receipts share a single IndexedDB record. A read-write transaction merges and commits each settlement, including when two tabs save at the same time. The small pending recovery packets use local storage.
 
 Grid positions are zero-based `{ col, row }`. The origin is the top-left, with right and down positive. The web simulation uses 24 world pixels per tile. Cell centers take a half-tile offset and world-to-grid conversion rounds down. Pointer coordinates start in CSS pixels and pass through the camera offset and scale. Canvas backing pixels use a separate device-pixel ratio. Movement speed is world pixels per second. The expedition advances in 10 ms simulation steps using elapsed browser time with a cap of 100 ms per frame.
 
