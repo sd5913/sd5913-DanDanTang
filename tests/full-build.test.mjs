@@ -265,6 +265,35 @@ test("form drop preserves purchase, HP, attack deadline and refunds no consumed 
   assert.equal(rig.build.cards.find(({ id }) => id === cardId).state, "spent");
 });
 
+test("automatic towers hold fire at a passive garrison, but the pistol can provoke one", () => {
+  const rig = makeRules();
+  rig.tower(7, 4);
+  const guard = body(1, point(8, 4), 12, { passive: true, source: "camp" });
+  rig.enemies.push(guard);
+  rig.fire(10);
+  assert.equal(rig.hits.length, 0);
+  assert.deepEqual(rig.arms.provocationAt(rig.player, guard.point, rig.enemies, cell(22, 30)), cell(8, 4));
+  rig.arms.fire(10, rig.player, guard.point, rig.targets);
+  assert.equal(guard.hp, 9);
+  assert.equal(rig.hits[0].source, "player");
+  guard.passive = false;
+  rig.fire(20);
+  assert.equal(guard.hp, 7);
+  assert.equal(rig.hits.at(-1).source, "tower");
+});
+
+test("shotgun splash can damage a passive body when the primary target is hostile", () => {
+  const rig = makeRules();
+  const tower = rig.tower(10, 10);
+  morph(rig, tower, "form.shotgun");
+  const open = body(1, point(11, 10), 12);
+  const guard = body(2, { x: open.point.x, y: open.point.y + 6 }, 12, { passive: true, source: "camp" });
+  rig.enemies.push(open, guard);
+  rig.fire(10);
+  assert.deepEqual(rig.hits.map(({ id }) => id).sort(), [1, 2]);
+  assert.ok(guard.hp < 12);
+});
+
 test("an actual shotgun attack kills each body in a dense legal same-cell group", () => {
   const rig = makeRules();
   const { tower: position, attackLevel, sameCellOffsets, enemyHp, singleAttackDamage, hits, kills } = fixture.shotgun;

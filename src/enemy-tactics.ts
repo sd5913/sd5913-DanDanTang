@@ -15,6 +15,16 @@ export const TACTICS = {
   routeCells: 640,
 } as const;
 
+export const AI02_ENEMIES = {
+  raidSize: 50,
+  hpMultiplier: 2,
+  campCapacity: 100,
+  encounterCapacity: 36,
+  eventCapacity: 24,
+  activeCapacity: 160,
+  investigateMs: 6_000,
+} as const;
+
 export type TaskKind = "scout" | "approach" | "siege" | "cross-breach" | "search" | "regroup";
 export type ObservationSource = "sight" | "contact" | "impact-bearing" | "breach" | "patrol-route";
 

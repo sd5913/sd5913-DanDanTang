@@ -11,13 +11,16 @@ import { BLUEPRINT_IDS } from "../src/r2-config.ts";
 const visible = () => true;
 const covers = (tell, cell) => tell.cells.some(({ col, row }) => col === cell.col && row === cell.row);
 
-function fixture(threat = "threat.base", known = []) {
-  const field = createFullWorld(12, threat);
+function fixture(threat = "threat.base", known = [], legacy = false) {
+  const field = createFullWorld(12, threat, { legacy });
   const map = field.map;
   const spawn = cellCenter(map.spawn);
   const claims = [];
   const campEvents = [];
-  const forces = new R1Enemies(map, field.camp, field.entry, map.spawn, (event) => campEvents.push(event), field.pressure);
+  const ai02 = legacy ? undefined : { encounters: field.encounters, rallyCells: field.rallyCells, exitCells: field.exitCells };
+  const forces = new R1Enemies(map, field.camp, field.entry, map.spawn, (event) => campEvents.push(event), {
+    ...field.pressure, ai02,
+  });
   const events = new FullEvents(field, forces, { knownBlueprints: () => known, receive: (reward) => claims.push(reward) });
   const sites = Object.fromEntries(field.events.map((site) => [site.kind, site]));
   return { field, map, spawn, forces, events, sites, claims, campEvents };
@@ -339,7 +342,7 @@ test("Warden canvas cues use only currently visible warning cells, entrances and
 });
 
 test("finite pressure scales newborns, keeps authentic survivors and never rewards a collapsed Warden", () => {
-  const { field, map, spawn, forces, events, sites, claims, campEvents } = fixture("threat.high");
+  const { field, map, spawn, forces, events, sites, claims, campEvents } = fixture("threat.high", [], true);
   const noHit = () => {};
   const noFog = () => false;
   const initial = field.pressure.patrols.reduce((total, patrol) => total + patrol.count, 0);

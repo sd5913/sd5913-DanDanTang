@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 1,
+  "rulesVersion": "estd.v1.2.ai02",
+  "units": {
+    "cell": ["column", "row"],
+    "world": ["xPx", "yPx"],
+    "tileSizePx": 24,
+    "time": "simulation milliseconds",
+    "stepMs": 10
+  },
+  "maps": {
+    "boxedFloor": {
+      "columns": 34,
+      "rows": 32,
+      "fill": ".",
+      "border": "#",
+      "playerSpawn": [3, 15],
+      "camp": [29, 15],
+      "entry": [27, 15],
+      "rallyRectangle": [23, 11, 28, 19],
+      "exits": [[22, 15], [28, 10]]
+    },
+    "singleLane": {
+      "columns": 34,
+      "rows": 32,
+      "fill": "#",
+      "playerSpawn": [3, 15],
+      "camp": [29, 15],
+      "entry": [27, 15],
+      "corridor": [3, 15, 27, 15],
+      "rallyRectangle": [27, 15, 27, 15],
+      "exits": [[26, 15]]
+    }
+  },
+  "production": [
+    {
+      "threatId": "threat.base",
+      "firstBirthAtMs": 1320,
+      "firstBirthHp": 12,
+      "emptyAtMs": 1310,
+      "fortyNineAtMs": 64680,
+      "raidAtMs": 66000,
+      "raidSize": 50
+    },
+    {
+      "threatId": "threat.high",
+      "firstBirthAtMs": 1080,
+      "firstBirthHp": 16,
+      "emptyAtMs": 1070,
+      "fortyNineAtMs": 52920,
+      "raidAtMs": 54000,
+      "raidSize": 50
+    }
+  ],
+  "birthStrength": {
+    "soldierContentId": "enemy.soldier",
+    "heavyContentId": "enemy.heavy",
+    "stageMilliseconds": [0, 120000, 360000, 720000],
+    "baseSoldierHp": [12, 16, 20, 26],
+    "highFirstHeavyBirth": { "atMs": 5400, "ordinal": 5, "hp": 28 },
+    "retainBirthStrengthWhenCrossingStage": true
+  },
+  "discovery": {
+    "targetContentId": "actor.player",
+    "encounterEntry": [12, 14],
+    "rangePx": 120,
+    "blockerCell": [14, 14],
+    "cases": [
+      { "playerOffsetFromBirthPx": [120, 0], "lockOnFirstStep": true },
+      { "playerOffsetFromBirthPx": [120.1, 0], "lockOnFirstStep": false },
+      { "playerOffsetFromBirthPx": [84, 84], "lockOnFirstStep": true },
+      { "playerOffsetFromBirthPx": [90, 90], "lockOnFirstStep": false },
+      { "playerOffsetFromBirthPx": [72, 0], "blocker": "#", "lockOnFirstStep": false },
+      { "playerOffsetFromBirthPx": [72, 0], "blocker": "+", "lockOnFirstStep": false },
+      { "playerOffsetFromBirthPx": [72, 0], "blocker": "building.basic_wall", "lockOnFirstStep": false }
+    ]
+  },
+  "pursuit": {
+    "encounterEntry": [9, 15],
+    "initialPlayerCell": [6, 15],
+    "separatedPlayerCell": [20, 15],
+    "wallCell": [12, 15],
+    "wallHp": 60,
+    "holdUntilMs": 10000,
+    "breachDeadlineMs": 27000,
+    "returnToOpenSideDeadlineMs": 11000
+  }
+}

@@ -43,15 +43,17 @@ const placementErrors: Record<string, string> = {
 const url = new URL(location.href);
 const exploration = import.meta.env.MODE !== "r1-regression";
 const fullMode = exploration && import.meta.env.MODE !== "r2-regression";
+const ai01Regression = import.meta.env.MODE === "ai01-regression";
+const playtestVersion = ai01Regression ? "1.1" : FULL_PLAYTEST_VERSION;
 const seed = selectWorldSeed(url.searchParams.get("seed"));
 url.searchParams.set("seed", String(seed));
 history.replaceState(history.state, "", url);
-document.title = fullMode ? "掘进式生存塔防 · 完整原型 v" + FULL_PLAYTEST_VERSION : exploration ? "掘进式生存塔防 · R2 探索与撤离" : "掘进式生存塔防 · R1 基础攻防试玩";
+document.title = fullMode ? "掘进式生存塔防 · 完整原型 v" + playtestVersion : exploration ? "掘进式生存塔防 · R2 探索与撤离" : "掘进式生存塔防 · R1 基础攻防试玩";
 document.documentElement.classList.add("r1-page");
 document.body.innerHTML = `
   <main class="r1-workbench">
     <header class="r1-header">
-      <div><h1>掘进式生存塔防</h1><p>${fullMode ? "完整试玩 v" + FULL_PLAYTEST_VERSION : exploration ? "R2 探索与撤离" : "R1 基础攻防试玩"} · 种子 <span id="r1-seed"></span></p></div>
+      <div><h1>掘进式生存塔防</h1><p>${fullMode ? "完整试玩 v" + playtestVersion : exploration ? "R2 探索与撤离" : "R1 基础攻防试玩"} · 种子 <span id="r1-seed"></span></p></div>
       <div class="r1-actions">
         <button type="button" id="retry-round">重试当前种子</button>
         <button type="button" id="new-round">新开一局</button>
@@ -131,7 +133,7 @@ let latestTowerShot: R1Shot | undefined;
 const stopAction = () => { firing = false; selection = undefined; };
 const r2Ui = exploration ? new R2Ui((id, ids, carry, history, threat) => {
   const onKill = (event: Parameters<R1View["recordDeath"]>[0]) => view.recordDeath(event);
-  const round = fullMode ? new FullRun(seed,id,history,carry,threat,onKill) : new R2Run(seed,id,ids,carry,onKill);
+  const round = fullMode ? new FullRun(seed,id,history,carry,threat,onKill,{ ai02: !ai01Regression }) : new R2Run(seed,id,ids,carry,onKill);
   run = round;
   if (showTactics && round instanceof FullRun) {
     round.forces.setTacticsDiagnostics(true);
@@ -230,6 +232,7 @@ function updateHud(run: R1Run, aim: Point | undefined): void {
   const { armory, field, forces } = run;
   const r2Run = run instanceof R2Run ? run : undefined;
   const { camp } = forces;
+  const hordePlaytest = run instanceof FullRun && run.ai02;
   write(health, r2Run ? run.health + "/" + r2Run.progression.effects.maxHp : String(run.health));
   write(gold, String(armory.gold));
   write(weaponLabel, armory.weapons.slot === 2 ? "冲锋枪" : "手枪");
@@ -237,7 +240,14 @@ function updateHud(run: R1Run, aim: Point | undefined): void {
   const reserve = armory.weapons.reserve;
   write(ammo, (armory.reloadUntil ? "换弹中" : armory.ammo + "/" + magazine)
     + (r2Run ? " · " + (reserve ?? "∞") : ""));
-  write(campStatus, camp.phase === "sleeping" ? "沉睡 " + Math.ceil(Math.max(0, camp.wakeAt - run.time) / 1000) + " 秒"
+  const visibleCamp = run.isVisible(camp.cell);
+  if (hordePlaytest) {
+    const production = camp.productionBlocked === "source-cap" || camp.productionBlocked === "active-cap" ? "容量已满"
+      : camp.productionBlocked ? "生产受阻" : "正在生产";
+    write(campStatus, camp.hp <= 0 ? "已摧毁" : visibleCamp
+      ? "驻军 " + camp.rally + "/50 · " + production + " · 已出征 " + camp.departed
+      : "敌营在视野外");
+  } else write(campStatus, camp.phase === "sleeping" ? "沉睡 " + Math.ceil(Math.max(0, camp.wakeAt - run.time) / 1000) + " 秒"
     : camp.phase === "destroyed" ? "已摧毁 · 剩余 " + forces.enemies.length + " 名敌人"
     : (camp.phase === "departing" ? "出征中" : "集结中") + " · 驻军 " + camp.rally + "/" + R1.camp.rallySize + " · 已出征 " + camp.departed);
   const nearest = camp.phase === "destroyed" && forces.enemies.length
@@ -245,18 +255,23 @@ function updateHud(run: R1Run, aim: Point | undefined): void {
       - Math.hypot(b.point.x - run.player.position.x, b.point.y - run.player.position.y))[0] : undefined;
   const breach = forces.stats.lastBreachCell;
   const freshBreach = breach && forces.stats.lastBreachAt !== undefined && run.time - forces.stats.lastBreachAt < 2500 && run.isVisible(breach);
-  const visibleCamp = run.isVisible(camp.cell);
   const freshAlarm = camp.lastAlarmAt !== undefined && run.time - camp.lastAlarmAt < 2800 && visibleCamp;
   const freshDeparture = camp.lastDepartureAt !== undefined && run.time - camp.lastDepartureAt < 1600 && visibleCamp;
+  const recentlyDetected = hordePlaytest && forces.enemies.some(enemy => enemy.aggroAt !== undefined
+    && run.time - enemy.aggroAt < 1600 && run.isVisible(worldToCell(enemy.point.x, enemy.point.y)));
+  const freshRaid = camp.lastRaidAt !== undefined && run.time - camp.lastRaidAt < 2200 && visibleCamp;
   if (freshBreach) write(campHint, "防线出现缺口");
+  else if (freshRaid) write(campHint, "50 名敌军集结 · 正在离营");
+  else if (recentlyDetected) write(campHint, "被发现 · 敌人会持续追击");
   else if (freshAlarm) write(campHint, "敌营遇袭 · 守军出动");
-  else if (freshDeparture) write(campHint, "敌方小队已出征");
+  else if (freshDeparture && !hordePlaytest) write(campHint, "敌方小队已出征");
   else if (nearest) {
     const dx = nearest.point.x - run.player.position.x;
     const dy = nearest.point.y - run.player.position.y;
     write(campHint, "沿既有道路搜索" + (Math.abs(dx) >= Math.abs(dy) ? dx < 0 ? "西侧" : "东侧" : dy < 0 ? "北侧" : "南侧"));
-  } else write(campHint, camp.phase === "destroyed" && forces.enemies.length ? "沿出征通道返回敌营附近搜索"
-    : camp.hp && camp.phase !== "sleeping" ? "耐久 " + camp.hp + "/" + (run instanceof FullRun ? run.fullWorld.pressure.campHp : R1.camp.hp) : "");
+  } else write(campHint, !hordePlaytest && camp.phase === "destroyed" && forces.enemies.length ? "沿出征通道返回敌营附近搜索"
+    : camp.hp && camp.phase !== "sleeping" && (!hordePlaytest || visibleCamp)
+      ? "耐久 " + camp.hp + "/" + (run instanceof FullRun ? run.fullWorld.pressure.campHp : R1.camp.hp) : "");
   write(mode, selection ? "选择" + placementLabels[selection] + "位置" : fieldUi?.actionLabel ?? "射击模式");
   write(feedback, message);
   if (run.phase !== previousPhase) {
@@ -286,7 +301,11 @@ function updateHud(run: R1Run, aim: Point | undefined): void {
   const firstSoil = targetSoil && aim && run.phase === "playing"
     ? armory.aimedSoil(run.player.position, aim, run.combatBodies()) : undefined;
   const aimedDamage = firstSoil && hover?.col === firstSoil.col && hover.row === firstSoil.row ? (run instanceof FullRun ? armory.soilDamageAt(firstSoil) : armory.soilDamage) : undefined;
-  if (targetSoil) {
+  const provocation = hordePlaytest && !selection && aim && camp.hp > 0
+    ? armory.provocationAt(run.player.position, aim, run.combatBodies(), camp.cell) : undefined;
+  if (provocation && run.isVisible(provocation)) {
+    write(inspect, "攻击会触发自卫");
+  } else if (targetSoil) {
     write(inspect, aimedDamage === undefined ? "" : terrainLabel + " · 每发对土伤害 " + aimedDamage
       + " · 预计 " + Math.ceil(targetSoil.hp / aimedDamage) + " 次有效命中");
   } else {
@@ -308,9 +327,9 @@ function updateHud(run: R1Run, aim: Point | undefined): void {
     playerX: x, playerY: y, playerCol: col, playerRow: row, hoverCol: hover?.col, hoverRow: hover?.row,
     hoverVisible: visible, hoverTerrain: tile?.terrain, hoverHp: tile?.hp, hoverBuilding: building?.kind,
     hoverWallHp: building?.kind === "wall" ? building.hp : undefined, seed: field.world.effectiveSeed,
-    fingerprint: field.fingerprint, version: run instanceof FullRun ? FULL_PLAYTEST_VERSION : r2Run ? "R2" : R1.version,
+    fingerprint: field.fingerprint, version: run instanceof FullRun ? playtestVersion : r2Run ? "R2" : R1.version,
     ...(showMetrics ? {
-      contentVersion: run instanceof FullRun ? "full.2" : r2Run ? R2.contentVersion : R1.contentVersion, hoverTowerSupport: support,
+      contentVersion: run instanceof FullRun ? (run.ai02 ? "full.3" : "full.2") : r2Run ? R2.contentVersion : R1.contentVersion, hoverTowerSupport: support,
       hoverTerrainLevel: tile?.terrainLevel, hoverMaxHp: tile?.maxHp, hoverSoilDamage: aimedDamage,
       hoverTowerHp: building?.kind === "tower" ? building.hp : undefined,
       hoverTowerDismantlesAt: building?.kind === "tower" ? building.dismantlesAt : undefined,
@@ -321,9 +340,12 @@ function updateHud(run: R1Run, aim: Point | undefined): void {
       towerHits: armory.towerHits, towerFirstHitAt: armory.firstTowerHitAt,
       firstEnemyHitAt: armory.firstEnemyHitAt, firstCampHitAt: armory.firstCampHitAt,
       departed: camp.departed, firstSpawnAt: camp.firstSpawnAt, firstDepartureAt: camp.firstDepartureAt,
+      campRally: camp.rally, lastRaidAt: camp.lastRaidAt, campProductionBlocked: camp.productionBlocked,
       campHp: camp.hp, enemyCount: forces.enemies.length, wallHp: field.map.getBuilding({ col: 23, row: 92 })?.hp ?? 0,
       visibleEnemies: JSON.stringify(forces.enemies.filter((enemy) => run.isVisible(worldToCell(enemy.point.x, enemy.point.y)))
         .map((enemy) => ({ id: enemy.id, x: enemy.point.x, y: enemy.point.y, hp: enemy.hp,
+          maxHp: enemy.maxHp, source: enemy.source, sourceId: enemy.sourceId,
+          passive: enemy.passive, aggroTargetId: enemy.aggroTargetId, aggroAt: enemy.aggroAt,
           stance: enemy.stance, towerId: enemy.tower?.id }))),
       ...(r2Run ? {
         runId: r2Run.runId,
@@ -345,7 +367,7 @@ function updateHud(run: R1Run, aim: Point | undefined): void {
     audio?.update(run);
     if (showMetrics && (lastMetricsAt < 0 || run.time-lastMetricsAt >= 100 || run.phase !== "playing")) {
       lastMetricsAt = run.time;
-      const snapshot = JSON.stringify(fullMetrics(run));
+      const snapshot = JSON.stringify(fullMetrics(run, showTactics));
       if (status.dataset.full !== snapshot) status.dataset.full = snapshot;
       if (showTactics) status.dataset.tactics = JSON.stringify({ enemies: forces.tacticsSnapshot(), boss: run.events.bossDiagnostics });
     }

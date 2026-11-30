@@ -5,6 +5,7 @@ export class FullAudio {
   private context?: AudioContext;
   private lastShot = -1;
   private lastEffect = -1;
+  private lastRaid = -1;
   private nextSound = 0;
   private muted = false;
   private volume = .18;
@@ -28,7 +29,12 @@ export class FullAudio {
     const fx=run.build.attackEffects.at(-1);
     const shot=run.armory.shots.at(-1);
     let pitch=0, duration=.045;
-    if (fx && fx.id!==this.lastEffect && run.isVisible(worldToCell(fx.to.x,fx.to.y))) {
+    const { lastRaidAt, cell: campCell } = run.forces.camp;
+    if (lastRaidAt !== undefined && lastRaidAt !== this.lastRaid && run.time - lastRaidAt < 1200 && run.isVisible(campCell)) {
+      this.lastRaid = lastRaidAt;
+      pitch = 145;
+      duration = .18;
+    } else if (fx && fx.id!==this.lastEffect && run.isVisible(worldToCell(fx.to.x,fx.to.y))) {
       this.lastEffect=fx.id;
       pitch=fx.formId==="form.sniper"?460:fx.formId==="form.shotgun"?105:fx.formId==="form.extractor"?620:215;
       duration=fx.formId==="form.sniper"?.11:.055;

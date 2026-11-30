@@ -33,7 +33,7 @@ try {
   assert.equal(await page.locator('#full-threat option[value="threat.high"]').isDisabled(),true);
   await start.click(); await page.waitForFunction(()=>!!document.getElementById("r1-status").dataset.full);
   const state=await page.locator("#r1-status").evaluate(n=>({...n.dataset}));
-  assert.equal(state.version,"1.1");assert.equal(state.playerCol,"31");assert.equal(state.playerRow,"122");
+  assert.equal(state.version,"1.2");assert.equal(state.playerCol,"31");assert.equal(state.playerRow,"122");
   assert.equal(await page.locator("#r1-gold").textContent(),"0");
   assert.ok(Number(state.elapsedMs)<3000);
   await page.locator(".r1-sidebar details").filter({hasText:"声音"}).locator("summary").click();

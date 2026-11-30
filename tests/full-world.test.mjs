@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { FULL_ENCOUNTERS } from "../src/full-encounters.ts";
 import { FullCollapse } from "../src/full-events.ts";
 import { createFullWorld, FULL_WORLD } from "../src/full-world.ts";
 import { cellCenter, Player, TILE_SIZE } from "../src/player.ts";
@@ -34,10 +35,10 @@ function flood(map, maxTier) {
 
 for (const { seed, fingerprint, element } of vectors.seedSamples) {
   test(`full world ${seed} has two ordinary approaches and independent red chambers`, () => {
-    const field = createFullWorld(seed);
+    const field = createFullWorld(seed, "threat.base", { legacy: true });
     const { map, metadata, pickups, events, patrols } = field;
     assert.equal(field.fingerprint, fingerprint);
-    assert.equal(createFullWorld(seed, "threat.high").fingerprint, fingerprint);
+    assert.equal(createFullWorld(seed, "threat.high", { legacy: true }).fingerprint, fingerprint);
     assert.deepEqual({ columns: metadata.columns, rows: metadata.rows }, vectors.worldSize);
     assert.deepEqual(metadata.generator, vectors.generator);
     assert.deepEqual(metadata.recipe, vectors.recipe);
@@ -89,6 +90,126 @@ for (const { seed, fingerprint, element } of vectors.seedSamples) {
     }
   });
 }
+
+const encounterVectors = [
+  { seed: 12, fingerprint: "84a119a4", count: 33, west: { col: 25, row: 88 }, east: { col: 42, row: 103 } },
+  { seed: 38, fingerprint: "172354d4", count: 35, west: { col: 19, row: 102 }, east: { col: 42, row: 101 } },
+  { seed: 515, fingerprint: "1ebd269a", count: 33, west: { col: 20, row: 102 }, east: { col: 39, row: 95 } },
+];
+
+const tileDistance = (a, b) => Math.hypot(a.col - b.col, a.row - b.row);
+const tileCenter = (cell) => ({ x: cell.col + 0.5, y: cell.row + 0.5 });
+
+for (const { seed, fingerprint, count, west, east } of encounterVectors) {
+  test(`full world ${seed} seeds finite encounters near both main routes without disturbing generation`, () => {
+    const field = createFullWorld(seed);
+    const { encounters, map, metadata, pickups, events, patrols, routes, world } = field;
+    const baseline = createFullWorld(seed, "threat.base", { legacy: true });
+    const highThreat = createFullWorld(seed, "threat.high");
+
+    assert.equal(field.fingerprint, fingerprint);
+    assert.equal(highThreat.fingerprint, fingerprint);
+    assert.deepEqual(highThreat.encounters, encounters);
+    assert.deepEqual(metadata.generator, { ...vectors.generator, version: 5 });
+    assert.deepEqual(metadata.recipe, { ...vectors.recipe, version: 2 });
+    assert.deepEqual(metadata.encounters, { id: "estd.full.encounters", version: 1 });
+    assert.equal(new Set(Object.values(metadata.randomSalts)).size, 4);
+    assert.deepEqual(pickups, baseline.pickups);
+    assert.deepEqual(events, baseline.events);
+    assert.deepEqual(routes, baseline.routes);
+    assert.deepEqual(patrols, baseline.patrols.filter(group => group.source === "event"));
+
+    for (let row = 0; row < map.rows; row += 1) {
+      for (let col = 0; col < map.columns; col += 1) {
+        if (row >= 120 && row <= 126 && col >= 36 && col <= 44) continue;
+        assert.equal(world.layout[row][col], baseline.world.layout[row][col]);
+      }
+    }
+    const westStart = routes.west.slice(0, routes.west.findIndex(cell => cell.row === 112));
+    assert.ok(westStart.every(cell => map.isWalkable(cell)));
+    assert.equal(map.getCell({ col: 28, row: 120 }).terrain, "dirt");
+    assert.ok(flood(map, 0)({ col: 29, row: 120 }));
+
+    assert.equal(encounters.length, 8);
+    assert.equal(new Set(encounters.map(group => group.id)).size, encounters.length);
+    assert.equal(encounters.reduce((sum, group) => sum + group.count, 0), count);
+    assert.deepEqual(encounters.find(group => group.id === "patrol.wild.1.west").entry, west);
+    assert.deepEqual(encounters.find(group => group.id === "patrol.wild.1.east").entry, east);
+    const reachesEncounter = flood(map, 4);
+    const boss = events.find(event => event.kind === "boss");
+    for (const [index, group] of encounters.entries()) {
+      assert.equal(group.source, "patrol");
+      assert.equal(group.refillMs, undefined);
+      assert.deepEqual(group.route[0], group.entry);
+      assert.equal(group.route.length, 4);
+      const [min, max] = FULL_ENCOUNTERS.groupSize[group.tier];
+      assert.ok(group.count >= min && group.count <= max);
+      const side = group.id.endsWith(".west") ? "west" : "east";
+      assert.ok(routes[side].some(cell => map.isWalkable(cell) && tileDistance(cell, group.entry) <= R1.enemy.senseRange / TILE_SIZE
+        && !traceTowerRay(map, tileCenter(group.entry), tileCenter(cell), false)));
+      for (const [step, cell] of group.route.entries()) {
+        assert.equal(world.layout[cell.row][cell.col], ".");
+        assert.ok(map.isWalkable(cell) && reachesEncounter(cell) && !map.getBuilding(cell));
+        assert.equal(tileDistance(cell, group.route[(step + 1) % group.route.length]), 1);
+        const nearestSpawn = { col: Math.max(25, Math.min(cell.col, 41)), row: Math.max(116, Math.min(cell.row, 126)) };
+        assert.ok(tileDistance(cell, nearestSpawn) >= FULL_ENCOUNTERS.safetyRadius);
+        assert.ok(tileDistance(cell, field.extraction) >= FULL_ENCOUNTERS.safetyRadius);
+        assert.ok(pickups.every(pickup => tileDistance(cell, pickup.cell) >= 2));
+        const arena = boss.arena;
+        const nearestArena = { col: Math.max(arena.left, Math.min(cell.col, arena.right)),
+          row: Math.max(arena.top, Math.min(cell.row, arena.bottom)) };
+        assert.ok(tileDistance(cell, nearestArena) > R1.enemy.senseRange / TILE_SIZE);
+      }
+      for (const other of encounters.slice(index + 1)) {
+        assert.ok(tileDistance(group.entry, other.entry) >= FULL_ENCOUNTERS.minimumSpacing);
+      }
+    }
+  });
+}
+
+test("full world keeps a finite budget when one red margin has no legal clearing", () => {
+  const { encounters } = createFullWorld(388);
+  assert.equal(encounters.length, 7);
+  assert.deepEqual(new Set(encounters.map(group => group.tier)), new Set([1, 2, 3, 4]));
+  assert.equal(encounters.filter(group => group.tier === 4).length, 1);
+  assert.equal(encounters.reduce((sum, group) => sum + group.count, 0), 33);
+});
+
+test("camp staging space is connected to its entry and has two actual openings into the south clearing", () => {
+  const { entry, camp, map, rallyCells, exitCells } = createFullWorld(12);
+  assert.equal(rallyCells.length, 44);
+  assert.ok(rallyCells.length > Math.ceil((50 - 25) / R1.enemy.cellCapacity) + 25);
+  assert.equal(map.isWalkable(camp), false);
+  const rally = new Set(rallyCells.map(cell => cellIndex(map, cell)));
+  const traverseStaging = (start, occupied) => {
+    const visited = new Set([cellIndex(map, start)]);
+    const outside = new Set();
+    const queue = [start];
+    for (const cell of queue) {
+      assert.ok(map.isWalkable(cell));
+      for (const neighbor of map.getWalkableNeighbors(cell)) {
+        const key = cellIndex(map, neighbor);
+        if (key === occupied) continue;
+        if (!rally.has(key)) outside.add(key);
+        else if (!visited.has(key)) {
+          visited.add(key);
+          queue.push(neighbor);
+        }
+      }
+    }
+    return { visited, outside };
+  };
+
+  const { visited, outside } = traverseStaging(entry);
+  assert.deepEqual(visited, rally);
+  assert.deepEqual(exitCells, [{ col: 35, row: 122 }, { col: 41, row: 119 }]);
+  assert.deepEqual(outside, new Set(exitCells.map(cell => cellIndex(map, cell))));
+  const reachesFromSpawn = flood(map, 0);
+  assert.ok(exitCells.every(cell => reachesFromSpawn(cell) && map.canPlaceBuilding("wall", cell)));
+
+  const withOccupiedEntry = traverseStaging({ col: 38, row: 124 }, cellIndex(map, entry));
+  assert.deepEqual(withOccupiedEntry.outside, outside);
+});
 
 test("tier IV is real destructible ground and lakes are independent of stratum", () => {
   const { map } = createFullWorld(12);

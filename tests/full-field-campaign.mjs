@@ -35,7 +35,7 @@ function report(run, stage, findings = {}) {
 
 class Driver {
   constructor(seed, suffix = "elements") {
-    this.run = new FullRun(seed, `run.field-evidence-${seed}-${suffix}`, noHistory, false, "threat.base");
+    this.run = new FullRun(seed, `run.field-evidence-${seed}-${suffix}`, noHistory, false, "threat.base", undefined, { ai02: false });
     this.map = this.run.field.map;
     assert.equal(this.run.armory.gold, 0);
     assert.equal(this.run.workingBases, 0);

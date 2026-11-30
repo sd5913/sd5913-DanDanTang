@@ -79,7 +79,7 @@ test("natural formation takes the existing production slots and releases a short
 
 test("a single seed 1 east-side camp impact sends the existing guards around cover and yields contact after sight", () => {
   function replay(tactics) {
-    const { map, camp, entry, pressure } = createFullWorld(1);
+    const { map, camp, entry, pressure } = createFullWorld(1, undefined, { legacy: true });
     const battle = new R1Enemies(map, camp, entry, map.spawn, undefined, { ...pressure, tactics });
     battle.setTacticsDiagnostics(true);
     const player = new Player(map.spawn);

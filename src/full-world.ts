@@ -1,4 +1,5 @@
 import type { BiomeId } from "./expedition-biomes.ts";
+import { FULL_ENCOUNTERS, generateFullEncounters } from "./full-encounters.ts";
 import { EXPEDITION_GENERATOR_ID, EXPEDITION_RANDOM, generateExpeditionWorld, nextExpeditionRandomState } from "./generated-map.ts";
 import { BLUEPRINT_IDS, R2 } from "./r2-config.ts";
 import type { BlueprintId } from "./r2-config.ts";
@@ -12,6 +13,8 @@ const spawn = { col: 31, row: 122 } as const;
 const camp = { col: 39, row: 122 } as const;
 const entry = { col: 38, row: 122 } as const;
 const extraction = { col: 31, row: 5 } as const;
+const spawnClearing = { left: 25, right: 41, top: 116, bottom: 126 } as const;
+const legacyLayout = { generatorVersion: 4, recipe: { id: "estd.full.strata", version: 1 } } as const;
 const tierFour = { id: "terrain.soil.iv", hp: 120, reward: 6 } as const;
 const strataHp = [R2.tiers[1].hp, R2.tiers[2].hp, R2.tiers[3].hp, tierFour.hp] as const;
 const elementIds = ["element.gold", "element.wood", "element.water", "element.fire", "element.earth"] as const;
@@ -19,8 +22,8 @@ const randomSalts = { terrain: 0x4655_4c54, events: 0x4655_4c45, patrols: 0x4655
 
 export const FULL_WORLD = {
   columns, rows, spawn, camp, entry, extraction, tierFour, strataHp,
-  generatorVersion: 4, recipe: { id: "estd.full.strata", version: 1 },
-  biomesVersion: 1, randomSalts,
+  generatorVersion: 5, recipe: { id: "estd.full.strata", version: 2 },
+  biomesVersion: 1, randomSalts: { ...randomSalts, encounters: FULL_ENCOUNTERS.randomSalt },
 } as const;
 
 export type FullThreatId = "threat.base" | "threat.high";
@@ -176,11 +179,13 @@ function stampSeams(grid: string[][]): void {
   }
 }
 
-function stampRedRegions(grid: string[][], choose: (limit: number) => number): void {
+function stampRedRegions(grid: string[][], choose: (limit: number) => number) {
   const left = 14 + choose(3);
   const right = 48 - choose(3);
+  const margins: (Readonly<Record<RouteSide, number>> | undefined)[] = [];
   for (let row = 21; row <= 103; row += 1) {
     const reach = Math.min(4, Math.floor(Math.min(row - 21, 103 - row) / 3));
+    margins[row] = { west: left + reach, east: right - reach };
     for (let col = 3; col <= left + reach; col += 1) {
       if (grid[row][col] !== "#") grid[row][col] = "4";
     }
@@ -188,6 +193,7 @@ function stampRedRegions(grid: string[][], choose: (limit: number) => number): v
       if (grid[row][col] !== "#" && grid[row][col] !== "~") grid[row][col] = "4";
     }
   }
+  return margins;
 }
 
 function carvePickup(grid: string[][], route: readonly GridPosition[], row: number, direction: number): GridPosition {
@@ -216,18 +222,46 @@ function patrolInPocket(grid: string[][], entry: GridPosition): readonly GridPos
   return [entry, alternate, far, corner];
 }
 
+interface CampStaging {
+  readonly rallyCells: readonly GridPosition[];
+  readonly exitCells: readonly GridPosition[];
+}
+
+function expandCampStaging(grid: string[][]): CampStaging {
+  const rally = { left: 36, right: 44, top: 120, bottom: 126 };
+
+  // Keep the camp rocks and main routes, with two connections to the original
+  // clearing and enough open room on the east for soldiers and heavy units.
+  fill(grid, { ...rally, left: spawnClearing.right + 1, top: rally.top + 1 }, ".");
+  fill(grid, { ...rally, right: 40, bottom: rally.top }, "#");
+  fill(grid, { ...rally, right: rally.left, top: camp.row + 2 }, "#");
+  // A second internal lane leaves the exits connected while a soldier is at the birth position.
+  grid[entry.row + 1][entry.col - 1] = ".";
+
+  const rallyCells: GridPosition[] = [];
+  for (let row = rally.top; row <= rally.bottom; row += 1) {
+    for (let col = rally.left; col <= rally.right; col += 1) {
+      if (grid[row][col] === ".") rallyCells.push({ col, row });
+    }
+  }
+  return { rallyCells, exitCells: [{ col: rally.left - 1, row: entry.row }, { col: 41, row: rally.top - 1 }] };
+}
+
 function fingerprintOf(layout: readonly string[], biomes: readonly (readonly BiomeId[])[],
-  pickups: readonly FullPickupSite[], events: readonly FullEventSite[], patrols: readonly R1PatrolGroup[]): string {
+  pickups: readonly FullPickupSite[], events: readonly FullEventSite[], patrols: readonly R1PatrolGroup[],
+  worldFeatures?: CampStaging & { readonly encounters: readonly R1PatrolGroup[] }): string {
   let hash = 2_166_136_261;
   const patrolLocations = patrols.map(({ id, entry, route, tier }) => ({ id, entry, route, tier }));
-  for (const value of [...layout, ...biomes.map((row) => row.map((id) => id[0]).join("")),
-    JSON.stringify(pickups), JSON.stringify(events), JSON.stringify(patrolLocations)]) {
+  const content = [JSON.stringify(pickups), JSON.stringify(events), JSON.stringify(patrolLocations)];
+  if (worldFeatures) content.push(JSON.stringify(worldFeatures));
+  for (const value of [...layout, ...biomes.map((row) => row.map((id) => id[0]).join("")), ...content]) {
     for (const marker of value) hash = Math.imul(hash ^ marker.charCodeAt(0), 16_777_619);
   }
   return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
-export function createFullWorld(seed: number, threat: FullThreatId = "threat.base") {
+export function createFullWorld(seed: number, threat: FullThreatId = "threat.base",
+  { legacy = false }: { readonly legacy?: boolean } = {}) {
   const generated = generateExpeditionWorld(seed);
   const { effectiveSeed } = generated;
   const terrainChoice = choices(effectiveSeed, randomSalts.terrain);
@@ -244,12 +278,12 @@ export function createFullWorld(seed: number, threat: FullThreatId = "threat.bas
   paintBiome(grid, biomes, { col: 23 + terrainChoice(3), row: 52 }, 8, 12, "highland");
   paintBiome(grid, biomes, { col: 49 + terrainChoice(2), row: 70 }, 7, 8, "lake");
   paintBiome(grid, biomes, { col: 36, row: 19 + terrainChoice(4) }, 12, 8, "plain");
-  stampRedRegions(grid, terrainChoice);
+  const redMargins = stampRedRegions(grid, terrainChoice);
 
   const routes = makeRoutes(terrainChoice);
   for (const route of Object.values(routes)) carve(grid, route, 1);
   for (const row of [97, 74, 42]) carve(grid, join([atRow(routes.west, row), atRow(routes.east, row)]));
-  fill(grid, { left: 25, right: 41, top: 116, bottom: 126 }, ".");
+  fill(grid, spawnClearing, ".");
   // Workable soil in the open spawn area makes the first base, wall and towers a choice from zero gold.
   for (const [col, row] of [[29, 121], [30, 121], [28, 122], [29, 123], [30, 123], [31, 123], [32, 123],
     [30, 124], [31, 124], [32, 124], [33, 124], [32, 121], [33, 121], [27, 120], [28, 120]]) {
@@ -260,6 +294,7 @@ export function createFullWorld(seed: number, threat: FullThreatId = "threat.bas
   }
   grid[spawn.row][spawn.col] = "S";
   grid[camp.row][camp.col] = "#";
+  const staging: CampStaging = legacy ? { rallyCells: [], exitCells: [] } : expandCampStaging(grid);
   fill(grid, { left: 22, right: 42, top: 2, bottom: 11 }, ".");
   grid[extraction.row][extraction.col] = "G";
   stampSeams(grid);
@@ -315,26 +350,36 @@ export function createFullWorld(seed: number, threat: FullThreatId = "threat.bas
       const row = fixedRow + patrolChoice(2);
       const onRoute = atRow(routes[side], row);
       const position = { col: onRoute.col + (side === "west" ? -2 : 1), row };
-      patrols.push({ id: `patrol.${tier}.${side}`, source: "patrol", entry: position,
-        route: patrolInPocket(grid, position), tier, count: tier === 1 ? 2 : 3, refillMs: 180_000 });
+      // Preserve the openings in the original main routes across profiles.
+      const route = patrolInPocket(grid, position);
+      if (legacy) patrols.push({ id: `patrol.${tier}.${side}`, source: "patrol", entry: position,
+        route, tier, count: tier === 1 ? 2 : 3, refillMs: 180_000 });
     }
   }
   const layout = grid.map((line) => line.join(""));
-  const world = { ...generated, layout, generatorVersion: FULL_WORLD.generatorVersion };
-  const fingerprint = fingerprintOf(layout, biomes, pickups, events, patrols);
+  const { generatorVersion, recipe } = legacy ? legacyLayout : FULL_WORLD;
+  const world = { ...generated, layout, generatorVersion };
   const map = new TerrainMap(layout, {
     biomes, autoMerge: false, towerPlacement: "dual", r2Base: true, strataHp,
     reservedBuildingCells: [extraction, ...pickups.map(({ cell }) => cell), ...events.map(({ cell }) => cell),
       bossLair, ...bossSite.reinforcements],
   });
+  const encounters = legacy ? [] : generateFullEncounters(effectiveSeed, generatorVersion, {
+    map, routes, redMargins, spawnClearing, extraction, pickups: pickups.map(({ cell }) => cell),
+    eventAreas: [rectangle(weaponCell, 3, 2), rectangle(elementCell, 3, 2), bossArena],
+  });
+  const features = { ...staging, encounters };
+  const fingerprint = fingerprintOf(layout, biomes, pickups, events, patrols, legacy ? undefined : features);
   const metadata = {
     schemaVersion: 1, seed: { requested: world.requestedSeed, effective: effectiveSeed, usedFallback: world.usedFallback },
     generator: { id: EXPEDITION_GENERATOR_ID, version: world.generatorVersion },
-    recipe: FULL_WORLD.recipe, random: EXPEDITION_RANDOM,
-    randomSalts, biomesVersion: FULL_WORLD.biomesVersion, columns, rows, fingerprint,
+    recipe, random: EXPEDITION_RANDOM, randomSalts: legacy ? randomSalts : FULL_WORLD.randomSalts,
+    ...(legacy ? {} : { encounters: { id: FULL_ENCOUNTERS.id, version: FULL_ENCOUNTERS.version } }),
+    biomesVersion: FULL_WORLD.biomesVersion, columns, rows, fingerprint,
   } as const;
   const pressure: R1EnemyPressure = { ...FULL_THREATS[threat], patrols };
-  return { world, map, metadata, fingerprint, camp, entry, extraction, pickups, events, patrols, threat, pressure, routes };
+  return { world, map, metadata, fingerprint, camp, entry, extraction, pickups, events, patrols, threat, pressure, routes,
+    ...features };
 }
 
 export type FullWorld = ReturnType<typeof createFullWorld>;

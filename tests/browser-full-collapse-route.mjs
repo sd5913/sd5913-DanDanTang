@@ -6,12 +6,15 @@ import { chromium } from "playwright-core";
 import { createFullWorld, FULL_WORLD } from "../src/full-world.ts";
 import { FULL_COLLAPSE_WARNING_MS } from "../src/full-events.ts";
 import { traceTowerRay } from "../src/tower-attack.ts";
+import { openBrowserTestServer } from "./browser-regression-server.mjs";
 import {
   aim, buildRoute, cellKey, center, deploy, frameSummary, openSetup, position,
   readProfile, research, same, snapshot, startFrameSample, waitFor, walk,
 } from "./browser-full-controls.mjs";
 
-const origin = process.env.ESTD_FULL_ORIGIN ?? "http://127.0.0.1:5175";
+const externalOrigin = process.env.ESTD_FULL_ORIGIN;
+let service;
+let origin;
 const initialSeed = Number(process.env.ESTD_COLLAPSE_SEED ?? 1);
 const output = resolve(process.env.ESTD_COLLAPSE_OUTPUT ?? ".estd-private/full-collapse-browser");
 const mode = process.env.ESTD_COLLAPSE_MODE ?? "all";
@@ -117,7 +120,7 @@ async function deployed(page, seed, threat = "threat.base", carry = false, viaRe
     await openSetup(page, origin, seed);
   }
   const state = await deploy(page, { threat, carry });
-  const world = createFullWorld(seed, threat);
+  const world = createFullWorld(seed, threat, { legacy: true });
   assert.equal(state.fingerprint, world.fingerprint);
   assert.equal(state.full.threat, threat);
   assert.equal(state.campHp, world.pressure.campHp);
@@ -344,15 +347,19 @@ const start = async (profile) => {
 };
 
 assert.ok(["all", "prepared", "early", "reopened"].includes(mode));
-assert.ok(mode !== "reopened" || process.env.ESTD_COLLAPSE_PREVIOUS_EVIDENCE,
-  "Reopen requires ESTD_COLLAPSE_PREVIOUS_EVIDENCE from a completed prepared route");
+assert.ok(mode !== "reopened" || (process.env.ESTD_COLLAPSE_PREVIOUS_EVIDENCE && externalOrigin),
+  "Reopen requires the retained test record and its original served origin");
 await mkdir(output, { recursive: true });
 const previousEvidence = mode === "reopened" ? resolve(process.env.ESTD_COLLAPSE_PREVIOUS_EVIDENCE) : undefined;
-const profile = previousEvidence
-  ? JSON.parse(await readFile(join(previousEvidence, "route-evidence.json"), "utf8")).profile
-  : await mkdtemp(join(output, "isolated-edge-"));
+const previous = previousEvidence
+  ? JSON.parse(await readFile(join(previousEvidence, "route-evidence.json"), "utf8"))
+  : undefined;
+if (previous) assert.equal(new URL(externalOrigin).origin, new URL(previous.origin).origin);
+const profile = previous?.profile ?? await mkdtemp(join(output, "isolated-edge-"));
 let browser;
 try {
+  service = externalOrigin ? undefined : await openBrowserTestServer({ playtest: true, ai01Playtest: true });
+  origin = externalOrigin ?? service.url;
   browser = await start(profile);
   if (mode === "early") {
     await earlyFailure(browser.page);
@@ -380,4 +387,5 @@ try {
 } finally {
   await writeFile(join(output, "route-evidence.json"), JSON.stringify({ origin, profile, mode, evidence }, null, 2));
   await browser?.context.close();
+  await service?.close();
 }

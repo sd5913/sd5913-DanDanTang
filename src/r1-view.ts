@@ -219,6 +219,8 @@ export class R1View {
     for (const enemy of run.forces.enemies) {
       const flash = enemy.hitAt !== undefined && visualTime - enemy.hitAt < 95;
       this.disk(enemy.point, enemy.radius, flash ? "#fff9da" : enemy.kind === "heavy" ? "#f0ad58" : "#ee7965");
+      if (enemy.passive) this.disk(enemy.point, enemy.radius + 1.5, "#bfc8b1", false);
+      if (enemy.aggroTargetId) this.disk(enemy.point, enemy.radius + 1.5, "#ff7958", false);
       if (enemy.kind === "heavy") {
         this.disk(enemy.point, enemy.radius, "#ffdb98", false);
         if (run instanceof FullRun) {

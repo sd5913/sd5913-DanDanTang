@@ -1,7 +1,7 @@
 import type { FullRun } from "./full-run.ts";
 import { worldToCell } from "./player.ts";
 
-export function fullMetrics(run: FullRun) {
+export function fullMetrics(run: FullRun, tactics = false) {
   const visible = (p: {cell:{col:number;row:number}}) => run.isVisible(p.cell);
   const boss = run.events.boss;
   const showBoss = run.isVisible(worldToCell(boss.point.x,boss.point.y));
@@ -14,6 +14,7 @@ export function fullMetrics(run: FullRun) {
     rewards:run.discoveriesAt,discovered:run.discovered,nearby:run.nearbyEvent,
     boss:showBoss?{phase:boss.phase,point:boss.point,hp:boss.hp,maxHp:boss.maxHp,stage:boss.stage}:{phase:boss.phase},
     bossTell:showBoss ? run.events.tell : undefined,bossStats:run.events.bossStats,collapse:{startedAt:run.collapse.startedAt,frontier:run.collapse.frontier},
+    ...(tactics && run.ai02 ? { raid: run.forces.raidSnapshot() } : {}),
     activeFlares:run.build.activeFlares,
     sites:run.events.sites.filter(visible).map(({id,kind,cell})=>({id,kind,cell})),
     pickups:run.events.pickups.filter(visible),sources:run.forces.sources,lossCause:run.lossCause,

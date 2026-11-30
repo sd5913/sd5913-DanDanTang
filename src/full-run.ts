@@ -15,9 +15,10 @@ import { FULL_BOSS_ID, FullEvents } from "./full-events.ts";
 import type { FullEventReward } from "./full-events.ts";
 import { FullCollapse } from "./full-events.ts";
 
-export const FULL_PLAYTEST_VERSION = "1.1";
+export const FULL_PLAYTEST_VERSION = "1.2";
 
 export class FullRun extends R2Run {
+  readonly ai02: boolean;
   readonly fullWorld: ReturnType<typeof createFullWorld>;
   readonly buildResearch: FullBuildResearch;
   readonly build: FullBuild;
@@ -32,17 +33,21 @@ export class FullRun extends R2Run {
   private fogKey = "";
 
   constructor(seed: number, runId: RunId, history: Discoveries, carry: boolean, requestedThreat: FullThreatId,
-    onKill?: (event: R1EnemyKilled) => void, options?: { readonly tactics?: boolean }) {
+    onKill?: (event: R1EnemyKilled) => void, options?: { readonly tactics?: boolean; readonly ai02?: boolean }) {
     const threat = requestedThreat === "threat.high" && history.unlockedContentIds.includes(requestedThreat)
       ? requestedThreat : "threat.base";
-    const field = createFullWorld(seed, threat);
+    const ai02 = options?.ai02 ?? true;
+    const field = createFullWorld(seed, threat, { legacy: !ai02 });
     const research = new FullBuildResearch(field.world.effectiveSeed, history);
     const known = BLUEPRINT_IDS.filter(id => history.blueprintIds.includes(id));
     const weapons = new R2Weapons(known, carry);
     super(seed, runId, known, carry, onKill, {
       field: { ...field, pickups: [] }, weapons, progression: research,
-      camp: field.camp, entry: field.entry, pressure: { ...field.pressure, tactics: options?.tactics ?? true },
+      camp: field.camp, entry: field.entry,
+      pressure: { ...field.pressure, tactics: options?.tactics ?? true,
+        ai02: ai02 ? { encounters: field.encounters, rallyCells: field.rallyCells, exitCells: field.exitCells } : undefined },
     });
+    this.ai02 = ai02;
     this.fullWorld = field;
     this.threatId = threat;
     this.markers = field.events.map(site => {

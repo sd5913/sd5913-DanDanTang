@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { build as bundle } from "vite";
+import { measureHorde } from "./ai02-load-fixture.mjs";
 
 // A production-bundled fixture with the actual FullRun, enemies, Canvas and construction UI.
 // The plateau prebuilds an arena and refills authorized source slots through normal spawn rules.
@@ -19,7 +20,7 @@ async function measure(mode, durationMs, api) {
   const view = new R1View(document.getElementById("board"));
   const fieldUi = new FullFieldUi(() => {});
   const run = new FullRun(seed, `run.performance.${mode}`, history, false, "threat.base",
-    (death) => view.recordDeath(death));
+    (death) => view.recordDeath(death), { ai02: false });
   const map = run.field.map;
   const pressure = run.fullWorld.pressure;
   const require = (condition, context) => {
@@ -292,6 +293,9 @@ const project = resolve(argumentsMap.get("--project") ?? defaultProject);
 const durationMs = Number(argumentsMap.get("--duration-ms") ?? 12_000);
 const channel = argumentsMap.get("--browser") ?? "msedge";
 const scenario = argumentsMap.get("--scenario");
+const horde = argumentsMap.get("--horde");
+assert.ok(horde === undefined || (!scenario && ["50", "100", "160", "all"].includes(horde)),
+  "Use --horde=50, --horde=100, --horde=160 or --horde=all without --scenario");
 assert.ok(Number.isInteger(durationMs) && durationMs >= 5_000 && durationMs <= 60_000,
   "Use --duration-ms between 5000 and 60000");
 assert.ok(!scenario || scenario === "normal" || scenario === "formed", "Use --scenario=normal or --scenario=formed");
@@ -313,7 +317,8 @@ try {
       import { R1 } from "@game/src/r1-config.ts";
       import { R1View } from "@game/src/r1-view.ts";
       import { worldToCell } from "@game/src/player.ts";
-      globalThis.measure = (mode, durationMs) => (${measure.toString()})(mode, durationMs, {
+      globalThis.measure = (mode, durationMs) => (typeof mode === "number"
+        ? (${measureHorde.toString()}) : (${measure.toString()}))(mode, durationMs, {
         FullRun, FullFieldUi, R1, R1View, worldToCell,
       });
     `),
@@ -340,11 +345,14 @@ try {
   browser = await chromium.launch({ channel, headless: true, args: ["--disable-background-timer-throttling",
     "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"] });
   const measurements = [];
-  for (const mode of scenario ? [scenario] : ["normal", "formed"]) {
+  const modes = horde === "all" ? [50, 100, 160] : horde ? [Number(horde)] : scenario ? [scenario] : ["normal", "formed"];
+  for (const mode of modes) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 });
     await page.goto(url);
     await page.waitForFunction(() => typeof globalThis.measure === "function");
-    measurements.push(await page.evaluate(({ mode, durationMs }) => globalThis.measure(mode, durationMs), { mode, durationMs }));
+    const measurement = await page.evaluate(({ mode, durationMs }) => globalThis.measure(mode, durationMs), { mode, durationMs });
+    measurements.push(measurement);
+    if (typeof mode === "number") console.error(JSON.stringify({ mode, frameMs: measurement.frameMs, stats: measurement.stats }));
     await page.close();
   }
   const report = JSON.stringify({

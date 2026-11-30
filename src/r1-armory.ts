@@ -296,6 +296,14 @@ export class R1Armory {
     return { impact, enemy: firstEnemy(origin, end, enemies, impact?.progress ?? Infinity) };
   }
 
+  provocationAt(origin: Point, aim: Point, bodies: readonly R1Body[], camp: GridPosition): GridPosition | undefined {
+    const end = rayEndpoint(origin, aim, this.weapons.weapon.range);
+    if (!end) return;
+    const { impact, enemy } = this.tracePlayerShot(origin, end, bodies);
+    if (enemy) return enemy.body.passive ? worldToCell(enemy.body.point.x, enemy.body.point.y) : undefined;
+    if (impact && sameCell(impact.cell, camp)) return camp;
+  }
+
   fire(now: number, origin: Point, aim: Point, targets: R1Targets): void {
     if (this.fullBuild?.dragging) return;
     this.advance(now);
@@ -393,7 +401,7 @@ export class R1Armory {
       if ((!this.map.isMountedTower(tower) && !this.map.isGroundTower(tower)) || tower.dismantlesAt !== undefined) continue;
       const key = this.cellKey(tower.cell);
       if (now < (this.readyAt.get(key) ?? 0)) continue;
-      const shot = this.aimTower(tower.cell, targets.enemies, effects?.towerRange ?? R1.tower.range);
+      const shot = this.aimTower(tower.cell, targets.enemies.filter(body => !body.passive), effects?.towerRange ?? R1.tower.range);
       if (!shot) continue;
       this.readyAt.set(key, now + (effects?.towerIntervalMs ?? R1.tower.intervalMs));
       this.towerHits += 1;

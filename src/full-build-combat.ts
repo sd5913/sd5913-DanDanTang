@@ -263,7 +263,7 @@ export class FullBuildCombat {
     let best: EnemyAim | undefined;
     for (const muzzle of muzzles) {
       for (const body of enemies) {
-        if (!this.active(body)) continue;
+        if (!this.active(body) || body.passive) continue;
         const aim = bodyAim(muzzle, body.point, body.radius, range);
         if (!aim) continue;
         const candidate = { ...aim, muzzle, body };
@@ -345,7 +345,7 @@ export class FullBuildCombat {
 
     for (const muzzle of muzzles) {
       for (const body of enemies as readonly ThreatBody[]) {
-        if (!this.active(body) || body.role === "boss" || threat(body) >= 4 || body.source === "event") continue;
+        if (!this.active(body) || body.passive || body.role === "boss" || threat(body) >= 4 || body.source === "event") continue;
         const aim = bodyAim(muzzle, body.point, body.radius, stats.range);
         if (!aim || this.blocked(muzzle.origin, aim.to)) continue;
         consider({ key: `e${body.id}`, to: aim.to, from: muzzle.origin, gap: aim.gap }, this.#enemyShares.get(body.id) ?? 0);

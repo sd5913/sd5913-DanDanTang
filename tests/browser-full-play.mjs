@@ -47,7 +47,7 @@ function evidence(stage, state, extra = {}) {
 async function legs(page, origin, seed, setup) {
   await openSetup(page, origin, seed);
   const first = await deploy(page, setup);
-  const world = createFullWorld(seed, setup?.threat);
+  const world = createFullWorld(seed, setup?.threat, { legacy: true });
   assert.equal(first.fingerprint, world.fingerprint);
   assert.equal(first.full.threat, setup?.threat ?? "threat.base");
   assert.deepEqual(first.full.groups, []);
@@ -500,7 +500,7 @@ async function highThreatAndLoss(page, origin, previous) {
   assert.equal(new URL(page.url()).searchParams.get("seed"), "38");
   assert.equal((await snapshot(page)).elapsedMs, 0);
   const first = await deploy(page, { carry: true });
-  const world = createFullWorld(38);
+  const world = createFullWorld(38, undefined, { legacy: true });
   const route = buildRoute(page, world, () => defendNearPlayer(page));
   assert.notEqual(first.runId, high.runId);
   assert.equal(first.full.threat, "threat.base");
@@ -542,7 +542,7 @@ assert.ok(["opening", "ordinary", "challenge", "defeat", "full"].includes(scenar
 const resume = scenario === "challenge" || scenario === "defeat";
 const playtestUrl = process.env.ESTD_FULL_PLAYTEST_URL;
 assert.ok(!resume || playtestUrl, "A resumed Edge profile must use the exact same test origin");
-const service = playtestUrl ? { url: playtestUrl, close: async () => {} } : await openBrowserTestServer({ playtest: true });
+const service = playtestUrl ? { url: playtestUrl, close: async () => {} } : await openBrowserTestServer({ playtest: true, ai01Playtest: true });
 const origin = new URL(service.url).origin;
 const tempRoot = await realpath(tmpdir());
 const tempPrefix = "estd-full-edge-";

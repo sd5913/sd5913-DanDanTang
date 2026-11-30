@@ -17,8 +17,14 @@ export type NavigationApproach = { readonly steps: number; readonly known: boole
   | { readonly boundary: "building"; readonly buildingId: string }
 );
 
+export interface NavigationMarch {
+  readonly action: NavigationAction;
+  readonly alternatives?: readonly GridPosition[];
+}
+
 interface RouteField {
   readonly targets: readonly number[];
+  readonly exact: boolean;
   readonly open: { readonly distance: Int32Array; readonly owner: Int32Array };
   breach?: BreachField;
   structureBreach?: BreachField;
@@ -47,6 +53,7 @@ const ARRIVED: NavigationAction = { kind: "arrived" };
 export class EnemyNavigation {
   private readonly map: NavigationMap;
   private readonly fields = new Map<number, RouteField>();
+  private readonly marchFields = new Map<string, RouteField>();
   private buildingField?: { readonly buildings: readonly Building[]; readonly routes: RouteField };
   private readonly size: number;
   private revision: number;
@@ -77,6 +84,39 @@ export class EnemyNavigation {
     }
 
     return this.followField(fromIndex, this.getField(targetIndex), allowBreach, allowStructureBreach)?.action ?? UNREACHABLE;
+  }
+
+  /** Share a field across units marching to the same destinations. */
+  march(from: GridPosition, targets: readonly GridPosition[], exact: boolean, allowBreach: boolean): NavigationMarch {
+    if (!this.isInside(from) || !this.map.isWalkable(from) || !targets.length) return { action: UNREACHABLE };
+    const indices = targets.filter((cell) => this.isInside(cell)).map((cell) => this.index(cell));
+    if (!indices.length) return { action: UNREACHABLE };
+    const fromIndex = this.index(from);
+    if (indices.includes(fromIndex)) return { action: ARRIVED };
+    this.syncRevision();
+    const key = `${exact ? "exact" : "contact"}:${indices.join(",")}`;
+    let field = this.marchFields.get(key);
+    if (field) {
+      this.marchFields.delete(key);
+    } else {
+      if (this.marchFields.size >= 8) {
+        const oldest = this.marchFields.keys().next();
+        if (!oldest.done) this.marchFields.delete(oldest.value);
+      }
+      field = this.createField(indices, exact);
+    }
+    this.marchFields.set(key, field);
+    const action = this.followField(fromIndex, field, allowBreach)?.action ?? UNREACHABLE;
+    if (action.kind !== "move") return { action };
+    const openDistance = field.open.distance[fromIndex];
+    const nextIndex = this.index(action.cell);
+    const alternatives = this.neighbors(fromIndex).filter((neighbor) => {
+      if (neighbor === nextIndex) return false;
+      if (openDistance >= 0) return field.open.distance[neighbor] >= 0 && field.open.distance[neighbor] <= openDistance;
+      const breach = field.breach;
+      return breach?.entryCost[neighbor] === 1 && breach.distance[neighbor] <= breach.distance[fromIndex];
+    }).map((neighbor) => this.position(neighbor));
+    return { action, alternatives };
   }
 
   /** Trace the same chosen field to contact or to the first wall the live unit would hit. */
@@ -134,8 +174,8 @@ export class EnemyNavigation {
     }
 
     if (!allowBreach) return undefined;
-    const breach = allowStructureBreach ? field.structureBreach ??= this.buildBreachField(field.targets, true)
-      : field.breach ??= this.buildBreachField(field.targets, false);
+    const breach = allowStructureBreach ? field.structureBreach ??= this.buildBreachField(field.targets, true, field.exact)
+      : field.breach ??= this.buildBreachField(field.targets, false, field.exact);
     const { distance, owner: owners, entryCost } = breach;
     const best = distance[fromIndex];
     if (!Number.isFinite(best)) return undefined;
@@ -167,6 +207,7 @@ export class EnemyNavigation {
     const revision = this.routeRevision;
     if (this.revision !== revision) {
       this.fields.clear();
+      this.marchFields.clear();
       this.buildingField = undefined;
       this.revision = revision;
     }
@@ -189,11 +230,11 @@ export class EnemyNavigation {
     return field;
   }
 
-  private createField(targets: readonly number[]): RouteField {
-    return { targets, open: this.buildOpenField(targets) };
+  private createField(targets: readonly number[], exact = false): RouteField {
+    return { targets, exact, open: this.buildOpenField(targets, exact) };
   }
 
-  private buildOpenField(targets: readonly number[]): RouteField["open"] {
+  private buildOpenField(targets: readonly number[], exact: boolean): RouteField["open"] {
     const start = performance.now();
     this.searches += 1;
     const distance = new Int32Array(this.size).fill(-1);
@@ -201,8 +242,8 @@ export class EnemyNavigation {
     const targetCells = new Set(targets);
     const queue: number[] = [];
     targets.forEach((target, index) => {
-      for (const position of this.neighbors(target)) {
-        if (targetCells.has(position) || distance[position] === 0 || !this.map.isWalkable(this.position(position))) continue;
+      for (const position of exact ? [target] : this.neighbors(target)) {
+        if ((!exact && targetCells.has(position)) || distance[position] === 0 || !this.map.isWalkable(this.position(position))) continue;
         distance[position] = 0;
         owner[position] = index;
         queue.push(position);
@@ -221,7 +262,7 @@ export class EnemyNavigation {
     return { distance, owner };
   }
 
-  private buildBreachField(targets: readonly number[], allowStructureBreach: boolean): BreachField {
+  private buildBreachField(targets: readonly number[], allowStructureBreach: boolean, exact: boolean): BreachField {
     const start = performance.now();
     this.searches += 1;
     const distance = new Float64Array(this.size).fill(Infinity);
@@ -231,7 +272,7 @@ export class EnemyNavigation {
     // Fixed topological cost prefers fewer blockers, then shorter routes, independently of structure HP.
     const wallCost = this.size + 1;
     for (let index = 0; index < this.size; index += 1) {
-      if (targetCells.has(index)) continue;
+      if (!exact && targetCells.has(index)) continue;
       const cell = this.position(index);
       if (this.map.isWalkable(cell)) entryCost[index] = 1;
       else {
@@ -243,7 +284,7 @@ export class EnemyNavigation {
     const openQueue: SearchEntry[] = [];
     const wallQueue: SearchEntry[] = [];
     targets.forEach((target, index) => {
-      for (const cell of this.neighbors(target)) {
+      for (const cell of exact ? [target] : this.neighbors(target)) {
         if (entryCost[cell] === 0 || distance[cell] === 0) continue;
         distance[cell] = 0;
         owner[cell] = index;

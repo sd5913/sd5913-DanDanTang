@@ -18,7 +18,7 @@ if (!cases.length) cases.push(...modes);
 assert.ok(cases.every((mode) => modes.includes(mode)));
 
 const seed = 1;
-const world = createFullWorld(seed);
+const world = createFullWorld(seed, undefined, { legacy: true });
 const budgetEndMs = 26_000;
 const tilePoint = (point) => ({ x: point.x / TILE_SIZE, y: point.y / TILE_SIZE });
 

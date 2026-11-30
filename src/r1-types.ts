@@ -12,6 +12,9 @@ export interface R1Body {
   readonly maxHp?: number;
   readonly source?: R1EnemySource;
   readonly sourceId?: string;
+  readonly passive?: boolean;
+  readonly aggroTargetId?: string;
+  readonly aggroAt?: number;
   readonly role?: "elite" | "boss";
   readonly threat?: 1 | 2 | 3 | 4;
 }
