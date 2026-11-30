@@ -37,13 +37,15 @@ switch ($Action) {
     }
     'import' { Run-Godot @('--headless','--path',$projectRoot,'--import') }
     'test' {
-        $ruleTests=@('evacuation_test.gd','world/world_suite.gd','combat/combat_scenarios.gd','progression/progression_test.gd','progression/panel_test.gd')
+        $ruleTests=@('evacuation_test.gd','world/world_suite.gd','navigation/nav_suite.gd','combat/combat_scenarios.gd','progression/progression_test.gd','progression/panel_test.gd','progression/growth_integration_test.gd','balance/form_comparison.gd','balance/support_effects.gd','balance/element_effects.gd')
         foreach ($file in $ruleTests) {
             Run-Godot @('--headless','--path',$projectRoot,'--script',("res://tests/"+$file))
         }
         $suite = 'res://tests/acceptance/native_acceptance.gd'
         Run-Godot @('--headless','--path',$projectRoot,'--script',$suite,'--',("--test-profile="+$Profile+'_run'))
         Run-Godot @('--headless','--path',$projectRoot,'--script',$suite,'--',("--test-profile="+$Profile+'_faults'),'--fault-tests')
+        Run-Godot @('--headless','--path',$projectRoot,'--script',$suite,'--',("--test-profile="+$Profile+'_events'),'--event-tests')
+        Run-Godot @('--headless','--path',$projectRoot,'--script',$suite,'--',("--test-profile="+$Profile+'_ui'),'--ui-tests')
     }
     'export' {
         if (-not $Output) { throw 'Supply -Output with the destination .exe path.' }
@@ -51,6 +53,8 @@ switch ($Action) {
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest)) | Out-Null
         Run-Godot @('--headless','--path',$projectRoot,'--export-release','Windows Desktop',$dest)
         if (-not (Test-Path -LiteralPath $dest -PathType Leaf)) { throw 'Executable missing after export.' }
+        $notices=Join-Path ([IO.Path]::GetDirectoryName($dest)) 'THIRD-PARTY-NOTICES.txt'
+        Run-Godot @('--headless','--path',$projectRoot,'--script','res://tools/export_notices.gd','--',$notices)
         Get-FileHash -Algorithm SHA256 -LiteralPath $dest
     }
     'play' { & $Engine --path $projectRoot }

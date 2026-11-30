@@ -257,13 +257,25 @@ func _entry_cost(field: DistanceField, id: int) -> float:
 func _update(field: DistanceField, id: int) -> void:
 	if id != field.goal:
 		var cost := INF
-		var chosen_cost := INF
 		var chosen := -1
-		if _entry_cost(field, id) != INF:
+		var edge_base := id * 4
+		var distances := field.distance
+		if field.dig_dps <= 0.0:
+			# Ground-only fields have a uniform step cost.
+			if _blocked[id] == 0 and _kind[id] == GROUND:
+				for dir in 4:
+					var neighbor := _edges[edge_base + dir]
+					if neighbor >= 0 and distances[neighbor] < cost:
+						if _kind[neighbor] == GROUND and (_blocked[neighbor] == 0 or neighbor == field.goal):
+							cost = distances[neighbor]
+							chosen = neighbor
+			cost += field.travel_time
+		elif _entry_cost(field, id) != INF:
+			var chosen_cost := INF
 			for dir in 4:
-				var neighbor := _edges[id * 4 + dir]
-				if neighbor >= 0 and field.distance[neighbor] != INF:
-					var candidate := field.distance[neighbor] + _entry_cost(field, neighbor)
+				var neighbor := _edges[edge_base + dir]
+				if neighbor >= 0 and distances[neighbor] != INF:
+					var candidate := distances[neighbor] + _entry_cost(field, neighbor)
 					cost = minf(cost, candidate)
 					if candidate < chosen_cost - COST_EPSILON:
 						chosen_cost = candidate

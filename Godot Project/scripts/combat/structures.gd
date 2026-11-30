@@ -1,6 +1,9 @@
 extends RefCounted
 
 const Rules := preload("res://scripts/combat/combat_rules.gd")
+const DAMAGE_ALERTS := {"wall": ["wall_under_attack", "围墙受击", "wall_breached", "围墙突破"],
+	"base": ["base_under_attack", "基地受击", "base_lost", "基地停产"],
+	"tower": ["tower_under_attack", "防御塔受击", "tower_lost", "防御塔损毁"]}
 
 var game
 var by_cell: Dictionary = {}
@@ -208,6 +211,32 @@ func apply_card(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dictionary
 
 
 func install_module(cell: Vector2i, card: Dictionary) -> Dictionary:
+	var site := module_site(cell, card)
+	if not site["ok"]:
+		return site
+	var host: Dictionary = site["host"]
+	var id := String(card.get("id", ""))
+	modules[cell] = {"id": id, "source_id": String(card.get("source_id", id)), "element": site["element"], "host": host["id"], "cell": cell}
+	game.world.set_building(cell, id)
+	refresh_groups(host)
+	return {"ok": true, "host": host["id"], "groups": host["groups"].duplicate(), "inactive": host["group_errors"].duplicate()}
+
+
+func module_placement_preview(cell: Vector2i, card: Dictionary) -> Dictionary:
+	var site := module_site(cell, card)
+	if not site["ok"]:
+		return site
+	var host: Dictionary = site["host"]
+	var element: String = site["element"]
+	var cells: Array[Vector2i] = []
+	for installed: Vector2i in attached_cells(String(host["id"])):
+		if modules[installed]["element"] == element:
+			cells.append(installed)
+	cells.append(cell)
+	return {"ok": true, "host_cell": host["cell"], "element": element, "cells": cells, "shape": group_shape(host["cell"], cells, element)}
+
+
+func module_site(cell: Vector2i, card: Dictionary) -> Dictionary:
 	var id := String(card.get("id", ""))
 	var label := String(card.get("content_id", "")).trim_prefix("module.").trim_prefix("element.")
 	if id.is_empty() or label not in Rules.ELEMENTS or by_cell.has(cell) or modules.has(cell) or game.forces.campaign_cell(cell):
@@ -239,10 +268,7 @@ func install_module(cell: Vector2i, card: Dictionary) -> Dictionary:
 		nearest = distance
 	if host.is_empty():
 		return Rules.result(false, "同一平台附近没有可连接的塔或模块组已满")
-	modules[cell] = {"id": id, "source_id": String(card.get("source_id", id)), "element": label, "host": host["id"], "cell": cell}
-	game.world.set_building(cell, id)
-	refresh_groups(host)
-	return {"ok": true, "host": host["id"], "groups": host["groups"].duplicate(), "inactive": host["group_errors"].duplicate()}
+	return {"ok": true, "host": host, "element": label}
 
 
 func shares_module_platform(origin: Vector2i, target: Vector2i) -> bool:
@@ -461,18 +487,20 @@ func damage(id: String, amount: float, run: Dictionary, cause: String = "") -> v
 		structure["high_hp"] = float(structure["high_hp"]) - absorbed
 		amount -= absorbed
 	structure["hp"] = maxf(0.0, float(structure["hp"]) - amount)
+	var at: Vector3 = game.world.center(structure["cell"])
+	var messages: Array = DAMAGE_ALERTS[structure["kind"]]
 	if structure["kind"] == "wall":
 		game.record_metric("wall_hits")
 	if float(structure["hp"]) > 0.0:
+		game.alert(run, messages[0], at, messages[1])
 		return
-	var at: Vector3 = game.world.center(structure["cell"])
 	game.visuals.pulse(at, 0.6, Color(1.0, 0.38, 0.21), game.tick, 30)
 	if structure["kind"] == "wall" and not run.has("first_breach_tick"):
 		run["first_breach_tick"] = game.tick
 	if structure["kind"] == "wall":
 		game.record_metric("wall_destroyed")
 	game.record_run_event(run, "structure_losses", structure["kind"])
-	game.alert(run, "base_lost" if structure["kind"] == "base" else "structure_lost", at, "基地停产" if structure["kind"] == "base" else "建筑损毁")
+	game.alert(run, messages[2], at, messages[3])
 	game.discard_deployed_item(run, id)
 	for cell: Vector2i in attached_cells(id):
 		game.drop_card(run, module_card(modules[cell]))
@@ -555,18 +583,28 @@ func find_muzzle(tower: Dictionary, target: Vector3, shot_range: float) -> Vecto
 
 func best_target(tower: Dictionary, attack_range: float) -> Dictionary:
 	var origin: Vector3 = game.world.center(tower["cell"])
+	var sniper: bool = tower["form"] == "form.sniper"
 	var chosen: Dictionary = {}
 	for body: Dictionary in game.forces.nearby(origin, attack_range + 0.75):
 		if not game.forces.targetable(body):
 			continue
+		var danger := 1 if body["kind"] in ["heavy", "ranged", "boss", "demon"] else 0
+		var hp := float(body["hp"])
+		var allowed := attack_range + 0.10
+		if not chosen.is_empty():
+			if sniper:
+				if danger < int(chosen["danger"]) or (danger == int(chosen["danger"]) and hp < float(chosen["hp"]) and not is_equal_approx(hp, float(chosen["hp"]))):
+					continue
+			else:
+				# A farther muzzle cannot improve a regular turret's current visible lock.
+				allowed = minf(allowed, float(chosen["distance"]) + 0.0002)
 		var target: Vector3 = game.forces.aim_position(body)
-		var from := find_muzzle(tower, target, attack_range + 0.10)
+		var from := find_muzzle(tower, target, allowed)
 		if from == Rules.DEFAULT_POSE:
 			continue
 		var distance := from.distance_to(target)
-		var candidate := {"id": body["id"], "point": target, "from": from, "distance": distance, "hp": body["hp"],
-			"danger": 1 if body["kind"] in ["heavy", "ranged", "boss", "demon"] else 0}
-		if chosen.is_empty() or precedes(candidate, chosen, tower["form"] == "form.sniper"):
+		var candidate := {"id": body["id"], "point": target, "from": from, "distance": distance, "hp": hp, "danger": danger}
+		if chosen.is_empty() or precedes(candidate, chosen, sniper):
 			chosen = candidate
 	if chosen.is_empty() and game.forces.camp_alive():
 		var camp_point: Vector3 = game.forces.camp_point()
@@ -793,4 +831,3 @@ func restore(data: Dictionary) -> void:
 	game.visuals.restore_reveals(lookout_fields)
 	invalidate_terrain()
 	refresh_terrain()
-    

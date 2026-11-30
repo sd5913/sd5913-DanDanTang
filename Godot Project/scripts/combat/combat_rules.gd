@@ -155,4 +155,4 @@ static func body_contact(a: Vector3, b: Vector3, center: Vector3, radius: float)
 	if discriminant < 0.0:
 		return INF
 	var fraction := (-along - sqrt(discriminant)) / length_squared
-	return fraction if fraction
+	return fraction if fraction >= 0.0 and fraction <= 1.0 else INF

@@ -97,5 +97,24 @@ static func kind_for(content_id: String) -> String:
 	return content_id.get_slice(".", 1) if content_id.begins_with("item.") or content_id.begins_with("building.") else ""
 
 
+static func reward_rarity(content_id: String, danger: int) -> int:
+	if kind_for(content_id) in ["blueprint", "element", "weapon_part"]:
+		if danger >= 4:
+			return 3
+		if danger >= 2:
+			return 2
+	return 1
+
+
+static func module_effect(element: String, shape: String) -> String:
+	match element:
+		"gold": return "有限穿透" if shape == "line" else "命中后范围伤害"
+		"fire": return "命中施加灼烧" if shape == "line" else "周围灼烧场"
+		"water": return "命中施加减速" if shape == "line" else "周围减速场"
+		"wood": return "连线治疗"
+		"earth": return "附近采掘支援"
+	return ""
+
+
 static func next_random(state: int) -> int:
 	return (1664525 * state + 1013904223) & 0xffffffff

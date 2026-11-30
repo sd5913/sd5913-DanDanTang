@@ -17,6 +17,8 @@ var materials: Dictionary = {}
 var floaters: Dictionary = {}
 var effects: Array[Dictionary] = []
 var projectiles: Dictionary = {}
+var effect_pool: Array[MeshInstance3D] = []
+var label_pool: Array[Label3D] = []
 var box: BoxMesh
 var ring: TorusMesh
 var state_mesh: MultiMeshInstance3D
@@ -222,8 +224,15 @@ func update_structure(id: String, kind: String, type: String, location: Vector3,
 	if not nodes.has(id):
 		nodes[id] = make_structure(kind, type)
 	var result: Dictionary = nodes[id]
-	result["node"].position = location
-	result["node"].visible = true
+	var node: Node3D = result["node"]
+	if node.position != location:
+		node.position = location
+	if not node.visible:
+		node.visible = true
+	if result.get("displayed_health", -1.0) == health and result.get("displayed_highlight") == highlight:
+		return
+	result["displayed_health"] = health
+	result["displayed_highlight"] = highlight
 	var bar: MeshInstance3D = result["bar"]
 	bar.visible = health < 0.999 or highlight
 	bar.scale.x = maxf(0.001, health * 0.55)
@@ -281,7 +290,7 @@ func tracer(from: Vector3, to: Vector3, color: Color, tick: int, duration: int, 
 	var span := to - from
 	if span.length_squared() < 0.00001:
 		return
-	var node := display_box(self, color, (from + to) * 0.5, Vector3(width, width, span.length()))
+	var node := take_effect(box, color)
 	node.transform = Transform3D(Basis(Quaternion(Vector3.BACK, span.normalized())) * Basis.from_scale(Vector3(width, width, span.length())), (from + to) * 0.5)
 	effects.append({"node": node, "until": tick + duration})
 
@@ -306,14 +315,34 @@ func visible_span(from: Vector3, to: Vector3) -> PackedVector3Array:
 func pulse(position: Vector3, radius: float, color: Color, tick: int, duration: int) -> void:
 	if effects.size() >= MAX_FX or not field_visible(position):
 		return
-	var node := MeshInstance3D.new()
-	node.mesh = ring
-	node.material_override = material(color)
-	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(node)
-	node.position = position + Vector3.UP * 0.055
-	node.scale = Vector3(radius * 2.0, minf(MAX_FX_SIZE, radius * 0.45), radius * 2.0)
+	var node := take_effect(ring, color)
+	var size := Vector3(radius * 2.0, minf(MAX_FX_SIZE, radius * 0.45), radius * 2.0)
+	node.transform = Transform3D(Basis.from_scale(size), position + Vector3.UP * 0.055)
 	effects.append({"node": node, "until": tick + duration})
+
+
+func take_effect(shape: Mesh, color: Color) -> MeshInstance3D:
+	var node: MeshInstance3D
+	if effect_pool.is_empty():
+		node = MeshInstance3D.new()
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(node)
+		game.record_metric("transient_meshes_created")
+	else:
+		node = effect_pool.pop_back()
+		game.record_metric("transient_meshes_reused")
+	node.mesh = shape
+	node.material_override = material(color)
+	node.show()
+	return node
+
+
+func recycle_effect(node: MeshInstance3D) -> void:
+	node.hide()
+	if effect_pool.size() < MAX_FX:
+		effect_pool.append(node)
+	else:
+		node.queue_free()
 
 
 func damage_text(position: Vector3, amount: float, tick: int, color: Color) -> void:
@@ -328,15 +357,20 @@ func damage_text(position: Vector3, amount: float, tick: int, color: Color) -> v
 		return
 	if floaters.size() >= mini(MAX_TEXT, game.float_density()):
 		return
-	var label := Label3D.new()
-	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	var label: Label3D
+	if label_pool.is_empty():
+		label = Label3D.new()
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.outline_size = 4
+		label.pixel_size = 0.0095
+		add_child(label)
+	else:
+		label = label_pool.pop_back()
 	label.font_size = game.float_font()
-	label.outline_size = 4
-	label.pixel_size = 0.0095
 	label.modulate = color
 	label.text = formatted_damage(amount)
-	add_child(label)
 	label.position = position + Vector3.UP * 0.22
+	label.show()
 	floaters[cell] = {"node": label, "amount": amount, "from": position, "start": tick, "until": tick + 36}
 
 
@@ -387,12 +421,14 @@ func render_projectiles() -> void:
 		if not projectiles.has(id):
 			var tint := Color("f4ba66") if projectile["kind"] == "blast" else Color("fb7772")
 			var size := 0.15 if projectile["kind"] == "blast" else 0.085
-			projectiles[id] = display_box(self, tint, p, Vector3(size, size, size), PI / 4.0)
+			var node := take_effect(box, tint)
+			node.transform = Transform3D(Basis(Vector3.UP, PI / 4.0).scaled(Vector3.ONE * size), p)
+			projectiles[id] = node
 		projectiles[id].position = p
 		seen[id] = true
 	for id: String in projectiles.keys():
 		if not seen.has(id):
-			projectiles[id].queue_free()
+			recycle_effect(projectiles[id])
 			projectiles.erase(id)
 
 
@@ -400,12 +436,14 @@ func advance_effects() -> void:
 	for index: int in range(effects.size() - 1, -1, -1):
 		var effect := effects[index]
 		if game.tick >= int(effect["until"]):
-			effect["node"].queue_free()
+			recycle_effect(effect["node"])
 			effects.remove_at(index)
 	for cell: Vector2i in floaters.keys():
 		var effect: Dictionary = floaters[cell]
 		if game.tick >= int(effect["until"]) or not game.world.is_cell_visible(cell):
-			effect["node"].queue_free()
+			var label: Label3D = effect["node"]
+			label.hide()
+			label_pool.append(label)
 			floaters.erase(cell)
 		else:
 			var p: Vector3 = effect["from"]

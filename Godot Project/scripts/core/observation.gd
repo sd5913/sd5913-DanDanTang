@@ -6,20 +6,28 @@ var host:Node
 var destination:String
 var elapsed:=0.0
 var sequence:=0
+var compact:=false
+var writer:int=-1
 
 func setup(game:Node,path:String) -> void:
 	host=game
 	destination=path
+	compact="--measure-load" in OS.get_cmdline_user_args()
 
 func _process(delta:float) -> void:
 	if not host: return
 	elapsed+=delta
 	if elapsed<.25: return
 	elapsed=0
+	if writer>=0:
+		if not WorkerThreadPool.is_task_completed(writer): return
+		WorkerThreadPool.wait_for_task_completion(writer)
+		writer=-1
+	var started:int=Time.get_ticks_usec()
 	var viewport:=get_viewport().get_visible_rect().size
 	var window:=get_window().size
 	var buttons:Array[Dictionary]=[]
-	list_buttons(host.hud.root,buttons)
+	if not compact or host.phase!="FIELD" or host.paused_sim: list_buttons(host.hud.root,buttons)
 	var state:Dictionary={"sequence":sequence,"phase":host.phase,"focus":get_window().has_focus(),
 		"paused":host.paused_sim,"profile":host.profile.get("profile_id",""),"writable":host.writable,
 		"viewport":[viewport.x,viewport.y],"window":[window.x,window.y],"buttons":buttons,
@@ -31,7 +39,9 @@ func _process(delta:float) -> void:
 	state.warehouse=host.profile.get("warehouse",{}).size()
 	state.staging=host.profile.get("staging",{}).size()
 	sequence+=1
-	if host.phase=="FIELD" and is_instance_valid(host.world):
+	if compact and host.phase=="FIELD" and is_instance_valid(host.world):
+		observe_load(state)
+	elif host.phase=="FIELD" and is_instance_valid(host.world):
 		var r:Dictionary=host.run
 		var pos:Vector3=host.point(r.player)
 		var cell:Vector2i=host.world.cell_at(pos)
@@ -82,8 +92,36 @@ func _process(delta:float) -> void:
 			"combat":r.get("combat_status",{}),"equipped":r.equipped,"items":r.items,
 			"stats":r.stats,"guide":host.profile.get("guide",{}),"objective":host.objective_text(),
 			"selected":[host.selected.x,host.selected.y],"panel":host.hud.panels.visible})
-	var file:=FileAccess.open(destination,FileAccess.WRITE)
-	if file: file.store_string(JSON.stringify(state))
+	writer=WorkerThreadPool.add_task(write_sample.bind(destination,JSON.stringify(state)),false,"Write isolated QA observation")
+	if host.capture: host.capture.last_observer+=Time.get_ticks_usec()-started
+
+static func write_sample(path:String,contents:String) -> void:
+	var file:=FileAccess.open(path,FileAccess.WRITE)
+	if file: file.store_string(contents)
+
+func _exit_tree() -> void:
+	if writer>=0: WorkerThreadPool.wait_for_task_completion(writer)
+
+func observe_load(state:Dictionary) -> void:
+	var r:Dictionary=host.run
+	var pos:Vector3=host.point(r.player)
+	var ground:Array[Dictionary]=[]
+	var actors:Array[Dictionary]=[]
+	for id:int in host.world.visible_indices():
+		var cell:=Vector2i(id%host.world.width,floori(float(id)/host.world.width))
+		for uid:String in host.combat.forces.buckets.get(cell,[]):
+			var unit:Dictionary=host.combat.forces.units.get(uid,{})
+			if not unit.is_empty() and host.combat.forces.targetable(unit):
+				actors.append({"position":host.coords(unit.position),"screen":projection(host.combat.forces.aim_position(unit))})
+		if ground.size()>=3 or host.world.cell_kind(cell)!="soil" or not host.world.building_at(cell).is_empty(): continue
+		var screen:Vector2=host.camera.unproject_position(host.world.surface_center(cell)+Vector3.UP*.025)
+		var hit:Vector3=host.world.pick_surface(host.camera.project_ray_origin(screen),host.camera.project_ray_normal(screen))
+		if hit.is_finite() and host.world.cell_at(hit)==cell:
+			ground.append({"c":[cell.x,cell.y],"kind":"soil","hp":host.world.soil_hp(cell),"screen":[screen.x,screen.y],"aims_at":[cell.x,cell.y],"building":""})
+	var player_cell:Vector2i=host.world.cell_at(pos)
+	state.merge({"tick":r.tick,"map":r.map_instance_id,"expedition":r.expedition_id,"hp":r.hp,"gold":r.gold,
+		"cell":[player_cell.x,player_cell.y],"player":r.player,"held":host.suppress_held,"cells":ground,"enemies":actors,
+		"events":host.events.s,"combat":r.get("combat_status",{})})
 
 func projection(where:Vector3) -> Array:
 	var xy:Vector2=host.camera.unproject_position(where)

@@ -6,7 +6,7 @@ const Flight := preload("res://scripts/core/evacuation.gd")
 const Content := preload("res://scripts/progression/progression_content.gd")
 
 const SEED := 12
-const WORKLOADS := ["baseline", "raid50", "hold150", "cap200"]
+const WORKLOADS := ["baseline", "raid50", "hold150", "hold120", "cap200"]
 const PAD := Vector2i(34, 110)
 const GATE := Vector2i(16, 110)
 const RAID_POST := Vector2i(34, 121)
@@ -50,6 +50,7 @@ func generate() -> void:
 		"baseline": prepared = true
 		"raid50": prepared = prepare_raid()
 		"hold150", "cap200": prepared = prepare_hold(workload == "cap200")
+		"hold120": prepared = prepare_hold(false, true)
 	if not prepared or not require(game.save_now(), "The normal Store refused the fixture snapshot."):
 		finish(1)
 		return
@@ -269,9 +270,12 @@ func prepare_raid() -> bool:
 	return true
 
 
-func prepare_hold(capacity: bool) -> bool:
+func prepare_hold(capacity: bool, reinforced: bool = false) -> bool:
 	advance_clock(FIELD_CLOCK)
-	prepare_resources(3, 5, 1)
+	prepare_resources(3, 5, 3 if reinforced else 1)
+	if reinforced:
+		game.run.stats.range = 1
+		game.run.stats.speed = 2
 	if not require(game.world.floor_support(GATE) == "soil", "Seed layout lost the western breakthrough tile.") \
 			or not build("tower", GATE) or not build("base", Vector2i(32, 110)):
 		return false
@@ -289,16 +293,26 @@ func prepare_hold(capacity: bool) -> bool:
 	if not build("tower", WEST_TOWER) \
 			or not attach_group(WEST_TOWER, "water", [Vector2i(30,110), Vector2i(29,110), Vector2i(28,110), Vector2i(27,110)]):
 		return false
-	for cell: Vector2i in [Vector2i(31,109), Vector2i(32,113), Vector2i(35,112), Vector2i(36,112), Vector2i(33,108)]:
+	var tower_cells: Array[Vector2i] = [Vector2i(31,109), Vector2i(32,113), Vector2i(35,112), Vector2i(36,112)]
+	if reinforced:
+		tower_cells.append_array([Vector2i(33,107), Vector2i(37,111), Vector2i(30,112), Vector2i(33,115)])
+	else:
+		tower_cells.append(Vector2i(33,108))
+	for cell: Vector2i in tower_cells:
 		if not build("tower", cell):
 			return false
-	for cell: Vector2i in [HOLD_WALL, Vector2i(36,110), Vector2i(36,111), Vector2i(34,108), Vector2i(32,109)]:
+	var wall_cells: Array[Vector2i] = [HOLD_WALL, Vector2i(36,110), Vector2i(36,111), Vector2i(34,108), Vector2i(32,109)]
+	if reinforced:
+		wall_cells.append_array([Vector2i(31,108), Vector2i(32,108), Vector2i(33,108), Vector2i(35,108), Vector2i(36,108), Vector2i(36,109)])
+	for cell: Vector2i in wall_cells:
 		if not build("wall", cell):
 			return false
 	# The camp approach crosses a normal grade-one soil seam opened before the timed defense.
 	var seam := Vector2i(32, 114)
 	if not require(game.combat.damage_soil(seam, game.world.soil_hp(seam), "player", game.run).get("destroyed", false),
 			"The southern approach could not be prepared through the production excavation rule."):
+		return false
+	if reinforced and not build("wall", seam):
 		return false
 	if not spawn_pressure(Vector2i(35, 112), 7, HOLD_WALL, "fixture.wild.hold") or not fill_garrison():
 		return false
@@ -324,6 +338,12 @@ func prepare_hold(capacity: bool) -> bool:
 		game.events.s.hold = int(game.run.tick) - int(game.events.s.first_signal)
 	if not stage_breakthrough() or not require(game.world.soil_hp(HOLD_ORE) > 0.0, "The hold must retain a mineable tile near the player."):
 		return false
+	if reinforced:
+		# Stage two earlier sapper hits so that stronger towers still face a live breakthrough.
+		var earlier_damage := 2.0 * float(Rules.ENEMIES.sapper.dig)
+		var loosened: Dictionary = game.combat.damage_soil(GATE, earlier_damage, "horde", game.run)
+		if not require(loosened.get("ok", false) and not loosened.get("destroyed", false), "The strengthened defense needs a live residual soil gate."):
+			return false
 	game.combat.forces.status_cache.clear()
 	game.combat.forces.update_run(game.run)
 	var counts := current_counts()
@@ -336,6 +356,7 @@ func prepare_hold(capacity: bool) -> bool:
 	work["breakthrough_tower"] = game.combat.structures.by_cell[GATE].id
 	work["breakthrough_soil_hp"] = game.world.soil_hp(GATE)
 	work["released_garrison"] = int(game.combat.forces.camp.last_release)
+	work["reinforced_defense"] = reinforced
 	return true
 
 
@@ -604,6 +625,7 @@ func run_probe() -> Dictionary:
 		metrics.visibility_revisions = game.world.visibility_revision - starts
 	metrics.flight = game.events.s.flight
 	metrics.hold = game.events.s.hold
+	metrics.last_damage_source = game.run.get("last_damage_source", "")
 	if is_instance_valid(game.combat) and game.combat.has_method("metrics_snapshot"):
 		metrics.combat_counters = game.combat.metrics_snapshot()
 	return metrics

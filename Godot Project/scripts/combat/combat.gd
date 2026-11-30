@@ -9,6 +9,7 @@ const Visuals := preload("res://scripts/combat/combat_visuals.gd")
 const Growth := preload("res://scripts/progression/progression.gd")
 const Content := preload("res://scripts/progression/progression_content.gd")
 const SaveState := preload("res://scripts/combat/combat_snapshot.gd")
+const AlertQueue := preload("res://scripts/combat/alerts.gd")
 
 var world
 var run_ref: Dictionary
@@ -16,6 +17,7 @@ var structures = Structures.new()
 var forces = Forces.new()
 var visuals: Node3D
 var growth = Growth.new()
+var alerts := AlertQueue.new()
 var tick: int = 0
 var serial: int = 0
 var drop_rng: int = 0
@@ -49,10 +51,7 @@ func command(action: String, cell: Vector2i, run: Dictionary) -> Dictionary:
 	match action:
 		"activate_boss": return forces.activate_boss(cell, run)
 		"throw_explosive":
-			for item: Dictionary in run.get("items", {}).values():
-				if item.get("content_id") == "item.explosive" and item.get("location") == "bag":
-					return consume_explosive(cell, String(item["id"]), run)
-			return Rules.result(false, "背包里没有炸药，可到基地制造")
+			return consume_explosive(cell, bag_explosive_id(run), run)
 		"interact":
 			if not forces.boss_site.is_empty() and cell == forces.boss_site["cell"] and forces.units.has(forces.boss_site.get("unit", "")):
 				return forces.activate_boss(cell, run)
@@ -253,6 +252,7 @@ func credit(run: Dictionary, amount: float, reason: String) -> void:
 	if not run.has("ledger"):
 		run["ledger"] = {}
 	run["ledger"]["gain." + reason] = int(run["ledger"].get("gain." + reason, 0)) + whole
+	alert(run, "gain", player_point(run), "金币已入账")
 
 
 func spend(run: Dictionary, amount: int, reason: String) -> void:
@@ -262,15 +262,23 @@ func spend(run: Dictionary, amount: int, reason: String) -> void:
 	run["ledger"]["spend." + reason] = int(run["ledger"].get("spend." + reason, 0)) + amount
 
 
-func alert(run: Dictionary, kind: String, position: Vector3, message: String) -> void:
-	var previous: Dictionary = run.get("combat_alert", {})
-	if previous.get("kind") == kind and tick - int(previous.get("tick", -100)) < 90:
-		return
-	var delta := position - player_point(run)
-	var bearing := "东" if delta.x >= 0.0 else "西"
-	if absf(delta.z) >= absf(delta.x):
-		bearing = "南" if delta.z >= 0.0 else "北"
-	run["combat_alert"] = {"kind": kind, "tick": tick, "text": message, "direction": bearing}
+func alert(run: Dictionary, kind: String, location: Vector3, message: String) -> void:
+	var player := player_point(run)
+	var delta := location - player
+	var bearing := ""
+	if delta.x * delta.x + delta.z * delta.z > 0.09:
+		if absf(delta.x) > absf(delta.z):
+			bearing = "东" if delta.x >= 0.0 else "西"
+		else:
+			bearing = "南" if delta.z >= 0.0 else "北"
+	var site := player if kind in ["player_low", "gain"] else location
+	alerts.post(kind, world.cell_at(site), tick, message, bearing)
+
+
+func pop_alert(minimum_priority: int = 0) -> Dictionary:
+	if float(run_ref.get("hp", 0.0)) > 3.0:
+		alerts.clear_kind("player_low")
+	return alerts.pop(tick, minimum_priority)
 
 
 func blocks_movement(from: Vector3, to: Vector3) -> bool:
@@ -401,6 +409,8 @@ func soil_shot_preview(cell: Vector2i, run: Dictionary) -> Dictionary:
 
 
 func damage_soil(cell: Vector2i, amount: float, source: String, run: Dictionary) -> Dictionary:
+	var player_source := source in ["player", "explosive"]
+	var danger: int = int(world.soil_grade(cell)) if player_source else 0
 	var result: Dictionary = world.dig(cell, amount, source)
 	if not result.get("ok", false):
 		return result
@@ -410,10 +420,10 @@ func damage_soil(cell: Vector2i, amount: float, source: String, run: Dictionary)
 		record_metric("soil_destroyed")
 		visuals.pulse(point + Vector3.UP * 0.12, 0.48, Color("bd8b61"), tick, 21)
 		structures.invalidate_terrain()
-		if source in ["player", "explosive"]:
+		if player_source:
 			credit(run, float(result.get("reward", 0)) + level(run, "mining_reward"), "mining")
 			if roll_drop() < 0.035:
-				drop_fragment(run, point, "form.blueprint", "soil.%d.%d" % [cell.x, cell.y])
+				drop_fragment(run, point, "form.blueprint", "soil.%d.%d" % [cell.x, cell.y], danger)
 	elif source == "player":
 		visuals.pulse(point + Vector3.UP * 0.40, 0.16, Color("be936e"), tick, 11)
 	return result
@@ -435,14 +445,52 @@ func damage_player(amount: float, origin: Vector3, run: Dictionary, cause: Strin
 
 func consume_explosive(cell: Vector2i, id: String, run: Dictionary) -> Dictionary:
 	if not growth.item_available(run, id) or growth.get_item(run, id).get("content_id") != "item.explosive":
-		return Rules.result(false, "没有可用的炸药")
+		return Rules.result(false, "背包里没有炸药，可到基地制造")
 	var toss := throw_explosive(cell, run)
 	if toss["ok"]:
 		growth.consume(run, id)
 	return toss
 
 
+func bag_explosive_id(run: Dictionary) -> String:
+	for item: Dictionary in run.get("items", {}).values():
+		if item.get("content_id") == "item.explosive" and item.get("location") == "bag":
+			return String(item["id"])
+	return ""
+
+
 func throw_explosive(cell: Vector2i, run: Dictionary) -> Dictionary:
+	var result := blast_payload(cell, run)
+	if not result["ok"]:
+		return result
+	var payload: Dictionary = result["job"]
+	payload["id"] = next_id("blast")
+	jobs.append(payload)
+	visuals.pulse(payload["to"], float(Rules.BLAST["radius"]), Color("f5bc61"), tick, int(Rules.BLAST["flight"]))
+	return {"ok": true, "message": "炸药已投掷", "id": payload["id"]}
+
+
+func explosive_preview(cell: Vector2i, run: Dictionary) -> Dictionary:
+	if bag_explosive_id(run).is_empty():
+		return Rules.result(false, "背包里没有炸药，可到基地制造")
+	var result := blast_payload(cell, run)
+	if not result["ok"]:
+		return result
+	var job: Dictionary = result["job"]
+	var previous: Vector3 = job["from"]
+	var path := PackedVector3Array([previous])
+	for time: int in range(int(job["start"]) + 1, int(job["until"]) + 1):
+		var sample := blast_segment(job, previous, time)
+		previous = sample["position"]
+		path.append(previous)
+		if sample["landed"]:
+			break
+	return {"ok": true, "path": path, "impact": previous, "radius": float(Rules.BLAST["radius"])}
+
+
+func blast_payload(cell: Vector2i, run: Dictionary) -> Dictionary:
+	if float(run.get("hp", 0.0)) <= 0.0:
+		return Rules.result(false, "本次战斗已经结束")
 	if not world.inside(cell) or not world.is_explored(cell):
 		return Rules.result(false, "投掷落点必须已经探索")
 	var from := player_point(run) + Vector3.UP * 0.49
@@ -451,11 +499,8 @@ func throw_explosive(cell: Vector2i, run: Dictionary) -> Dictionary:
 		return Rules.result(false, "落点超出炸药的五格投掷范围")
 	if world.cell_kind(cell) == "water":
 		return Rules.result(false, "请选择有地面支撑的落点")
-	var payload := {"id": next_id("blast"), "kind": "blast", "from": from, "to": target, "start": tick,
-		"until": tick + int(Rules.BLAST["flight"]), "last": from}
-	jobs.append(payload)
-	visuals.pulse(target, float(Rules.BLAST["radius"]), Color("f5bc61"), tick, int(Rules.BLAST["flight"]))
-	return {"ok": true, "message": "炸药已投掷", "id": payload["id"]}
+	return {"ok": true, "job": {"kind": "blast", "from": from, "to": target, "start": tick,
+		"until": tick + int(Rules.BLAST["flight"]), "last": from}}
 
 
 func launch_ranged(from: Vector3, aim: Vector3, target: String, damage: float, shooter: String) -> void:
@@ -475,23 +520,31 @@ func projectile_position(projectile: Dictionary, time: int) -> Vector3:
 	return position
 
 
+func blast_segment(job: Dictionary, previous: Vector3, time: int) -> Dictionary:
+	var point := projectile_position(job, time)
+	var block: Dictionary = world.trace_ray(previous, point)
+	return {"position": block.get("position", point), "landed": not block.is_empty() or time >= int(job["until"])}
+
+
 func step_jobs(run: Dictionary) -> void:
 	for index: int in range(jobs.size() - 1, -1, -1):
 		var job := jobs[index]
 		var previous: Vector3 = job["last"]
+		if job["kind"] == "blast":
+			var sample := blast_segment(job, previous, tick)
+			if sample["landed"]:
+				resolve_blast(sample["position"], run)
+				jobs.remove_at(index)
+			else:
+				job["last"] = sample["position"]
+			continue
 		var aim := projectile_position(job, tick)
 		var block: Dictionary = world.trace_ray(previous, aim)
 		var collision := float(block.get("fraction", INF))
 		var finished := tick >= int(job["until"])
-		if job["kind"] == "blast":
-			if finished or collision < INF:
-				resolve_blast(block.get("position", aim), run)
-				jobs.remove_at(index)
-				continue
-		else:
-			if resolve_bolt(job, previous, aim, block, finished, run) or finished or collision < INF:
-				jobs.remove_at(index)
-				continue
+		if resolve_bolt(job, previous, aim, block, finished, run) or finished or collision < INF:
+			jobs.remove_at(index)
+			continue
 		job["last"] = aim
 
 
@@ -571,14 +624,15 @@ func roll_drop() -> float:
 	return float(drop_rng) / 4294967296.0
 
 
-func drop_fragment(run: Dictionary, position: Vector3, kind: String, source: String) -> void:
+func drop_fragment(run: Dictionary, position: Vector3, kind: String, source: String, danger: int = 1) -> void:
 	if kind == "boss.reward":
 		drop_boss_reward(run, position, source)
 		return
 	var forms := Content.FORMS.keys()
 	var selection := mini(forms.size() - 1, floori(roll_drop() * forms.size()))
-	drop_card(run, {"kind": "blueprint", "content_id": forms[selection], "source_id": "%s.combat.%s.0" % [run.get("map_instance_id", "map.local"), source],
-		"position": Rules.write_position(position), "rarity": 1})
+	var form: String = forms[selection]
+	drop_card(run, {"kind": "blueprint", "content_id": form, "source_id": "%s.combat.%s.0" % [run.get("map_instance_id", "map.local"), source],
+		"position": Rules.write_position(position), "rarity": Content.reward_rarity(form, danger)})
 
 
 func drop_boss_reward(run: Dictionary, position: Vector3, source: String) -> void:
@@ -591,7 +645,7 @@ func drop_boss_reward(run: Dictionary, position: Vector3, source: String) -> voi
 		if kind.is_empty():
 			continue
 		drop_card(run, {"kind": kind, "content_id": id, "source_id": "%s.combat.%s.%d" % [run.get("map_instance_id", "map.local"), source, index],
-			"position": Rules.write_position(position + Vector3(float(index) * 0.11, 0.0, 0.0)), "rarity": 1})
+			"position": Rules.write_position(position + Vector3(float(index) * 0.11, 0.0, 0.0)), "rarity": Content.reward_rarity(id, 4)})
 	if not run.has("consumed_sites"):
 		run["consumed_sites"] = {}
 	run["consumed_sites"][site_id] = true
@@ -707,4 +761,4 @@ func unpack(value: Variant) -> Variant:
 		for entry: Variant in value:
 			result.append(unpack(entry))
 		return result
-	return valu
+	return value

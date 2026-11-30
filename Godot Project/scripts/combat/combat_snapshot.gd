@@ -133,10 +133,10 @@ static func valid_unit(value: Variant) -> bool:
 	var coords: Vector3 = Rules.read_position(row["position"]["@position"])
 	if Vector2i(floori(coords.x), floori(coords.z)) != Rules.read_cell(row["cell"]["@cell"]):
 		return false
-	for key: String in ["alarm", "event_goal", "rival_point"]:
+	for key: String in ["alarm", "event_goal", "rival_point", "move_to"]:
 		if row.has(key) and not position(row[key]):
 			return false
-	for key: String in ["alarm_until", "carry_until", "rival_seen"]:
+	for key: String in ["alarm_until", "carry_until", "rival_seen", "move_wait"]:
 		if row.has(key) and not integer(row[key], -MAX_TICK, MAX_TICK):
 			return false
 	if row.has("charge"):

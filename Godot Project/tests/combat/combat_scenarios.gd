@@ -4,6 +4,7 @@ const World := preload("res://scripts/world/world.gd")
 const Combat := preload("res://scripts/combat/combat.gd")
 const Growth := preload("res://scripts/progression/progression.gd")
 const Rules := preload("res://scripts/combat/combat_rules.gd")
+const AlertQueue := preload("res://scripts/combat/alerts.gd")
 
 var failures: int = 0
 var checks: int = 0
@@ -58,6 +59,9 @@ func run_scenarios() -> void:
 	test_boss_attack_and_reward()
 	test_breacher_and_demon_attacks()
 	test_demon_entry_relocation()
+	test_restored_perception_phases()
+	test_combat_alert_priority()
+	test_recycled_effects()
 	measure_starting_camp_route()
 	test_legal_camp_approach()
 	print("COMBAT_SCENARIOS ", {"checks": checks, "failures": failures})
@@ -227,6 +231,12 @@ func test_weapon_transactions() -> void:
 			var bag: Array = run["items"].values().filter(func(item: Dictionary) -> bool: return item.get("content_id") == "item.explosive" and item.get("location") == "bag")
 			check(bag.size() == 1, "A crafted explosive has one physical bag position.")
 			var aim := field.cell_at(field.spawn_position()) + Vector2i.RIGHT * 2
+			var before := combat.serial
+			var preview := combat.explosive_preview(aim, run)
+			check(preview["ok"] and preview["path"].size() > 1 and preview["path"][-1].is_equal_approx(preview["impact"]) and preview["radius"] == 1.5,
+				"The explosive preview uses its actual traced path and impact radius.")
+			check(combat.serial == before and combat.jobs.is_empty() and not combat.bag_explosive_id(run).is_empty(),
+				"Previewing a throw consumes nothing and leaves no projectile or generated identity.")
 			var tossed := combat.command("throw_explosive", aim, run)
 			check(tossed["ok"] and combat.jobs.size() == 1 and not combat.command("throw_explosive", aim, run)["ok"],
 				"A successful throw consumes the one item and creates exactly one flight.")
@@ -261,6 +271,11 @@ func test_tower_groups_and_contact() -> void:
 			var index := 0
 			for offset: Vector2i in pair[1]:
 				var card := {"kind": "module", "content_id": "module." + String(pair[0]), "id": "fixture.%s.%d" % [pair[0], index], "tower_id": tower["id"]}
+				var preview: Dictionary = combat.structures.module_placement_preview(tower_cell + offset, card)
+				if index == 3:
+					var expected := "square" if pair[0] == "fire" else "line"
+					check(preview.get("shape") == expected and preview.get("host_cell") == tower_cell and preview.get("cells", []).size() == 4
+						and not combat.structures.modules.has(tower_cell + offset), "Completing the module group previews the same shape without occupying its tile.")
 				var installed := combat.apply_card(tower_cell + offset, card, run)
 				check(installed["ok"], "A visible free cell accepts module %s at %s: %s" % [pair[0], tower_cell + offset, installed.get("reason", "")])
 				index += 1
@@ -426,9 +441,17 @@ func test_breacher_and_demon_attacks() -> void:
 	var sapper: Dictionary = combat.forces.spawn_enemy("sapper", "pioneer", "incursion", initial, "fixture.breach")
 	if not sapper.is_empty():
 		sapper["event_goal"] = target_pos
-	advance(session, 220)
+	var maximum := 0.0
+	if not sapper.is_empty():
+		var prior: Vector3 = sapper["position"]
+		for ordinal: int in 220:
+			advance(session, 1)
+			var next: Vector3 = sapper["position"]
+			maximum = maxf(maximum, prior.distance_to(next))
+			prior = next
 	check(not sapper.is_empty() and field.cell_kind(target) == "ground" and run["gold"] == 0.0 and combat.metrics_snapshot().get("soil_destroyed", 0) == 1,
 		"A live sapper performs the dig windups and excavates one reachable cell without mine payout.")
+	check(maximum > 0.0 and maximum <= 0.06, "An actual sapper advances through the excavated face in bounded substeps.")
 	dispose(session)
 
 	session = make_session()
@@ -472,4 +495,100 @@ func test_demon_entry_relocation() -> void:
 		var saved := JSON.parse_string(JSON.stringify(combat.snapshot())) as Dictionary
 		check(combat.restore(saved) and combat.wave_status("demon")["next_at"] == 500, "The re-warning persists its original deadline through JSON save.")
 		advance(session, 1)
-		var after := com
+		var after := combat.wave_status("demon")
+		check(after["spawned"] == 1 and after["cell"] == entries[1] and after["id"] == before["id"], "The one actual demon arrives at the advertised alternate cell.")
+		check(not combat.redirect_demon(blocked, 1000), "A born demon cannot be relocated or duplicated.")
+	dispose(session)
+
+
+func test_restored_perception_phases() -> void:
+	var session := make_session()
+	var combat: Combat = session["combat"]
+	for unit: Dictionary in combat.forces.units.values():
+		unit["next_look"] = 0
+	var saved := JSON.parse_string(JSON.stringify(combat.snapshot())) as Dictionary
+	check(combat.restore(saved), "An older checkpoint can contain simultaneous overdue sight checks.")
+	advance(session, 1)
+	var phases: Dictionary = {}
+	for unit: Dictionary in combat.forces.units.values():
+		if not unit["sleeping"]:
+			var phase := int(unit["next_look"]) % Rules.VISION_TICKS
+			phases[phase] = true
+	check(phases.size() >= Rules.VISION_TICKS / 2, "Restored sight checks rejoin their individual fixed phases in one tick.")
+	dispose(session)
+
+
+func test_combat_alert_priority() -> void:
+	var session := make_session()
+	var field: World = session["world"]
+	var combat: Combat = session["combat"]
+	var run: Dictionary = session["run"]
+	var origin := field.spawn_position()
+	var spawn := field.cell_at(origin)
+	var walls: Array[String] = []
+	var cells: Array[Vector2i] = [spawn + Vector2i.LEFT, spawn + Vector2i.RIGHT]
+	for cell: Vector2i in cells:
+		if field.cell_kind(cell) == "soil":
+			field.dig(cell, 100.0, "horde")
+	field.tick_visibility(origin, 8.0, run["tick"])
+	run["gold"] = 15
+	for cell: Vector2i in cells:
+		var placed := combat.command("build_wall", cell, run)
+		if placed["ok"]:
+			walls.append(placed["id"])
+	check(walls.size() == 2, "Two legal walls sit at separate threatened positions.")
+	if walls.size() == 2:
+		combat.structures.damage(walls[0], 1.0, run)
+		combat.structures.damage(walls[0], 1.0, run)
+		combat.structures.damage(walls[1], 1.0, run)
+		var west := combat.pop_alert()
+		var east := combat.pop_alert()
+		check(west.get("kind") == "wall_under_attack" and west.get("direction") == "西" and west.get("count") == 2
+			and east.get("kind") == "wall_under_attack" and east.get("direction") == "东" and east.get("count") == 1,
+			"Repeated nearby contact merges by position while a second wall stays independently reportable.")
+		combat.structures.damage(walls[0], 100.0, run)
+		combat.structures.damage(walls[1], 100.0, run)
+	combat.alert(run, "evacuation_arrived", origin, "直升机抵达")
+	combat.credit(run, 1.0, "production")
+	run["hp"] = 4.0
+	combat.damage_player(1.0, origin + Vector3.RIGHT, run, "soldier")
+	var critical := combat.pop_alert(41)
+	check(critical.get("kind") == "player_low" and critical.get("priority") == 50 and not critical.has("key"),
+		"Real critical damage takes priority and exposes only a coarse direction.")
+	check(combat.pop_alert(51).is_empty(), "A current critical alert prevents all lower notices from preempting it.")
+	if walls.size() == 2:
+		var west := combat.pop_alert(40)
+		var east := combat.pop_alert(40)
+		check(west.get("kind") == "wall_breached" and east.get("kind") == "wall_breached" and west.get("id") != east.get("id")
+			and run.get("structure_losses", {}).get("wall") == 2, "Simultaneous genuine breaches retain separate FIFO alerts and loss accounting.")
+	check(combat.pop_alert().get("kind") == "evacuation_arrived" and combat.pop_alert().get("kind") == "gain", "Evacuation precedes ordinary income.")
+	var snapshot := combat.snapshot()
+	check(not snapshot.has("alerts") and not run.has("combat_alert"), "Transient presentation alerts leave the checkpoint schema unchanged.")
+	var queue := AlertQueue.new()
+	for index: int in AlertQueue.CAPACITY + 3:
+		queue.post("gain", Vector2i(index, 0), 0, "金币已入账", "")
+	queue.post("base_lost", Vector2i.ONE, 0, "基地停产", "东")
+	check(queue.queue.size() == AlertQueue.CAPACITY and queue.pop(0, 30).get("kind") == "base_lost", "High urgency can evict a low-priority entry in a full bounded queue.")
+	queue.post("ranged_windup", Vector2i.ONE, 0, "远程敌人正在瞄准", "东")
+	check(queue.pop(120, 31).is_empty(), "An obsolete projectile warning expires while lower alerts wait.")
+	dispose(session)
+
+
+func test_recycled_effects() -> void:
+	var session := make_session()
+	var field: World = session["world"]
+	var combat: Combat = session["combat"]
+	var origin := field.spawn_position()
+	var fx = combat.visuals
+	fx.pulse(origin, 0.4, Color.ORANGE, 0, 1)
+	fx.damage_text(origin, 1.0, 0, Color.WHITE)
+	var first: MeshInstance3D = fx.effects[0]["node"]
+	var label: Label3D = fx.floaters[field.cell_at(origin)]["node"]
+	advance(session, 40)
+	fx.advance_effects()
+	check(not first.visible and not label.visible, "Expired transient records hide their reusable visuals.")
+	fx.tracer(origin, origin + Vector3.RIGHT * 0.3, Color.YELLOW, 40, 5)
+	fx.damage_text(origin, 2.0, 40, Color.WHITE)
+	check(fx.effects[0]["node"] == first and fx.floaters[field.cell_at(origin)]["node"] == label and label.text == "2"
+		and first.visible and label.visible, "New effects reuse available nodes and reset their presentation.")
+	dispose(session)

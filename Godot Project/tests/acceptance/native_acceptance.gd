@@ -66,8 +66,10 @@ func _run() -> void:
 			await screen_targeting()
 		else:
 			replay()
+	if is_instance_valid(game.field_feedback) and is_instance_valid(game.field_feedback.player):
+		game.field_feedback.player.stop()
 	close_game()
-	await process_frame
+	await create_timer(.08).timeout
 	print("NATIVE_ACCEPTANCE checks=", checks, " failures=", failures)
 	quit(1 if failures > 0 else 0)
 
@@ -270,6 +272,10 @@ func screen_targeting() -> void:
 	if not check(banner.is_finite() and root.get_visible_rect().has_point(screen) and target.is_finite()
 		and game.world.cell_at(target) == game.world.cell_at(camp), "the projected visible camp banner resolves to the camp's actual ground lane"):
 		return
+	game.select_mode("explosive_target")
+	var charge_target: Vector3 = game.resolve_aim(screen)
+	check(charge_target.is_finite() and game.world.cell_at(charge_target) == game.world.cell_at(camp), "explosive targeting resolves the same visible banner through the natural camera")
+	game.select_mode("fire")
 	var before: float = game.run.camp_hp
 	game.aim = target
 	game.firing = true

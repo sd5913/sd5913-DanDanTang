@@ -25,6 +25,7 @@ func _run() -> void:
 	_known_random_vectors()
 	_layout_matrix(world)
 	_terrain_and_fog(world)
+	_local_visibility(world)
 	_height_and_rays(world)
 	_previous_recipe(world)
 	_shared_navigation()
@@ -189,6 +190,114 @@ func _height_and_rays(world: World) -> void:
 	var point := world.pick_surface(ray_top + Vector3.UP * 4.0, Vector3.DOWN)
 	_check(world.cell_at(point) == FIRST_ORE and is_equal_approx(point.y, ray_top.y), "pointer snaps to exact existing soil top")
 	_check(not world.pick_surface(Vector3(-15, 6, 2), Vector3.DOWN).is_finite(), "pointer misses outside map")
+
+
+func _local_visibility(world: World) -> void:
+	world.setup(12, 1)
+	var spawn := world.spawn_position()
+	var north := world.north_position()
+	var far_ore := _find_grade(world, 4)
+	var remote_base := world.cell_at(north) + Vector2i.RIGHT
+	var remote_target := remote_base + Vector2i.RIGHT
+	const RADIUS := 6.5
+	world.tick_visibility(spawn, RADIUS, 1)
+	var revision := world.visibility_revision
+	var terrain := world.terrain_revision
+
+	var remote_break := world.dig(far_ore, world.soil_hp(far_ore), "horde")
+	var memory_before := world.minimap_snapshot()
+	world.set_building(remote_base, "remote.base", true, true)
+	world.tick_visibility(spawn, RADIUS, 2)
+	_check(remote_break.destroyed and world.terrain_revision == terrain + 2 and world.visibility_revision == revision,
+		"remote actual excavation and opaque structure affect terrain but skip unrelated sight")
+	_check(memory_before == world.minimap_snapshot(), "remote changes do not expose fog memory")
+	world.clear_building(remote_base, "remote.base")
+	world.tick_visibility(spawn, RADIUS, 3)
+	_check(world.visibility_revision == revision, "removing a remote opaque structure skips unrelated sight")
+
+	var initial_kind: PackedByteArray = world.minimap_snapshot().kind
+	var nearby_ore := Layout.index(FIRST_ORE)
+	world.dig(FIRST_ORE, 1.0, "player")
+	world.tick_visibility(spawn, RADIUS, 4)
+	_check(world.visibility_revision == revision and initial_kind[nearby_ore] == Layout.Terrain.SOIL,
+		"partial damage changes neither a blocking column nor its observed kind")
+	var nearby_break := world.dig(FIRST_ORE, 4.0, "player")
+	world.tick_visibility(spawn, RADIUS, 5)
+	_check(nearby_break.destroyed and world.visibility_revision == revision + 1 and
+		world.is_cell_visible(FIRST_ORE) and world.minimap_snapshot().kind[nearby_ore] == Layout.Terrain.GROUND,
+		"destroying observed soil refreshes sight and replaces its minimap memory with ground")
+
+	var near_base := Vector2i(32, 122)
+	var local_target := near_base + Vector2i.RIGHT
+	_check(world.is_cell_visible(local_target), "local opacity fixture begins with a visible target")
+	revision = world.visibility_revision
+	world.set_building(near_base, "near.base", true, false)
+	world.tick_visibility(spawn, RADIUS, 6)
+	_check(world.visibility_revision == revision and world.is_cell_visible(local_target) and not world.is_walkable(near_base),
+		"movement-only structure changes leave sight current")
+	world.set_building(near_base, "near.base", true, true)
+	world.tick_visibility(spawn, RADIUS, 7)
+	_check(world.visibility_revision == revision + 1 and not world.is_cell_visible(local_target) and
+		world.is_explored(local_target), "opaque base hides its far side and preserves prior memory")
+	world.clear_building(near_base, "near.base")
+	world.tick_visibility(spawn, RADIUS, 8)
+	_check(world.visibility_revision == revision + 2 and world.is_cell_visible(local_target),
+		"removing local occlusion reveals the former far side")
+
+	world.reveal_area(north, 3.5, 40)
+	world.tick_visibility(spawn, RADIUS, 9)
+	revision = world.visibility_revision
+	_check(world.is_cell_visible(remote_target), "a live lookout opens its separate sight disk")
+	world.set_building(remote_base, "remote.base", true, true)
+	world.tick_visibility(spawn, RADIUS, 10)
+	_check(world.visibility_revision == revision + 1 and not world.is_cell_visible(remote_target),
+		"remote opaque base invalidates a live lookout disk")
+	world.clear_building(remote_base, "remote.base")
+	world.tick_visibility(spawn, RADIUS, 11)
+	_check(world.visibility_revision == revision + 2 and world.is_cell_visible(remote_target),
+		"clearing lookout obstruction restores the far side")
+
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(world.snapshot()))
+	_check(world.restore(saved), "local invalidation fixture saves a live lookout")
+	world.tick_visibility(spawn, RADIUS, 39)
+	_check(world.is_cell_visible(remote_target), "restored lookout stays active for its final tick")
+	world.tick_visibility(spawn, RADIUS, 40)
+	_check(not world.is_cell_visible(remote_target) and world.is_explored(remote_target),
+		"restored lookout expires at the original tick and preserves exploration")
+	revision = world.visibility_revision
+	world.set_building(remote_base, "remote.base", true, true)
+	world.tick_visibility(spawn, RADIUS, 41)
+	_check(world.visibility_revision == revision, "an expired lookout disk no longer causes invalidation")
+	world.tick_visibility(spawn + Vector3.RIGHT * 0.1, RADIUS, 42)
+	_check(world.visibility_revision == revision, "subthreshold movement preserves the previous sample")
+	var moved := spawn + Vector3.RIGHT * 0.25
+	world.tick_visibility(moved, RADIUS, 43)
+	_check(world.visibility_revision == revision + 1, "accumulated movement refreshes the player disk")
+	_check_sight_matches_rays(world, moved, RADIUS, 44)
+	var ramp := _route_cell(world, "highland", 107)
+	_check_sight_matches_rays(world, world.center(ramp) + Vector3(0.11, 0.08, -0.08), RADIUS, 45)
+	var water := _find_kind(world, "water")
+	_check_sight_matches_rays(world, world.center(water + Vector2i.UP), RADIUS, 46)
+
+
+func _check_sight_matches_rays(world: World, origin: Vector3, radius: float, tick: int) -> void:
+	world.tick_visibility(origin, radius, tick)
+	var eye := origin + Vector3.UP * 0.72
+	var observer := Vector2(eye.x, eye.z)
+	var around := world.cell_at(origin)
+	var extent := ceili(radius) + 1
+	for z in range(around.y - extent, around.y + extent + 1):
+		for x in range(around.x - extent, around.x + extent + 1):
+			var cell := Vector2i(x, z)
+			if not world.inside(cell):
+				continue
+			var expected := false
+			if observer.distance_squared_to(Vector2(x + 0.5, z + 0.5)) <= radius * radius:
+				var surface := world.surface_center(cell) + Vector3.UP * 0.08
+				var trace := world.trace_ray(eye, surface)
+				expected = trace.is_empty() or trace.cell == cell
+			_check(world.is_cell_visible(cell) == expected,
+				"fog matches the shared 3D ray from %s to %s" % [str(around), str(cell)])
 
 
 func _find_grade(world: World, grade: int) -> Vector2i:

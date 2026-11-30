@@ -45,7 +45,7 @@ def summarize(rows):
             if delta > 16670:
                 spike = {"timestamp_us": now, "duration_ms": delta/1000}
                 for key in ("simulation_us", "live_entities", "nav_us", "combat_us", "render_cpu_us",
-                            "render_gpu_us", "engine_physics_us", "draw_calls", "simulation_tick"):
+                            "render_gpu_us", "engine_physics_us", "draw_calls", "simulation_tick", "observer_us", "hud_us"):
                     if key in row:
                         spike[key] = int(row[key])
                 spikes.append(spike)

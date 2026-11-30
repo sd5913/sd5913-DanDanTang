@@ -56,6 +56,8 @@ def measure(play,seconds):
             play.record("load progress",state)
         if ticks>=seconds*100:
             play.record("normal clock workload interval complete",state)
+            play.key(0x1B)
+            play.wait(lambda row:row.get("paused",False),"measurement finished before screenshot and closing save")
             play.screenshot("load")
             return {"result":"interval_complete","ticks":ticks,"wall_seconds":time.monotonic()-began,
                     "hp":state["hp"],"phase":state["phase"],"events":state["events"],"combat":state["combat"]}
@@ -85,7 +87,7 @@ if __name__=="__main__":
     parser.add_argument("--seconds",type=int,default=120)
     args=parser.parse_args()
     clone_test_fixture(args.source,args.profile)
-    game=Play(args.exe,args.evidence,args.profile,"1920x1080",args.evidence/(args.profile+".csv"))
+    game=Play(args.exe,args.evidence,args.profile,"1920x1080",args.evidence/(args.profile+".csv"),measure_load=True)
     try:
         result=measure(game,args.seconds)
         print(json.dumps(result,ensure_ascii=False))

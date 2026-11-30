@@ -7,6 +7,7 @@ The generator writes a standard FIELD save through the native Store and reopens 
 | `baseline` | The ordinary opening with early-map fog, zero gold, distant patrols, and the dormant warden. |
 | `raid50` | Fifty real garrison members ready to depart at the next combat step. Native reserve production and mixed patrols continue after launch. A wall and three towers support a close-range assault. |
 | `hold150` | All 120 seconds remain on the live defense clock. The garrison has released 50 and the field starts with 150 active enemies plus the dormant warden. The first main-wave unit has spawned and the finite queue continues. One pioneer is at the western soil gate, with a real tower on the gate's support. The landing area has ranged enemies, walls, and towers with gold splash, wood healing, and water slow. |
+| `hold120` | The same enemy roster and full defense clock with a reinforced line of 11 towers. The fortress uses existing research levels and purchased walls. One normal sapper hit remains on the western gate after staged damage. Use this load for the continuous hold measurement. |
 | `cap200` | The same defense later in the wave with 200 living entities, including the reserved demon and dormant warden. The fixture stages one extra patrol beyond the normal 138-unit ordinary quota to exercise the engine-wide cap. Both horde queues contain their full finite production allotments. |
 
 The fixture prepares enemy positions, an isolated run budget, knowledge, legal research levels, and elapsed setup time. It builds the actual structures and crafts and deploys their items through normal rules. These are controlled load samples. Progression from zero resources, the live five-minute demon wait, and long-campaign verification use separate runs. A 300-living profile exceeds the released snapshot and spawn limits.
@@ -21,7 +22,7 @@ $source = (Resolve-Path -LiteralPath 'Godot Project').Path
 $evidence = (Resolve-Path -LiteralPath '.estd-private/godot-full-01/evidence').Path
 $tag = 'perf_hold_r1'
 $manifest = Join-Path $evidence 'perf-fixture-hold-r1.json'
-& $engine --headless --path $source --script res://tests/performance/make_fixture.gd -- "--test-profile=$tag" '--workload=hold150' "--manifest=$manifest"
+& $engine --headless --path $source --script res://tests/performance/make_fixture.gd -- "--test-profile=$tag" '--workload=hold120' "--manifest=$manifest"
 ```
 
 Expect exit code 0 and `PERFORMANCE_FIXTURE_READY`. Run the matching Windows Release with the profile tag and a fresh capture destination, then choose Continue.

@@ -28,7 +28,9 @@ func _run() -> void:
 		quit(0 if acquired == (args[0] == "lock-abandoned") else 1)
 		return
 	_research()
+	_research_without_delivery()
 	_inventory()
+	_rewards_and_ground_info()
 	_discovery_and_archive()
 	_weapon_trials()
 	_warehouse()
@@ -111,6 +113,44 @@ func _inventory() -> void:
 	_check(not _collect(run, profile, capacity.id).ok, "loaded box cannot be nested or claimed")
 	_check(_cmd("container_take", {"id": flare.id, "container_id": capacity.id}, run, profile).ok, "retrieve same item from nearby container")
 	_check(_collect(run, profile, capacity.id).ok and capacity.location == "bag", "empty container can be picked back up")
+
+
+func _research_without_delivery() -> void:
+	var profile := _profile()
+	var run := _new_run(profile)
+	run.gold = 100
+	profile.knowledge["element.earth"] = {"a": true, "b": true, "c": true, "d": true}
+	var purchase := _cmd("research_buy", {"pool": "defense", "base_available": true}, run, profile)
+	_check(purchase.ok and run.gold == 50, "an adjacent working base can roll attribute research without a physical delivery tile")
+	for option: Dictionary in run.research.pools.tower.pending:
+		_check(not option.has("content_id"), "blocked delivery excludes physical awards from this roll")
+	for id: String in Content.POOLS.player:
+		var choice: Dictionary = Content.RESEARCH[id]
+		if not String(choice.stat).is_empty():
+			run.stats[choice.stat] = choice.cap
+	var rng: int = run.research.rng
+	var missing_drop := _cmd("research_buy", {"pool": "player", "base_available": true}, run, profile)
+	_check(not missing_drop.ok and run.research.rng == rng and run.gold == 50,
+		"a physical-only pool requires actual delivery without payment or RNG movement")
+
+
+func _rewards_and_ground_info() -> void:
+	var profile := _profile()
+	var run := _new_run(profile)
+	for sample: Array in [[1, Vector2i(1, 1)], [2, Vector2i(1, 2)], [3, Vector2i(1, 2)], [4, Vector2i(2, 2)]]:
+		var danger := int(sample[0])
+		var id := "form.shotgun"
+		var item := _drop(run, id, "rarity.%d" % danger, {"rarity": Content.reward_rarity(id, danger)})
+		var footprint: Vector2i = sample[1]
+		var detail := growth.ground_item_info(item, run, profile)
+		_check(Pack.dimensions(item) == footprint and detail.contains("%d×%d" % [footprint.x, footprint.y])
+			and detail.contains("永久 0/4") and detail.contains("本次 0/4"), "source danger %d controls physical shape and display" % danger)
+	_check(Content.reward_rarity("item.signal", 4) == 1, "source danger does not resize ordinary consumables")
+	var component := _drop(run, "blueprint.smg.i", "inspect.part")
+	_check(growth.ground_item_info(component, run, profile).contains("试用冲锋枪"), "new component shows immediate trial")
+	_collect(run, profile, component.id)
+	_cmd("item_drop", {"id": component.id}, run, profile)
+	_check(growth.ground_item_info(component, run, profile).contains("此来源试用已领"), "re-pick inspection does not promise repeat ammo")
 
 
 func _discovery_and_archive() -> void:

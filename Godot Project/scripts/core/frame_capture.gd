@@ -13,6 +13,10 @@ var count:=0
 var last_logic:=0
 var last_nav:=0
 var last_combat:=0
+var last_observer:=0
+var last_hud:=0
+var observer_us:=PackedInt32Array()
+var hud_us:=PackedInt32Array()
 var nav_us:=PackedInt32Array()
 var combat_us:=PackedInt32Array()
 var cpu_render_us:=PackedInt32Array()
@@ -42,6 +46,8 @@ func grow_buffers(capacity:int) -> void:
 	node_count.resize(capacity)
 	nav_us.resize(capacity)
 	combat_us.resize(capacity)
+	observer_us.resize(capacity)
+	hud_us.resize(capacity)
 	cpu_render_us.resize(capacity)
 	gpu_render_us.resize(capacity)
 	physics_us.resize(capacity)
@@ -58,6 +64,10 @@ func record_drawn_frame() -> void:
 	last_logic=0
 	nav_us[count]=last_nav
 	combat_us[count]=last_combat
+	observer_us[count]=last_observer
+	hud_us[count]=last_hud
+	last_observer=0
+	last_hud=0
 	last_nav=0
 	last_combat=0
 	var viewport:RID=host.get_viewport().get_viewport_rid()
@@ -93,9 +103,9 @@ func flush() -> void:
 	if not f:
 		push_error("Frame capture write failed: "+error_string(FileAccess.get_open_error()))
 		return
-	f.store_line("time_us,drawn_frame,field,simulation_us,live_entities,engine_static_mb,nodes,nav_us,combat_us,render_cpu_us,render_gpu_us,engine_physics_us,draw_calls,simulation_tick")
+	f.store_line("time_us,drawn_frame,field,simulation_us,live_entities,engine_static_mb,nodes,nav_us,combat_us,render_cpu_us,render_gpu_us,engine_physics_us,draw_calls,simulation_tick,observer_us,hud_us")
 	for i in count:
-		f.store_line("%d,%d,%d,%d,%d,%.2f,%d,%d,%d,%d,%d,%d,%d,%d"%[stamps[i],frames[i],segments[i],logic_us[i],entities[i],memory_mb[i],node_count[i],nav_us[i],combat_us[i],cpu_render_us[i],gpu_render_us[i],physics_us[i],calls[i],simulated_ticks[i]])
+		f.store_line("%d,%d,%d,%d,%d,%.2f,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d"%[stamps[i],frames[i],segments[i],logic_us[i],entities[i],memory_mb[i],node_count[i],nav_us[i],combat_us[i],cpu_render_us[i],gpu_render_us[i],physics_us[i],calls[i],simulated_ticks[i],observer_us[i],hud_us[i]])
 	f.close()
 	var notes:=FileAccess.open(target+".events.json",FileAccess.WRITE)
 	if notes: notes.store_string(JSON.stringify(annotations))

@@ -19,6 +19,7 @@ var hud_stats:Label
 var objective:Label
 var contextual:Label
 var feedback:Label
+var alert_line:Label
 var map:Control
 var panels
 var notice_left:=0.0
@@ -180,6 +181,13 @@ func setup(h:Node,panel_script:Script) -> void:
 	button(bar,"信号",func():host.perform("signal",{}))
 	abort_button=button(bar,"中止航班",func():host.perform("abort_flight",{}))
 	button(bar,"暂停",func():host.perform("pause",{}))
+	alert_line=label(field,"",23,Color("#ffb28d"))
+	alert_line.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	alert_line.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	alert_line.offset_left=-470
+	alert_line.offset_right=470
+	alert_line.offset_top=93
+	alert_line.offset_bottom=141
 	feedback=label(root,"",23,AMBER)
 	feedback.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 	feedback.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
@@ -293,6 +301,7 @@ func sync() -> void:
 func refresh() -> void:
 	if not field.visible or host.run.is_empty():
 		return
+	var started:int=Time.get_ticks_usec() if host.capture else 0
 	var r:Dictionary=host.run
 	abort_button.visible=host.events.s.get("flight","") in ["DEFENDING","BOARDING_WINDOW"]
 	var slot:String=str(r.get("weapon_slot",1))
@@ -307,6 +316,7 @@ func refresh() -> void:
 	map.pull()
 	if panels.visible:
 		panels.refresh()
+	if started: host.capture.last_hud+=Time.get_ticks_usec()-started
 
 func _process(delta:float) -> void:
 	if not host:

@@ -1,7 +1,8 @@
 extends RefCounted
 
 const Rules := preload("res://scripts/combat/combat_rules.gd")
-const MOVE_TICKS := 4
+const PLAN_TICKS := 4
+const MAX_MOTION_STEP := 0.0599
 const MAX_BLOCKER_CACHE := 512
 
 var game
@@ -149,7 +150,7 @@ func spawn_enemy(kind: String, source: String, duty: String, position: Vector3, 
 		"position": position, "home": position, "cell": cell, "hp": max_health, "max_hp": max_health, "base_hp": base_health,
 		"boosted": boosted, "born": game.tick, "serial": ordinal, "value": mini(3, int(def["gold"])),
 		"observed": -Rules.MEMORY_TICKS * 10, "last_seen": position, "visible_at": -1, "noticed": -1, "anger": false,
-		"next_look": game.tick + ordinal % Rules.VISION_TICKS, "last_strike": -10000, "player_hits": 0,
+		"next_look": game.tick + posmod(ordinal - int(game.tick), Rules.VISION_TICKS), "last_strike": -10000, "player_hits": 0,
 		"target": "", "goal": position, "route_index": 0, "patrol_wait": game.tick,
 		"recover_until": 0, "swing": {}, "slow_until": 0, "fire_next": -1, "fire_until": -1,
 		"search_index": 0, "searching": false, "fear_until": 0, "carry": "", "siege": "", "phase": "sleeping" if sleeping else "active"}
@@ -574,8 +575,12 @@ func step_unit(unit: Dictionary, run: Dictionary) -> void:
 		step_charge(unit, run)
 		return
 	if t >= int(unit["next_look"]):
-		observe(unit, run)
-		unit["next_look"] = t + Rules.VISION_TICKS
+		# Fixed per-unit phases keep overdue and restored sight checks spread across ticks.
+		var delay := posmod(int(unit["serial"]) - t, Rules.VISION_TICKS)
+		if delay == 0:
+			observe(unit, run)
+			delay = Rules.VISION_TICKS
+		unit["next_look"] = t + delay
 	var swing: Dictionary = unit["swing"]
 	if not swing.is_empty():
 		if t >= int(swing["at"]):
@@ -590,7 +595,8 @@ func step_unit(unit: Dictionary, run: Dictionary) -> void:
 		unit["phase"] = "recover"
 		return
 	# Spaced approach decisions preserve immediate resolution for active swings and held contact.
-	if (t + int(unit["serial"])) % MOVE_TICKS != 0 and not bool(unit.get("holds_target", false)):
+	if (t + int(unit["serial"])) % PLAN_TICKS != 0 and not bool(unit.get("holds_target", false)):
+		apply_motion(unit, run)
 		return
 	var self_defense := int(unit["player_hits"]) >= 2 and t - int(unit["last_strike"]) <= Rules.SELF_DEFENSE_TICKS
 	var target: Dictionary = chosen_target(unit, self_defense)
@@ -603,6 +609,7 @@ func step_unit(unit: Dictionary, run: Dictionary) -> void:
 		var holding := perform_target(unit, target, run)
 		unit["holds_target"] = holding
 		if holding:
+			unit.erase("move_to")
 			return
 	if unit["kind"] in ["boss", "demon"]:
 		unit["phase"] = "approach"
@@ -656,7 +663,7 @@ func observe(unit: Dictionary, run: Dictionary) -> void:
 		var bcell: Vector2i = building["cell"]
 		if building["support"] == "soil" and unit["kind"] != "ranged":
 			continue
-		var target := structure_aim(unit, building, from)
+		var target := structure_aim(unit, building, from, Rules.VISION_RADIUS * Rules.VISION_RADIUS)
 		var gap := from.distance_squared_to(target)
 		if gap < distance and gap <= Rules.VISION_RADIUS * Rules.VISION_RADIUS and visible_structure(from, target, bcell, String(building["kind"])):
 			unit["siege"] = building["id"]
@@ -863,7 +870,7 @@ func visible_structure(from: Vector3, target: Vector3, cell: Vector2i, kind: Str
 	return game.world.clear_ray(from, target)
 
 
-func structure_aim(unit: Dictionary, structure: Dictionary, from: Vector3) -> Vector3:
+func structure_aim(unit: Dictionary, structure: Dictionary, from: Vector3, max_distance_squared: float = INF) -> Vector3:
 	var point: Vector3 = game.world.center(structure["cell"]) + Vector3.UP * 0.43
 	if structure["support"] != "soil":
 		return point
@@ -873,7 +880,7 @@ func structure_aim(unit: Dictionary, structure: Dictionary, from: Vector3) -> Ve
 	var seen := Rules.DEFAULT_POSE
 	for muzzle: Vector3 in structure["muzzles"]:
 		var gap := from.distance_squared_to(muzzle)
-		if gap < best and game.world.clear_ray(from, muzzle):
+		if gap <= max_distance_squared and gap < best and game.world.clear_ray(from, muzzle):
 			best = gap
 			seen = muzzle
 	return seen
@@ -891,6 +898,7 @@ func start_attack(unit: Dictionary, kind: String, id: String, point: Vector3, ce
 	if kind in ["ranged", "major"]:
 		windup = int(data["windup"])
 	unit["swing"] = {"kind": kind, "id": id, "at": game.tick + windup, "point": point, "cell": cell, "slot": key, "size": size}
+	unit.erase("move_to")
 	if kind == "soil" or (kind == "structure" and unit["kind"] == "heavy"):
 		game.visuals.pulse(point, 0.32, Color(1.0, 0.47, 0.22), game.tick, windup)
 	return true
@@ -1040,21 +1048,19 @@ func lane_contact(a: Vector3, b: Vector3, point: Vector3, width: float) -> bool:
 
 func move_towards(unit: Dictionary, goal: Vector3, run: Dictionary) -> void:
 	var serial := int(unit["serial"])
-	if (game.tick + serial) % MOVE_TICKS != 0 or game.tick < int(unit.get("move_wait", 0)):
-		return
+	if (game.tick + serial) % PLAN_TICKS == 0 and game.tick >= int(unit.get("move_wait", 0)):
+		plan_motion(unit, goal, run, serial)
+	apply_motion(unit, run)
+
+
+func plan_motion(unit: Dictionary, goal: Vector3, run: Dictionary, serial: int) -> void:
+	unit.erase("move_to")
 	var position: Vector3 = unit["position"]
 	var from_cell: Vector2i = unit["cell"]
 	var target: Vector2i = game.world.cell_at(goal)
 	if not game.world.inside(target) or Rules.planar_distance_squared(position, goal) < 0.0036:
 		return
 	var def: Dictionary = Rules.ENEMIES[unit["kind"]]
-	var speed := float(def["speed"])
-	if unit["anger"]:
-		speed *= 2.0
-	if game.tick < int(unit["slow_until"]):
-		speed *= Rules.WATER_MULTIPLIER
-	if unit["duty"] == "carrying":
-		speed *= 0.60
 	var dig := float(def["dig"])
 	var dig_dps := dig * 100.0 / float(def["wall_period"])
 	var next := target
@@ -1090,17 +1096,38 @@ func move_towards(unit: Dictionary, goal: Vector3, run: Dictionary) -> void:
 		var lane := float((serial % 5) - 2) * 0.09
 		var step_direction := next - from_cell
 		destination += Vector3(-step_direction.y * lane, 0.0, step_direction.x * lane)
+	unit["move_to"] = destination
+
+
+func apply_motion(unit: Dictionary, run: Dictionary) -> void:
+	if not unit.has("move_to") or game.tick < int(unit.get("move_wait", 0)):
+		return
+	var serial := int(unit["serial"])
+	var speed := float(Rules.ENEMIES[unit["kind"]]["speed"])
+	if unit["anger"]:
+		speed *= 2.0
+	if game.tick < int(unit["slow_until"]):
+		speed *= Rules.WATER_MULTIPLIER
+	if unit["duty"] == "carrying":
+		speed *= 0.60
+	var stride_ticks := 1 if speed > 3.0 else 2
+	if (game.tick + serial) % stride_ticks != 0:
+		return
+	var position: Vector3 = unit["position"]
+	var destination: Vector3 = unit["move_to"]
 	var direction := Vector3(destination.x - position.x, 0.0, destination.z - position.z)
 	if direction.length_squared() < 0.00001:
+		unit.erase("move_to")
 		return
-	var delta := direction.limit_length(speed * Rules.TICK_SECONDS * MOVE_TICKS)
-	if try_move(unit, delta, run):
+	var delta := direction.limit_length(speed * Rules.TICK_SECONDS * stride_ticks)
+	if try_move(unit, delta, run, MAX_MOTION_STEP):
 		return
 	var alternate := 1.0 if serial % 2 == 0 else -1.0
 	for angle: float in [0.75 * alternate, -0.75 * alternate, 1.55 * alternate]:
-		if try_move(unit, delta.rotated(Vector3.UP, angle), run):
+		if try_move(unit, delta.rotated(Vector3.UP, angle), run, MAX_MOTION_STEP):
 			return
 	unit["move_wait"] = game.tick + 4 + serial % 4
+	unit.erase("move_to")
 
 
 func perceived_blocker(unit: Dictionary, target: Vector2i) -> Dictionary:
@@ -1147,7 +1174,7 @@ func path_step(unit: Dictionary, target: Vector2i, dig_dps: float, speed: float)
 	return next
 
 
-func try_move(unit: Dictionary, delta: Vector3, run: Dictionary) -> bool:
+func try_move(unit: Dictionary, delta: Vector3, run: Dictionary, max_step: float = INF) -> bool:
 	var position: Vector3 = unit["position"]
 	var next := position + delta
 	var from_cell: Vector2i = unit["cell"]
@@ -1167,6 +1194,13 @@ func try_move(unit: Dictionary, delta: Vector3, run: Dictionary) -> bool:
 	if absf(next.y - player.y) < 0.42 and distance < player_clearance * player_clearance and Rules.planar_distance_squared(position, player) > distance:
 		return false
 	next.y = float(game.world.height_at(next))
+	var actual := position.distance_squared_to(next)
+	if actual > max_step * max_step:
+		next = position.lerp(next, max_step / sqrt(actual))
+		next.y = float(game.world.height_at(next))
+		if position.distance_squared_to(next) > max_step * max_step + 0.000001:
+			return false
+		cell = game.world.cell_at(next)
 	unit["position"] = next
 	if cell != from_cell:
 		unindex(unit)
@@ -1223,6 +1257,7 @@ func step_carrier(unit: Dictionary, run: Dictionary) -> void:
 		item["state"]["camp_id"] = "camp"
 		unit["carry"] = ""
 		unit["duty"] = "patrol"
+		unit.erase("move_to")
 		return
 	var shore: Vector3 = center
 	if not rally.is_empty():
@@ -1243,6 +1278,7 @@ func drop_carry(unit: Dictionary, run: Dictionary) -> void:
 		release_item(item, unit["position"])
 	unit["carry"] = ""
 	unit["duty"] = "patrol"
+	unit.erase("move_to")
 
 
 func damage_enemy(id: String, amount: float, source: String, origin: Vector3, run: Dictionary) -> void:
@@ -1279,7 +1315,9 @@ func damage_enemy(id: String, amount: float, source: String, origin: Vector3, ru
 		if gold > 0.0:
 			game.credit(run, gold + float(game.level(run, "kill_reward")), "kills")
 		if unit["kind"] in ["medium", "heavy", "ranged"] and rng.randf() < 0.13:
-			game.drop_fragment(run, unit["position"], "form.blueprint", String(unit["id"]))
+			var zone: int = game.world.zone_at(unit["cell"])
+			var danger := maxi(2 if unit["kind"] == "heavy" else 1, zone)
+			game.drop_fragment(run, unit["position"], "form.blueprint", String(unit["id"]), danger)
 	if unit["kind"] == "boss":
 		boss_site["cleared"] = true
 		if source in ["player", "tower", "fire", "explosive"]:
@@ -1342,4 +1380,16 @@ func restore(data: Dictionary) -> void:
 	rally.assign(data.get("rally", []))
 	squad_notice = data.get("squad_notice", {})
 	killed = data.get("kills", {})
-	rng.state = int(data.get("r
+	rng.state = int(data.get("rng", "0"))
+	buckets.clear()
+	path_cache.clear()
+	blocker_cache.clear()
+	blocker_revision = -1
+	lone_demon = ""
+	for unit: Dictionary in units.values():
+		index(unit)
+		if unit["kind"] == "demon":
+			lone_demon = unit["id"]
+	register_camp()
+	status_cache.clear()
+	update_run(game.run_ref)

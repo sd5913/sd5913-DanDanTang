@@ -57,6 +57,11 @@ func sound(id:String) -> void:
 	player.stream=sounds[id]
 	player.play()
 
+func _exit_tree() -> void:
+	if is_instance_valid(player):
+		player.stop()
+		player.stream=null
+
 func hurt() -> void:
 	hurt_until=int(host.run.tick)+10
 	sound("hurt")

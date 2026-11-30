@@ -16,7 +16,8 @@ user32.mouse_event.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, w
 user32.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
 
 class Play:
-    def __init__(self, exe, evidence, profile, resolution="1280x720", frame_capture=None):
+    def __init__(self, exe, evidence, profile, resolution="1280x720", frame_capture=None, measure_load=False):
+        self.measure_load = measure_load
         self.exe = Path(exe).resolve(strict=True)
         self.evidence = Path(evidence).resolve()
         self.evidence.mkdir(parents=True, exist_ok=True)
@@ -42,6 +43,7 @@ class Play:
             "--log-file", str(engine_log), "--",
             "--test-profile="+self.profile, "--observation="+str(self.feed)]
         if self.frame_capture: args.append("--frame-capture="+str(unused(Path(self.frame_capture).resolve())))
+        if self.measure_load: args.append("--measure-load")
         self.process = subprocess.Popen(args,cwd=self.exe.parent)
         windows = []
         @CALLBACK

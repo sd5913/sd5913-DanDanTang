@@ -26,6 +26,9 @@ var _navigation := Navigation.new()
 var _presentation: Presentation
 var _kind := PackedByteArray()
 var _soil := PackedFloat64Array()
+# Terrain planes are derived from the same support geometry used for movement.
+var _column_top := PackedFloat64Array()
+var _slope_gradient := PackedVector2Array()
 var _edges := PackedInt32Array()
 var _region := PackedInt32Array()
 var _flags := PackedByteArray()
@@ -42,7 +45,6 @@ var _known_ids:=PackedInt32Array()
 var _reveals: Array[Dictionary] = []
 var _last_view := Vector3.INF
 var _last_radius := -1.0
-var _last_seen_terrain := -1
 var _visibility_pending := false
 var _view_tick := 0
 
@@ -69,6 +71,14 @@ func _install(layout: Layout, soil_changes: Dictionary) -> void:
 		_soil[id] = soil_changes[id]
 		if _soil[id] == 0.0:
 			_kind[id] = Layout.Terrain.GROUND
+	_column_top.resize(Layout.SIZE)
+	for id in Layout.SIZE:
+		_column_top[id] = _support(id, 0.5, 0.5) + _terrain_rise(id)
+	_slope_gradient.resize(Layout.Slope.size())
+	for slope in _slope_gradient.size():
+		var zero := Layout.support_height(0, slope, 0.0, 0.0)
+		_slope_gradient[slope] = Vector2(Layout.support_height(0, slope, 1.0, 0.0) - zero,
+			Layout.support_height(0, slope, 0.0, 1.0) - zero)
 	_soil_changes = soil_changes
 	_building_ids.clear()
 	_flags.resize(Layout.SIZE)
@@ -89,7 +99,7 @@ func _install(layout: Layout, soil_changes: Dictionary) -> void:
 	_reveals.clear()
 	_last_view = Vector3.INF
 	_last_radius = -1.0
-	_last_seen_terrain = -1
+	_visibility_pending = true
 	_view_tick = 0
 	terrain_revision += 1
 	visibility_revision += 1
@@ -391,9 +401,12 @@ func set_building(cell: Vector2i, id: String, blocks_move: bool = false, blocks_
 	var flags := int(blocks_move) * BLOCK_MOVE | int(blocks_ray) * BLOCK_RAY | int(protects_soil) * PROTECT_SOIL
 	if existing == id and _flags[slot] == flags:
 		return
+	var ray_changed := ((_flags[slot] ^ flags) & BLOCK_RAY) != 0
 	_building_ids[slot] = id
 	_flags[slot] = flags
 	terrain_revision += 1
+	if ray_changed:
+		_invalidate_sight_at(cell)
 	_navigation.change_cell(slot, _kind[slot], _soil[slot], blocks_move)
 
 
@@ -403,9 +416,12 @@ func clear_building(cell: Vector2i, id: String) -> void:
 	var slot := Layout.index(cell)
 	if _building_ids.get(slot) != id:
 		return
+	var was_opaque := (_flags[slot] & BLOCK_RAY) != 0
 	_building_ids.erase(slot)
 	_flags[slot] = 0
 	terrain_revision += 1
+	if was_opaque:
+		_invalidate_sight_at(cell)
 	_navigation.change_cell(slot, _kind[slot], _soil[slot], false)
 
 
@@ -480,7 +496,9 @@ func dig(cell: Vector2i, amount: float, source: String) -> Dictionary:
 	if remaining == 0.0:
 		var grade := _layout.grade[id]
 		_kind[id] = Layout.Terrain.GROUND
+		_column_top[id] = _support(id, 0.5, 0.5)
 		terrain_revision += 1
+		_invalidate_sight_at(cell)
 		result.destroyed = true
 		result.new_support = "ground"
 		result.reward = Layout.SOIL_REWARD[grade] if is_player else 0
@@ -527,7 +545,7 @@ func pick_surface(ray_origin: Vector3, ray_dir: Vector3) -> Vector3:
 	return result
 
 
-func _trace_columns(a: Vector3, b: Vector3, ignore_id: int) -> Vector3:
+func _trace_columns(a: Vector3, b: Vector3, ignore_id: int, sight_cell: Vector2i = Layout.INVALID) -> Vector3:
 	if not a.is_finite() or not b.is_finite():
 		return Vector3.INF
 	var path := b - a
@@ -546,6 +564,9 @@ func _trace_columns(a: Vector3, b: Vector3, ignore_id: int) -> Vector3:
 	var next_z := INF if step_z == 0 else (cell.y + int(step_z > 0) - a.z) / path.z
 	var t := bounds.x
 	while t <= bounds.y and inside(cell):
+		# A visible surface can be solid. Only another column can hide it.
+		if cell == sight_cell:
+			return Vector3.INF
 		var end := minf(minf(next_x, next_z), bounds.y)
 		var hit := _column_hit(a, path, cell, t, end, ignore_id)
 		if hit != INF:
@@ -553,10 +574,12 @@ func _trace_columns(a: Vector3, b: Vector3, ignore_id: int) -> Vector3:
 		if end >= bounds.y:
 			break
 		if absf(next_x - next_z) <= EPSILON:
-			var neighbors := [cell + Vector2i(step_x, 0), cell + Vector2i(0, step_z)]
-			for corner: Vector2i in neighbors:
-				if inside(corner) and _column_hit(a, path, corner, end, end, ignore_id) != INF:
-					return Vector3(end, corner.x, corner.y)
+			var across := cell + Vector2i(step_x, 0)
+			if inside(across) and _column_hit(a, path, across, end, end, ignore_id) != INF:
+				return Vector3(end, across.x, across.y)
+			across = cell + Vector2i(0, step_z)
+			if inside(across) and _column_hit(a, path, across, end, end, ignore_id) != INF:
+				return Vector3(end, across.x, across.y)
 			cell += Vector2i(step_x, step_z)
 			next_x += advance_x
 			next_z += advance_z
@@ -586,16 +609,21 @@ func _clip_to_map(a: Vector3, path: Vector3) -> Vector2:
 
 
 func _column_hit(a: Vector3, delta: Vector3, cell: Vector2i, start: float, end: float, ignore: int) -> float:
-	var id := Layout.index(cell)
-	var lift := _terrain_rise(id)
+	var id := cell.y * width + cell.x
+	var top := _column_top[id]
 	if id != ignore and (_flags[id] & BLOCK_RAY) != 0:
-		lift += 1.25
-	var from := a + delta * start
-	var depth := _support(id, from.x - cell.x, from.z - cell.y) + lift - from.y
+		top += 1.25
+	var slope := _layout.slopes[id]
+	var depth := top - (a.y + delta.y * start)
+	var end_depth := top - (a.y + delta.y * end)
+	if slope != Layout.Slope.FLAT:
+		var gradient := _slope_gradient[slope]
+		var plane := (a.x - cell.x - 0.5) * gradient.x + (a.z - cell.y - 0.5) * gradient.y
+		var rise := delta.x * gradient.x + delta.z * gradient.y
+		depth += plane + rise * start
+		end_depth += plane + rise * end
 	if depth > EPSILON:
 		return start
-	var to := a + delta * end
-	var end_depth := _support(id, to.x - cell.x, to.z - cell.y) + lift - to.y
 	if end_depth >= -EPSILON and end_depth > depth + EPSILON:
 		return lerpf(start, end, clampf(-depth / (end_depth - depth), 0.0, 1.0))
 	return INF
@@ -733,6 +761,10 @@ func is_cell_visible(cell: Vector2i) -> bool:
 	return inside(cell) and _visible_mask[Layout.index(cell)] != 0
 
 
+func visible_indices() -> PackedInt32Array:
+	return _seen_now.duplicate()
+
+
 func is_explored(cell: Vector2i) -> bool:
 	return inside(cell) and _explored[Layout.index(cell)] != 0
 
@@ -744,6 +776,25 @@ func reveal_area(pos: Vector3, radius: float, expiry_tick: int) -> void:
 	_visibility_pending = true
 
 
+func _invalidate_sight_at(cell: Vector2i) -> void:
+	if _visibility_pending:
+		return
+	if _disk_touches_cell(_last_view, _last_radius, cell):
+		_visibility_pending = true
+		return
+	for reveal in _reveals:
+		if reveal.expiry > _view_tick and _disk_touches_cell(reveal.position, reveal.radius, cell):
+			_visibility_pending = true
+			return
+
+
+func _disk_touches_cell(origin: Vector3, radius: float, cell: Vector2i) -> bool:
+	# A ray can intersect a cell's edge even when its center lies outside the disk.
+	var dx := origin.x - clampf(origin.x, cell.x, cell.x + 1.0)
+	var dz := origin.z - clampf(origin.z, cell.y, cell.y + 1.0)
+	return dx * dx + dz * dz <= radius * radius + EPSILON
+
+
 func tick_visibility(pos: Vector3, radius: float, tick: int = -1) -> void:
 	if not inside(cell_at(pos)):
 		return
@@ -753,22 +804,22 @@ func tick_visibility(pos: Vector3, radius: float, tick: int = -1) -> void:
 		if _reveals[i].expiry <= _view_tick:
 			_reveals.remove_at(i)
 			_visibility_pending = true
-	if not _visibility_pending and _last_seen_terrain == terrain_revision and radius == _last_radius \
+	if not _visibility_pending and radius == _last_radius \
 			and _last_view.distance_squared_to(pos) < 0.0225:
 		return
 	_last_view = pos
 	_last_radius = radius
-	_last_seen_terrain = terrain_revision
 	_visibility_pending = false
+	var old_visible:=_seen_now
 	for id in _seen_now:
 		_visible_mask[id] = 0
-	_seen_now.clear()
+	_seen_now=PackedInt32Array()
 	_sight_pocket(pos + Vector3.UP * 0.72, maxf(0.0, radius))
 	for reveal in _reveals:
 		_sight_pocket(reveal.position + Vector3.UP * 0.72, reveal.radius)
 	visibility_revision += 1
 	if is_instance_valid(_presentation):
-		_presentation.update_fog(_explored, _visible_mask)
+		_presentation.update_visible_cells(old_visible,_seen_now,_explored,_visible_mask)
 
 
 func _sight_pocket(eye: Vector3, radius: float) -> void:
@@ -785,9 +836,9 @@ func _sight_pocket(eye: Vector3, radius: float) -> void:
 			var id := z * width + x
 			if _visible_mask[id] != 0:
 				continue
-			var target := surface_center(Vector2i(x, z)) + Vector3.UP * 0.08
-			var hit := _trace_columns(eye, target, -1)
-			if hit.x != INF and (roundi(hit.y) != x or roundi(hit.z) != z):
+			var cell := Vector2i(x, z)
+			var target := Vector3(x + 0.5, _column_top[id] + 0.08, z + 0.5)
+			if _trace_columns(eye, target, -1, cell).x != INF:
 				continue
 			_visible_mask[id] = 1
 			if _explored[id]==0: _known_ids.append(id)

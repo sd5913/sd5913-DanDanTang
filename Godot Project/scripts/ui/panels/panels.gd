@@ -453,10 +453,16 @@ func _build_warehouse() -> void:
 		if cost > 0:
 			var b := _button(actions, "整修 · %d 金" % cost, _dispatch.bind("shelter_repair", {"id": item.id}))
 			b.disabled = int(run.get("gold", 0)) < cost
+			var state: Dictionary = item.state
+			b.tooltip_text = "恢复真实耐久 %.1f · 高地额度 %.1f" % [
+				float(state.get("max_hp", 0)) - float(state.get("hp", 0)),
+				float(state.get("high_max", 0)) - float(state.get("high_hp", 0)),
+			]
 		_button(actions, "处置", _confirm_discard.bind(item))
 	var service := _section(_body, "安全屋终端")
 	var heal := _button(service, "治疗 · 5 金", _dispatch.bind("shelter_heal", {}))
 	heal.disabled = not shelter or float(run.get("hp", 0)) >= float(run.get("max_hp", 0)) or int(run.get("gold", 0)) < Content.SHELTER_HEAL_COST
+	heal.tooltip_text = "恢复最多 %.1f 点真实生命" % (float(run.get("max_hp", 0)) * Content.SHELTER_HEAL_FRACTION)
 	var parts := 0
 	for part: String in Content.WEAPON_PARTS:
 		if not profile.get("knowledge", {}).get(part, {}).is_empty():

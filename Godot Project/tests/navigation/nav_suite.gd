@@ -35,7 +35,8 @@ func run() -> void:
 	check(nav.next_step(ORIGIN, GOAL, 0.0, 8.0) == 1, "ordinary movers share a warmed distance field across speeds")
 	nav.change_cell(WALL_POCKET, Nav.GROUND, 0.0, true)
 	check(nav.next_step(ORIGIN, GOAL, 0.0, 1.0) == 1, "a change outside the used frontier leaves the warmed path available")
-	check(arrive(nav, WALL_POCKET - 1, WALL_POCKET + 1, 0.0, 1.0) != WALL_POCKET,
+	var detour := arrive(nav, WALL_POCKET - 1, WALL_POCKET + 1, 0.0, 1.0)
+	check(detour != WALL_POCKET - 1 and detour != WALL_POCKET,
 		"an untouched area uses the latest obstacle state when it expands")
 
 	kinds[GAP] = Nav.GROUND

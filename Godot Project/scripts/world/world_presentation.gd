@@ -134,6 +134,22 @@ func update_fog(explored: PackedByteArray, visible_now: PackedByteArray) -> void
 	for id in Layout.SIZE:
 		_fog[id] = 255 if visible_now[id] else (75 if explored[id] else 0)
 	_fog_dirty = true
+	refresh_landmarks(visible_now)
+
+
+func update_visible_cells(previous:PackedInt32Array,current:PackedInt32Array,explored:PackedByteArray,visible_now:PackedByteArray) -> void:
+	for id:int in previous:
+		if visible_now[id]==0 and _fog[id]==255:
+			_fog[id]=75 if explored[id] else 0
+			_fog_dirty=true
+	for id:int in current:
+		if _fog[id]!=255:
+			_fog[id]=255
+			_fog_dirty=true
+	refresh_landmarks(visible_now)
+
+
+func refresh_landmarks(visible_now:PackedByteArray) -> void:
 	for id: String in _marker_nodes:
 		var node: Node3D = _marker_nodes[id]
 		var cell: Vector2i = _marker_cells[id]

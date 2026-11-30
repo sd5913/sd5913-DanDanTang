@@ -157,6 +157,55 @@ func knowledge_count(content_id: String, run: Dictionary, profile: Dictionary, i
 	return mini(Content.KNOWLEDGE_REQUIRED, sources.size())
 
 
+func ground_item_info(item: Dictionary, run: Dictionary, profile: Dictionary) -> String:
+	var id := String(item.content_id)
+	var words := Content.label(id)
+	var footprint := Pack.dimensions(item, bool(item.get("rotated", false)))
+	var detail := ""
+	match String(item.kind):
+		"blueprint", "element":
+			words += "蓝图" if item.kind == "blueprint" else "元素碎片"
+			detail = "永久 %d/4 · 本次 %d/4" % [knowledge_count(id, run, profile, false), knowledge_count(id, run, profile)]
+			if item.kind == "blueprint" and knowledge_count(id, run, profile) >= Content.KNOWLEDGE_REQUIRED and not form_eligible(id, run, profile):
+				detail += " · 研究等级未达标"
+		"weapon_part":
+			detail = _component_detail(item, run, profile)
+		"ammo":
+			var weapon := _owned_weapon(run, "weapon.smg")
+			if weapon.is_empty():
+				detail = "需携带冲锋枪"
+			elif int(weapon.state.get("reserve", 0)) < 0:
+				detail = "当前备弹无限"
+			else:
+				detail = "拾取补充 %d 发备弹" % Content.AMMO_PACK_ROUNDS
+		"capacity":
+			detail = "扩容一格或放地面箱"
+			if item.location == "container_ground":
+				words = "地面箱"
+				detail = "打开背包可整理箱内物品"
+		"repair": detail = "恢复围墙最大真实耐久的 50%"
+		"explosive": detail = "定点投掷 · 有限消耗"
+		"signal": detail = "在呼叫后的着陆核心使用"
+		"wall", "tower", "base": detail = "实体建筑卡 · 部署保留损伤"
+		"form": detail = "拖到可见合法塔上使用"
+		"module": detail = "与三个同元素模块拼接"
+		"title": detail = "带回安全屋永久收藏"
+	return "%s · %d×%d 格%s" % [words, footprint.x, footprint.y, "" if detail.is_empty() else " · " + detail]
+
+
+func _component_detail(item: Dictionary, run: Dictionary, profile: Dictionary) -> String:
+	var recorded: bool = not profile.get("knowledge", {}).get(item.content_id, {}).is_empty()
+	var collection := "永久已收藏" if recorded else "带回安全屋研究"
+	if run.get("trial_receipts", {}).has(item.source_id):
+		return collection + " · 此来源试用已领"
+	var smg := _owned_weapon(run, "weapon.smg")
+	if smg.is_empty() and run.get("equipped", {}).has("2"):
+		return collection + " · 腾出副武器位可试用"
+	if bool(profile.get("unlimited", {}).get("weapon.smg", false)) or int(smg.get("state", {}).get("reserve", 0)) < 0:
+		return collection + " · 已研究无限备弹"
+	return collection + (" · 拾取获得试用冲锋枪" if smg.is_empty() else " · 拾取补充 %d 发试用弹" % Content.TRIAL_AMMO)
+
+
 func settlement_preview(run: Dictionary, profile: Dictionary, field_buildings: Dictionary = {}) -> Dictionary:
 	var carried: Array[Dictionary] = []
 	var left: Array[Dictionary] = []
@@ -288,7 +337,8 @@ func repair_price(item: Dictionary) -> int:
 
 func _buy_research(payload: Dictionary, run: Dictionary, profile: Dictionary) -> Dictionary:
 	var pool := _pool(payload)
-	if not Content.POOLS.has(pool) or not _valid_position(payload.get("base_position", [])):
+	var delivery := _valid_position(payload.get("base_position", []))
+	if not Content.POOLS.has(pool) or not (delivery or bool(payload.get("base_available", false))):
 		return _result(false, "请靠近一座完好的基地使用研究。")
 	var state: Dictionary = run.research.pools[pool]
 	if not state.pending.is_empty():
@@ -297,21 +347,28 @@ func _buy_research(payload: Dictionary, run: Dictionary, profile: Dictionary) ->
 	if int(run.gold) < price:
 		return _result(false, "金币不足，需要 %d 金。" % price)
 	var candidates: Array[Dictionary] = []
+	var delivery_needed := false
 	for id: String in Content.POOLS[pool]:
 		var definition: Dictionary = Content.RESEARCH[id]
 		if id == "research.player.capacity":
 			if Pack.pack_cells(run.items).size() < Pack.PACK_LIMIT:
-				candidates.append({"id": id, "content_id": "item.capacity", "count": 1, "direction": definition.direction})
+				if delivery:
+					candidates.append({"id": id, "content_id": "item.capacity", "count": 1, "direction": definition.direction})
+				else:
+					delivery_needed = true
 		elif int(run.stats[definition.stat]) < int(definition.cap):
 			candidates.append({"id": id, "direction": definition.direction})
 	if pool == "tower" and Content.ELEMENT_PRICE * Content.ELEMENT_PACK_COUNT >= price:
 		for element: String in Content.ELEMENTS:
 			if knowledge_count(element, run, profile) >= Content.KNOWLEDGE_REQUIRED:
-				var module_id := "module." + element.get_slice(".", 1)
-				candidates.append({"id": module_id, "content_id": module_id, "count": Content.ELEMENT_PACK_COUNT,
-					"direction": element, "value": Content.ELEMENT_PRICE * Content.ELEMENT_PACK_COUNT})
+				if delivery:
+					var module_id := "module." + element.get_slice(".", 1)
+					candidates.append({"id": module_id, "content_id": module_id, "count": Content.ELEMENT_PACK_COUNT,
+						"direction": element, "value": Content.ELEMENT_PRICE * Content.ELEMENT_PACK_COUNT})
+				else:
+					delivery_needed = true
 	if candidates.is_empty():
-		return _result(false, "本池研究已完成。")
+		return _result(false, "实体研究需要基地附近有可达交付点。" if delivery_needed else "本池研究已完成。")
 	var rng := int(run.research.rng)
 	var selected: Array = []
 	var directions := {}
