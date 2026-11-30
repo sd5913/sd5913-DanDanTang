@@ -16,12 +16,15 @@ user32.mouse_event.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, w
 user32.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
 
 class Play:
-    def __init__(self, exe, evidence, profile, resolution="1280x720", frame_capture=None, measure_load=False):
+    def __init__(self, exe, evidence, profile, resolution="1280x720", frame_capture=None, measure_load=False,
+                 switchable_observer=False, max_fps=None):
         self.measure_load = measure_load
+        self.max_fps = max_fps
         self.exe = Path(exe).resolve(strict=True)
         self.evidence = Path(evidence).resolve()
         self.evidence.mkdir(parents=True, exist_ok=True)
         self.feed = self.evidence / (profile + "-observation.json")
+        self.observation_flag = self.feed.with_suffix(".json.compact") if switchable_observer else None
         self.log = self.evidence / (profile + "-actions.jsonl")
         self.profile = profile
         self.process = None
@@ -42,8 +45,11 @@ class Play:
         args=[str(self.exe), "--fullscreen" if self.resolution=="1920x1080" else "--windowed", "--resolution", self.resolution,
             "--log-file", str(engine_log), "--",
             "--test-profile="+self.profile, "--observation="+str(self.feed)]
+        if self.max_fps is not None:
+            args[1:1] = ["--max-fps", str(self.max_fps)]
         if self.frame_capture: args.append("--frame-capture="+str(unused(Path(self.frame_capture).resolve())))
         if self.measure_load: args.append("--measure-load")
+        if self.observation_flag: args.append("--observation-compact-flag="+str(self.observation_flag))
         self.process = subprocess.Popen(args,cwd=self.exe.parent)
         windows = []
         @CALLBACK
@@ -187,6 +193,12 @@ class Play:
             self.record("tower target "+str(c["c"]),current)
             if current["gold"]<=before-5: break
         s=self.wait(lambda s:s["gold"]==before-5,"paid for a tower through the construction tool")
+        cell = c["c"]
+        elapsed_tick = s["tick"] + 20
+        self.pointer(c["screen"], s)
+        self.wait(lambda state:state["selected"]==cell and state["tick"]>=elapsed_tick,
+                  "hovered the paid tower until the attribute panel refreshed")
+        self.screenshot("tower-attributes")
         self.key(0x1b)
         self.key("B")
         self.wait(lambda s:s.get("panel"),"opened backpack")

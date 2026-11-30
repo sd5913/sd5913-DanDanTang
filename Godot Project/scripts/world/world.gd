@@ -708,6 +708,11 @@ func reserve_navigation_fields(expected: int) -> void:
 	_navigation.reserve_fields(expected)
 
 
+func profile_presentation(capture: Node) -> void:
+	if is_instance_valid(_presentation):
+		_presentation.frame_capture = capture
+
+
 func tick_navigation(budget: int = 112) -> int:
 	return _navigation.tick(maxi(0, budget))
 

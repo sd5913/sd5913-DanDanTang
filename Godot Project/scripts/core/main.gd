@@ -273,6 +273,7 @@ func enter_field(saved:Dictionary={}) -> bool:
 	Art.box(helicopter,Vector3(2.8,.065,.12),Vector3(0,1.7,0),Art.material(Color("#323933")))
 	Art.box(helicopter,Vector3(.15,.18,1.45),Vector3(0,1.36,1.1),Art.material(Color("#597c75")))
 	world.tick_visibility(actor.position,vision_radius(),run.tick)
+	if capture: world.profile_presentation(capture)
 	world.reserve_navigation_fields(ceili(float(combat.forces.units.size()) / 12.0))
 	if DisplayServer.get_name()!="headless":
 		combat.visuals.prepare_effects()
@@ -507,6 +508,7 @@ func update_aim() -> void:
 func _process(_delta:float) -> void:
 	if field_save_active: finish_field_save()
 	if phase!="FIELD" or not is_instance_valid(actor): return
+	var view_started:int=Time.get_ticks_usec() if capture else 0
 	if warming_frames>0:
 		warming_frames-=1
 		if warming_frames==0:
@@ -536,6 +538,7 @@ func _process(_delta:float) -> void:
 		if helicopter.visible: helicopter.get_child(1).rotation.y=run.tick*0.16
 	if hud.notice_left<=0.0 and not guide_queue.is_empty() and not paused_sim:
 		hud.notify(guide_queue.pop_front())
+	if capture: capture.field_view_us+=Time.get_ticks_usec()-view_started
 
 func _physics_process(_delta:float) -> void:
 	if phase!="FIELD" or paused_sim or warming_frames>0: return

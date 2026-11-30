@@ -1,5 +1,6 @@
 extends RefCounted
 
+const WorldScript := preload("res://scripts/world/world.gd")
 const Rules := preload("res://scripts/combat/combat_rules.gd")
 const PLAN_TICKS := 4
 const MAX_MOTION_STEP := 0.0599
@@ -11,6 +12,7 @@ const SOIL_HAND_REACH := 0.27
 const SOIL_CONTACT_MARGIN := 0.03
 
 var game
+var _world: WorldScript
 var units: Dictionary = {}
 var buckets: Dictionary = {}
 var camp: Dictionary = {}
@@ -41,10 +43,11 @@ var _sidestep_right: Array[Basis] = [Basis(Vector3.UP, -0.75), Basis(Vector3.UP,
 
 func setup(owner, run: Dictionary) -> void:
 	game = owner
+	_world = owner.world
 	rng.seed = int(run.get("map_seed", run.get("seed", 12))) ^ (int(run.get("tier", 1)) * 0x10191) ^ 0x45535444
 	var tier := clampi(int(run.get("tier", 1)), 1, 3)
-	var center: Vector3 = game.world.camp_position()
-	var cell: Vector2i = game.world.cell_at(center)
+	var center: Vector3 = _world.camp_position()
+	var cell: Vector2i = _world.cell_at(center)
 	var max_hp: float = Rules.CAMP_HEALTH[tier - 1]
 	camp = {"cell": cell, "position": center, "hp": max_hp, "max_hp": max_hp, "phase": "muster", "start": game.tick,
 		"next_at": game.tick + Rules.FIRST_PRODUCTION, "rest_until": 0, "production_block": "", "serial": 0,
@@ -54,12 +57,12 @@ func setup(owner, run: Dictionary) -> void:
 	register_camp()
 	find_rally()
 	seed_patrols()
-	if game.world.has_method("red_zones"):
-		for site: Dictionary in game.world.red_zones():
+	if _world.has_method("red_zones"):
+		for site: Dictionary in _world.red_zones():
 			if site["kind"] != "siege_boss":
 				continue
 			boss_site = site.duplicate(true)
-			var position: Vector3 = game.world.center(site["cell"])
+			var position: Vector3 = _world.center(site["cell"])
 			var warden := spawn_enemy("boss", "red_zone", "sleeping", position, String(site["id"]), true)
 			if not warden.is_empty():
 				boss_site["unit"] = warden["id"]
@@ -69,20 +72,20 @@ func setup(owner, run: Dictionary) -> void:
 
 func register_camp() -> void:
 	if camp_alive():
-		game.world.set_building(camp["cell"], "camp", true, false, false)
+		_world.set_building(camp["cell"], "camp", true, false, false)
 
 
 func find_rally() -> void:
 	var center: Vector2i = camp["cell"]
 	rally.clear()
-	if game.world.has_method("camp_staging_cells"):
-		rally.assign(game.world.camp_staging_cells())
+	if _world.has_method("camp_staging_cells"):
+		rally.assign(_world.camp_staging_cells())
 		if not rally.is_empty():
 			return
 	var pending: Array[Vector2i] = []
 	for shift: Vector2i in Rules.DIRECTIONS:
 		var next := center + shift
-		if game.world.is_walkable(next) and game.world.same_platform(center, next):
+		if _world.is_walkable(next) and _world.same_platform(center, next):
 			pending.append(next)
 	var width := 5
 	while not pending.is_empty():
@@ -90,19 +93,19 @@ func find_rally() -> void:
 		if shore in rally:
 			continue
 		rally.append(shore)
-		var origin: Vector3 = game.world.center(shore)
+		var origin: Vector3 = _world.center(shore)
 		for shift: Vector2i in Rules.DIRECTIONS:
 			var next := shore + shift
-			if maxi(absi(next.x - center.x), absi(next.y - center.y)) <= width and next not in rally and next not in pending and game.world.is_walkable(next):
-				if game.world.can_move(origin, game.world.center(next)):
+			if maxi(absi(next.x - center.x), absi(next.y - center.y)) <= width and next not in rally and next not in pending and _world.is_walkable(next):
+				if _world.can_move(origin, _world.center(next)):
 					pending.append(next)
 
 
 func seed_patrols() -> void:
-	if not game.world.has_method("patrol_sites"):
+	if not _world.has_method("patrol_sites"):
 		return
 	var slot := 0
-	for site: Dictionary in game.world.patrol_sites():
+	for site: Dictionary in _world.patrol_sites():
 		var cell: Vector2i = site["cell"]
 		var group := String(site["id"])
 		var steps: Array = site.get("waypoints", [])
@@ -151,8 +154,8 @@ func spawn_enemy(kind: String, source: String, duty: String, position: Vector3, 
 	if units.size() >= Rules.LIVING_LIMIT or (kind != "demon" and units.size() >= Rules.LIVING_LIMIT - 1 and not demon_alive()):
 		return {}
 	var def: Dictionary = Rules.ENEMIES[kind]
-	var cell: Vector2i = game.world.cell_at(position)
-	if not game.world.is_walkable(cell) or space_left(cell) < int(def["cells"]):
+	var cell: Vector2i = _world.cell_at(position)
+	if not _world.is_walkable(cell) or space_left(cell) < int(def["cells"]):
 		return {}
 	var id: String = game.next_id("enemy")
 	var rank := 1.0 + 0.12 * float(maxi(0, int(game.run_ref.get("tier", 1)) - 1))
@@ -187,7 +190,7 @@ func open_position(origin: Vector2i, kind: String, extra: int = 0) -> Vector3:
 				if maxi(absi(x), absi(z)) != ring:
 					continue
 				var cell := origin + Vector2i(x, z)
-				if not game.world.is_walkable(cell) or space_left(cell) < required:
+				if not _world.is_walkable(cell) or space_left(cell) < required:
 					continue
 				var point := free_point(cell, kind)
 				if point != Rules.DEFAULT_POSE:
@@ -196,7 +199,7 @@ func open_position(origin: Vector2i, kind: String, extra: int = 0) -> Vector3:
 
 
 func free_point(cell: Vector2i, kind: String) -> Vector3:
-	var floor: Vector3 = game.world.center(cell)
+	var floor: Vector3 = _world.center(cell)
 	var radius := float(Rules.ENEMIES[kind]["radius"])
 	var offsets: Array[Vector2] = [Vector2.ZERO, Vector2(-0.29, -0.29), Vector2(0.28, 0.29), Vector2(0.29, -0.28),
 		Vector2(-0.28, 0.29), Vector2(-0.32, 0.0), Vector2(0.0, -0.32), Vector2(0.33, 0.0), Vector2(0.0, 0.32)]
@@ -204,7 +207,7 @@ func free_point(cell: Vector2i, kind: String) -> Vector3:
 	for ordinal: int in offsets.size():
 		var offset := offsets[(ordinal + start) % offsets.size()]
 		var point := floor + Vector3(offset.x, 0.0, offset.y)
-		point.y = float(game.world.height_at(point))
+		point.y = float(_world.height_at(point))
 		if can_stand(point, radius, ""):
 			return point
 	return Rules.DEFAULT_POSE
@@ -238,7 +241,7 @@ func space_left(cell: Vector2i) -> int:
 
 
 func nearby(point: Vector3, distance: float) -> Array[Dictionary]:
-	var cell: Vector2i = game.world.cell_at(point)
+	var cell: Vector2i = _world.cell_at(point)
 	var radius := ceili(distance)
 	var limit := distance * distance
 	var result: Array[Dictionary] = []
@@ -370,7 +373,7 @@ func step_camp(run: Dictionary) -> void:
 			goal = reports["point"]
 		elif not camp.get("known_site", {}).is_empty():
 			goal = camp["known_site"]["point"]
-			var route := site_patrol(game.world.cell_at(goal), roster[0]["cell"])
+			var route := site_patrol(_world.cell_at(goal), roster[0]["cell"])
 			for member: Dictionary in roster:
 				member["site_patrol"] = route
 		depart(roster, goal, false, "raid", true)
@@ -396,7 +399,7 @@ func step_scouts(roster: Array, tick: int) -> void:
 	var route := scout_sector()
 	if route.is_empty():
 		return
-	var search: Array[Vector2i] = game.world.camp_exit_cells()
+	var search: Array[Vector2i] = _world.camp_exit_cells()
 	for cell: Vector2i in patrol_routes[route]:
 		if search.size() >= 5:
 			break
@@ -461,7 +464,7 @@ func living_counts() -> Dictionary:
 func find_rally_slot(kind: String) -> Vector3:
 	var required := int(Rules.ENEMIES[kind]["cells"])
 	for cell: Vector2i in rally:
-		if game.world.is_walkable(cell) and space_left(cell) >= required and game.world.cell_at(game.player_point(game.run_ref)) != cell:
+		if _world.is_walkable(cell) and space_left(cell) >= required and _world.cell_at(game.player_point(game.run_ref)) != cell:
 			var point := free_point(cell, kind)
 			if point != Rules.DEFAULT_POSE:
 				return point
@@ -527,7 +530,7 @@ func damage_camp(amount: float, origin: Vector3, run: Dictionary) -> void:
 	if not camp_alive():
 		camp["phase"] = "destroyed"
 		camp["production_block"] = "camp_destroyed"
-		game.world.clear_building(camp["cell"], "camp")
+		_world.clear_building(camp["cell"], "camp")
 		set_frenzy(false)
 		run["camp_destroyed"] = true
 		game.alert(run, "camp_destroyed", camp["position"], "敌营已毁，北站解锁")
@@ -571,9 +574,9 @@ func spawn_wave(kind: String, amount: int, point: Vector3) -> void:
 	var count := mini(amount, int(Rules.WAVE_BUDGETS[kind]))
 	var entries: Array = []
 	if kind == "demon":
-		entries = [game.world.cell_at(point)]
+		entries = [_world.cell_at(point)]
 	else:
-		entries = game.world.perimeter_spawn_cells(game.world.cell_at(point), game.player_point(game.run_ref), 3.0)
+		entries = _world.perimeter_spawn_cells(_world.cell_at(point), game.player_point(game.run_ref), 3.0)
 	var wave := {"kind": kind, "count": count, "spawned": 0, "killed": 0, "ids": [], "goal": point,
 		"entries": entries, "entry_index": 0, "next_at": game.tick, "block_reason": "", "id": game.next_id("wave")}
 	waves[kind] = wave
@@ -584,13 +587,13 @@ func redirect_demon(origin: Vector3, earliest_tick: int) -> bool:
 	var wave: Dictionary = waves.get("demon", {})
 	if wave.is_empty() or int(wave["spawned"]) != 0 or demon_alive() or wave["block_reason"] not in ["entry_occupied", "no_entry"]:
 		return false
-	var cell: Vector2i = game.world.cell_at(origin)
-	if not game.world.inside(cell) or not game.world.is_walkable(cell) or game.world.is_landing_core(cell) or game.bodies_in_cell(cell, game.run_ref):
+	var cell: Vector2i = _world.cell_at(origin)
+	if not _world.inside(cell) or not _world.is_walkable(cell) or _world.is_landing_core(cell) or game.bodies_in_cell(cell, game.run_ref):
 		return false
 	var existing: Array = wave["entries"]
 	if cell in existing:
 		return false
-	wave["goal"] = game.world.center(cell)
+	wave["goal"] = _world.center(cell)
 	wave["entries"] = [cell]
 	wave["entry_index"] = 0
 	wave["next_at"] = maxi(game.tick + 1, earliest_tick)
@@ -613,12 +616,12 @@ func step_waves() -> void:
 			role = "demon"
 		var entries: Array = wave["entries"]
 		if entries.is_empty() and kind != "demon":
-			entries = game.world.perimeter_spawn_cells(game.world.cell_at(wave["goal"]), game.player_point(game.run_ref), 3.0)
+			entries = _world.perimeter_spawn_cells(_world.cell_at(wave["goal"]), game.player_point(game.run_ref), 3.0)
 			wave["entries"] = entries
 		var point := Rules.DEFAULT_POSE
 		for step_index: int in entries.size():
 			var index := (int(wave["entry_index"]) + step_index) % entries.size()
-			if kind == "demon" and game.world.inside(entries[index]) and game.bodies_in_cell(entries[index], game.run_ref):
+			if kind == "demon" and _world.inside(entries[index]) and game.bodies_in_cell(entries[index], game.run_ref):
 				continue
 			point = open_position(entries[index], role)
 			if point == Rules.DEFAULT_POSE:
@@ -651,7 +654,7 @@ func step_waves() -> void:
 func activate_boss(cell: Vector2i, run: Dictionary) -> Dictionary:
 	if boss_site.is_empty() or not units.has(boss_site.get("unit", "")) or cell != boss_site["cell"]:
 		return Rules.result(false, "这里没有可唤醒的攻城巨兽")
-	if not game.world.is_cell_visible(cell) or not game.world.can_reach_near(game.player_point(run), cell):
+	if not _world.is_cell_visible(cell) or not _world.can_reach_near(game.player_point(run), cell):
 		return Rules.result(false, "靠近封印才能开启挑战")
 	var boss: Dictionary = units[boss_site["unit"]]
 	if not bool(boss["sleeping"]):
@@ -721,7 +724,7 @@ func observe(unit: Dictionary, run: Dictionary) -> void:
 	var from := aim_position(unit) + Vector3.UP * 0.10
 	if game.structures.feared(unit["position"]):
 		unit["fear_until"] = t + 65
-	var sees: bool = float(run.get("hp", 0.0)) > 0.0 and Rules.planar_distance_squared(player, from) <= Rules.VISION_RADIUS * Rules.VISION_RADIUS and game.world.clear_ray(from, player + Vector3.UP * 0.53)
+	var sees: bool = float(run.get("hp", 0.0)) > 0.0 and Rules.planar_distance_squared(player, from) <= Rules.VISION_RADIUS * Rules.VISION_RADIUS and _world.clear_ray(from, player + Vector3.UP * 0.53)
 	if sees:
 		remember(unit, player, t)
 		unit["visible_at"] = t
@@ -740,14 +743,14 @@ func observe(unit: Dictionary, run: Dictionary) -> void:
 				continue
 			var body_point := aim_position(other)
 			var distance := from.distance_squared_to(body_point)
-			if distance < best and game.world.clear_ray(from, body_point):
+			if distance < best and _world.clear_ray(from, body_point):
 				unit["rival"] = other["id"]
 				unit["rival_point"] = other["position"]
 				unit["rival_seen"] = t
 				best = distance
 	if demon_alive() and unit["kind"] != "demon" and unit["duty"] != "garrison":
 		var rival: Dictionary = units[lone_demon]
-		if Rules.planar_distance_squared(from, rival["position"]) <= Rules.VISION_RADIUS * Rules.VISION_RADIUS and game.world.clear_ray(from, aim_position(rival)):
+		if Rules.planar_distance_squared(from, rival["position"]) <= Rules.VISION_RADIUS * Rules.VISION_RADIUS and _world.clear_ray(from, aim_position(rival)):
 			unit["rival"] = lone_demon
 			unit["rival_point"] = rival["position"]
 			unit["rival_seen"] = t
@@ -775,7 +778,7 @@ func observe(unit: Dictionary, run: Dictionary) -> void:
 
 
 func structures_in_sight_sector(from: Vector3) -> Array:
-	var revision: int = game.world.terrain_revision
+	var revision: int = _world.terrain_revision
 	if revision != _sight_candidates_revision:
 		_sight_candidates_revision = revision
 		_sight_sources = game.structures.by_id.values()
@@ -814,17 +817,17 @@ func remember_field_site(unit: Dictionary, tick: int) -> void:
 	unit["site_patrol"] = site_patrol(cell, unit["cell"])
 	unit["route_index"] = 0
 	if camp_alive():
-		camp["known_site"] = {"id": building["id"], "point": game.world.center(cell), "seen": tick}
+		camp["known_site"] = {"id": building["id"], "point": _world.center(cell), "seen": tick}
 
 
 func site_patrol(cell: Vector2i, fallback: Vector2i) -> Array[Vector2i]:
 	var route: Array[Vector2i] = []
-	if game.world.is_walkable(cell):
+	if _world.is_walkable(cell):
 		route.append(cell)
-	var center: Vector3 = game.world.center(cell)
+	var center: Vector3 = _world.center(cell)
 	for direction: Vector2i in Rules.DIRECTIONS:
 		var adjacent := cell + direction
-		if game.world.is_walkable(adjacent) and absf(game.world.center(adjacent).y - center.y) < 0.55:
+		if _world.is_walkable(adjacent) and absf(_world.center(adjacent).y - center.y) < 0.55:
 			route.append(adjacent)
 	if route.is_empty():
 		route.append(fallback)
@@ -877,7 +880,7 @@ func chosen_target(unit: Dictionary, self_defense: bool) -> Dictionary:
 	var sees: bool = game.tick - int(unit["visible_at"]) < Rules.VISION_TICKS and int(unit["visible_at"]) >= 0
 	var current: Dictionary = game.structures.by_id.get(unit["siege"], {})
 	if not current.is_empty() and not self_defense:
-		var focus: Vector3 = game.world.center(current["cell"])
+		var focus: Vector3 = _world.center(current["cell"])
 		if Rules.planar_distance_squared(unit["position"], focus) <= (Rules.VISION_RADIUS + 2.0) ** 2:
 			return {"kind": "structure", "id": current["id"], "point": focus, "cell": current["cell"]}
 	unit["siege"] = ""
@@ -904,9 +907,9 @@ func search_last_observation(unit: Dictionary) -> Dictionary:
 	var next := int(unit["search_index"])
 	while next < 8:
 		var direction := Rules.DIRECTIONS[(next + int(unit["serial"])) % 4]
-		var cell: Vector2i = game.world.cell_at(anchor) + direction * (1 if next < 4 else 2)
-		if game.world.is_walkable(cell):
-			var point: Vector3 = game.world.center(cell)
+		var cell: Vector2i = _world.cell_at(anchor) + direction * (1 if next < 4 else 2)
+		if _world.is_walkable(cell):
+			var point: Vector3 = _world.center(cell)
 			if absf(point.y - anchor.y) < 0.55 and Rules.planar_distance(position, point) > 0.20:
 				return {"kind": "search", "point": point}
 		next += 1
@@ -931,7 +934,7 @@ func set_demon_patrol(unit: Dictionary) -> void:
 		var path: Array = patrol_routes[id]
 		if path.is_empty():
 			continue
-		var point: Vector3 = game.world.center(path[0])
+		var point: Vector3 = _world.center(path[0])
 		var distance := from.distance_squared_to(point)
 		if distance < nearest:
 			nearest = distance
@@ -951,7 +954,7 @@ func patrol_investigation(unit: Dictionary) -> Vector3:
 		var district: String = route_ids[int(unit["serial"]) % group_count]
 		route = patrol_routes[district]
 	var index := int(unit["route_index"]) % route.size()
-	var goal: Vector3 = game.world.center(route[index])
+	var goal: Vector3 = _world.center(route[index])
 	if Rules.planar_distance(unit["position"], goal) < 0.36 and game.tick >= int(unit["patrol_wait"]):
 		unit["route_index"] = (index + 1) % route.size()
 		unit["patrol_wait"] = game.tick + 60
@@ -1003,7 +1006,7 @@ func enemy_contact(unit: Dictionary, id: String) -> bool:
 
 func reach_body(unit: Dictionary, floor: Vector3, aim: Vector3, distance: float) -> bool:
 	var from: Vector3 = unit["position"]
-	return absf(from.y - floor.y) < 0.45 and Rules.planar_distance_squared(from, floor) <= distance * distance and game.world.clear_ray(aim_position(unit), aim)
+	return absf(from.y - floor.y) < 0.45 and Rules.planar_distance_squared(from, floor) <= distance * distance and _world.clear_ray(aim_position(unit), aim)
 
 
 func touches_soil_face(unit: Dictionary, cell: Vector2i) -> bool:
@@ -1011,7 +1014,7 @@ func touches_soil_face(unit: Dictionary, cell: Vector2i) -> bool:
 	var position: Vector3 = unit["position"]
 	# Allow one short movement step between the body collider and a soil face.
 	var reach := maxf(SOIL_HAND_REACH, float(traits["radius"]) * TERRAIN_BODY_SCALE + SOIL_CONTACT_MARGIN)
-	if float(traits["dig"]) <= 0.0 or not game.world.can_dig_from(position, cell, reach):
+	if float(traits["dig"]) <= 0.0 or not _world.can_dig_from(position, cell, reach):
 		return false
 	var start := Vector2(position.x, position.z)
 	var face := Vector2(clampf(start.x, cell.x, cell.x + 1.0), clampf(start.y, cell.y, cell.y + 1.0))
@@ -1040,7 +1043,7 @@ func structure_contact(unit: Dictionary, id: String) -> bool:
 	var structure: Dictionary = game.structures.by_id.get(id, {})
 	if structure.is_empty() or structure["support"] == "soil":
 		return false
-	var point: Vector3 = game.world.center(structure["cell"])
+	var point: Vector3 = _world.center(structure["cell"])
 	var unit_pos: Vector3 = unit["position"]
 	var radius := float(Rules.ENEMIES[unit["kind"]]["radius"]) + Rules.MELEE_HAND_REACH
 	var edge := 0.46 if structure["kind"] == "wall" else (0.35 if structure["kind"] == "base" else 0.29)
@@ -1052,12 +1055,12 @@ func visible_structure(from: Vector3, target: Vector3, cell: Vector2i, kind: Str
 	if target == Rules.DEFAULT_POSE:
 		return false
 	if kind == "base":
-		return game.world.trace_ray(from, target, cell).is_empty()
-	return game.world.clear_ray(from, target)
+		return _world.trace_ray(from, target, cell).is_empty()
+	return _world.clear_ray(from, target)
 
 
 func structure_aim(unit: Dictionary, structure: Dictionary, from: Vector3, max_distance_squared: float = INF) -> Vector3:
-	var point: Vector3 = game.world.center(structure["cell"]) + Vector3.UP * 0.43
+	var point: Vector3 = _world.center(structure["cell"]) + Vector3.UP * 0.43
 	if structure["support"] != "soil":
 		return point
 	if unit["kind"] != "ranged":
@@ -1066,7 +1069,7 @@ func structure_aim(unit: Dictionary, structure: Dictionary, from: Vector3, max_d
 	var seen := Rules.DEFAULT_POSE
 	for muzzle: Vector3 in structure["muzzles"]:
 		var gap := from.distance_squared_to(muzzle)
-		if gap <= max_distance_squared and gap < best and game.world.clear_ray(from, muzzle):
+		if gap <= max_distance_squared and gap < best and _world.clear_ray(from, muzzle):
 			best = gap
 			seen = muzzle
 	return seen
@@ -1146,13 +1149,13 @@ func try_ranged_attack(unit: Dictionary, target: Dictionary, run: Dictionary) ->
 		if not visible_structure(from, aim, structure["cell"], structure["kind"]):
 			return false
 	elif target["kind"] == "player":
-		if not game.world.clear_ray(from, game.player_point(run) + Vector3.UP * 0.46):
+		if not _world.clear_ray(from, game.player_point(run) + Vector3.UP * 0.46):
 			return false
-	elif not game.world.clear_ray(from, aim):
+	elif not _world.clear_ray(from, aim):
 		return false
 	if from.distance_to(aim) > Rules.RANGED_RANGE or not start_attack(unit, "ranged", id, aim):
 		return false
-	if id == "player" and not game.world.is_cell_visible(unit["cell"]):
+	if id == "player" and not _world.is_cell_visible(unit["cell"]):
 		game.alert(run, "ranged_windup", unit["position"], "远程敌人正在瞄准")
 	game.visuals.tracer(from, aim, Color(1.0, 0.32, 0.35), game.tick, int(Rules.ENEMIES["ranged"]["windup"]))
 	game.visuals.pulse(aim, 0.36, Color(1.0, 0.36, 0.33), game.tick, int(Rules.ENEMIES["ranged"]["windup"]))
@@ -1172,9 +1175,9 @@ func try_major_attack(unit: Dictionary, target: Dictionary, run: Dictionary) -> 
 	if not building.is_empty():
 		if not visible_structure(from, aim, building["cell"], building["kind"]):
 			return false
-	elif not game.world.clear_ray(from, aim):
+	elif not _world.clear_ray(from, aim):
 		return false
-	if target["kind"] == "player" and not game.world.clear_ray(from, game.player_point(run) + Vector3.UP * 0.53):
+	if target["kind"] == "player" and not _world.clear_ray(from, game.player_point(run) + Vector3.UP * 0.53):
 		return false
 	var trajectory := Vector3(point.x - source.x, 0.0, point.z - source.z).normalized()
 	if trajectory.length_squared() < 0.001:
@@ -1212,15 +1215,15 @@ func resolve_major_attack(unit: Dictionary, swing: Dictionary, wall: float, atta
 	for building: Dictionary in game.structures.by_id.values():
 		if building["support"] == "soil" or (target_id != building["id"] and building["kind"] != "wall"):
 			continue
-		var point: Vector3 = game.world.center(building["cell"])
+		var point: Vector3 = _world.center(building["cell"])
 		if lane_contact(source, end, point, width + 0.35) and visible_structure(from, point + Vector3.UP * 0.43, building["cell"], building["kind"]):
 			game.structures.damage(building["id"], wall, run, String(unit["kind"]))
 	var player: Vector3 = game.player_point(run)
-	if lane_contact(source, end, player, width) and game.world.clear_ray(from, player + Vector3.UP * 0.43):
+	if lane_contact(source, end, player, width) and _world.clear_ray(from, player + Vector3.UP * 0.43):
 		game.damage_player(attack, source, run, String(unit["kind"]))
 	if unit["kind"] == "demon":
 		for body: Dictionary in nearby(source, 3.0):
-			if body["id"] != unit["id"] and not body["sleeping"] and lane_contact(source, end, body["position"], width) and game.world.clear_ray(from, aim_position(body)):
+			if body["id"] != unit["id"] and not body["sleeping"] and lane_contact(source, end, body["position"], width) and _world.clear_ray(from, aim_position(body)):
 				damage_enemy(body["id"], attack * 3.0, "demon", source, run)
 	game.visuals.pulse(end, width, Color(1.0, 0.26, 0.31), game.tick, 28)
 
@@ -1244,21 +1247,21 @@ func plan_motion(unit: Dictionary, goal: Vector3, run: Dictionary, serial: int) 
 	unit.erase("move_to")
 	var position: Vector3 = unit["position"]
 	var from_cell: Vector2i = unit["cell"]
-	var target: Vector2i = game.world.cell_at(goal)
-	if not game.world.inside(target) or Rules.planar_distance_squared(position, goal) < 0.0036:
+	var target: Vector2i = _world.cell_at(goal)
+	if not _world.inside(target) or Rules.planar_distance_squared(position, goal) < 0.0036:
 		return
 	var def: Dictionary = Rules.ENEMIES[unit["kind"]]
 	var dig := float(def["dig"])
 	var dig_dps := dig * 100.0 / float(def["wall_period"])
 	var next := target
-	if from_cell != target and (maxi(absi(target.x - from_cell.x), absi(target.y - from_cell.y)) > 1 or not game.world.can_move(position, goal)):
+	if from_cell != target and (maxi(absi(target.x - from_cell.x), absi(target.y - from_cell.y)) > 1 or not _world.can_move(position, goal)):
 		next = path_step(unit, target, dig_dps, float(def["speed"]))
 	if next == from_cell and target != from_cell:
 		var wall := perceived_blocker(unit, target)
 		if not wall.is_empty():
 			unit["siege"] = wall["id"]
 			target = wall["cell"]
-			goal = game.world.center(target)
+			goal = _world.center(target)
 			next = path_step(unit, target, dig_dps, float(def["speed"]))
 		else:
 			unit["move_wait"] = game.tick + 8 + serial % 7
@@ -1270,15 +1273,15 @@ func plan_motion(unit: Dictionary, goal: Vector3, run: Dictionary, serial: int) 
 	var solid_wall: bool = neighbor.get("kind") == "wall" and neighbor.get("door") == "closed"
 	if solid_wall and structure_contact(unit, String(neighbor["id"])):
 		if game.tick >= int(unit["recover_until"]):
-			var danger := {"kind": "structure", "id": neighbor["id"], "point": game.world.center(next), "cell": next}
+			var danger := {"kind": "structure", "id": neighbor["id"], "point": _world.center(next), "cell": next}
 			perform_target(unit, danger, run)
 		return
-	if dig > 0.0 and next != from_cell and game.world.cell_kind(next) == "soil" and touches_soil_face(unit, next):
+	if dig > 0.0 and next != from_cell and _world.cell_kind(next) == "soil" and touches_soil_face(unit, next):
 		if game.tick >= int(unit["recover_until"]):
-			var point: Vector3 = game.world.center(next)
+			var point: Vector3 = _world.center(next)
 			start_attack(unit, "soil", str(next), point + Vector3.UP * 0.17, next)
 		return
-	var destination: Vector3 = goal if next == target else game.world.center(next)
+	var destination: Vector3 = goal if next == target else _world.center(next)
 	if next != target:
 		var lane := float((serial % 5) - 2) * 0.09
 		var step_direction := next - from_cell
@@ -1320,7 +1323,7 @@ func apply_motion(unit: Dictionary, run: Dictionary) -> void:
 
 
 func perceived_blocker(unit: Dictionary, target: Vector2i) -> Dictionary:
-	var revision: int = game.world.terrain_revision
+	var revision: int = _world.terrain_revision
 	if blocker_revision != revision or blocker_cache.size() >= MAX_BLOCKER_CACHE:
 		blocker_cache.clear()
 		blocker_revision = revision
@@ -1329,7 +1332,7 @@ func perceived_blocker(unit: Dictionary, target: Vector2i) -> Dictionary:
 	if blocker_cache.has(key):
 		return game.structures.by_id.get(blocker_cache[key], {})
 	var from := aim_position(unit)
-	var direction: Vector3 = game.world.center(target) - from
+	var direction: Vector3 = _world.center(target) - from
 	direction.y = 0.0
 	var line := direction.normalized()
 	var best := Rules.VISION_RADIUS * Rules.VISION_RADIUS
@@ -1337,12 +1340,12 @@ func perceived_blocker(unit: Dictionary, target: Vector2i) -> Dictionary:
 	for structure: Dictionary in game.structures.by_id.values():
 		if structure["kind"] != "wall" or structure["door"] != "closed":
 			continue
-		var point: Vector3 = game.world.center(structure["cell"])
+		var point: Vector3 = _world.center(structure["cell"])
 		var gap := point - from
 		gap.y = 0.0
 		var distance := gap.length_squared()
 		var along := gap.dot(line)
-		if distance >= best or along <= 0.0 or distance - along * along > 1.25 or not game.world.clear_ray(from, point + Vector3.UP * 0.40):
+		if distance >= best or along <= 0.0 or distance - along * along > 1.25 or not _world.clear_ray(from, point + Vector3.UP * 0.40):
 			continue
 		best = distance
 		result = structure
@@ -1353,12 +1356,12 @@ func perceived_blocker(unit: Dictionary, target: Vector2i) -> Dictionary:
 func path_step(unit: Dictionary, target: Vector2i, dig_dps: float, speed: float) -> Vector2i:
 	var id: String = unit["id"]
 	var from: Vector2i = unit["cell"]
-	var revision: int = game.world.terrain_revision
+	var revision: int = _world.terrain_revision
 	var known: Dictionary = path_cache.get(id, {})
 	if known.get("from") == from and known.get("goal") == target and int(known["revision"]) == revision and game.tick < int(known["until"]):
 		return known["next"]
 	var shared_speed := speed if dig_dps > 0.0 else 2.0
-	var next: Vector2i = game.world.next_step(from, target, dig_dps, shared_speed)
+	var next: Vector2i = _world.next_step(from, target, dig_dps, shared_speed)
 	path_cache[id] = {"from": from, "goal": target, "next": next, "revision": revision, "until": game.tick + 7 + int(unit["serial"]) % 6}
 	return next
 
@@ -1367,7 +1370,7 @@ func try_move(unit: Dictionary, delta: Vector3, run: Dictionary, max_step: float
 	var position: Vector3 = unit["position"]
 	var next := position + delta
 	var from_cell: Vector2i = unit["cell"]
-	var cell: Vector2i = game.world.cell_at(next)
+	var cell: Vector2i = _world.cell_at(next)
 	var def: Dictionary = Rules.ENEMIES[unit["kind"]]
 	if cell != from_cell and space_left(cell) < int(def["cells"]):
 		return false
@@ -1379,7 +1382,7 @@ func try_move(unit: Dictionary, delta: Vector3, run: Dictionary, max_step: float
 			or maxf(position.x, next.x) > cell.x + 1.0 - collision_radius \
 			or minf(position.z, next.z) < cell.y + collision_radius \
 			or maxf(position.z, next.z) > cell.y + 1.0 - collision_radius:
-		if not game.world.can_move(position, next, collision_radius):
+		if not _world.can_move(position, next, collision_radius):
 			return false
 	var player: Vector3 = _player_position if _stepping else game.player_point(run)
 	var player_clearance := Rules.PLAYER_RADIUS + radius * 0.72
@@ -1388,12 +1391,12 @@ func try_move(unit: Dictionary, delta: Vector3, run: Dictionary, max_step: float
 	var distance := dx * dx + dz * dz
 	if absf(next.y - player.y) < 0.42 and distance < player_clearance * player_clearance and Rules.planar_distance_squared(position, player) > distance:
 		return false
-	next.y = float(game.world.height_at_cell(cell, next))
+	next.y = float(_world.height_at_cell(cell, next))
 	var actual := position.distance_squared_to(next)
 	if actual > max_step * max_step:
 		next = position.lerp(next, max_step / sqrt(actual))
-		cell = game.world.cell_at(next)
-		next.y = float(game.world.height_at_cell(cell, next))
+		cell = _world.cell_at(next)
+		next.y = float(_world.height_at_cell(cell, next))
 		if position.distance_squared_to(next) > max_step * max_step + 0.000001:
 			return false
 	unit["position"] = next
@@ -1420,7 +1423,7 @@ func assign_carriers(run: Dictionary) -> void:
 		for unit: Dictionary in nearby(point, 0.44):
 			if unit["duty"] != "patrol" or game.tick - int(unit["observed"]) < Rules.MEMORY_TICKS or not String(unit["siege"]).is_empty() or unit["kind"] != "soldier":
 				continue
-			if not game.world.clear_ray(aim_position(unit), point + Vector3.UP * 0.30):
+			if not _world.clear_ray(aim_position(unit), point + Vector3.UP * 0.30):
 				continue
 			item["location"] = "carried"
 			if not item.has("state"):
@@ -1444,7 +1447,7 @@ func step_carrier(unit: Dictionary, run: Dictionary) -> void:
 	var center: Vector3 = camp["position"]
 	var origin: Vector3 = unit["position"]
 	if absf(origin.y - center.y) <= 0.40 and Rules.planar_distance(origin, center) <= 1.05 \
-			and game.world.clear_ray(aim_position(unit), camp_point()):
+			and _world.clear_ray(aim_position(unit), camp_point()):
 		item["location"] = "stolen"
 		item["state"].erase("carrier_id")
 		item["state"]["camp_id"] = "camp"
@@ -1466,13 +1469,13 @@ func step_carrier(unit: Dictionary, run: Dictionary) -> void:
 	# A mustering point can be several cells away from the camp's item handoff.
 	for direction: Vector2i in Rules.DIRECTIONS:
 		var edge := camp_cell + direction
-		if not game.world.is_walkable(edge) or (edge != from_cell and space_left(edge) <= 0):
+		if not _world.is_walkable(edge) or (edge != from_cell and space_left(edge) <= 0):
 			continue
 		if edge != from_cell:
-			var next: Vector2i = game.world.next_step(from_cell, edge, 0.0, 2.0)
+			var next: Vector2i = _world.next_step(from_cell, edge, 0.0, 2.0)
 			if next == from_cell or space_left(next) <= 0:
 				continue
-		var shore: Vector3 = game.world.center(edge)
+		var shore: Vector3 = _world.center(edge)
 		if absf(shore.y - center.y) > 0.40:
 			continue
 		var inward := Vector3(-direction.x, 0.0, -direction.y) * 0.15
@@ -1484,7 +1487,7 @@ func step_carrier(unit: Dictionary, run: Dictionary) -> void:
 			var player_blocks := absf(approach.y - player.y) < 0.42 \
 				and Rules.planar_distance_squared(approach, player) < (Rules.PLAYER_RADIUS + radius * 0.72) ** 2
 			if cost >= shortest or player_blocks or not can_stand(approach, radius, String(unit["id"])) \
-					or not game.world.clear_ray(approach + Vector3.UP * aim_height, camp_point()):
+					or not _world.clear_ray(approach + Vector3.UP * aim_height, camp_point()):
 				continue
 			target = approach
 			shortest = cost
@@ -1530,7 +1533,7 @@ func damage_enemy(id: String, amount: float, source: String, origin: Vector3, ru
 		if game.tick != int(unit["last_strike"]):
 			unit["player_hits"] = int(unit["player_hits"]) + 1
 			unit["last_strike"] = game.tick
-		if game.world.clear_ray(aim_position(unit), origin):
+		if _world.clear_ray(aim_position(unit), origin):
 			remember(unit, origin, game.tick)
 			if unit["duty"] == "garrison":
 				depart([unit], origin, true, "patrol", false)
@@ -1544,7 +1547,7 @@ func damage_enemy(id: String, amount: float, source: String, origin: Vector3, ru
 		if gold > 0.0:
 			game.credit(run, gold + float(game.level(run, "kill_reward")), "kills")
 		if unit["kind"] in ["medium", "heavy", "ranged"] and rng.randf() < 0.13:
-			var zone: int = game.world.zone_at(unit["cell"])
+			var zone: int = _world.zone_at(unit["cell"])
 			var danger := maxi(2 if unit["kind"] == "heavy" else 1, zone)
 			game.drop_fragment(run, unit["position"], "form.blueprint", String(unit["id"]), danger)
 	if unit["kind"] == "boss":
@@ -1599,7 +1602,7 @@ func state() -> Dictionary:
 
 func restore(data: Dictionary) -> void:
 	if camp_alive():
-		game.world.clear_building(camp["cell"], "camp")
+		_world.clear_building(camp["cell"], "camp")
 	units = data.get("units", {})
 	camp = data.get("camp", {})
 	waves = data.get("waves", {})

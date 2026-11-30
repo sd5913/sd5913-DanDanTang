@@ -53,6 +53,12 @@ func dot(pos:Vector2) -> Vector2:
 	return map_rect.position + pos / grid_size * map_rect.size
 
 func _draw() -> void:
+	var capture=host.capture if is_instance_valid(host) else null
+	var started:int=Time.get_ticks_usec() if capture else 0
+	draw_map()
+	if capture: capture.minimap_view_us+=Time.get_ticks_usec()-started
+
+func draw_map() -> void:
 	draw_rect(Rect2(Vector2.ZERO,size),Color("#102028"))
 	if not texture or not is_instance_valid(host) or not host.run.has("player"):
 		return

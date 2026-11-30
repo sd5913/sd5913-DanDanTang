@@ -5,6 +5,10 @@ const DAMAGE_ALERTS := {"wall": ["wall_under_attack", "围墙受击", "wall_brea
 	"base": ["base_under_attack", "基地受击", "base_lost", "基地停产"],
 	"tower": ["tower_under_attack", "防御塔受击", "tower_lost", "防御塔损毁"]}
 
+const FieldWorld = preload("res://scripts/world/world.gd")
+const FieldForces = preload("res://scripts/actors/forces.gd")
+var world: FieldWorld
+var forces: FieldForces
 var game
 var by_cell: Dictionary = {}
 var by_id: Dictionary = {}
@@ -17,6 +21,8 @@ var last_revision: int = -1
 
 func setup(owner) -> void:
 	game = owner
+	world = owner.world
+	forces = owner.forces
 
 
 func command(action: String, cell: Vector2i, run: Dictionary) -> Dictionary:
@@ -55,8 +61,8 @@ func purchase(kind: String, cell: Vector2i, run: Dictionary) -> Dictionary:
 
 
 func check_site(kind: String, cell: Vector2i, run: Dictionary) -> Dictionary:
-	var world = game.world
-	if by_cell.has(cell) or modules.has(cell) or game.forces.campaign_cell(cell):
+	var world = world
+	if by_cell.has(cell) or modules.has(cell) or forces.campaign_cell(cell):
 		return Rules.result(false, "格子已被占用")
 	var placement := placement_check(cell, kind)
 	if not placement["ok"]:
@@ -71,7 +77,7 @@ func check_site(kind: String, cell: Vector2i, run: Dictionary) -> Dictionary:
 
 
 func placement_check(cell: Vector2i, kind: String) -> Dictionary:
-	match String(game.world.placement_reason(cell, kind)):
+	match String(world.placement_reason(cell, kind)):
 		"outside", "not_visible": return Rules.result(false, "格子必须在当前视野内")
 		"reserved": return Rules.result(false, "这里是任务区域，需要留出空地")
 		"occupied": return Rules.result(false, "格子已被占用")
@@ -103,7 +109,7 @@ func create_building(kind: String, cell: Vector2i, id: String, source: String, s
 		"id": id, "source_id": source, "kind": kind, "cell": cell, "form": String(state.get("form", "form.basic")),
 		"hp": clampf(max_hp * float(state.get("hp", old_hp)) / maxf(0.01, old_hp), 0.001, max_hp), "max_hp": max_hp,
 		"high_hp": clampf(high_max * float(state.get("high_hp", old_high)) / maxf(0.01, old_high), 0.0, high_max), "high_max": high_max,
-		"highland": game.world.is_highland(cell), "support": game.world.floor_support(cell),
+		"highland": world.is_highland(cell), "support": world.floor_support(cell),
 		"door": String(state.get("door", "closed")), "close_at": game.tick + int(state.get("close_in", 0)),
 		"ready_at": game.tick + int(state.get("ready_in", 0)), "produce_at": game.tick + int(state.get("produce_in", base_period(run))),
 		"lookout_at": game.tick + int(state.get("lookout_in", 0)), "aura_at": game.tick + int(state.get("aura_in", 0)),
@@ -121,12 +127,12 @@ func create_building(kind: String, cell: Vector2i, id: String, source: String, s
 
 func register(structure: Dictionary) -> void:
 	var kind: String = structure["kind"]
-	game.world.set_building(structure["cell"], structure["id"], kind == "wall" and structure["door"] == "closed", kind == "base", kind == "tower")
+	world.set_building(structure["cell"], structure["id"], kind == "wall" and structure["door"] == "closed", kind == "base", kind == "tower")
 
 
 func service_available(cell: Vector2i, run: Dictionary) -> bool:
 	var structure: Dictionary = by_cell.get(cell, {})
-	return structure.get("kind") == "base" and int(structure.get("recover_at", -1)) < 0 and game.world.is_cell_visible(cell) and game.world.can_reach_near(game.player_point(run), cell)
+	return structure.get("kind") == "base" and int(structure.get("recover_at", -1)) < 0 and world.is_cell_visible(cell) and world.can_reach_near(game.player_point(run), cell)
 
 
 func nearest_base(position: Vector3) -> Vector2i:
@@ -135,7 +141,7 @@ func nearest_base(position: Vector3) -> Vector2i:
 	for structure: Dictionary in by_id.values():
 		if structure["kind"] != "base" or int(structure["recover_at"]) >= 0:
 			continue
-		var point: Vector3 = game.world.center(structure["cell"])
+		var point: Vector3 = world.center(structure["cell"])
 		var length: float = position.distance_squared_to(point)
 		if length < distance:
 			closest = structure["cell"]
@@ -169,7 +175,7 @@ func recover(cell: Vector2i, run: Dictionary) -> Dictionary:
 
 
 func near(cell: Vector2i, run: Dictionary) -> bool:
-	return game.world.is_cell_visible(cell) and game.world.can_reach_near(game.player_point(run), cell)
+	return world.is_cell_visible(cell) and world.can_reach_near(game.player_point(run), cell)
 
 
 func meets_requirements(form: String, run: Dictionary) -> bool:
@@ -183,7 +189,7 @@ func meets_requirements(form: String, run: Dictionary) -> bool:
 
 
 func apply_card(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dictionary:
-	if not game.world.inside(cell) or not game.world.is_cell_visible(cell):
+	if not world.inside(cell) or not world.is_cell_visible(cell):
 		return Rules.result(false, "目标必须在当前视野内")
 	var structure: Dictionary = by_cell.get(cell, {})
 	match String(card.get("kind", "")):
@@ -217,7 +223,7 @@ func install_module(cell: Vector2i, card: Dictionary) -> Dictionary:
 	var host: Dictionary = site["host"]
 	var id := String(card.get("id", ""))
 	modules[cell] = {"id": id, "source_id": String(card.get("source_id", id)), "element": site["element"], "host": host["id"], "cell": cell}
-	game.world.set_building(cell, id)
+	world.set_building(cell, id)
 	refresh_groups(host)
 	return {"ok": true, "host": host["id"], "groups": host["groups"].duplicate(), "inactive": host["group_errors"].duplicate()}
 
@@ -239,7 +245,7 @@ func module_placement_preview(cell: Vector2i, card: Dictionary) -> Dictionary:
 func module_site(cell: Vector2i, card: Dictionary) -> Dictionary:
 	var id := String(card.get("id", ""))
 	var label := String(card.get("content_id", "")).trim_prefix("module.").trim_prefix("element.")
-	if id.is_empty() or label not in Rules.ELEMENTS or by_cell.has(cell) or modules.has(cell) or game.forces.campaign_cell(cell):
+	if id.is_empty() or label not in Rules.ELEMENTS or by_cell.has(cell) or modules.has(cell) or forces.campaign_cell(cell):
 		return Rules.result(false, "模块需要未占用的位置")
 	var placement := placement_check(cell, "module")
 	if not placement["ok"]:
@@ -282,7 +288,7 @@ func shares_module_platform(origin: Vector2i, target: Vector2i) -> bool:
 			continue
 		for direction: Vector2i in Rules.DIRECTIONS:
 			var next := cell + direction
-			if distances.has(next) or not game.world.same_platform(cell, next):
+			if distances.has(next) or not world.same_platform(cell, next):
 				continue
 			if next == target:
 				return true
@@ -295,7 +301,7 @@ func detach_module(cell: Vector2i, run: Dictionary) -> Dictionary:
 	if not modules.has(cell) or not near(cell, run):
 		return Rules.result(false, "靠近可见模块才能拆下")
 	var module: Dictionary = modules[cell]
-	game.world.clear_building(cell, module["id"])
+	world.clear_building(cell, module["id"])
 	modules.erase(cell)
 	var host: Dictionary = by_id.get(module["host"], {})
 	if not host.is_empty():
@@ -352,7 +358,7 @@ func group_shape(origin: Vector2i, cells: Array, element: String) -> String:
 	var connected: Array[Vector2i] = []
 	for offset: Vector2i in Rules.DIRECTIONS:
 		var adjacent := origin + offset
-		if adjacent in cells and game.world.same_platform(origin, adjacent):
+		if adjacent in cells and world.same_platform(origin, adjacent):
 			connected.append(adjacent)
 			break
 	var next := 0
@@ -361,7 +367,7 @@ func group_shape(origin: Vector2i, cells: Array, element: String) -> String:
 		next += 1
 		for offset: Vector2i in Rules.DIRECTIONS:
 			var adjacent := from_cell + offset
-			if adjacent in cells and adjacent not in connected and game.world.same_platform(from_cell, adjacent):
+			if adjacent in cells and adjacent not in connected and world.same_platform(from_cell, adjacent):
 				connected.append(adjacent)
 	if connected.size() != 4:
 		return ""
@@ -382,13 +388,13 @@ func invalidate_terrain() -> void:
 
 
 func refresh_terrain() -> void:
-	if last_revision == int(game.world.terrain_revision):
+	if last_revision == int(world.terrain_revision):
 		return
-	last_revision = int(game.world.terrain_revision)
+	last_revision = int(world.terrain_revision)
 	for structure: Dictionary in by_id.values():
 		if structure["kind"] == "tower":
-			structure["support"] = game.world.floor_support(structure["cell"])
-			structure["muzzles"] = game.world.tower_muzzles(structure["cell"])
+			structure["support"] = world.floor_support(structure["cell"])
+			structure["muzzles"] = world.tower_muzzles(structure["cell"])
 			refresh_groups(structure)
 
 
@@ -487,7 +493,7 @@ func damage(id: String, amount: float, run: Dictionary, cause: String = "") -> v
 		structure["high_hp"] = float(structure["high_hp"]) - absorbed
 		amount -= absorbed
 	structure["hp"] = maxf(0.0, float(structure["hp"]) - amount)
-	var at: Vector3 = game.world.center(structure["cell"])
+	var at: Vector3 = world.center(structure["cell"])
 	var messages: Array = DAMAGE_ALERTS[structure["kind"]]
 	if structure["kind"] == "wall":
 		game.record_metric("wall_hits")
@@ -504,13 +510,13 @@ func damage(id: String, amount: float, run: Dictionary, cause: String = "") -> v
 	game.discard_deployed_item(run, id)
 	for cell: Vector2i in attached_cells(id):
 		game.drop_card(run, module_card(modules[cell]))
-		game.world.clear_building(cell, modules[cell]["id"])
+		world.clear_building(cell, modules[cell]["id"])
 		modules.erase(cell)
 	remove_building(structure)
 
 
 func remove_building(structure: Dictionary) -> void:
-	game.world.clear_building(structure["cell"], structure["id"])
+	world.clear_building(structure["cell"], structure["id"])
 	by_cell.erase(structure["cell"])
 	by_id.erase(structure["id"])
 	invalidate_terrain()
@@ -575,18 +581,25 @@ func find_muzzle(tower: Dictionary, target: Vector3, shot_range: float) -> Vecto
 	var best := shot_range * shot_range
 	for muzzle: Vector3 in tower["muzzles"]:
 		var length := muzzle.distance_squared_to(target)
-		if length <= best and game.world.clear_ray(muzzle, target):
+		if length <= best and world.clear_ray(muzzle, target):
 			best = length
 			closest = muzzle
 	return closest
 
 
 func best_target(tower: Dictionary, attack_range: float) -> Dictionary:
-	var origin: Vector3 = game.world.center(tower["cell"])
+	var origin: Vector3 = world.center(tower["cell"])
 	var sniper: bool = tower["form"] == "form.sniper"
+	var bodies: Array[Dictionary] = forces.nearby(origin, attack_range + 0.75)
+	if not sniper and tower["muzzles"].size() == 1:
+		var muzzle: Vector3 = tower["muzzles"][0]
+		var chosen := nearest_visible_target(muzzle, bodies, attack_range + 0.10)
+		if not chosen.is_empty():
+			return chosen
+		bodies = []
 	var chosen: Dictionary = {}
-	for body: Dictionary in game.forces.nearby(origin, attack_range + 0.75):
-		if not game.forces.targetable(body):
+	for body: Dictionary in bodies:
+		if not forces.targetable(body):
 			continue
 		var danger := 1 if body["kind"] in ["heavy", "ranged", "boss", "demon"] else 0
 		var hp := float(body["hp"])
@@ -598,7 +611,7 @@ func best_target(tower: Dictionary, attack_range: float) -> Dictionary:
 			else:
 				# A farther muzzle cannot improve a regular turret's current visible lock.
 				allowed = minf(allowed, float(chosen["distance"]) + 0.0002)
-		var target: Vector3 = game.forces.aim_position(body)
+		var target: Vector3 = forces.aim_position(body)
 		var from := find_muzzle(tower, target, allowed)
 		if from == Rules.DEFAULT_POSE:
 			continue
@@ -606,12 +619,47 @@ func best_target(tower: Dictionary, attack_range: float) -> Dictionary:
 		var candidate := {"id": body["id"], "point": target, "from": from, "distance": distance, "hp": hp, "danger": danger}
 		if chosen.is_empty() or precedes(candidate, chosen, sniper):
 			chosen = candidate
-	if chosen.is_empty() and game.forces.camp_alive():
-		var camp_point: Vector3 = game.forces.camp_point()
+	if chosen.is_empty() and forces.camp_alive():
+		var camp_point: Vector3 = forces.camp_point()
 		var muzzle := find_muzzle(tower, camp_point, attack_range + 0.40)
 		if muzzle != Rules.DEFAULT_POSE:
 			chosen = {"id": "camp", "point": camp_point, "from": muzzle, "distance": muzzle.distance_to(camp_point)}
 	return chosen
+
+
+func nearest_visible_target(muzzle: Vector3, bodies: Array[Dictionary], reach: float) -> Dictionary:
+	var maximum := reach * reach
+	var best_distance := INF
+	var winner: Dictionary = {}
+	var winner_point: Vector3
+	var winner_id := ""
+	for body: Dictionary in bodies:
+		if not forces.targetable(body):
+			continue
+		var target: Vector3 = forces.aim_position(body)
+		var distance_squared := muzzle.distance_squared_to(target)
+		if distance_squared > maximum:
+			continue
+		var distance := muzzle.distance_to(target)
+		var id: String = body["id"]
+		if not winner.is_empty():
+			if is_equal_approx(distance, best_distance):
+				if id >= winner_id:
+					continue
+			elif distance > best_distance:
+				continue
+		if not world.clear_ray(muzzle, target):
+			continue
+		winner = body
+		winner_point = target
+		winner_id = id
+		best_distance = distance
+		var allowed := minf(reach, best_distance + 0.0002)
+		maximum = allowed * allowed
+	if winner.is_empty():
+		return {}
+	return {"id":winner_id, "point":winner_point, "from":muzzle, "distance":best_distance,
+		"hp":float(winner["hp"]), "danger":int(winner["kind"] in ["heavy","ranged","boss","demon"])}
 
 
 func precedes(a: Dictionary, b: Dictionary, sniper: bool) -> bool:
@@ -640,20 +688,20 @@ func strike(tower: Dictionary, primary: Dictionary, damage: float, attack_range:
 		var radius := Rules.GOLD_RADIUS
 		if shotgun:
 			radius = Rules.SHOTGUN_GOLD_COVERAGE if gold == "square" else Rules.SHOTGUN_COVERAGE
-		for body: Dictionary in game.forces.nearby(impact, radius):
-			var victim: Vector3 = game.forces.aim_position(body)
-			if body["id"] != id and game.forces.targetable(body) and impact.distance_to(victim) <= radius and game.world.clear_ray(impact, victim):
+		for body: Dictionary in forces.nearby(impact, radius):
+			var victim: Vector3 = forces.aim_position(body)
+			if body["id"] != id and forces.targetable(body) and impact.distance_to(victim) <= radius and world.clear_ray(impact, victim):
 				hit[body["id"]] = damage if shotgun else damage * Rules.GOLD_MULTIPLIER
 		game.visuals.pulse(impact, radius, Rules.IMPACT_TINT, game.tick, 15)
 	if gold == "line" and from != impact:
 		end = from + (impact - from).normalized() * attack_range
-		var blocked: Dictionary = game.world.trace_ray(from, end)
+		var blocked: Dictionary = world.trace_ray(from, end)
 		var limit := float(blocked.get("fraction", 1.0))
 		var choices: Array = []
-		for body: Dictionary in game.forces.nearby(from, attack_range + 1.0):
-			if hit.has(body["id"]) or not game.forces.targetable(body):
+		for body: Dictionary in forces.nearby(from, attack_range + 1.0):
+			if hit.has(body["id"]) or not forces.targetable(body):
 				continue
-			var contact := Rules.body_contact(from, end, game.forces.aim_position(body), float(Rules.ENEMIES[body["kind"]]["radius"]) + 0.075)
+			var contact := Rules.body_contact(from, end, forces.aim_position(body), float(Rules.ENEMIES[body["kind"]]["radius"]) + 0.075)
 			if contact <= limit:
 				choices.append({"fraction": contact, "id": body["id"]})
 		choices.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["fraction"]) < float(b["fraction"]) if a["fraction"] != b["fraction"] else String(a["id"]) < String(b["id"]))
@@ -663,17 +711,17 @@ func strike(tower: Dictionary, primary: Dictionary, damage: float, attack_range:
 	game.visuals.tracer(from, end, Color(1.0, 0.67, 0.22), game.tick, 9)
 	for target: String in hit:
 		if target == "camp":
-			game.forces.damage_camp(float(hit[target]), from, run)
+			forces.damage_camp(float(hit[target]), from, run)
 		else:
-			game.forces.damage_enemy(target, float(hit[target]), "tower", from, run)
-			game.forces.apply_elements(target, groups.get("fire") == "line", groups.get("water") == "line")
+			forces.damage_enemy(target, float(hit[target]), "tower", from, run)
+			forces.apply_elements(target, groups.get("fire") == "line", groups.get("water") == "line")
 
 
 func apply_auras(tower: Dictionary) -> void:
-	var origin: Vector3 = game.world.center(tower["cell"])
-	for body: Dictionary in game.forces.nearby(origin, Rules.AURA_RADIUS + 0.50):
-		if game.forces.targetable(body) and find_muzzle(tower, game.forces.aim_position(body), Rules.AURA_RADIUS) != Rules.DEFAULT_POSE:
-			game.forces.apply_elements(String(body["id"]), tower["groups"].get("fire") == "square", tower["groups"].get("water") == "square")
+	var origin: Vector3 = world.center(tower["cell"])
+	for body: Dictionary in forces.nearby(origin, Rules.AURA_RADIUS + 0.50):
+		if forces.targetable(body) and find_muzzle(tower, forces.aim_position(body), Rules.AURA_RADIUS) != Rules.DEFAULT_POSE:
+			forces.apply_elements(String(body["id"]), tower["groups"].get("fire") == "square", tower["groups"].get("water") == "square")
 
 
 func gather_wood_heals(tower: Dictionary, run: Dictionary, heals: Dictionary) -> void:
@@ -681,7 +729,7 @@ func gather_wood_heals(tower: Dictionary, run: Dictionary, heals: Dictionary) ->
 	for other: Dictionary in by_id.values():
 		if other["id"] == tower["id"] or int(other["recover_at"]) >= 0:
 			continue
-		var aim: Vector3 = game.world.center(other["cell"]) + Vector3.UP * 0.43
+		var aim: Vector3 = world.center(other["cell"]) + Vector3.UP * 0.43
 		if other["kind"] == "tower" and other["support"] == "soil":
 			var muzzles: PackedVector3Array = other["muzzles"]
 			if muzzles.is_empty():
@@ -719,7 +767,7 @@ func mining_support(cell: Vector2i, origin: Vector3) -> float:
 	for tower: Dictionary in by_id.values():
 		if tower["kind"] != "tower" or not tower["groups"].has("earth") or int(tower["recover_at"]) >= 0:
 			continue
-		var target: Vector3 = game.world.center(cell)
+		var target: Vector3 = world.center(cell)
 		if find_muzzle(tower, origin, Rules.SUPPORT_RADIUS) == Rules.DEFAULT_POSE:
 			continue
 		for muzzle: Vector3 in tower["muzzles"]:
@@ -729,26 +777,26 @@ func mining_support(cell: Vector2i, origin: Vector3) -> float:
 
 
 func reaches_soil(origin: Vector3, cell: Vector2i) -> bool:
-	var target: Vector3 = game.world.center(cell) + Vector3.UP * 0.43
-	var trace: Dictionary = game.world.trace_ray(origin, target)
+	var target: Vector3 = world.center(cell) + Vector3.UP * 0.43
+	var trace: Dictionary = world.trace_ray(origin, target)
 	return trace.is_empty() or trace.get("cell") == cell
 
 
 func extract(tower: Dictionary, stats: Dictionary, run: Dictionary) -> bool:
-	var origin: Vector3 = game.world.center(tower["cell"])
+	var origin: Vector3 = world.center(tower["cell"])
 	var reach := float(stats["range"])
 	var shares := 2
 	var removed := 0
-	for body: Dictionary in game.forces.nearby(origin, reach + 0.7):
+	for body: Dictionary in forces.nearby(origin, reach + 0.7):
 		if float(body["hp"]) <= 0.0 or int(body["value"]) <= 0 or body["kind"] == "demon" or bool(body["sleeping"]):
 			continue
-		var point: Vector3 = game.forces.aim_position(body)
+		var point: Vector3 = forces.aim_position(body)
 		var muzzle := find_muzzle(tower, point, reach)
 		if muzzle == Rules.DEFAULT_POSE:
 			continue
 		body["value"] = int(body["value"]) - 1
 		removed += 1
-		game.forces.extraction_alert(body, muzzle)
+		forces.extraction_alert(body, muzzle)
 		game.visuals.tracer(muzzle, point, Color(1.0, 0.88, 0.32), game.tick, 16)
 		if removed >= shares:
 			break
@@ -760,15 +808,15 @@ func extract(tower: Dictionary, stats: Dictionary, run: Dictionary) -> bool:
 					if maxi(absi(x), absi(z)) != step_radius or removed >= shares:
 						continue
 					var cell := start + Vector2i(x, z)
-					if not game.world.inside(cell) or game.world.cell_kind(cell) != "soil" or excavated_value.has(cell):
+					if not world.inside(cell) or world.cell_kind(cell) != "soil" or excavated_value.has(cell):
 						continue
-					var point: Vector3 = game.world.center(cell)
+					var point: Vector3 = world.center(cell)
 					for muzzle: Vector3 in tower["muzzles"]:
 						if Rules.planar_distance(point, muzzle) <= reach and reaches_soil(muzzle, cell):
 							excavated_value[cell] = true
 							removed += 1
 							game.visuals.tracer(muzzle, point + Vector3.UP * 0.45, Color(1.0, 0.88, 0.32), game.tick, 16)
-							game.forces.report_disturbance(point, muzzle)
+							forces.report_disturbance(point, muzzle)
 							break
 	if removed <= 0:
 		return false
@@ -780,7 +828,7 @@ func extract(tower: Dictionary, stats: Dictionary, run: Dictionary) -> bool:
 func illuminate(cell: Vector2i, aim: Vector3, run: Dictionary) -> Dictionary:
 	refresh_terrain()
 	var tower: Dictionary = by_cell.get(cell, {})
-	if tower.get("form") != "form.lookout" or not game.world.is_cell_visible(cell) or int(tower["recover_at"]) >= 0:
+	if tower.get("form") != "form.lookout" or not world.is_cell_visible(cell) or int(tower["recover_at"]) >= 0:
 		return Rules.result(false, "请选择视野内的瞭望塔")
 	if game.tick < int(tower["lookout_at"]):
 		return Rules.result(false, "照明仍在冷却")
@@ -811,9 +859,9 @@ func state() -> Dictionary:
 
 func restore(data: Dictionary) -> void:
 	for item: Dictionary in by_id.values():
-		game.world.clear_building(item["cell"], item["id"])
+		world.clear_building(item["cell"], item["id"])
 	for item: Dictionary in modules.values():
-		game.world.clear_building(item["cell"], item["id"])
+		world.clear_building(item["cell"], item["id"])
 	by_cell.clear()
 	by_id.clear()
 	modules.clear()
@@ -824,7 +872,7 @@ func restore(data: Dictionary) -> void:
 		register(item)
 	for item: Dictionary in data.get("modules", []):
 		modules[item["cell"]] = item
-		game.world.set_building(item["cell"], item["id"])
+		world.set_building(item["cell"], item["id"])
 	retired_cells = data.get("retired", {})
 	excavated_value = data.get("extraction", {})
 	lookout_fields = data.get("lookout_fields", [])

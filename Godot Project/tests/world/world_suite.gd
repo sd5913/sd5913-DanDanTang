@@ -442,6 +442,7 @@ func _engine_collision() -> void:
 	await physics_frame
 	native = root.world_3d.direct_space_state.intersect_ray(query)
 	_check(not native.is_empty() and native.position.distance_to(aim) < 0.001, "native collision updates at destroyed soil chunk")
+	await _excavation_boundary(world)
 	var ramp := _route_cell(world, "highland", 107)
 	var point := world.center(ramp) + Vector3(0.15, 0.0, -0.22)
 	query = PhysicsRayQueryParameters3D.create(point + Vector3.UP * 6.0, point - Vector3.UP * 2.0, 2)
@@ -449,3 +450,32 @@ func _engine_collision() -> void:
 	_check(not native.is_empty() and is_equal_approx(native.position.y, world.height_at(point)),
 		"native ramp collider matches continuous height at off-center sample")
 	world.free()
+
+
+func _excavation_boundary(world: World) -> void:
+	# At an 8-cell chunk boundary the untouched neighbor gains a vertical face.
+	for x: int in range(8, world.width, 8):
+		for y: int in range(1, world.height - 1):
+			var removed := Vector2i(x, y)
+			var neighbor := removed + Vector2i.LEFT
+			if world.cell_kind(removed) != "soil" or world.cell_kind(neighbor) != "soil":
+				continue
+			var bottom := maxf(world.center(removed).y, world.center(neighbor).y)
+			var top := minf(world.surface_center(removed).y, world.surface_center(neighbor).y)
+			if top - bottom < 0.25:
+				continue
+			world.dig(removed, world.soil_hp(removed), "player")
+			await process_frame
+			await process_frame
+			await physics_frame
+			await physics_frame
+			var from := Vector3(x + 0.35, (bottom + top) * 0.5, y + 0.5)
+			var to := from + Vector3.LEFT * 0.65
+			var cast := PhysicsRayQueryParameters3D.create(from, to, 2)
+			var native := root.world_3d.direct_space_state.intersect_ray(cast)
+			var rules := world.trace_ray(from, to)
+			_check(rules.get("cell") == neighbor and not native.is_empty()
+				and native.position.distance_to(rules.position) < 0.001,
+				"the unchanged neighboring chunk gains the same exposed face for engine physics and gameplay shots")
+			return
+	_check(false, "seed 12 has adjacent excavatable tiles over a chunk boundary")

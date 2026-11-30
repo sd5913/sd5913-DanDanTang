@@ -1,6 +1,6 @@
 # Weekly Progress
 
-I use these reports to record the design choices, implementations, and tests behind the desktop browser prototype. The original index dates the early retrospectives to 20 November 2026. I revised their evidence and links on 26 November 2026. Dates and ISO weeks use Hong Kong time. A dated design, a Git checkpoint, a scheduled review, and a test record establish different milestones.
+I use these reports to record the design choices, implementations and tests behind the desktop browser prototype and the native Godot edition. The original index dates the early retrospectives to 20 November 2026. I revised their evidence and links on 26 November 2026. Dates and ISO weeks use Hong Kong time. A dated design, a Git checkpoint, a scheduled review, and a test record establish different milestones.
 
 | ISO week | Dates in 2026 | Focus and evidence |
 | --- | --- | --- |
@@ -10,7 +10,7 @@ I use these reports to record the design choices, implementations, and tests beh
 | [2026-W46](2026-W46.md) | 9–15 November | Integrated experience scheduled in the course template. Team delivery and review remain unverified. |
 | [2026-W47](2026-W47.md) | 16–22 November | Inspectable prototype checkpoints on 19–21 November. Challenge, manual merging, evacuation, and evolved tower targeting. |
 | [2026-W48](2026-W48.md) | 23–29 November | Reconstructed armored wall charge and P0-L terrain-mounted towers. Timing, usability, and balance await human playtesting. |
-| [2026-W49](2026-W49.md) | 30 November–6 December | R1 tower placement, R2 exploration, expeditions and archives, enemy tactics, the v1.2 opening-view and pistol updates, and the native Godot expedition. |
+| [2026-W49](2026-W49.md) | 30 November–6 December | R1 tower placement, R2 exploration, expeditions and archives, enemy tactics, the v1.2 opening-view and pistol updates, and the three-tier native Godot expedition with Windows evacuation and frame-time tests. |
 
 ## Development at a glance
 
@@ -25,6 +25,6 @@ I use these reports to record the design choices, implementations, and tests beh
 
 ## Ideas without dated implementation milestones
 
-I considered regional outposts and loot, fishing, more mining tools and explosives, larger maps, and more ways to build or defend. The implemented map dimensions and region effects are recorded above. The larger scope and additional systems remain ideas to explore.
+I considered regional outposts and loot, fishing, additional mining and explosive options, larger maps and more ways to build or defend. The weekly entries record the map dimensions and region effects that shipped. The native edition already has a craftable explosive. The additional ideas above have no dated implementation milestone.
 
 Recorded contributor attribution and AI assistance are in the consolidated credits. [Project credits](../CREDITS.md)

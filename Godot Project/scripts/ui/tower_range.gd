@@ -25,6 +25,12 @@ func _process(_delta:float) -> void:
 		queue_redraw()
 
 func _draw() -> void:
+	var capture=game.capture if is_instance_valid(game) else null
+	var started:int=Time.get_ticks_usec() if capture else 0
+	draw_preview()
+	if capture: capture.range_view_us+=Time.get_ticks_usec()-started
+
+func draw_preview() -> void:
 	if not is_instance_valid(game) or not is_instance_valid(game.world) or not is_instance_valid(game.camera) or game.paused_sim: return
 	var cell:Vector2i=game.selected
 	if not game.world.inside(cell): return

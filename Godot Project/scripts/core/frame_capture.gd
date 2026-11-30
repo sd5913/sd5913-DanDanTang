@@ -36,6 +36,10 @@ var idle_at:=0
 var draw_at:=0
 var last_capture_end:=0
 var frame_steps:=0
+var field_view_us:=0
+var terrain_view_us:=0
+var range_view_us:=0
+var minimap_view_us:=0
 
 func setup(owner_node:Node,destination:String) -> void:
 	host=owner_node
@@ -124,7 +128,8 @@ func record_drawn_frame() -> void:
 			last_totals[i]=total
 		if slow:
 			annotations.append({"time_us":stamps[count],"tick":simulated_ticks[count],"duration_us":stamps[count]-stamps[count-1],
-				"work":phase_delta,"engine":engine_intervals(stamps[count-1],stamps[count])})
+				"work":phase_delta,"engine":engine_intervals(stamps[count-1],stamps[count]),
+				"scene_work_us":{"field":field_view_us,"terrain":terrain_view_us,"range_overlay":range_view_us,"minimap":minimap_view_us}})
 		tracked_combat=combat_id
 	if segments[count]==1 and simulated_ticks[count]>=last_sample_tick+100 and is_instance_valid(host.combat):
 		last_sample_tick=simulated_ticks[count]
@@ -132,6 +137,10 @@ func record_drawn_frame() -> void:
 			"metrics":host.combat.metrics_snapshot(),"status":host.run.get("combat_status",{}).duplicate(true)})
 	count+=1
 	frame_steps=0
+	field_view_us=0
+	terrain_view_us=0
+	range_view_us=0
+	minimap_view_us=0
 	last_capture_end=Time.get_ticks_usec()
 
 func _exit_tree() -> void:

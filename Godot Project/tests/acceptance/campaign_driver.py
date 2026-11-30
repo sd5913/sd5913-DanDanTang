@@ -22,6 +22,20 @@ WEST_ROUTES = {
     3061686969: (23, 25, 22, 25),
     4075591192: (24, 26, 23, 26),
 }
+# Surveyed during separate native visits of the same post-archive maps.
+ARCHIVE_ROADS = {
+    2047782746: (
+        (31, 119), (29, 119), (29, 118), (24, 118), (24, 110), (29, 110), (29, 97),
+        (27, 97), (27, 96), (27, 97), (29, 97), (29, 83), (27, 83), (27, 64),
+        (23, 64), (23, 36), (27, 36), (27, 27), (29, 27), (29, 18), (30, 18),
+        (30, 11), (31, 11), (31, 5),
+    ),
+    3061686969: (
+        (31, 119), (29, 119), (29, 118), (23, 118), (23, 96), (25, 96),
+        (25, 94), (26, 94), (26, 92), (25, 92), (25, 64), (22, 64),
+        (22, 36), (25, 36), (25, 11), (31, 11), (31, 5),
+    ),
+}
 SOUTH_BANKS = ((31, 122), (29, 122), (27, 122), (25, 122), (23, 122), (21, 122), (31, 120), (31, 118))
 SIEGE_REAR = ((29, 120), (30, 119), (30, 120), (31, 119), (31, 121))
 SIEGE_FRONT = ((33, 119), (33, 120), (34, 119), (32, 119), (32, 120), (33, 121), (35, 121))
@@ -42,17 +56,17 @@ TECH_PLAN = (
 )
 
 
-def prepare_qa_checkpoint(path, profile):
+def prepare_qa_checkpoint(path, profile, allowed_phases=("FIELD",)):
     if not profile.isascii() or not profile.isidentifier() or len(profile) > 72:
         raise ValueError("A new isolated QA identifier is required for this checkpoint branch")
     raw = path.resolve(strict=True).read_bytes()
     envelope = json.loads(raw)
     payload = envelope["payload"]
     state = json.loads(payload)
-    if (envelope.get("record_type") != "estd-native-profile" or state.get("phase") != "FIELD"
-            or not state["run"]["camp_destroyed"] or state["run"]["hp"] <= 0
+    if (envelope.get("record_type") != "estd-native-profile" or state.get("phase") not in allowed_phases
+            or (state["phase"] == "FIELD" and state["run"]["hp"] <= 0)
             or hashlib.sha256(payload.encode()).hexdigest() != envelope["sha256"]):
-        raise ValueError("The supplied file is not a healthy checksum-verified native camp checkpoint")
+        raise ValueError("The supplied file is not a checksum-verified native checkpoint for this stage")
     destination = Path(os.environ["APPDATA"]) / "ESTD-Native" / "qa" / profile
     destination.mkdir(parents=True)
     with (destination / "profile-a.json").open("xb") as slot:
@@ -83,10 +97,18 @@ class Campaign(Play):
         time.sleep(.058)
         return self.fresh(before)
 
-    def deploy(self, seed=12, resume=False):
+    def deploy(self, seed=12, resume=False, launch_after_archive=False):
         state = self.start()
         if resume:
-            self.button("继续存档", True)
+            if state["phase"] == "RESULT":
+                raise RuntimeError("This isolated profile already ended. Its terminal history was preserved.")
+            saved = self.saved_native_state() if launch_after_archive else None
+            if saved and saved["phase"] == "SHELTER" and saved["profile"]["receipts"]:
+                if saved["run"].get("tier") == 3 and "第三阶远征已完成" in saved["run"].get("summary", ""):
+                    raise RuntimeError("This isolated expedition already has its final committed receipt.")
+                self.button("出击   →", True)
+            else:
+                self.button("继续存档", True)
         else:
             self.button("随机", True)
             for digit in str(seed):
@@ -150,7 +172,7 @@ class Campaign(Play):
             state = after_state
         return False
 
-    def axis(self, target, coordinate, offset=.5):
+    def axis(self, target, coordinate, offset=.5, guarded=False):
         player_index = 0 if coordinate == 0 else 2
         stagnant = 0
         for _ in range(130):
@@ -163,6 +185,9 @@ class Campaign(Play):
             ahead = list(start)
             ahead[coordinate] += sign
             ahead = tuple(ahead)
+            if guarded and self.cover_travel(state, coordinate, sign):
+                stagnant = 0
+                continue
             tile = self.cells(state).get(ahead)
             if start[coordinate] != target and tile and not tile["walk"]:
                 if tile["kind"] == "soil" and self.mine_cell(ahead):
@@ -172,7 +197,7 @@ class Campaign(Play):
             rate = 5.0 + .4 * state["stats"].get("movement", 0)
             key = ("D" if sign > 0 else "A") if coordinate == 0 else ("S" if sign > 0 else "W")
             old = state["player"][player_index]
-            self.key(key, min(.82, max(.037, abs(error) / rate)))
+            self.key(key, min(.51 if guarded else .82, max(.037, abs(error) / rate)))
             time.sleep(.26)
             state = self.field()
             if abs(state["player"][player_index] - old) < .025:
@@ -183,7 +208,7 @@ class Campaign(Play):
                 stagnant = 0
         raise RuntimeError(f"Travel exceeded the step budget for {target} on axis {coordinate}")
 
-    def follow(self, *waypoints):
+    def follow(self, *waypoints, guarded=False):
         for x, z in waypoints:
             state = self.field()
             current = tuple(state["cell"])
@@ -191,10 +216,10 @@ class Campaign(Play):
                 raise RuntimeError(f"Waypoint {(x, z)} needs an aligned intermediate cell from {current}")
             if current[0] == x:
                 self.axis(x, 0)
-                self.axis(z, 1)
+                self.axis(z, 1, guarded=guarded)
             else:
                 self.axis(z, 1)
-                self.axis(x, 0)
+                self.axis(x, 0, guarded=guarded)
         return self.field()
 
     def mine_visible(self, minimum):
@@ -281,10 +306,15 @@ class Campaign(Play):
         return built
 
     def start_base(self):
+        self.return_to_spawn()
         state = self.field()
+        existing = [tuple(cell["c"]) for cell in state["cells"]
+                    if cell.get("structure", {}).get("kind") == "base" and math.dist(cell["c"], SPAWN) <= 2]
+        if existing:
+            return min(existing, key=lambda cell: math.dist(cell, SPAWN))
         if state["gold"] < 20:
             self.southern_gold(20)
-        self.return_to_spawn()
+            self.return_to_spawn()
         return self.build("base", ((31, 123), (30, 122), (31, 121)))[0]
 
     def return_to_spawn(self):
@@ -415,11 +445,87 @@ class Campaign(Play):
         if state["map_seed"] not in WEST_ROUTES:
             raise RuntimeError(f"No surveyed normal-input west route for map seed {state['map_seed']}")
         west, middle, bend, north = WEST_ROUTES[state["map_seed"]]
-        self.return_to_spawn()
-        waypoints = ((31, 118), (west, 118), (west, 96), (middle, 96),
-                     (middle, 64), (bend, 64), (bend, 36), (north, 36))
+        if state["cell"][0] != 31 or not 118 <= state["cell"][1] <= 122:
+            self.return_to_spawn()
+        self.follow((31, 118), (west, 118), (west, 115), guarded=True)
+        self.roadside_towers(self.field(), limit=5)
+        waypoints = ((west, 96), (middle, 96), (middle, 64), (bend, 64), (bend, 36), (north, 36))
         end = ((north, landing[1]), landing) if landing else ((north, 11), (31, 11), (31, 5))
-        self.follow(*waypoints, *end)
+        self.follow(*waypoints, *end, guarded=True)
+
+    @staticmethod
+    def remaining_road(road, here):
+        if here == road[-1]:
+            return ()
+        for index in range(len(road) - 1, 0, -1):
+            start, end = road[index - 1:index + 1]
+            if all(min(a, b) <= coordinate <= max(a, b) for a, b, coordinate in zip(start, end, here)):
+                return road[index:]
+        return None
+
+    def campaign_road(self, state):
+        road = ARCHIVE_ROADS.get(state["map_seed"])
+        here = tuple(state["cell"])
+        if here == (31, 5):
+            return
+        if here[1] <= 11:
+            self.follow((here[0], 11), (31, 11), (31, 5), guarded=True)
+            return
+        if road is None:
+            self.northern_route()
+            return
+        tail = self.remaining_road(road, here)
+        if tail is None and 118 <= here[1] <= 123:
+            x = here[0]
+            state = self.follow((x, 120), (31, 120), road[0], guarded=True)
+            tail = self.remaining_road(road, tuple(state["cell"]))
+        if tail is None:
+            raise RuntimeError(f"Resume on a known physical road or an earlier signed checkpoint, current {here}")
+        for goal in tail:
+            state = self.follow(goal, guarded=True)
+            if goal[1] in (96, 64, 36, 11):
+                label = f"campaign-north-{goal[0]:02d}-{goal[1]:03d}"
+                self.native_checkpoint(state, label)
+                if self.threats(state, 4.2):
+                    self.roadside_towers(state, limit=4)
+
+    def roadside_towers(self, state, limit):
+        if state["gold"] < COST["tower"]:
+            return []
+        x, z = state["cell"]
+        cells = self.cells(state)
+        targets = tuple((x + dx, z + dz) for dx, dz in
+                        ((0, -1), (-1, 0), (1, 0), (-1, -1), (1, -1), (0, 1),
+                         (-2, -1), (2, -1), (0, -2), (-1, 1), (1, 1))
+                        if cells.get((x + dx, z + dz), {}).get("walk"))
+        return self.build("tower", targets, limit=limit, strict=False, ordered=True) if targets else []
+
+    def cover_travel(self, state, coordinate, sign):
+        player = state["player"]
+        axis = 0 if coordinate == 0 else 2
+        contacts = [e for e in self.threats(state, 4.6) if (e["position"][axis] - player[axis]) * sign > -.35]
+        if not contacts:
+            return False
+        x, z = state["cell"]
+        nearby_towers = sum(c.get("structure", {}).get("kind") == "tower"
+                            and math.dist(c["c"], (x, z)) < 3.2 for c in state["cells"])
+        if nearby_towers < 5 and not self.threats(state, 1.85):
+            if self.roadside_towers(state, limit=min(3, 5 - nearby_towers)):
+                return True
+        state = self.field()
+        back = ("A" if sign > 0 else "D") if coordinate == 0 else ("W" if sign > 0 else "S")
+        behind = (x - sign, z) if coordinate == 0 else (x, z - sign)
+        nearby = self.threats(state, 1.85)
+        retreat = list(state["player"])
+        retreat[axis] -= sign * 1.1
+        if (nearby and self.cells(state).get(behind, {}).get("walk")
+                and min(math.dist(retreat, e["position"]) for e in self.threats(state, 3.25))
+                > min(math.dist(state["player"], e["position"]) for e in nearby)):
+            self.key(back, .22)
+            time.sleep(.20)
+        else:
+            self.fight_visible(state)
+        return True
 
     @staticmethod
     def threats(state, radius):
@@ -491,29 +597,71 @@ class Campaign(Play):
                     return beyond
         return direct if self.field_point(direct, state) else None
 
-    def helicopter(self, base, tier_three=False):
-        current = self.field()["cell"]
-        if math.dist(current, base) > 2:
-            self.return_to_spawn()
-        self.craft_supply(base, "item.signal", 5)
-        self.button("电台", True)
-        state = self.wait(lambda s: bool(s.get("events", {}).get("event_id")), "radio allocated one landing and its pioneers", 7)
+    def helicopter(self, base=None, tier_three=False):
+        state = self.field()
+        if state["events"]["flight"] in ("DEFENDING", "BOARDING_WINDOW"):
+            return self.finish_defense(state)
+        carrying_signal = bool(self.carried(state, "item.signal"))
+        if not state["events"]["event_id"] or not carrying_signal:
+            if base is None:
+                near = [tuple(c["c"]) for c in state["cells"] if c.get("structure", {}).get("kind") == "base"
+                        and math.dist(c["c"], state["cell"]) <= 2]
+                base = near[0] if near else self.start_base()
+            if math.dist(self.field()["cell"], base) > 2:
+                self.return_to_spawn()
+            if not carrying_signal:
+                self.craft_supply(base, "item.signal", 5)
+        state = self.field()
+        if not state["events"]["event_id"]:
+            self.button("电台", True)
+            state = self.wait(lambda s: bool(s.get("events", {}).get("event_id")),
+                              "radio allocated one landing and its pioneers", 7)
         landing = tuple(state["events"]["landing"])
-        if landing == (34, 110):
-            current = state["cell"]
-            self.follow((current[0], 122), (31, 122), (31, 118), (32, 118), (32, 110), landing)
-        elif landing == (33, 24) and tier_three:
-            self.northern_route(landing=landing)
-        else:
-            raise RuntimeError(f"No surveyed landing approach for {landing}")
+        self.reach_published_landing(landing, tier_three)
         west, north = landing
-        preference = tuple((west + x, north + z) for x, z in ((-2, 0), (2, 0), (-2, -1), (2, 1), (0, -2), (0, 2)))
+        preference = tuple((west + x, north + z) for x, z in
+                           ((-2, 0), (2, 0), (-2, -1), (2, 1), (0, -2), (0, 2), (-3, 0), (3, 0)))
         self.build("tower", preference, limit=12, strict=False)
         state = self.press("F")
         if state.get("events", {}).get("flight") != "DEFENDING":
             state = self.wait(lambda s: s.get("events", {}).get("flight") == "DEFENDING", "first flare started real defense", 6)
         else:
             self.record("first flare started real defense", state)
+        return self.finish_defense(state)
+
+    def reach_published_landing(self, landing, guarded):
+        state = self.field()
+        current = tuple(state["cell"])
+        if math.dist(current, landing) <= 5 and (current[0] == landing[0] or current[1] == landing[1]):
+            self.follow(landing, guarded=guarded)
+            return
+        if landing in ((31, 110), (34, 110)):
+            approach = 31 if landing[0] == 31 else 32
+            road = (SPAWN, (31, 118), (approach, 118), (approach, 110), landing)
+        elif landing[1] in (55, 86) and state["map_seed"] in WEST_ROUTES:
+            west, middle, bend, _ = WEST_ROUTES[state["map_seed"]]
+            road = (SPAWN, (31, 118), (west, 118), (west, 96), (middle, 96))
+            if landing[1] == 55:
+                road += ((middle, 64), (bend, 64), (bend, 53), (landing[0], 53), landing)
+            else:
+                road += ((middle, 86), landing)
+        elif landing == (33, 24) and guarded:
+            self.northern_route(landing=landing)
+            return
+        else:
+            raise RuntimeError(f"No surveyed landing approach for {landing}")
+        tail = self.remaining_road(road, current)
+        if tail is None and current[1] >= 118:
+            self.return_to_spawn()
+            tail = road[1:]
+        if tail is None:
+            raise RuntimeError(f"No surveyed approach to {landing} from the current signed position {current}")
+        self.follow(*tail, guarded=guarded)
+
+    def finish_defense(self, state):
+        if state["events"]["flight"] not in ("DEFENDING", "BOARDING_WINDOW"):
+            raise RuntimeError("The genuine field must have an active defense or boarding window")
+        landing = tuple(state["events"]["landing"])
         first_signal = state["events"]["first_signal"]
         receipt_count = state["receipts"]
         self.screenshot(f"tier-{state['tier']}-defending")
@@ -532,6 +680,9 @@ class Campaign(Play):
                         return state
                     if state["phase"] != "FIELD" or state["events"]["flight"] != "BOARDING_WINDOW":
                         break
+                    x, z = state["cell"]
+                    if abs(x - landing[0]) > 1 or abs(z - landing[1]) > 1:
+                        self.follow((x, landing[1]), landing)
                     self.key("E", 3.22)
                     time.sleep(.27)
                 raise RuntimeError(f"Normal E boarding did not commit: {self.state()['message']}")
@@ -703,8 +854,92 @@ class Campaign(Play):
             else:
                 self.fight_visible(state, SIEGE_GUN)
 
-    def native_checkpoint(self, state):
-        if getattr(self, "last_checkpoint_map", "") == state["map"]:
+    def quick_campaign_siege(self):
+        state = self.field()
+        if state["camp_destroyed"]:
+            return state
+        charges = min(9, math.ceil(state["camp"]["max_hp"] / 15) + 1)
+        if (state["gold"] < 65 + charges * 8 or math.dist(state["cell"], SPAWN) > 1
+                or state["combat"]["garrison"] > 8):
+            return self.rush_camp()
+        base = self.start_base()
+        self.craft_supply(base, "item.explosive", 8, wanted=charges)
+        self.return_to_spawn()
+        self.follow((31, 120))
+        self.build("tower", SIEGE_REAR, limit=5, strict=False, ordered=True)
+        self.follow((33, 120))
+        self.build("tower", SIEGE_FRONT, limit=4, strict=False, ordered=True)
+        self.follow((35, 120))
+        self.clear_forward_tile()
+        state = self.field()
+        entered_lane = False
+        if not self.threats(state, 1.8):
+            try:
+                self.follow((35, 122))
+                self.axis(36, 0, .25)
+                entered_lane = True
+            except RuntimeError:
+                if self.state()["phase"] != "FIELD":
+                    raise
+        if entered_lane:
+            for _ in range(charges + 3):
+                state = self.field()
+                if state["camp_destroyed"] or self.threats(state, 2.0):
+                    break
+                target = self.camp_bearing(state)
+                if not target:
+                    state = self.fresh(state)
+                    target = self.camp_bearing(state)
+                if not target:
+                    break
+                if self.carried(state, "item.explosive"):
+                    old_count = len(self.carried(state, "item.explosive"))
+                    self.pointer(target, state)
+                    self.key("G", .055)
+                    self.click(target, state, .06)
+                    after = self.fresh(state)
+                    if after["phase"] == "FIELD" and len(self.carried(after, "item.explosive")) < old_count:
+                        self.record("ordinary G/left click launched a paid camp charge", after)
+                    elif after["phase"] == "FIELD" and after["mode"] == "explosive_target":
+                        self.press(ESC)
+                else:
+                    self.click(target, state, .32)
+                if self.field()["camp_destroyed"]:
+                    break
+        state = self.field()
+        if state["camp_destroyed"]:
+            self.native_checkpoint(state)
+        self.retreat_camp_flank()
+        state = self.field()
+        if state["camp_destroyed"]:
+            return state
+        self.record("returned to paid fort to continue fighting remaining camp health", state)
+        return self.rush_camp()
+
+    def retreat_camp_flank(self):
+        state = self.field()
+        x, z = state["cell"]
+        if 35 <= x <= 37 and z == 122:
+            speed = 5.0 + .4 * state["stats"].get("movement", 0)
+            player_x, _, player_z = state["player"]
+            if player_x > 35.60:
+                self.key("A", (player_x - 35.55) / speed)
+            if player_z > 121.80:
+                self.key("W", (player_z - 121.77) / speed)
+            state = self.wait(lambda s: s["phase"] == "FIELD" and s["cell"] == [35, 121],
+                              "took the western notch behind the camp outcrop", .80)
+            x, z = state["cell"]
+        if x == 35 and z == 121:
+            # The guards stack north in the 35 column. The western notch
+            # lets the player pass behind the rock to the paid towers.
+            self.axis(34, 0, .55)
+            x, z = self.field()["cell"]
+        if 33 <= x <= 36 and 119 <= z <= 121:
+            self.follow((x, 120), SIEGE_SAFE)
+
+    def native_checkpoint(self, state, label="camp"):
+        mark = (state["map"], label)
+        if getattr(self, "last_checkpoint", None) == mark:
             return
         self.key(0x74)  # F5
         folder = Path(os.environ["APPDATA"]) / "ESTD-Native" / "qa" / self.profile
@@ -720,28 +955,31 @@ class Campaign(Play):
                     run = snapshot["run"]
                     if (hashlib.sha256(payload.encode()).hexdigest() == envelope["sha256"]
                             and snapshot["phase"] == "FIELD" and run["map_instance_id"] == state["map"]
-                            and run["camp_destroyed"] and run["hp"] > 0 and run["tick"] >= state["tick"]):
-                        candidates.append((envelope["revision"], raw, path.name))
+                            and run["camp_destroyed"] == state["camp_destroyed"]
+                            and run["hp"] > 0 and run["tick"] >= state["tick"]):
+                        candidates.append((envelope["revision"], raw, path.name, snapshot))
                 except (OSError, ValueError, KeyError):
                     continue
             if candidates:
-                revision, raw, slot = max(candidates, key=lambda item: item[0])
-                artifact = self.evidence / f"{self.profile}-tier-{state['tier']}-camp-r{revision}.json"
+                revision, raw, slot, snapshot = max(candidates, key=lambda item: item[0])
+                artifact = self.evidence / f"{self.profile}-tier-{state['tier']}-{label}-r{revision}.json"
                 artifact.write_bytes(raw)
                 digest = hashlib.sha256(raw).hexdigest()
                 self.record(f"F5 committed {slot}; verified copy {artifact.name}, SHA-256 {digest}")
-                self.last_checkpoint_map = state["map"]
-                return
+                self.last_checkpoint = mark
+                return snapshot
             time.sleep(.10)
-        raise RuntimeError("Native F5 checkpoint did not commit on the actual demolished map")
+        raise RuntimeError("Native F5 checkpoint did not commit at the observed field milestone")
 
-    def secure_camp(self):
+    def secure_camp(self, quiet_seconds=9):
         state = self.field()
         if not state["camp_destroyed"]:
             raise RuntimeError("Cannot secure an unfinished camp assault")
         self.native_checkpoint(state)
-        if state["cell"][0] >= 35 and state["cell"][1] == 122:
-            self.follow((35, 122), (35, 120), SIEGE_SAFE)
+        if 35 <= state["cell"][0] <= 37 and 120 <= state["cell"][1] <= 122:
+            self.retreat_camp_flank()
+        if quiet_seconds > 9:
+            self.roadside_towers(self.field(), limit=5)
         deadline = time.monotonic() + 65
         quiet_from = None
         while time.monotonic() < deadline:
@@ -756,8 +994,8 @@ class Campaign(Play):
             else:
                 if quiet_from is None:
                     quiet_from = state["tick"]
-                if state["tick"] >= quiet_from + 900:
-                    self.record("fort's local field stayed clear for nine normal seconds after camp fell", state)
+                if state["tick"] >= quiet_from + quiet_seconds * 100:
+                    self.record(f"fort's local field stayed clear for {quiet_seconds} normal seconds after camp fell", state)
                     return
                 if state["gold"] >= 5:
                     reserve = ((27, 120), (28, 119), (28, 121), (29, 121), (29, 122), *SIEGE_REINFORCEMENTS)
@@ -814,6 +1052,63 @@ class Campaign(Play):
             return
         raise RuntimeError("No actual demon birth by the ordinary deadline and observation window")
 
+    def witness_demon(self):
+        state = self.field()
+        if state["world_seed"] != 12 or not state["camp_destroyed"]:
+            raise RuntimeError("Use the native seed-12 demolished-camp checkpoint for this witness route")
+        if state["cell"] == [25, 34] and state["events"]["demon"] == "LANDED":
+            self.witness_patrol_intercept(state)
+            return
+        self.native_checkpoint(state)
+        warned = self.wait(lambda s: s["phase"] == "FIELD" and s["events"]["warning_cell"],
+                           "real native warning revealed a fixed entry on the map", 125)
+        entry = tuple(warned["events"]["warning_cell"])
+        if entry[1] != 24:
+            raise RuntimeError(f"The witness path was surveyed for the upper (row 24) entry, got {entry}")
+        if warned["cell"][1] < 118:
+            self.follow((warned["cell"][0], 110), (23, 110), (23, 96), (25, 96), (25, 64),
+                        (22, 64), (22, 36), (25, 36), (25, 24))
+        else:
+            self.northern_route(landing=(25, 24))
+        deadline = time.monotonic() + 70
+        while time.monotonic() < deadline:
+            state = self.field()
+            exchange = state.get("demon_exchange", {})
+            if exchange.get("vs_enemy_hits", 0) or exchange.get("from_enemy_hits", 0):
+                self.record(f"naturally observed third-party demon exchange {exchange}", state)
+                self.screenshot("demon-crossfire")
+                return
+            if self.threats(state, 2.8):
+                self.dodge(bounds=(16, 29, 20, 29), fire=True)
+            else:
+                candidates = [enemy for enemy in state["enemies"] if enemy["kind"] == "demon"]
+                if candidates:
+                    self.record("actual demon actor became visible near the warned lane", state)
+                self.fight_visible(state)
+        raise RuntimeError("Demon moved, but actual third-party damage was not observed around the warned lane")
+
+    def witness_patrol_intercept(self, state):
+        speed = 5.0 + .4 * state["stats"].get("movement", 0)
+        self.key("W", (state["player"][2] - 31.55) / speed)
+        deadline = time.monotonic() + .66
+        while time.monotonic() < deadline:
+            current = self.field()
+            patrol = [e for e in self.threats(current, 3.6) if e["kind"] == "soldier"]
+            if len(patrol) >= 4:
+                break
+            time.sleep(.035)
+        for _ in range(2):
+            self.key("W", 2 / speed)
+            time.sleep(max(0, 1 - 2 / speed))
+        self.key("D", (31.45 - state["player"][0]) / speed)
+        result = self.wait(lambda s: s["phase"] == "FIELD"
+                           and s["demon_exchange"]["vs_enemy_hits"] > 0
+                           and s["demon_exchange"]["from_enemy_hits"] > 0,
+                           "natural demon and other faction each inflicted actual damage", 15)
+        self.record(f"mutual damage {result['demon_exchange']} with no player attack", result)
+        self.screenshot("demon-crossfire")
+        self.native_checkpoint(result)
+
     def bank_wait(self, amount):
         deadline = time.monotonic() + 150
         while time.monotonic() < deadline:
@@ -833,7 +1128,7 @@ class Campaign(Play):
             x, y = button["point"]
             height = state["viewport"][1]
             if 25 < x < 550 and 250 < y < height - 145:
-                self.click((x, y), state)
+                self.click((x, y), state, .045)
                 return self.fresh(state)
             self.pointer((510, height * .56), state)
             delta = 120 if y < 250 else -120
@@ -842,22 +1137,39 @@ class Campaign(Play):
         raise RuntimeError("Could not bring the requested control into the panel's scroll area")
 
     def paid_research(self, pool, price, label, stat):
-        self.bank_wait(price)
         before = self.field()
         self.button("研究", True)
-        self.wait(lambda s: s.get("panel"), "opened ordinary defense, personal, and economy research", 5)
+        state = self.wait(lambda s: s.get("panel"), "opened ordinary defense, personal, and economy research", 5)
+
+        def choice(buttons):
+            return next((b for b in buttons if b["label"].startswith(label + " ")), None)
 
         def purchase(buttons):
             payments = sorted((b for b in buttons if b["label"].startswith("研究 ·")),
                               key=lambda b: b["point"][1])
             return payments[pool] if len(payments) == 3 and payments[pool]["label"] == f"研究 · {price} 金" else None
 
-        self.panel_click(purchase)
-        self.panel_click(lambda buttons: next((b for b in buttons if b["label"].startswith(label + " ")), None))
-        state = self.wait(lambda s: s["stats"].get(stat, 0) == before["stats"].get(stat, 0) + 1,
-                          f"paid {price} gold and chose {label}", 5)
-        assert state["gold"] < before["gold"]
-        self.press(ESC)
+        if not choice(state["buttons"]):
+            state = self.wait(lambda s: s["phase"] == "FIELD" and
+                              (payment := purchase(s["buttons"])) and not payment["disabled"],
+                              f"lawful live production funds {label}", 150)
+            for _ in range(4):
+                state = self.panel_click(purchase)
+                if choice(state["buttons"]):
+                    break
+            else:
+                raise RuntimeError(f"Real paid choice {label} did not open")
+        wanted = before["stats"].get(stat, 0) + 1
+        for _ in range(5):
+            state = self.panel_click(choice)
+            if state["stats"].get(stat, 0) == wanted:
+                self.record(f"paid {price} gold and chose {label}", state)
+                break
+        else:
+            raise RuntimeError(f"Real selection of {label} did not apply")
+        state = self.press(ESC)
+        if state["camp_destroyed"]:
+            self.native_checkpoint(state, f"research-{stat}-{wanted}")
 
     def take_site(self, content, copies):
         def count(state):
@@ -900,8 +1212,9 @@ class Campaign(Play):
         self.pointer(start, state)
         user32.mouse_event(2, 0, 0, 0, 0)
         try:
-            for t in (.22, .52, 1):
-                self.pointer(tuple(a + (b - a) * t for a, b in zip(start, end)), state)
+            for step in range(1, 9):
+                ratio = step / 8
+                self.pointer(tuple(a + (b - a) * ratio for a, b in zip(start, end)), state)
         finally:
             user32.mouse_event(4, 0, 0, 0, 0)
 
@@ -918,34 +1231,75 @@ class Campaign(Play):
                   "activated the actual expansion item into one extra pack cell", 5)
         self.press(ESC)
 
-    def craft_route(self):
+    def clear_read_blueprints(self):
+        self.press("B")
+        for _ in range(4):
+            state = self.field()
+            carried = {i["id"] for i in self.carried(state, "form.extractor") if i["kind"] == "blueprint"}
+            if not carried:
+                break
+            self.panel_click(lambda buttons: next((b for b in buttons if b["label"] == "捞钱图"), None))
+            self.panel_click(lambda buttons: next((b for b in buttons if b["label"] == "放下"), None))
+            self.wait(lambda s: sum(s["items"].get(i, {}).get("location") == "ground" for i in carried) == 1,
+                      "put one already-read physical blueprint on the ground", 5)
+        self.press(ESC)
+
+    def craft_first_source(self):
         # These seed-12 sites and card choices were checked in the native simulation.
         self.return_to_spawn()
         for x in (27, 25, 23, 21):
             self.follow((x, 122))
             for z in (121, 123):
-                self.bank_wait(20)
                 site = (x, z)
                 tile = self.cells(self.field()).get(site, {})
+                if tile.get("structure", {}).get("kind") == "base":
+                    continue
+                self.bank_wait(20)
                 if tile.get("kind") == "soil":
                     self.mine_cell(site)
                 self.build("base", (site,), ordered=True)
         self.return_to_spawn()
+        planned = {}
         for pool, price, label, stat in TECH_PLAN:
-            self.paid_research(pool, price, label, stat)
+            planned[stat] = planned.get(stat, 0) + 1
+            if self.field()["stats"].get(stat, 0) < planned[stat]:
+                self.paid_research(pool, price, label, stat)
         assert self.field()["stats"]["health"] == 2 and self.field()["stats"]["production"] == 2
         assert self.field()["stats"]["speed"] == 3
         self.follow((31, 118), (34, 118))
         self.expand_from_supply()
         self.follow((31, 118), (31, 119), (29, 119), (29, 118), (23, 118), (23, 116), (20, 116))
         self.take_site("form.extractor", 1)
-        self.follow((23, 116), (23, 115), (23, 110), (31, 110), (31, 107), (35, 107))
+
+    def craft_route(self, recover_corridor=False):
+        if recover_corridor:
+            state = self.field()
+            speed = 5.0 + .4 * state["stats"].get("movement", 0)
+            self.key("S", max(.05, (112.50 - state["player"][2]) / speed))
+            time.sleep(.27)
+            state = self.field()
+            self.roadside_towers(state, limit=7)
+            deadline = time.monotonic() + 14
+            while self.threats(state, 4.1) and time.monotonic() < deadline:
+                if self.threats(state, 1.9):
+                    self.dodge(bounds=(31, 34, 110, 115), fire=True)
+                else:
+                    self.fight_visible(state)
+                state = self.field()
+            x, z = state["cell"]
+            self.follow((x, 112), (31, 112), (31, 110), guarded=True)
+            self.native_checkpoint(self.field(), "first-blueprint-recovered")
+        else:
+            self.craft_first_source()
+            self.follow((23, 116), (23, 115), (23, 110), (31, 110), guarded=True)
+        self.follow((31, 107), (35, 107), guarded=True)
         self.take_site("form.extractor", 1)
-        self.follow((33, 107), (33, 105), (32, 105), (32, 100), (23, 100), (23, 103), (21, 103))
+        self.follow((33, 107), (33, 105), (32, 105), (32, 100), (23, 100), (23, 103), (21, 103), guarded=True)
         self.take_site("form.extractor", 1)
-        self.follow((23, 103), (23, 100), (31, 100), (31, 98), (35, 98))
+        self.follow((23, 103), (23, 100), (31, 100), (31, 98), (35, 98), guarded=True)
         self.take_site("form.extractor", 1)
 
+        self.clear_read_blueprints()
         self.button("制造", True)
         self.wait(lambda s: s.get("panel"), "opened manufacturer with four real extractor sources and speed III", 5)
         self.panel_click(lambda buttons: next((b for b in buttons if b["label"] == "制造 · 10 金" and not b["disabled"]), None))
@@ -954,7 +1308,7 @@ class Campaign(Play):
         form_id = next(i["id"] for i in state["items"].values() if i["kind"] == "form")
         self.press(ESC)
         tower = self.build("tower", ((35, 97),), ordered=True)[0]
-        state = self.card_target("捞钱塔", form_id, tower)
+        state = self.card_target("捞钱塔", form_id, tower, drag=True)
         assert form_id not in state["items"] and self.cells(state)[tower]["structure"]["form"] == "form.extractor"
         self.screenshot("paid-extractor-form")
         self.press(ESC)
@@ -969,7 +1323,7 @@ class Campaign(Play):
                             if i["content_id"] == "module.fire" and i["location"] == "bag"}
         for cell in square:
             item_id = next(i["id"] for i in self.field()["items"].values() if i["content_id"] == "module.fire" and i["location"] == "bag")
-            state = self.card_target("火", item_id, cell, drag=True)
+            state = self.card_target("火模块", item_id, cell, drag=True)
         assert len(physical_modules) == 4 and all(state["items"][identifier]["location"] == "deployed"
                                                  for identifier in physical_modules)
         self.press(ESC)
@@ -982,17 +1336,115 @@ class Campaign(Play):
         self.take_site("element.fire", 2)
         self.follow((31, 101), (31, 112), (29, 112))
         self.take_site("element.fire", 2)
-        self.record("completed four-source fire identification with its physical module group deployed")
+        state = self.field()
+        snapshot = self.native_checkpoint(state, "paid-craft")
+        ledger = snapshot["run"].get("ledger", {})
+        assert ledger.get("craft.form.extractor", 0) >= 10
+        self.record(f"completed four-source fire identification with physically deployed modules; "
+                    f"genuine extractor income {ledger.get('gain.extraction', 0)}", state)
+
+    def prepare_campaign_field(self):
+        state = self.field()
+        if not state["camp_destroyed"]:
+            if state["gold"] >= 110 and state["cell"][1] >= 118:
+                self.paid_campaign_battery()
+            else:
+                self.quick_campaign_siege()
+        state = self.field()
+        if state["cell"][1] < 117:
+            return state
+        self.secure_camp(quiet_seconds=18)
+        state = self.field()
+        if (state["hp"] <= 6 and state["stats"].get("health") == 2 and state["gold"] >= 175
+                and not self.threats(state, 4.0)):
+            self.start_base()
+            try:
+                self.paid_research(1, 150, "生命", "health")
+            except RuntimeError as issue:
+                state = self.field()
+                if state["panel"]:
+                    self.press(ESC)
+                self.record(f"the optional paid health choice could not be completed: {issue}")
+        return self.field()
+
+    def paid_campaign_battery(self):
+        self.return_to_spawn()
+        self.follow((31, 120))
+        self.build("tower", SIEGE_REAR + ((28, 120), (30, 121), (29, 121), (30, 118)),
+                   limit=8, strict=False, ordered=True)
+        self.follow((33, 120), guarded=True)
+        self.build("tower", SIEGE_FRONT + ((34, 118), (35, 119), (34, 120), (34, 121), (33, 122)),
+                   limit=10, strict=False, ordered=True)
+        state = self.field()
+        if not state["camp_destroyed"] and not self.threats(state, 2.3):
+            self.follow((35, 120), guarded=True)
+            self.build("tower", ((35, 122), (36, 122), (37, 122)), limit=3, strict=False, ordered=True)
+        state = self.field()
+        self.follow((state["cell"][0], 120), SIEGE_SAFE, guarded=True)
+        deadline = time.monotonic() + 38
+        while time.monotonic() < deadline:
+            state = self.field()
+            if state["camp_destroyed"]:
+                self.native_checkpoint(state)
+                return state
+            if self.threats(state, 2.3):
+                self.dodge(bounds=(26, 34, 118, 125), fire=True)
+            else:
+                self.fight_visible(state)
+        state = self.field()
+        if state["gold"] >= 52 and not self.threats(state, 4.0):
+            self.siege_explosives()
+        return self.quick_campaign_siege()
 
     def enter_higher_tiers(self, expedition, receipt_count):
-        for tier in range(self.field()["tier"] + 1, 4):
-            self.rush_camp()
-            self.secure_camp()
-            self.northern_route()
-            self.press("E")
-            state = self.wait(lambda s: s["phase"] == "FIELD" and s["tier"] == tier and not s.get("held"),
-                              f"north station enters tier {tier}", 30)
+        while self.field()["tier"] < 3:
+            before = self.prepare_campaign_field()
+            self.campaign_road(before)
+            state = self.transfer_north(before)
             assert state["expedition"] == expedition and state["receipts"] == receipt_count
+
+    def north_leg(self, before):
+        if not before["camp_destroyed"] or before["tier"] not in (1, 2):
+            raise RuntimeError("A prior-tier field with a demolished camp is required for normal north transfer")
+        here = tuple(before["cell"])
+        if here[1] > 11:
+            if before["map_seed"] != 12:
+                raise RuntimeError("The long guarded craft-to-station route was surveyed for seed 12")
+            legs = (
+                ((29, 112), ((31, 112), (31, 110), (23, 110), (23, 96))),
+                ((23, 96), ((25, 96), (25, 64))),
+                ((25, 64), ((22, 64), (22, 36))),
+                ((22, 36), ((25, 36), (25, 11))),
+            )
+            start = next((i for i, (cell, _) in enumerate(legs) if cell == here), None)
+            if start is None:
+                raise RuntimeError(f"Resume the guarded north leg at one of its signed anchors, current {here}")
+            for _, waypoints in legs[start:]:
+                self.roadside_towers(self.field(), limit=3)
+                state = self.follow(*waypoints, guarded=True)
+                self.native_checkpoint(state, f"north-{state['cell'][1]:03d}")
+        state = self.field()
+        x, z = state["cell"]
+        if (x, z) != (31, 5):
+            self.follow((x, 11), (31, 11), (31, 5), guarded=True)
+        return self.transfer_north(before)
+
+    def transfer_north(self, before):
+        ready = self.field()
+        carried = {identifier: item["location"] for identifier, item in ready["items"].items()
+                   if item["location"] in ("bag", "equipped", "capacity")}
+        self.native_checkpoint(ready, "north-before-transfer")
+        self.press("E")
+        state = self.wait(lambda s: s["phase"] == "FIELD" and s["tier"] == before["tier"] + 1
+                          and not s.get("held"), "actual E at north station deployed the next tier", 30)
+        assert state["expedition"] == before["expedition"] and state["map"] != before["map"]
+        assert state["receipts"] == before["receipts"] and not state["camp_destroyed"]
+        assert state["stats"] == ready["stats"]
+        assert all(state["items"].get(identifier, {}).get("location") == location
+                   for identifier, location in carried.items())
+        self.screenshot("next-tier-arrival")
+        self.native_checkpoint(state, "north-arrival")
+        return state
 
     def reopen_after_flight(self, archived, expedition, prior_map, tier):
         assert archived["run"]["expedition"] == expedition and archived["run"]["tier"] == tier
@@ -1006,26 +1458,61 @@ class Campaign(Play):
 
     def finish_campaign(self, expedition, receipts):
         self.enter_higher_tiers(expedition, receipts)
-        self.rush_camp()
-        self.secure_camp()
-        base = self.start_base()
-        result = self.helicopter(base, tier_three=True)
+        state = self.field()
+        if not state["events"]["event_id"]:
+            state = self.prepare_campaign_field()
+        prior = set(self.saved_native_state()["profile"]["receipts"])
+        assert len(prior) == receipts
+        result = self.helicopter(tier_three=True)
+        self.confirm_final_flight(result, expedition, receipts)
+        self.end_archived_campaign(prior | {state["map"] + "/extract"})
+
+    def confirm_final_flight(self, result, expedition, receipts):
         assert result["run"]["tier"] == 3 and result["run"]["expedition"] == expedition and result["receipts"] == receipts + 1
         assert "第三阶远征已完成" in result["summary"]
-        self.record("campaign completed through normal north transfers and the third-tier helicopter", result)
+        self.screenshot("tier-3-completed")
+        self.record("third-tier defense and helicopter completion committed through ordinary Windows controls", result)
 
-    def saved_native_state(self, phase):
+    def saved_native_state(self, phase=None, evidence_label=None):
         folder = Path(os.environ["APPDATA"]) / "ESTD-Native" / "qa" / self.profile
         candidates = []
         for slot in folder.glob("profile-?.json"):
-            envelope = json.loads(slot.read_bytes())
+            raw = slot.read_bytes()
+            envelope = json.loads(raw)
             payload = envelope["payload"]
             if hashlib.sha256(payload.encode()).hexdigest() == envelope["sha256"]:
-                candidates.append((envelope["revision"], json.loads(payload)))
-        _, current = max(candidates, key=lambda candidate: candidate[0])
-        if current["phase"] != phase:
+                candidates.append((envelope["revision"], json.loads(payload), raw))
+        if not candidates:
+            raise RuntimeError("No intact native checkpoint exists for this isolated test profile.")
+        revision, current, raw = max(candidates, key=lambda candidate: candidate[0])
+        if phase is not None and current["phase"] != phase:
             raise RuntimeError(f"Committed phase {current['phase']} differs from expected {phase}")
+        if evidence_label:
+            artifact = self.evidence / f"{self.profile}-{evidence_label}-r{revision}.json"
+            artifact.write_bytes(raw)
+            self.record(f"verified terminal copy {artifact.name}, SHA-256 {hashlib.sha256(raw).hexdigest()}")
         return current
+
+    def final_end(self, state):
+        before = self.saved_native_state("FIELD")["profile"]
+        old_receipts = set(before["receipts"])
+        assert len(old_receipts) == 1 and state["map"] + "/extract" not in old_receipts
+        expected = old_receipts | {state["map"] + "/extract"}
+        result = self.finish_defense(state)
+        self.confirm_final_flight(result, state["expedition"], len(old_receipts))
+        self.end_archived_campaign(expected)
+
+    def end_archived_campaign(self, expected):
+        archived = self.saved_native_state("SHELTER", "final-extraction")["profile"]
+        assert set(archived["receipts"]) == expected and archived["completed_tier_three"]
+        self.button("结束远征", True)
+        time.sleep(.28)
+        self.key(0x0D)
+        result = self.wait(lambda s: s["phase"] == "RESULT", "confirmed the normal end-expedition dialog", 8)
+        final = self.saved_native_state("RESULT", "final-end")["profile"]
+        assert set(final["receipts"]) == expected and final["completed_tier_three"]
+        self.screenshot("third-tier-formally-ended")
+        self.record(f"all {len(expected)} exact receipts persist after formal Windows completion", result)
 
     def recover_a_tower(self):
         state = self.field()
@@ -1046,15 +1533,17 @@ class Campaign(Play):
                 return paid_id
         raise RuntimeError("A recovered tower was not carried")
 
-    def custody_defeat(self):
+    def custody_defeat(self, already_flanked=False):
         try:
-            self.return_to_spawn()
-            self.follow((31, 120), (38, 120), (38, 119))
+            if not already_flanked:
+                self.return_to_spawn()
+                self.follow((31, 120), (35, 120), (35, 122))
+            self.follow((35, 120), (35, 119))
         except RuntimeError:
             state = self.state()
             if state["phase"] != "RESULT" and not self.threats(state, 2.9):
                 raise
-        return self.wait(lambda s: s["phase"] == "RESULT", "normal actors produced actual defeat", 42)
+        return self.wait(lambda s: s["phase"] == "RESULT", "normal actors produced actual defeat", 82)
 
     def custody(self, state):
         assert state["world_seed"] == 12 and state["map_seed"] == 12 and state["tier"] == 1
@@ -1062,27 +1551,39 @@ class Campaign(Play):
         self.secure_camp()
         base = self.start_base()
         site_a_path = ((31, 118), (31, 119), (29, 119), (29, 118), (23, 118), (23, 116), (20, 116))
-        self.follow(*site_a_path)
+        self.follow(*site_a_path, guarded=True)
         self.take_site("form.extractor", 1)
         source_a = self.carried(self.field(), "form.extractor")[0]["source_id"]
         tower_a = self.recover_a_tower()
-        self.follow(*reversed(site_a_path[:-1]))
+        self.native_checkpoint(self.field(), "custody-a-carried")
+        self.follow(*reversed(site_a_path[:-1]), guarded=True)
         self.return_to_spawn()
         archived = self.helicopter(base)
-        first = self.saved_native_state("SHELTER")["profile"]
+        first = self.saved_native_state("SHELTER", "custody-a-warehouse")["profile"]
         assert first["knowledge"]["form.extractor"][source_a] and tower_a in first["warehouse"]
         self.record("real flight archived exact A source and recovered tower ID", archived)
         self.reopen_after_flight(archived, state["expedition"], state["map"], 1)
 
-        site_b_path = ((31, 118), (24, 118), (24, 116), (22, 116))
-        self.follow(*site_b_path)
-        self.take_site("form.lookout", 1)
-        source_b = self.carried(self.field(), "form.lookout")[0]["source_id"]
-        self.follow(*reversed(site_b_path[:-1]))
-        self.custody_defeat()
-        after = self.saved_native_state("RESULT")["profile"]
+        site_b_path = ((31, 115), (29, 115), (29, 107))
+        self.follow(*site_b_path, guarded=True)
+        self.roadside_towers(self.field(), limit=5)
+        self.follow((29, 105), (26, 105), guarded=True)
+        self.take_site("blueprint.smg.i", 1)
+        item_b = self.carried(self.field(), "blueprint.smg.i")[0]
+        self.native_checkpoint(self.field(), "custody-b-carried")
+        try:
+            self.follow((29, 105), (29, 115), (32, 115), (32, 117), (35, 117), (35, 122))
+        except RuntimeError:
+            if self.state()["phase"] != "RESULT":
+                raise
+        else:
+            self.custody_defeat(already_flanked=True)
+        defeated = self.saved_native_state("RESULT", "custody-b-defeat")
+        after = defeated["profile"]
         assert after["knowledge"]["form.extractor"][source_a] and tower_a in after["warehouse"]
-        assert source_b not in after["knowledge"].get("form.lookout", {}) and len(after["receipts"]) == archived["receipts"]
+        assert item_b["id"] not in defeated["run"]["items"] and item_b["id"] not in after["warehouse"]
+        assert item_b["source_id"] not in after["knowledge"].get("blueprint.smg.i", {})
+        assert set(after["receipts"]) == set(first["receipts"])
         self.record("actual B defeat preserved A in warehouse and granted no B archive")
 
         self.button("随机", True)
@@ -1091,50 +1592,182 @@ class Campaign(Play):
         self.button("整备新远征", True)
         self.wait(lambda s: s["phase"] == "SHELTER" and s["run"]["expedition"] != state["expedition"],
                   "prepared a genuine new expedition for A retrieval", 10)
+        self.recarry_and_lose(tower_a, source_a, set(after["receipts"]))
+
+    def recarry_and_lose(self, tower_a, source_a, receipts):
         self.button("仓库", True)
+        self.wait(lambda s: any(b["label"] == "塔卡" for b in s["buttons"]),
+                  "opened the real warehouse panel with original tower A", 5)
         self.panel_click(lambda buttons: next((b for b in buttons if b["label"] == "塔卡"), None))
+        self.wait(lambda s: any(b["label"] == "取入背包" for b in s["buttons"]),
+                  "selected the original tower for ordinary withdrawal", 5)
         self.panel_click(lambda buttons: next((b for b in buttons if b["label"] == "取入背包"), None))
-        staged = self.saved_native_state("SHELTER")
+        staged = self.saved_native_state("SHELTER", "custody-a-recarried")
         assert staged["run"]["items"][tower_a]["location"] == "bag" and tower_a not in staged["profile"]["warehouse"]
         self.button("×", True)
         self.button("出击   →", True)
-        self.wait(lambda s: s["phase"] == "FIELD" and s["tier"] == 1 and not s.get("held"),
+        new_field = self.wait(lambda s: s["phase"] == "FIELD" and s["tier"] == 1 and not s.get("held"),
                   "redeployed exact A tower in actual carried loadout", 30)
+        assert new_field["items"][tower_a]["location"] == "bag" and new_field["gold"] == 0
+        self.native_checkpoint(new_field, "custody-a-new-field")
         self.custody_defeat()
-        final = self.saved_native_state("RESULT")
+        final = self.saved_native_state("RESULT", "custody-a-defeat")
         assert tower_a not in final["profile"]["warehouse"] and tower_a not in final["run"]["items"]
+        assert tower_a not in final["profile"]["staging"]
         assert final["profile"]["knowledge"]["form.extractor"][source_a]
-        assert len(final["profile"]["receipts"]) == archived["receipts"]
+        assert set(final["profile"]["receipts"]) == receipts
         self.record("actual second defeat lost re-carried A without duplicating it back into the warehouse")
 
+    def custody_recarry(self):
+        self.start()
+        profile = self.saved_native_state("SHELTER")["profile"]
+        towers = [item["id"] for item in profile["warehouse"].values() if item["kind"] == "tower"]
+        sources = list(profile["knowledge"]["form.extractor"])
+        receipts = set(profile["receipts"])
+        assert len(towers) == len(sources) == len(receipts) == 1
+        self.recarry_and_lose(towers[0], sources[0], receipts)
+
+    def warehouse_gate(self):
+        self.start()
+        initial = self.saved_native_state()
+        if initial["phase"] == "FIELD":
+            self.button("继续存档", True)
+            active = self.wait(lambda s: s["phase"] == "FIELD" and not s["paused"],
+                               "opened the verified full-warehouse boarding checkpoint", 30)
+            self.finish_defense(active)
+        initial = self.saved_native_state("SHELTER", "overflow-stored")
+        profile = initial["profile"]
+        old_ids = set(profile["warehouse"])
+        overflow = set(profile["staging"])
+        receipts = set(profile["receipts"])
+        assert len(old_ids) == 36 and len(overflow) == 4
+        assert all(item["content_id"] == "item.repair" for item in profile["warehouse"].values())
+
+        state = self.state()
+        launch = next(button for button in state["buttons"] if button["label"] == "出击   →")
+        if not launch["disabled"]:
+            self.click(launch["point"], state)
+            self.wait(lambda s: s["phase"] == "SHELTER" and "暂存" in s["message"],
+                      "the normal launch action refused unorganized staging", 6)
+        assert set(self.saved_native_state("SHELTER")["profile"]["staging"]) == overflow
+        self.screenshot("full-warehouse-launch-blocked")
+        self.record("all four staged physical overflow items remain while launch is blocked")
+
+        self.button("仓库", True)
+        self.wait(lambda s: any(b["label"] == "修墙卡" for b in s["buttons"]),
+                  "opened real full warehouse grid and staged items", 5)
+        removed = set()
+        for column, row in ((0, 0), (0, 1), (1, 0), (2, 0), (3, 0)):
+            identifier = next(i for i, item in profile["warehouse"].items() if item["grid"] == [column, row])
+
+            def repair_token(buttons):
+                repairs = [b for b in buttons if b["label"] == "修墙卡"]
+                if not repairs:
+                    return None
+                x = min(b["point"][0] for b in repairs) + 65 * column
+                y = min(b["point"][1] for b in repairs) + 65 * row
+                return next((b for b in repairs if math.dist(b["point"], (x, y)) < 4), None)
+
+            self.panel_click(repair_token)
+            def discard_repair(buttons):
+                return next((b for b in buttons if b["label"] == "处置" and b["point"][0] < 300), None)
+
+            selected = self.wait(lambda s: discard_repair(s["buttons"]),
+                                 "the selected old fixture card has its own dispose action", 5)
+            self.record(f"selected repair slot ({column}, {row}) at observer sequence {selected['sequence']}, "
+                        f"dispose button at {discard_repair(selected['buttons'])['point']}", selected)
+            self.panel_click(discard_repair)
+            time.sleep(.28)
+            self.key(0x0D)
+            self.wait(lambda s: s["phase"] == "SHELTER" and s["warehouse"] == 35 - len(removed),
+                      "confirmed disposal of one old fixture repair card", 5)
+            removed.add(identifier)
+            report = self.saved_native_state("SHELTER")
+            assert set(report["profile"]["warehouse"]) == old_ids - removed
+            assert set(report["profile"]["staging"]) == overflow
+
+        order = sorted(overflow, key=lambda identifier: profile["staging"][identifier]["kind"] != "tower")
+        for identifier in order:
+            staged = self.saved_native_state("SHELTER")["profile"]["staging"]
+            index = list(staged).index(identifier)
+
+            def store_button(buttons):
+                options = sorted((b for b in buttons if b["label"] == "入库"), key=lambda b: b["point"][1])
+                return options[index] if len(options) > index else None
+
+            self.panel_click(store_button)
+            self.wait(lambda s: s["phase"] == "SHELTER" and s["staging"] == len(staged) - 1,
+                      "the actual overflow item moved into the warehouse", 5)
+            assert identifier in self.saved_native_state("SHELTER")["profile"]["warehouse"]
+
+        organized = self.saved_native_state("SHELTER", "overflow-organized")
+        assert not organized["profile"]["staging"]
+        assert set(organized["profile"]["warehouse"]) == old_ids - removed | overflow
+        assert set(organized["profile"]["receipts"]) == receipts
+        self.screenshot("full-warehouse-organized")
+        self.button("×", True)
+        self.button("出击   →", True)
+        state = self.wait(lambda s: s["phase"] == "FIELD" and not s.get("held"),
+                          "organized real overflow unlocked the actual next sortie", 30)
+        assert state["expedition"] == initial["run"]["expedition_id"] and state["receipts"] == len(receipts)
+        assert state["map"] != initial["run"]["map_instance_id"] and state["staging"] == 0
+        self.native_checkpoint(state, "warehouse-deployed")
+
     def run(self, stage, resume):
-        state = self.deploy(resume=resume)
+        if stage == "warehouse_gate":
+            self.warehouse_gate()
+            return
+        if stage == "custody_recarry":
+            self.custody_recarry()
+            return
+        state = self.deploy(resume=resume, launch_after_archive=stage == "campaign")
         expedition = state["expedition"]
         map_id = state["map"]
+        if stage in ("final_flight", "final_end"):
+            if state["tier"] != 3 or not state["camp_destroyed"]:
+                raise RuntimeError("Expected a real third-tier defense after camp destruction")
+            if stage == "final_end":
+                self.final_end(state)
+            else:
+                self.confirm_final_flight(self.finish_defense(state), expedition, state["receipts"])
+            return
         if stage == "north":
             self.enter_higher_tiers(expedition, state["receipts"])
             return
+        if stage == "north_leg":
+            self.north_leg(state)
+            return
         if stage == "rush_demon":
             self.demon(rush=True)
+            return
+        if stage == "witness_demon":
+            self.witness_demon()
             return
         if stage == "custody":
             self.custody(state)
             return
         if stage == "craft":
+            if (resume and state["cell"][0] == 31 and 107 <= state["cell"][1] <= 112
+                    and state["stats"].get("speed", 0) == 3
+                    and len(self.carried(state, "form.extractor")) == 1):
+                self.craft_route(recover_corridor=True)
+                return
             self.rush_camp()
             self.secure_camp()
             self.return_to_spawn()
-            self.build("tower", ((32, 121), (32, 122)), limit=2, strict=False)
+            if not self.field()["stats"].get("production", 0):
+                self.build("tower", ((32, 121), (32, 122)), limit=2, strict=False)
             self.start_base()
             self.craft_route()
             return
         if stage == "campaign" and resume:
-            if state["tier"] == 1 and state["receipts"] == 0:
-                self.rush_camp()
-                self.secure_camp()
-                base = self.start_base()
-                archived = self.helicopter(base)
-                state = self.reopen_after_flight(archived, expedition, map_id, 1)
+            called = bool(state["events"]["event_id"])
+            if state["tier"] < 3 and (called or (state["tier"] == 1 and state["receipts"] == 0)):
+                if not called:
+                    self.rush_camp()
+                    self.secure_camp()
+                archived = self.helicopter()
+                state = self.reopen_after_flight(archived, expedition, map_id, state["tier"])
             self.finish_campaign(expedition, state["receipts"])
             return
         base = self.start_base()
@@ -1170,22 +1803,33 @@ if __name__ == "__main__":
     parser.add_argument("exe")
     parser.add_argument("evidence")
     parser.add_argument("--profile", required=True)
-    parser.add_argument("--stage", choices=("early", "evac", "demon", "rush_demon", "campaign", "north", "craft", "custody"), default="evac")
+    parser.add_argument("--stage", choices=("early", "evac", "demon", "rush_demon", "witness_demon",
+                                           "campaign", "north", "north_leg", "craft", "custody",
+                                           "custody_recarry", "final_flight", "final_end", "warehouse_gate"), default="evac")
     parser.add_argument("--resolution", default="1280x720")
     parser.add_argument("--frame-capture", type=Path)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--from-checkpoint", type=Path,
-                        help="Load an unchanged verified native camp checkpoint in a new QA profile")
+                        help="Load an unchanged verified living native field checkpoint in a new QA profile")
     args = parser.parse_args()
     if args.from_checkpoint:
-        prepare_qa_checkpoint(args.from_checkpoint, args.profile)
+        accepted = ("FIELD", "SHELTER") if args.stage == "warehouse_gate" else ("FIELD",)
+        prepare_qa_checkpoint(args.from_checkpoint, args.profile, accepted)
         args.resume = True
     driver = Campaign(args.exe, args.evidence, args.profile, args.resolution, args.frame_capture)
     try:
         driver.run(args.stage, args.resume)
-    except Exception:
+    except Exception as failure:
         if driver.hwnd and driver.process.poll() is None:
-            driver.record("failure")
+            try:
+                stopped = driver.state()
+                driver.record(f"failure: {failure}", stopped)
+                if (stopped["phase"] == "FIELD" and stopped["focus"] and not stopped["paused"]
+                        and stopped["hp"] > 0 and not driver.threats(stopped, 1.5)
+                        and "Native F5 checkpoint" not in str(failure)):
+                    driver.native_checkpoint(stopped, "stopped-route")
+            except (RuntimeError, OSError, ValueError) as save_failure:
+                print(f"Failure checkpoint could not be copied: {save_failure}", flush=True)
         raise
     finally:
         driver.close()

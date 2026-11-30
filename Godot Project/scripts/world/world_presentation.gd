@@ -22,10 +22,8 @@ class ChunkGeometry:
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var colors := PackedColorArray()
-	var indices := PackedInt32Array()
 
 	func quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, color: Color) -> void:
-		var base := vertices.size()
 		var first := (c - a).cross(b - a)
 		var second := (d - a).cross(c - a)
 		var normal := (first + second).normalized()
@@ -38,14 +36,13 @@ class ChunkGeometry:
 		for i in 4:
 			normals.append(normal)
 			colors.append(color)
-		indices.append(base)
-		indices.append(base + 1)
-		indices.append(base + 2)
-		indices.append(base)
-		indices.append(base + 2)
-		indices.append(base + 3)
 
-	func draw(material: Material) -> ArrayMesh:
+	func append_fragment(fragment: ChunkGeometry) -> void:
+		vertices.append_array(fragment.vertices)
+		normals.append_array(fragment.normals)
+		colors.append_array(fragment.colors)
+
+	func draw(material: Material, quad_indices: PackedInt32Array) -> ArrayMesh:
 		if vertices.is_empty():
 			return null
 		var arrays: Array = []
@@ -53,7 +50,7 @@ class ChunkGeometry:
 		arrays[Mesh.ARRAY_VERTEX] = vertices
 		arrays[Mesh.ARRAY_NORMAL] = normals
 		arrays[Mesh.ARRAY_COLOR] = colors
-		arrays[Mesh.ARRAY_INDEX] = indices
+		arrays[Mesh.ARRAY_INDEX] = quad_indices.slice(0, (vertices.size() >> 2) * 6)
 		var mesh := ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 		mesh.surface_set_material(0, material)
@@ -69,17 +66,26 @@ var _fog_texture: ImageTexture
 var _damage_texture: ImageTexture
 var _soil_chunks: Dictionary = {}
 var _dirty: Dictionary = {}
+# Excavating one tile changes its faces and the adjoining faces of its four neighbors.
+var _obstacle_fragments: Array[ChunkGeometry] = []
+var _quad_indices := PackedInt32Array()
 var _damage_dirty := false
 var _fog_dirty := false
 var _marker_nodes: Dictionary = {}
 var _marker_cells: Dictionary = {}
 var _consumed: Dictionary = {}
+var frame_capture: Node
 
 
 func setup(layout: Layout, terrain: PackedByteArray, hp: PackedFloat64Array, explored: PackedByteArray,
 		visible_now: PackedByteArray) -> void:
 	_layout = layout
 	_kind = terrain.duplicate()
+	_obstacle_fragments.resize(Layout.SIZE)
+	for quad: int in SUPPORT_CHUNK * SUPPORT_CHUNK * 5:
+		var first := quad * 4
+		for corner: int in [0, 1, 2, 0, 2, 3]:
+			_quad_indices.append(first + corner)
 	_fog.resize(Layout.SIZE)
 	_damage.resize(Layout.SIZE)
 	for id in Layout.SIZE:
@@ -126,6 +132,7 @@ func soil_changed(cell: Vector2i, kind: int, hp: float) -> void:
 
 func _mark_chunk(cell: Vector2i) -> void:
 	if Layout.inside(cell):
+		_obstacle_fragments[Layout.index(cell)] = null
 		var at := Vector2i(cell.x - cell.x % EXCAVATION_CHUNK, cell.y - cell.y % EXCAVATION_CHUNK)
 		_dirty[at] = true
 
@@ -167,6 +174,9 @@ func set_poi_consumed(id: String, consumed: bool) -> void:
 
 
 func _process(_delta: float) -> void:
+	if _dirty.is_empty() and not _fog_dirty and not _damage_dirty:
+		return
+	var started := Time.get_ticks_usec() if frame_capture else 0
 	var remaining := REBUILD_BUDGET
 	for at: Vector2i in _dirty.keys():
 		if remaining <= 0:
@@ -175,6 +185,7 @@ func _process(_delta: float) -> void:
 		_dirty.erase(at)
 		remaining -= 1
 	_flush_textures()
+	if frame_capture: frame_capture.terrain_view_us += Time.get_ticks_usec() - started
 
 
 func _flush_textures() -> void:
@@ -222,20 +233,32 @@ func _mesh_chunk(start: Vector2i, size: int, obstacle: bool) -> ArrayMesh:
 			var solid := kind == Layout.Terrain.SOIL or kind == Layout.Terrain.ROCK
 			if obstacle and not solid:
 				continue
-			var lift := 0.0
 			if obstacle:
-				lift = Layout.obstacle_height(kind, _layout.grade[id])
-			elif kind == Layout.Terrain.WATER:
-				lift = -Layout.WATER_DEPTH
-			var color := _color_at(cell, id, obstacle)
-			var top := PackedVector3Array()
-			for corner: Vector2 in CORNERS:
-				var at := Vector3(float(x) + corner.x, _height_at(id, corner) + lift, float(y) + corner.y)
-				top.append(at)
-			buffer.quad(top[0], top[1], top[2], top[3], color)
-			for dir in 4:
-				_side(buffer, cell, id, dir, top, color, obstacle)
-	return buffer.draw(_material)
+				var fragment := _obstacle_fragments[id]
+				if fragment == null:
+					fragment = ChunkGeometry.new()
+					_append_cell(fragment, cell, id, kind, true)
+					_obstacle_fragments[id] = fragment
+				buffer.append_fragment(fragment)
+			else:
+				_append_cell(buffer, cell, id, kind, false)
+	return buffer.draw(_material, _quad_indices)
+
+
+func _append_cell(buffer: ChunkGeometry, cell: Vector2i, id: int, kind: int, obstacle: bool) -> void:
+	var lift := 0.0
+	if obstacle:
+		lift = Layout.obstacle_height(kind, _layout.grade[id])
+	elif kind == Layout.Terrain.WATER:
+		lift = -Layout.WATER_DEPTH
+	var color := _color_at(cell, id, obstacle)
+	var top := PackedVector3Array()
+	for corner: Vector2 in CORNERS:
+		var at := Vector3(float(cell.x) + corner.x, _height_at(id, corner) + lift, float(cell.y) + corner.y)
+		top.append(at)
+	buffer.quad(top[0], top[1], top[2], top[3], color)
+	for dir in 4:
+		_side(buffer, cell, id, dir, top, color, obstacle)
 
 
 func _side(buffer: ChunkGeometry, cell: Vector2i, id: int, dir: int, top: PackedVector3Array, color: Color,

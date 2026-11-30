@@ -85,11 +85,14 @@ if __name__=="__main__":
     parser.add_argument("--source",required=True)
     parser.add_argument("--profile",required=True)
     parser.add_argument("--seconds",type=int,default=120)
+    parser.add_argument("--presentation-60",action="store_true",help="Record a separate 60 FPS presentation sample")
     args=parser.parse_args()
     clone_test_fixture(args.source,args.profile)
-    game=Play(args.exe,args.evidence,args.profile,"1920x1080",args.evidence/(args.profile+".csv"),measure_load=True)
+    game=Play(args.exe,args.evidence,args.profile,"1920x1080",args.evidence/(args.profile+".csv"),
+              measure_load=True,max_fps=60 if args.presentation_60 else None)
     try:
         result=measure(game,args.seconds)
+        result["frame_limit"]=60 if args.presentation_60 else 0
         print(json.dumps(result,ensure_ascii=False))
         if result["result"]!="interval_complete": sys.exit(3)
     finally: game.close()
