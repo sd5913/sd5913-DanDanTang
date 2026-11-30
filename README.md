@@ -1,14 +1,28 @@
 # Excavation Survival Tower Defense
 
-Excavation Survival Tower Defense is a top-down browser prototype. Shoot through rockbound terrain, fund a defense and a research base, and carry discoveries back to the safehouse through the northern extraction site.
+Excavation Survival Tower Defense is an expedition game about mining a route, building a defense and deciding what to carry home. The native Godot project and its browser predecessor share this repository.
 
 I want excavating a route to change how both sides can move and fight. I chose to let players build the same tower on intact soil or open ground so they can defend both narrow passages and open areas.
 
 ## Play on Windows
 
+Open [the native project](Godot%20Project/project.godot) in Godot 4.7.2 Standard and run the main scene. The Windows release uses an embedded resource pack. The native expedition starts in a safehouse. The northern station advances the expedition after the camp falls. A radio call, signal flare and helicopter let the player bring items home.
+
+In the Windows release, open `ESTD.exe` and choose **出击**. Move with WASD and hold the left mouse button to fire at terrain or enemies. Press T, Y or U to place a tower, wall or base. Use B for the backpack, E to interact, R to reload the SMG and F to light a signal at the landing site. Hold E for three uninterrupted seconds to board. Esc cancels the current operation or pauses the field. F5 saves the expedition. The browser edition below has its own controls.
+
+To test or export the native project from PowerShell, install the matching Windows x86-64 Godot export template and set `GODOT_PATH` to the engine's console executable.
+
+```powershell
+& ".\Godot Project\tools\windows.ps1" -Action check
+& ".\Godot Project\tools\windows.ps1" -Action test
+& ".\Godot Project\tools\windows.ps1" -Action export -Output ".\Godot Project\build\ESTD.exe"
+```
+
+### Browser edition
+
 Pull the latest `main`, then double-click **[Play ESTD.exe](./Play%20ESTD.exe)** in the repository folder. The launcher includes the game, starts a local server and opens your default browser at `http://127.0.0.1:5175/`. Click **开始探索** in the safehouse. Keep the launcher window open while playing and close it before pulling the next update. Use the same browser profile to keep your collection. If that port is occupied by another version, close its launcher or preview window and try again.
 
-## Run from source
+## Run the browser edition from source
 
 Use Node.js 22.18 or later in the 22.x series, or Node.js 24 or later, with npm. From the project directory run:
 
@@ -88,13 +102,13 @@ The safehouse and archive tests use isolated Edge profiles. The historical v1.2 
 
 ## Rule replay and engine migration
 
-I chose Godot as the target engine for a future migration. The current playable reference is the v1.2.4 web build. Content definitions use stable IDs and versioned JSON-compatible data. The browser translates input into run actions and draws the resulting state. The R2 profile wraps the v1 archive and stores settlement receipts with the collection. The primary archive and settlement receipts share a single IndexedDB record. A read-write transaction merges and commits each settlement, including when two tabs save at the same time. The small pending recovery packets use local storage.
+I chose Godot for the native edition and retained the v1.2.4 web build as a playable reference. Content definitions use stable IDs and versioned JSON-compatible data. The browser translates input into run actions and draws the resulting state. The R2 profile wraps the v1 archive and stores settlement receipts with the collection. The primary archive and settlement receipts share a single IndexedDB record. A read-write transaction merges and commits each settlement, including when two tabs save at the same time. The small pending recovery packets use local storage.
 
 Grid positions are zero-based `{ col, row }`. The origin is the top-left, with right and down positive. The web simulation uses 24 world pixels per tile. Cell centers take a half-tile offset and world-to-grid conversion rounds down. Pointer coordinates start in CSS pixels and pass through the camera offset and scale. Canvas backing pixels use a separate device-pixel ratio. Movement speed is world pixels per second. The expedition advances in 10 ms simulation steps using elapsed browser time with a cap of 100 ms per frame.
 
 The full prototype uses generator v5 and strata recipe v2, with a versioned encounter stream separate from terrain and events. Its fingerprint covers the layout, biomes, pickups, event sites, encounter routes and rally area. The historical generator v4 with recipe v1 remains available for regression. Historical R2-FIX01 uses expedition generator v3 and strata recipe v2. Each of the two dense seams has a one-tile pocket along its central crossing. Tests can still replay the previous v2 generator and recipe v1. R1's generator v1 fingerprints remain covered separately. Exploration placement and research derive separate random streams from the world seed. The map uses `lcg32-numerical-recipes` v1. Advance unsigned state as `(1664525 * state + 1013904223) mod 2^32`, then select an index with `floor(state / 2^32 * limit)`. The map samples include requested and effective seeds, fallback state, selected tile contents and FNV-1a 32-bit fingerprints of the final row-major layout markers, with no row separators. Reproducing a layout in Godot requires matching the generator and recipe in addition to the PRNG.
 
-The full build includes portable examples for [historical world generation](tests/fixtures/full-world-v1.json), [camp production and pursuit](tests/fixtures/ai02-portable-rules-v1.json), [cards, towers and modules](tests/fixtures/full-build-v1.json), and [combat and extraction precedence](tests/fixtures/full-integration-v1.json). Earlier fixtures cover [R1 tower rules](tests/fixtures/r1-portable-rules-v1.json), [R2 maps and blueprint locations](tests/fixtures/r2-world-v3.json), [terrain damage and mining research](tests/fixtures/r2-terrain-efficiency-v1.json), [R2 progression](tests/fixtures/r2-progression-v1.json), and [R2 archive settlement](tests/fixtures/r2-archive-v1.json). Run `npm test` to replay them in TypeScript. Movement, collisions, enemy pathfinding, storage and export still need implementation and verification on the Godot target.
+The full build includes portable examples for [historical world generation](tests/fixtures/full-world-v1.json), [camp production and pursuit](tests/fixtures/ai02-portable-rules-v1.json), [cards, towers and modules](tests/fixtures/full-build-v1.json), and [combat and extraction precedence](tests/fixtures/full-integration-v1.json). Earlier fixtures cover [R1 tower rules](tests/fixtures/r1-portable-rules-v1.json), [R2 maps and blueprint locations](tests/fixtures/r2-world-v3.json), [terrain damage and mining research](tests/fixtures/r2-terrain-efficiency-v1.json), [R2 progression](tests/fixtures/r2-progression-v1.json), and [R2 archive settlement](tests/fixtures/r2-archive-v1.json). Run `npm test` to replay them in TypeScript. Native engine tests cover movement on slopes, sight lines, pathfinding, terrain changes and profile persistence. The Windows release has a separate input and performance test suite.
 
 ## Project records
 
