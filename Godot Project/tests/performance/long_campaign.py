@@ -368,6 +368,9 @@ class LongCampaign(Campaign):
             self.sample_process(state, "before held E boarding")
             self.key("E", 3.22)
             result = self.fresh(state)
+            if result["phase"] == "EXTRACT_COMMIT_PENDING":
+                result = self.wait(lambda row: row["phase"] == "SHELTER",
+                                   "waited for ordinary boarding settlement", 20)
             if result["phase"] == "SHELTER" and result["receipts"] == receipts + 1:
                 saved = self.saved_native_state("SHELTER")
                 if (saved["run"]["expedition_id"] != expedition
@@ -463,11 +466,18 @@ class LongCampaign(Campaign):
                 "field_ticks_lower_bound": self.observed_field_ticks, "defeats": 0, "pid": self.process.pid,
                 "three_stage_tour_completed": False}
 
+    def settled_defeat(self):
+        state = self.state()
+        if state["phase"] == "DEATH_COMMIT_PENDING":
+            return self.wait(lambda row: row["phase"] == "RESULT",
+                             "waited for ordinary defeat settlement", 20)
+        return state
+
     def live_retry(self, cause):
         self.record(f"same-expedition tour stopped before completion: {cause}")
         defeats = 0
         while time.monotonic() < self.deadline:
-            start = self.state()
+            start = self.settled_defeat()
             self.observation_mode("full")
             if start["phase"] == "RESULT":
                 defeats += 1
@@ -496,7 +506,7 @@ class LongCampaign(Campaign):
                         "field_ticks_lower_bound": self.observed_field_ticks, "defeats": defeats,
                         "pid": self.process.pid, "three_stage_tour_completed": False}
             except RuntimeError:
-                if self.state()["phase"] != "RESULT":
+                if self.settled_defeat()["phase"] != "RESULT":
                     raise
         raise RuntimeError("The timed session ended before the fallback completed")
 
@@ -506,7 +516,7 @@ class LongCampaign(Campaign):
         except RuntimeError as error:
             if self.deadline is None:
                 raise
-            state = self.state()
+            state = self.settled_defeat()
             can_continue = state["phase"] == "FIELD" and state["cell"][1] >= 112 and state["events"]["flight"] == "IDLE"
             if state["phase"] != "RESULT" and not can_continue:
                 raise
