@@ -45,6 +45,7 @@ switch ($Action) {
         Run-Godot @('--headless','--path',$projectRoot,'--script',$suite,'--',("--test-profile="+$Profile+'_run'))
         Run-Godot @('--headless','--path',$projectRoot,'--script',$suite,'--',("--test-profile="+$Profile+'_faults'),'--fault-tests')
         Run-Godot @('--headless','--path',$projectRoot,'--script',$suite,'--',("--test-profile="+$Profile+'_saves'),'--field-save-tests')
+        Run-Godot @('--headless','--path',$projectRoot,'--script',$suite,'--',("--test-profile="+$Profile+'_terminal'),'--terminal-commit-tests')
         Run-Godot @('--headless','--path',$projectRoot,'--script',$suite,'--',("--test-profile="+$Profile+'_events'),'--event-tests')
         Run-Godot @('--headless','--path',$projectRoot,'--script',$suite,'--',("--test-profile="+$Profile+'_ui'),'--ui-tests')
     }

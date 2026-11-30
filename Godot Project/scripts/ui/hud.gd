@@ -39,6 +39,8 @@ var settings_box:PanelContainer
 var toggles:Dictionary={}
 var labels:Array[Label]=[]
 var danger:ColorRect
+var commit_overlay:ColorRect
+var commit_label:Label
 
 func style(bg:Color,border:Color=Color.TRANSPARENT) -> StyleBoxFlat:
 	var box:=StyleBoxFlat.new()
@@ -241,6 +243,16 @@ func setup(h:Node,panel_script:Script) -> void:
 	report_text.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	button(report,"返回",func():report_box.hide())
 	report_box.hide()
+	commit_overlay=ColorRect.new()
+	commit_overlay.color=Color("#0c1a21a8")
+	root.add_child(commit_overlay)
+	commit_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	commit_overlay.mouse_filter=Control.MOUSE_FILTER_STOP
+	var commit_panel:=area(commit_overlay,Color("#13282ffc"),Vector4(.5,.5,.5,.5),Vector4(-220,-42,220,42))
+	commit_label=label(commit_panel,"",26,INK)
+	commit_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	commit_label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	commit_overlay.hide()
 	apply_options()
 
 func change_option(enabled:bool,key:String) -> void:
@@ -290,7 +302,26 @@ func clear_notice() -> void:
 	feedback.text=""
 	notice_left=0.0
 
+func show_commit_progress(target:String) -> void:
+	home.hide()
+	field.hide()
+	pause_box.hide()
+	panels.hide()
+	settings_box.hide()
+	report_box.hide()
+	clear_notice()
+	match target:
+		"EXTRACT_COMMIT_PENDING": commit_label.text="正在归档撤离物资…"
+		"TRANSIT_COMMIT_PENDING": commit_label.text="正在保存北站进度…"
+		"ARRIVAL": commit_label.text="正在进入下一片矿区…"
+		_: commit_label.text="正在保存远征结算…"
+	commit_overlay.show()
+
 func sync() -> void:
+	if host.transition_active:
+		show_commit_progress(host.pending)
+		return
+	commit_overlay.hide()
 	var in_field:bool=host.phase=="FIELD"
 	home.visible=not in_field
 	field.visible=in_field

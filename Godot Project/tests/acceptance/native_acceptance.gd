@@ -2,6 +2,7 @@ extends SceneTree
 
 const Main = preload("res://scenes/main.tscn")
 const Flight = preload("res://scripts/core/evacuation.gd")
+const Store = preload("res://scripts/persistence/store.gd")
 
 var game
 var checks := 0
@@ -9,28 +10,63 @@ var failures := 0
 var tag := ""
 
 
-class FaultingStore:
-	extends RefCounted
-	var real_store: RefCounted
-	var calls := 0
+class TransitionStore:
+	extends "res://scripts/persistence/store.gd"
 
-	func _init(store: RefCounted) -> void:
-		real_store = store
+	var _gate := Mutex.new()
+	var _holds: Dictionary = {}
+	var _reached: Dictionary = {}
+	var _attempted: Array[String] = []
+	var fail_calls: Array[int] = []
 
-	func save_state(data: Dictionary) -> Dictionary:
-		calls += 1
-		if calls in [1, 3]:
+	func _init(folder: String) -> void:
+		super(folder)
+
+	func hold(phase: String) -> void:
+		_gate.lock()
+		_holds[phase] = true
+		_reached.erase(phase)
+		_gate.unlock()
+
+	func release(phase: String) -> void:
+		_gate.lock()
+		_holds.erase(phase)
+		_gate.unlock()
+
+	func reached(phase: String) -> bool:
+		_gate.lock()
+		var value := _reached.has(phase)
+		_gate.unlock()
+		return value
+
+	func attempts() -> Array[String]:
+		_gate.lock()
+		var value := _attempted.duplicate()
+		_gate.unlock()
+		return value
+
+	func _is_held(phase: String) -> bool:
+		_gate.lock()
+		var value := _holds.has(phase)
+		_gate.unlock()
+		return value
+
+	func _commit(data: Dictionary, replace_profile: bool, expected: Dictionary = {}) -> Dictionary:
+		var target := String(data.phase)
+		_gate.lock()
+		_attempted.append(target)
+		var fail := fail_calls.has(_attempted.size())
+		if _holds.has(target):
+			_reached[target] = true
+		_gate.unlock()
+		var deadline := Time.get_ticks_msec() + 15000
+		while _is_held(target):
+			if Time.get_ticks_msec() >= deadline:
+				return {"ok": false, "message": "Fixture write gate was not released"}
+			OS.delay_msec(2)
+		if fail:
 			return {"ok": false, "message": "Injected write interruption"}
-		return real_store.save_state(data)
-
-	func load_state() -> Dictionary:
-		return real_store.load_state()
-
-	func export_state(path: String, data: Dictionary) -> Dictionary:
-		return real_store.export_state(path, data)
-
-	func close_profile() -> void:
-		real_store.close_profile()
+		return super._commit(data, replace_profile, expected)
 
 
 func _initialize() -> void:
@@ -56,13 +92,27 @@ func _run() -> void:
 			if arg.begins_with("--contested-item="):
 				check_competing_window(arg.trim_prefix("--contested-item="))
 				return
+			if arg.begins_with("--terminal-restore="):
+				terminal_restore_child(arg.trim_prefix("--terminal-restore="))
+				return
 	if not tag.is_valid_identifier() or DirAccess.dir_exists_absolute("user://qa/" + tag):
 		printerr("Run with a new --test-profile=identifier after Godot's -- separator.")
 		quit(2)
 		return
 	open_game()
 	if check(game.writable and game.phase == "SHELTER", "native Main scene opens a fresh isolated profile"):
-		if "--fault-tests" in OS.get_cmdline_user_args():
+		var child_mode := ""
+		for arg: String in OS.get_cmdline_user_args():
+			if arg.begins_with("--terminal-child="):
+				child_mode = arg.trim_prefix("--terminal-child=")
+		if child_mode in ["close", "crash"]:
+			await terminal_start_child(child_mode)
+		elif "--terminal-commit-tests" in OS.get_cmdline_user_args():
+			await terminal_commit_fence()
+			if failures == 0:
+				await terminal_process("close")
+				await terminal_process("crash")
+		elif "--fault-tests" in OS.get_cmdline_user_args():
 			transition_faults()
 		elif "--field-save-tests" in OS.get_cmdline_user_args():
 			await field_save_fence()
@@ -170,37 +220,314 @@ func field_save_fence() -> void:
 	check(game.perform("resume").ok and game.phase == "FIELD" and game.run.tick == last_tick, "closing fences the pending writer before the next process can claim the profile")
 	game._unhandled_input(pressed)
 	game.perform("abandon")
+	game.finish_transition(true)
 	var final_save: Dictionary = game.storage.load_state()
 	check(game.phase == "RESULT" and final_save.ok and final_save.data.phase == "RESULT", "an older field write cannot replace a committed outcome")
+
+
+func install_transition_store() -> TransitionStore:
+	game.storage.close_profile()
+	var store := TransitionStore.new("user://qa/" + tag)
+	game.storage = store
+	check(store.open_profile().ok, "fault fixture owns the real isolated writer lock")
+	return store
 
 
 func transition_faults() -> void:
 	if not check(game.perform("deploy", {"seed": "12"}).ok, "transit fault fixture deploys a real scene"):
 		return
-	var store: RefCounted = game.storage
+	var store := install_transition_store()
+	store.fail_calls = [1, 3]
 	var first_map: String = game.run.map_instance_id
 	var expedition: String = game.run.expedition_id
 	game.combat.forces.damage_camp(1000.0, game.point(game.run.player), game.run)
 	advance(1)
 	fixture_position(game.world.cell_at(game.world.north_position()))
-	game.storage = FaultingStore.new(store)
 	game.perform("interact")
+	game.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	check(game.transition_active and game.close_after_transition, "close waits while the first asynchronous save is in progress")
+	game.finish_transition(true)
+	check(not game.transition_active and not game.close_after_transition, "failed close leaves a retryable window without a writer")
 	check(game.phase == "TRANSIT_COMMIT_PENDING" and store.load_state().data.phase == "FIELD", "first interrupted write retains previous readable field and pending memory")
 	check(not game.perform("abandon").ok, "locked north-transit outcome rejects abandon")
 	var recovery := OS.get_environment("TEMP").path_join("estd-qa-pending-%s.json" % tag)
 	var exported: Dictionary = game.perform("archive_export", {"path": recovery})
 	check(exported.ok and store.inspect_import(recovery).get("phase") == "TRANSIT_COMMIT_PENDING", "pending export captures locked memory after the failed write")
 	game.perform("resume")
+	game.finish_transition(true)
+	check(store.attempts() == ["TRANSIT_COMMIT_PENDING", "TRANSIT_COMMIT_PENDING", "ARRIVAL"] \
+		and not game.transition_active, "explicit retry stops after a failed second write without issuing another write")
 	var disk: Dictionary = store.load_state()
 	check(game.phase == "TRANSIT_COMMIT_PENDING" and disk.data.phase == "TRANSIT_COMMIT_PENDING" and disk.data.run.tier == 1, "failed final commit leaves same old-map pending checkpoint")
 	reopen_game()
 	check(not game.perform("abandon").ok, "reopened pending checkpoint also rejects abandon")
-	if not check(game.perform("resume").ok and game.phase == "FIELD" and game.run.tier == 2, "new Main resumes pending transit and promotes exactly once"):
+	game.perform("resume")
+	game.finish_transition(true)
+	if not check(game.phase == "FIELD" and game.run.tier == 2, "new Main resumes pending transit and promotes exactly once"):
 		return
 	var arrival_id: String = game.run.map_instance_id
 	check(arrival_id != first_map and game.run.expedition_id == expedition and game.profile.receipts.is_empty(), "north-transit keeps expedition and produces no helicopter receipt")
 	reopen_game()
 	check(game.perform("resume").ok and game.phase == "FIELD" and game.run.tier == 2 and game.run.map_instance_id == arrival_id, "post-commit arrival reopens same new map without another promotion")
+
+
+func arm_terminal_fixture() -> String:
+	# Only budget, travel and elapsed defense are fixture inputs. Construction,
+	# physical recovery, collection, radio, paid signal, and boarding use Main.
+	game.run.gold = 30
+	var tower := build_near("tower")
+	var base := build_near("base")
+	if tower.is_empty() or base.is_empty() or not game.perform("recover", {"cell": tower.cell}).ok:
+		check(false, "terminal fixture purchases and starts recovery of a real tower")
+		return ""
+	advance(42)
+	if not game.perform("collect_nearby").ok or game.run.items.get(tower.id, {}).get("location") != "bag" \
+			or not game.perform("craft", {"id": "item.signal"}).ok or not game.perform("collect_nearby").ok \
+			or not game.perform("radio").ok:
+		check(false, "terminal fixture holds a paid tower and a usable signal")
+		return ""
+	var destination := Vector2i(int(game.events.s.landing[0]), int(game.events.s.landing[1]))
+	if not fixture_position(destination) or not game.perform("signal").ok:
+		check(false, "terminal fixture starts a valid signed defense")
+		return ""
+	game.events.s.hold = Flight.HOLD_TICKS - 1
+	advance(1)
+	if not check(game.events.s.flight == "BOARDING_WINDOW", "terminal fixture opens a real landing event"):
+		return ""
+	return String(tower.id)
+
+
+func initiate_terminal_extraction() -> void:
+	game.events.s.board = Flight.BOARD_TICKS - 1
+	game.suppress_held = false
+	key_event(KEY_E, true)
+	advance(1)
+	key_event(KEY_E, false)
+
+
+func wait_for_gate(store: TransitionStore, target: String) -> bool:
+	var deadline := Time.get_ticks_msec() + 6000
+	while not store.reached(target) and Time.get_ticks_msec() < deadline:
+		game.finish_transition()
+		await process_frame
+	return store.reached(target)
+
+
+func terminal_commit_fence() -> void:
+	if not check(game.perform("deploy", {"seed": "12"}).ok, "terminal fence opens a normal isolated field"):
+		return
+	var stored := arm_terminal_fixture()
+	if stored.is_empty():
+		return
+	initiate_terminal_extraction()
+	game.finish_transition(true)
+	if not check(game.phase == "SHELTER" and game.profile.warehouse.has(stored) \
+			and game.profile.receipts.size() == 1, "first real archived tower is the competing withdrawal target"):
+		return
+	var profile_dir := "user://qa/" + tag
+	var external := OS.get_environment("TEMP").path_join("estd-terminal-" + tag)
+	var import_path := external + "-input.json"
+	if not check(game.perform("archive_export", {"path": import_path}).ok,
+			"ordinary archive export to an external JSON preserves the owner's snapshot"):
+		return
+	if not check(game.perform("deploy").ok, "first archive allows the same expedition to sortie again"):
+		return
+	var carried := arm_terminal_fixture()
+	if carried.is_empty():
+		return
+	var store := install_transition_store()
+	var disk_reader := Store.new(profile_dir)
+	store.hold("FIELD")
+	store.hold("SHELTER")
+	game.request_field_save()
+	if not check(await wait_for_gate(store, "FIELD"), "earlier field writer is actually held inside the storage worker"):
+		store.release("FIELD")
+		store.release("SHELTER")
+		return
+	var map_id: String = game.run.map_instance_id
+	var stale_field: Dictionary = game.state_dict(true).duplicate(true)
+	initiate_terminal_extraction()
+	game.finish_transition()
+	var receipt := map_id + "/extract"
+	var revised := store.attempts()
+	check(game.transition_active and game.pending == "EXTRACT_COMMIT_PENDING" and revised == ["FIELD"],
+		"boarding returns and enqueues without joining an earlier recording worker on the UI thread")
+	check(store.enqueue_field(stale_field).get("code") == "transition_pending" \
+		and store.save_state(stale_field).get("code") == "transition_pending",
+		"Store refuses public stale field writers during an active terminal transaction")
+	var export_path := external + "-blocked.json"
+	check(not game.perform("resume").ok and not game.perform("deploy").ok and not game.perform("abandon").ok,
+		"competing terminal actions are refused while the writer is held")
+	check(not game.perform("archive_import", {"path": import_path}).ok \
+		and not game.perform("archive_export", {"path": export_path}).ok and not FileAccess.file_exists(export_path),
+		"real import and export are fenced while the transition owns writing")
+	check(not game.perform("item_take", {"id": stored}).ok and game.profile.warehouse.has(stored) \
+		and game.run.items.has(carried) and not game.profile.receipts.has(receipt),
+		"active store ownership and live items stay unchanged before durable outcome")
+	game.transition("EXTRACT_COMMIT_PENDING")
+	game.finish_transition()
+	check(store.attempts() == revised, "repeat transition and nonblocking poll add no writer while the field write is held")
+	store.release("FIELD")
+	if not check(await wait_for_gate(store, "SHELTER"), "first durable terminal stage finishes asynchronously and reaches the held outcome worker"):
+		store.release("SHELTER")
+		game.finish_transition(true)
+		return
+	var prepared := disk_reader.load_state()
+	if check(prepared.ok and prepared.data.phase == "EXTRACT_COMMIT_PENDING",
+			"another reader can see the durable pending stage before the outcome"):
+		check(not prepared.data.profile.receipts.has(receipt) and prepared.data.run.items.has(carried) \
+			and prepared.data.profile.warehouse.has(stored) and prepared.data.run.map_instance_id == map_id,
+			"durable pending checkpoint contains the old receipt, warehouse object, and exact carried tower")
+	check(verify_competing_process(stored), "a separate real process cannot withdraw property or write while terminal work holds the same writer lock")
+	check(game.phase == "EXTRACT_COMMIT_PENDING" and not game.profile.receipts.has(receipt),
+		"blocked outcome preserves live pending ownership through a competing process")
+	store.release("SHELTER")
+	game.finish_transition(true)
+	var committed := disk_reader.load_state()
+	check(store.attempts() == ["FIELD", "EXTRACT_COMMIT_PENDING", "SHELTER"],
+		"older checkpoint, pending checkpoint, and outcome each write once in order")
+	if not check(committed.ok and committed.data.phase == "SHELTER" and game.phase == "SHELTER" and not game.transition_active,
+			"outcome is applied only after the asynchronous worker commits it"):
+		return
+	check(committed.data.profile.receipts.size() == 2 and committed.data.profile.receipts.has(receipt) \
+		and committed.data.profile.warehouse.has(stored) and committed.data.profile.warehouse.has(carried) \
+		and not committed.data.run.items.has(carried) and prepared.ok and committed.revision == prepared.revision + 1,
+		"new receipt and both unique towers are stored once and never overwritten by the older field save")
+	check(not store.enqueue_field(stale_field).ok and disk_reader.load_state().revision == committed.revision,
+		"a later request cannot overwrite an already settled map with an old field snapshot")
+	reopen_game()
+	game.perform("resume")
+	var reopened: Dictionary = game.storage.load_state()
+	check(reopened.ok and reopened.revision == committed.revision and reopened.data.profile.receipts.size() == 2,
+		"a normal reopen of the committed archive creates no receipt or write")
+
+
+func terminal_args(child_tag: String, directive: String) -> PackedStringArray:
+	return PackedStringArray(["--headless", "--path", ProjectSettings.globalize_path("res://"),
+		"--script", "res://tests/acceptance/native_acceptance.gd", "--", "--test-profile=" + child_tag, directive])
+
+
+func terminal_process(mode: String) -> void:
+	var child_tag := tag.left(53) + "_terminal_" + mode
+	var folder := "user://qa/" + child_tag
+	if not check(not DirAccess.dir_exists_absolute(folder), mode + " child uses a new isolated profile"):
+		return
+	var command := OS.get_executable_path()
+	var pid := OS.create_process(command, terminal_args(child_tag, "--terminal-child=" + mode))
+	if not check(pid > 0 and pid != OS.get_process_id(), mode + " starts a separate native engine process"):
+		return
+	var marker := folder.path_join("terminal-observed.json")
+	var deadline := Time.get_ticks_msec() + 14000
+	while not FileAccess.file_exists(marker) and OS.is_process_running(pid) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	var note: Variant = JSON.parse_string(FileAccess.get_file_as_string(marker))
+	if not check(note is Dictionary and int(note.get("pid", 0)) == pid and OS.is_process_running(pid),
+			mode + " process has a durable pending stage and stays present before the outcome write"):
+		if OS.is_process_running(pid):
+			OS.kill(pid)
+		return
+	if mode == "crash":
+		check(OS.kill(pid) == OK, "only the isolated crash-test process is hard-killed after its durable checkpoint")
+	else:
+		var release := FileAccess.open(folder.path_join("terminal-release"), FileAccess.WRITE)
+		if release != null:
+			release.close()
+		check(release != null, "graceful close releases the write only after the close request was handled")
+	deadline = Time.get_ticks_msec() + 10000
+	while OS.is_process_running(pid) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	if not check(not OS.is_process_running(pid), mode + " worker process exited"):
+		OS.kill(pid)
+		return
+	var output: Array = []
+	var code := OS.execute(command, terminal_args(child_tag, "--terminal-restore=" + mode), output, true)
+	print("TERMINAL_RECOVERY mode=", mode, " child=", output)
+	check(code == 0, mode + " real fresh process validates ownership, exactly one receipt, and the original tower")
+
+
+func terminal_start_child(mode: String) -> void:
+	if not game.perform("deploy", {"seed": "12"}).ok:
+		return
+	var carried := arm_terminal_fixture()
+	if carried.is_empty():
+		return
+	var store := install_transition_store()
+	store.hold("SHELTER")
+	var receipt: String = game.run.map_instance_id + "/extract"
+	initiate_terminal_extraction()
+	if not await wait_for_gate(store, "SHELTER"):
+		store.release("SHELTER")
+		game.finish_transition(true)
+		return
+	var folder := "user://qa/" + tag
+	var reader := Store.new(folder)
+	var disk := reader.load_state()
+	if not disk.ok or disk.data.phase != "EXTRACT_COMMIT_PENDING":
+		store.release("SHELTER")
+		game.finish_transition(true)
+		return
+	if mode == "close":
+		game.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+		await process_frame
+		if not game.close_after_transition or not game.transition_active:
+			store.release("SHELTER")
+			game.finish_transition(true)
+			return
+	var temporary := folder.path_join("terminal-observed.tmp")
+	var marker := FileAccess.open(temporary, FileAccess.WRITE)
+	if marker == null:
+		store.release("SHELTER")
+		game.finish_transition(true)
+		return
+	marker.store_string(JSON.stringify({"pid": OS.get_process_id(), "carried": carried,
+		"receipt": receipt, "pending_revision": disk.revision}))
+	marker.close()
+	if DirAccess.rename_absolute(temporary, folder.path_join("terminal-observed.json")) != OK:
+		store.release("SHELTER")
+		game.finish_transition(true)
+		return
+	var deadline := Time.get_ticks_msec() + 9000
+	while not FileAccess.file_exists(folder.path_join("terminal-release")) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	if mode != "close" or not FileAccess.file_exists(folder.path_join("terminal-release")):
+		store.release("SHELTER")
+		quit(1)
+		return
+	store.release("SHELTER")
+	# Main calls SceneTree.quit only after its actual durable outcome succeeds.
+	deadline = Time.get_ticks_msec() + 8000
+	while Time.get_ticks_msec() < deadline:
+		game.finish_transition()
+		await process_frame
+	quit(1)
+
+
+func terminal_restore_child(mode: String) -> void:
+	var folder := "user://qa/" + tag
+	var note: Variant = JSON.parse_string(FileAccess.get_file_as_string(folder.path_join("terminal-observed.json")))
+	if not note is Dictionary or not mode in ["close", "crash"]:
+		quit(2)
+		return
+	open_game()
+	var initial: Dictionary = game.storage.load_state()
+	var expected := "SHELTER" if mode == "close" else "EXTRACT_COMMIT_PENDING"
+	var ok: bool = game.writable and initial.ok and initial.data.phase == expected
+	if ok and mode == "crash":
+		ok = initial.revision == int(note.pending_revision) and not initial.data.profile.receipts.has(note.receipt) \
+			and initial.data.run.items.has(note.carried)
+		game.perform("resume")
+		game.finish_transition(true)
+	var finished: Dictionary = game.storage.load_state()
+	ok = ok and finished.ok and finished.data.phase == "SHELTER" \
+		and finished.data.profile.receipts.size() == 1 and finished.data.profile.receipts.has(note.receipt) \
+		and finished.data.profile.warehouse.has(note.carried) and not finished.data.run.items.has(note.carried)
+	reopen_game()
+	game.perform("resume")
+	var repeated: Dictionary = game.storage.load_state()
+	ok = ok and repeated.ok and repeated.revision == finished.revision and repeated.data.profile.receipts.size() == 1
+	print("TERMINAL_REOPEN pid=", OS.get_process_id(), " mode=", mode, " preserved=", ok)
+	close_game()
+	quit(0 if ok else 1)
 
 
 func event_deadlines() -> void:
@@ -737,6 +1064,7 @@ func replay() -> void:
 	key_event(KEY_E, true)
 	advance(1)
 	key_event(KEY_E, false)
+	game.finish_transition(true)
 	if not check(game.phase == "SHELTER" and game.run.tier == 1 and game.profile.receipts.has(first_map + "/extract"), "E boarding commits one extraction without granting tier promotion"):
 		return
 	check(game.hud.feedback.text.is_empty(), "settlement clears the previous field interaction message")
@@ -756,7 +1084,12 @@ func replay() -> void:
 	for tier: int in [2, 3]:
 		var north: Vector2i = game.world.cell_at(game.world.north_position())
 		var before: String = game.run.map_instance_id
-		if not check(fixture_position(north) and game.perform("interact").ok and game.run.tier == tier and game.run.map_instance_id != before, "real north-station action enters tier %d" % tier):
+		if not fixture_position(north):
+			check(false, "north station fixture placement")
+			return
+		game.perform("interact")
+		game.finish_transition(true)
+		if not check(game.run.tier == tier and game.run.map_instance_id != before, "real north-station action enters tier %d" % tier):
 			return
 		check(game.run.hp == hp and game.run.equipped["1"] == weap and game.profile.receipts.size() == 1, "tier %d preserves HP and equipment without archiving" % tier)
 		if not check(destroy_camp_by_shooting(), "real pistol combat destroys tier %d camp" % tier):
@@ -767,6 +1100,7 @@ func replay() -> void:
 	advance(24)
 	game.combat.damage_player(999.0, game.point(game.run.player), game.run, "soldier")
 	advance(1)
+	game.finish_transition(true)
 	check(game.phase == "RESULT" and game.profile.warehouse.has(tower.id) and game.profile.receipts.size() == 1, "death preserves only the archived tower and prior receipt")
 	if not more.is_empty():
 		check(not game.profile.knowledge.get(more.content_id, {}).has(more.source_id), "death does not archive the later unextracted source")
@@ -776,4 +1110,5 @@ func replay() -> void:
 	check(game.perform("item_take", {"id": tower.id}).ok and not game.profile.warehouse.has(tower.id), "previously archived building can move uniquely into next loadout")
 	if check(game.perform("deploy").ok and game.run.tier == 1 and game.run.expedition_id != expedition, "same-seed retry genuinely starts a new expedition"):
 		game.perform("abandon")
+		game.finish_transition(true)
 		check(game.phase == "RESULT" and not game.profile.warehouse.has(tower.id) and not game.run.items.has(tower.id) and game.profile.receipts.size() == 1, "abandon discards previously carried warehouse building without giving another receipt")

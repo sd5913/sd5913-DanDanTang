@@ -42,6 +42,13 @@ var closing_after_save := false
 var resume_data:Dictionary = {}
 var summary := ""
 var pending := ""
+enum CommitStage { IDLE, SNAPSHOT, CHECKPOINT, OUTCOME }
+var commit_stage := CommitStage.IDLE
+var close_after_transition := false
+var arrival_frame := -1
+var retiring_nodes: Array[Node] = []
+var transition_active: bool:
+	get: return commit_stage != CommitStage.IDLE
 var rng := RandomNumberGenerator.new()
 var marker_meshes:Dictionary = {}
 var offsets := Vector3(0,14,10)
@@ -141,9 +148,13 @@ func _notification(what:int) -> void:
 		if is_instance_valid(hud) and hud.is_node_ready(): hud.sync()
 	elif what==NOTIFICATION_WM_CLOSE_REQUEST:
 		if closing_after_save: return
+		if transition_active:
+			close_after_transition=true
+			return
 		if not pending.is_empty():
+			close_after_transition=true
 			transition(pending)
-			if not pending.is_empty(): return
+			return
 		if phase=="FIELD" and writable:
 			paused_sim=true
 			clear_input()
@@ -172,10 +183,15 @@ func fresh_run(seed_value:int) -> void:
 	growth.setup(run,profile)
 	growth.apply_legacy(run,profile)
 
-func discard_scene() -> void:
+func discard_scene(retire_gradually:bool=false) -> void:
 	if is_instance_valid(session):
-		remove_child(session)
-		session.queue_free()
+		if retire_gradually:
+			session.process_mode=Node.PROCESS_MODE_DISABLED
+			session.hide()
+			retiring_nodes.append(session)
+		else:
+			remove_child(session)
+			session.queue_free()
 	session=null
 	world=null
 	combat=null
@@ -193,8 +209,23 @@ func discard_scene() -> void:
 	aim_tick=-1
 	last_seen_cell=Vector2i(-1,-1)
 
+func release_retired_nodes(finish:bool=false) -> void:
+	var deadline:=Time.get_ticks_usec()+650
+	while not retiring_nodes.is_empty():
+		var node:Node=retiring_nodes.back()
+		if not is_instance_valid(node):
+			retiring_nodes.pop_back()
+		elif node.get_child_count()>0:
+			retiring_nodes.append(node.get_child(-1))
+		else:
+			retiring_nodes.pop_back()
+			node.free()
+		if not finish and Time.get_ticks_usec()>=deadline: break
+
 func enter_field(saved:Dictionary={}) -> bool:
 	if capture: capture.mark("enter map begin")
+	arrival_frame=-1
+	release_retired_nodes(true)
 	discard_scene()
 	if saved.is_empty():
 		run.map_serial=int(run.get("map_serial",0))+1
@@ -362,15 +393,85 @@ func resume_saved() -> void:
 		hud.notify("安全屋档案已就绪")
 
 func transition(target:String) -> void:
+	if transition_active: return
 	clear_input()
 	if run.phase!=target: run.pending_from=phase
 	phase=target
 	run.phase=target
 	pending=target
-	if not save_now():
-		hud.sync()
-		hud.notify("转场存档待重试，点击继续存档或出击")
+	commit_stage=CommitStage.SNAPSHOT
+	hud.show_commit_progress(target)
+	if capture: capture.mark("transition requested")
+
+func fail_transition(message:String) -> void:
+	commit_stage=CommitStage.IDLE
+	close_after_transition=false
+	hud.sync()
+	hud.notify(message+" · 可重试或导出恢复档")
+	if capture: capture.mark("transition failed")
+
+func finish_transition(wait:bool=false) -> void:
+	if commit_stage==CommitStage.SNAPSHOT:
+		if capture: capture.mark("commit snapshot begin")
+		var snapshot:=state_dict(true).duplicate(true)
+		var queued:Dictionary=storage.enqueue_transition(snapshot,is_instance_valid(combat))
+		if capture: capture.mark("commit snapshot end")
+		if not queued.ok:
+			fail_transition(queued.get("message","转场存档未能开始"))
+			return
+		field_save_active=false
+		commit_stage=CommitStage.CHECKPOINT
+		if not wait: return
+	if commit_stage==CommitStage.CHECKPOINT:
+		var saved:Dictionary=storage.poll_transition_write(wait)
+		if saved.is_empty(): return
+		if not saved.ok:
+			fail_transition(saved.get("message","转场存档待重试"))
+			return
+		resume_data=saved.data
+		if capture: capture.mark("checkpoint committed")
+		var outcome:=prepare_transition_outcome(pending)
+		if not outcome.get("ok",false):
+			fail_transition(outcome.get("message","结算未提交"))
+			return
+		var queued:Dictionary=storage.enqueue_transition(outcome.data)
+		if not queued.ok:
+			fail_transition(queued.get("message","结算待重试"))
+			return
+		commit_stage=CommitStage.OUTCOME
+		if not wait: return
+	if commit_stage!=CommitStage.OUTCOME: return
+	var saved:Dictionary=storage.poll_transition_write(wait)
+	if saved.is_empty(): return
+	if not saved.ok:
+		fail_transition(saved.get("message","结算待重试"))
 		return
+	if capture: capture.mark("outcome committed")
+	commit_stage=CommitStage.IDLE
+	pending=""
+	resume_data=saved.data
+	# The two mutable live dictionaries must stay independent of the durable
+	# recovery snapshot, including after preparing or abandoning the next run.
+	run=resume_data.run.duplicate(true)
+	profile=resume_data.profile.duplicate(true)
+	phase=resume_data.phase
+	if close_after_transition:
+		get_tree().quit()
+		return
+	if phase=="ARRIVAL":
+		if wait:
+			enter_field()
+		else:
+			hud.show_commit_progress("ARRIVAL")
+			arrival_frame=Engine.get_process_frames()
+	else:
+		discard_scene(true)
+		paused_sim=false
+		summary=run.get("summary","")
+		hud.clear_notice()
+		hud.sync()
+
+func prepare_transition_outcome(target:String) -> Dictionary:
 	var new_run:=run.duplicate(true)
 	var new_profile:=profile.duplicate(true)
 	var next_phase:="SHELTER"
@@ -394,31 +495,13 @@ func transition(target:String) -> void:
 			var cause:String=causes.get(run.get("last_damage_source",""),"敌方单位")
 			new_run.summary="远征结束 · 第 %d 阶 · 种子 %d\n%s。随身物资遗失 %d 件，仓库保留 %d 件。" % [run.tier,run.seed,new_run.get("end_reason","遭"+cause+"击倒"),lost,new_profile.warehouse.size()]
 	if not outcome.get("ok",true):
-		hud.notify(outcome.get("message","结算未提交"))
-		return
+		return outcome
 	if next_phase in ["SHELTER","RESULT"]:
 		new_run.debrief=str(new_run.summary)+"\n\n"+make_debrief(run,outcome.get("receipt",{}))
 	new_run.phase=next_phase
 	new_run.erase("pending_from")
 	var data:Dictionary={"profile":new_profile,"run":new_run,"world":{},"combat":{},"phase":next_phase,"events":{}}
-	var result:Dictionary=storage.save_state(data)
-	if not result.get("ok",false):
-		hud.notify(result.get("message","结算待重试"))
-		hud.sync()
-		return
-	run=new_run
-	profile=new_profile
-	resume_data=data.duplicate(true)
-	pending=""
-	phase=next_phase
-	if phase=="ARRIVAL":
-		enter_field()
-	else:
-		discard_scene()
-		paused_sim=false
-		summary=run.get("summary","")
-		hud.clear_notice()
-		hud.sync()
+	return {"ok":true,"data":data}
 
 func select_mode(next:String) -> void:
 	if phase!="FIELD" or paused_sim: return
@@ -507,7 +590,13 @@ func update_aim() -> void:
 	cursor.position=aim+Vector3.UP*.04
 
 func _process(_delta:float) -> void:
-	if field_save_active: finish_field_save()
+	if arrival_frame>=0 and Engine.get_process_frames()>arrival_frame:
+		enter_field()
+	if not retiring_nodes.is_empty(): release_retired_nodes()
+	if transition_active:
+		finish_transition()
+	elif field_save_active:
+		finish_field_save()
 	if phase!="FIELD" or not is_instance_valid(actor): return
 	var view_started:int=Time.get_ticks_usec() if capture else 0
 	if warming_frames>0:
@@ -694,6 +783,8 @@ func perform(action:String,payload:Dictionary={}) -> Dictionary:
 
 func dispatch(action:String,payload:Dictionary) -> Dictionary:
 	if closing_after_save: return result(false,"正在保存并退出")
+	if arrival_frame>=0: return result(false,"正在进入下一片矿区")
+	if transition_active: return result(false,"正在保存转场进度")
 	if not writable: return result(false,"档案只读 · 请先关闭其他游戏窗口，或恢复备份")
 	if (not pending.is_empty() or str(resume_data.get("phase","")).ends_with("_COMMIT_PENDING")) and action not in ["deploy","resume","archive_export"]:
 		return result(false,"有一笔转场正在提交，请先继续并完成结算")
@@ -711,7 +802,7 @@ func dispatch(action:String,payload:Dictionary) -> Dictionary:
 		return result(true,"")
 	if action in ["resume","deploy"] and pending!="":
 		transition(pending)
-		return result(pending=="","")
+		return result(transition_active,"")
 	if action=="resume" or (action=="deploy" and resume_data.get("phase","") in ["FIELD","EXTRACT_COMMIT_PENDING","TRANSIT_COMMIT_PENDING","DEATH_COMMIT_PENDING","ARRIVAL"]):
 		resume_saved()
 		return result(true,"")

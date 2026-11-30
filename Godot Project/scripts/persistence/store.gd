@@ -14,15 +14,21 @@ const RECORD_TYPE := "estd-native-profile"
 const MAX_FILE_BYTES := 32 * 1024 * 1024
 const SLOTS := ["profile-a.json", "profile-b.json"]
 const PHASES := ["SHELTER", "FIELD", "RESULT", "ARRIVAL", "EXTRACT_COMMIT_PENDING", "TRANSIT_COMMIT_PENDING", "DEATH_COMMIT_PENDING"]
+const TRANSITION_OUTCOMES := {"EXTRACT_COMMIT_PENDING": "SHELTER", "TRANSIT_COMMIT_PENDING": "ARRIVAL", "DEATH_COMMIT_PENDING": "RESULT"}
 const LIVE_LOCATIONS := ["bag", "capacity", "equipped", "ground", "deployed", "container", "container_ground", "carried", "stolen"]
 
 var _folder: String
 var _lock := Lock.new()
 var _profile_id := ""
 var _validated_hashes: Array[String] = []
-var _field_writer: Thread
-var _writing_field: Dictionary
-var _next_field: Dictionary
+var _writer: Thread
+var _active_write: Dictionary
+var _queued_write: Dictionary
+var _field_result: Dictionary
+var _transition_result: Dictionary
+var _transition: Dictionary
+var _pending_revision := 0
+var _closed_field_maps: Dictionary
 
 
 func _init(folder: String = "user://profiles/v1") -> void:
@@ -30,6 +36,9 @@ func _init(folder: String = "user://profiles/v1") -> void:
 
 
 func open_profile() -> Dictionary:
+	if _transition_busy():
+		return _transition_wait()
+	poll_field_write(true)
 	if DirAccess.make_dir_recursive_absolute(_folder) != OK:
 		return _error("无法打开本机档案目录。", "unavailable")
 	if not _lock.acquire(_folder.path_join("writer.lock")):
@@ -37,17 +46,26 @@ func open_profile() -> Dictionary:
 	var existing := _latest()
 	if existing.ok:
 		_profile_id = String(existing.data.profile.profile_id)
+		if _transition.is_empty():
+			_track_saved_phase(existing.data, int(existing.revision))
 	elif _profile_id.is_empty():
 		_profile_id = "profile." + _nonce()
 	return {"ok": true, "writable": true, "profile_id": _profile_id}
 
 
 func close_profile() -> void:
-	poll_field_write(true)
+	_pump_writes(true)
 	_lock.release()
+	_field_result = {}
+	_transition_result = {}
+	_transition = {}
+	_pending_revision = 0
+	_closed_field_maps.clear()
 
 
 func load_state() -> Dictionary:
+	if _transition_busy():
+		return _transition_wait()
 	poll_field_write(true)
 	var current := _latest()
 	if not current.ok:
@@ -58,54 +76,149 @@ func load_state() -> Dictionary:
 
 
 func save_state(data: Dictionary) -> Dictionary:
+	if not _transition.is_empty() or _transition_busy():
+		return _transition_wait()
+	if data.get("phase") == "FIELD" and _map_is_closed(data):
+		return _error("此前线地图已结算，无法写入旧检查点。", "conflict")
 	poll_field_write(true)
 	return _commit(data, false)
 
 
 func field_write_pending() -> bool:
-	return _field_writer != null
+	return _writer != null and not _active_write.terminal
 
 
 # The caller hands off an independent copy from one simulation tick.
 func enqueue_field(data: Dictionary) -> Dictionary:
-	if field_write_pending():
-		_next_field = data
-		return {"ok": true}
-	return _start_field_write(data)
+	if not _transition.is_empty() or _transition_busy():
+		return _transition_wait()
+	if data.get("phase") != "FIELD" or _map_is_closed(data):
+		return _error("此前线地图已结算或阶段无效。", "conflict")
+	return _queue_write({"data": data, "raw_combat": true, "terminal": false, "expected": {}})
 
 
-func _start_field_write(data: Dictionary) -> Dictionary:
-	var writer := Thread.new()
-	if writer.start(_commit_field.bind(data)) != OK:
-		return _error("无法启动存档写入，请重试。", "unavailable")
-	_writing_field = data
-	_field_writer = writer
-	return {"ok": true}
-
-
-func _commit_field(data: Dictionary) -> Dictionary:
-	data.combat = Combat.pack(data.combat)
-	return _commit(data, false)
+# Both calls take independent snapshots. An outcome must follow a durable pending revision.
+func enqueue_transition(data: Dictionary, raw_combat: bool = false) -> Dictionary:
+	if _transition_busy():
+		return _transition_wait()
+	if not data.get("run") is Dictionary or not data.get("profile") is Dictionary:
+		return _error("转场档案缺少远征或收藏数据。", "corrupt")
+	var phase := String(data.get("phase", ""))
+	var identity := _snapshot_identity(data)
+	var expected: Dictionary = {}
+	if TRANSITION_OUTCOMES.has(phase):
+		if (not _transition.is_empty() and (_transition.phase != phase or _transition.identity != identity)) \
+				or (data.run.get("pending_from", "FIELD") == "FIELD" and _map_is_closed(data)):
+			return _error("转场与当前远征或地图不匹配。", "conflict")
+		_transition = {"phase": phase, "identity": identity}
+	else:
+		if _pending_revision <= 0 or _transition.identity != identity or TRANSITION_OUTCOMES[_transition.phase] != phase:
+			return _error("需要先提交此远征的转场记录。", "conflict")
+		expected = {"revision": _pending_revision, "phase": _transition.phase}
+	# Let the current disk write finish, then write this transition before any newer request.
+	_queued_write = {}
+	_field_result = {}
+	return _queue_write({"data": data, "raw_combat": raw_combat, "terminal": true, "expected": expected})
 
 
 func poll_field_write(wait: bool = false) -> Dictionary:
-	var completed: Dictionary = {}
-	while field_write_pending() and (wait or not _field_writer.is_alive()):
-		completed = _field_writer.wait_to_finish()
-		_field_writer = null
-		if completed.ok:
-			completed.data = _writing_field
-		_writing_field = {}
-		if not _next_field.is_empty():
-			var next := _next_field
-			_next_field = {}
-			var started := _start_field_write(next)
-			if not started.ok:
-				return started
+	_pump_writes(wait, true)
+	var completed := _field_result
+	_field_result = {}
 	return completed
 
 
+func poll_transition_write(wait: bool = false) -> Dictionary:
+	_pump_writes(wait)
+	var completed := _transition_result
+	_transition_result = {}
+	return completed
+
+
+func _queue_write(request: Dictionary) -> Dictionary:
+	if _writer != null:
+		_queued_write = request
+		return {"ok": true}
+	return _start_write(request)
+
+
+func _start_write(request: Dictionary) -> Dictionary:
+	var writer := Thread.new()
+	if writer.start(_commit_snapshot.bind(request.data, request.raw_combat, request.expected)) != OK:
+		return _error("无法启动存档写入，请重试。", "unavailable")
+	_active_write = request
+	_writer = writer
+	return {"ok": true}
+
+
+func _commit_snapshot(data: Dictionary, raw_combat: bool, expected: Dictionary) -> Dictionary:
+	if raw_combat:
+		if not data.get("combat") is Dictionary:
+			return _error("档案缺少战斗数据。", "corrupt")
+		data.combat = Combat.pack(data.combat)
+	return _commit(data, false, expected)
+
+
+func _pump_writes(wait: bool, field_only: bool = false) -> void:
+	while _writer != null and (not _writer.is_alive() or (wait and (not field_only or not _active_write.terminal))):
+		var outcome: Variant = _writer.wait_to_finish()
+		_writer = null
+		var completed: Dictionary = outcome if outcome is Dictionary else _error("存档写入中断。", "write_failed")
+		_finish_write(_active_write, completed)
+		_active_write = {}
+		if not _queued_write.is_empty():
+			var next := _queued_write
+			_queued_write = {}
+			var started := _start_write(next)
+			if not started.ok:
+				_finish_write(next, started)
+
+
+func _finish_write(request: Dictionary, completed: Dictionary) -> void:
+	var data: Dictionary = request.data
+	if completed.ok:
+		completed.data = data
+	if request.terminal:
+		_transition_result = completed
+		if completed.ok:
+			_track_saved_phase(data, int(completed.revision))
+	elif _transition.is_empty():
+		_field_result = completed
+
+
+func _transition_busy() -> bool:
+	return (_writer != null and _active_write.terminal) or _queued_write.get("terminal", false) or not _transition_result.is_empty()
+
+
+func _transition_wait() -> Dictionary:
+	return _error("转场存档仍待完成，请稍后重试。", "transition_pending")
+
+
+func _snapshot_identity(data: Dictionary) -> Array[String]:
+	return [String(data.profile.get("profile_id", "")), String(data.run.get("expedition_id", "")), String(data.run.get("map_instance_id", ""))]
+
+
+func _map_is_closed(data: Dictionary) -> bool:
+	var run: Variant = data.get("run")
+	return run is Dictionary and _closed_field_maps.has(run.get("map_instance_id"))
+
+
+func _track_saved_phase(data: Dictionary, revision: int) -> void:
+	var phase: String = data.phase
+	if TRANSITION_OUTCOMES.has(phase):
+		_transition = {"phase": phase, "identity": _snapshot_identity(data)}
+		_pending_revision = revision
+	elif phase != "FIELD":
+		var map_id := String(data.run.get("map_instance_id", ""))
+		if not map_id.is_empty():
+			_closed_field_maps[map_id] = true
+		_transition = {}
+		_pending_revision = 0
+
+
 func export_state(path: String, data: Dictionary) -> Dictionary:
+	if _transition_busy():
+		return _transition_wait()
 	poll_field_write(true)
 	if not _valid_export_path(path):
 		return _error("请选择档案目录以外的 JSON 文件。", "invalid_path")
@@ -121,6 +234,8 @@ func export_state(path: String, data: Dictionary) -> Dictionary:
 
 
 func inspect_import(path: String) -> Dictionary:
+	if _transition_busy():
+		return _transition_wait()
 	poll_field_write(true)
 	var read := _read_raw(path)
 	if not read.ok:
@@ -136,6 +251,8 @@ func inspect_import(path: String) -> Dictionary:
 
 
 func install_import(inspection: Dictionary) -> Dictionary:
+	if not _transition.is_empty() or _transition_busy():
+		return _transition_wait()
 	poll_field_write(true)
 	if not _lock.owned():
 		return _error("档案只读，无法导入。", "locked")
@@ -166,10 +283,12 @@ func install_import(inspection: Dictionary) -> Dictionary:
 	var committed := _commit(target, true)
 	if not committed.ok:
 		return committed
+	_closed_field_maps.clear()
+	_track_saved_phase(target, int(committed.revision))
 	return {"ok": true, "already_imported": false, "data": target, "message": String(converted.message)}
 
 
-func _commit(data: Dictionary, replace_profile: bool) -> Dictionary:
+func _commit(data: Dictionary, replace_profile: bool, expected: Dictionary = {}) -> Dictionary:
 	if not _lock.owned():
 		return _error("档案只读，未进行写入。", "locked")
 	var validation := _validate(data, replace_profile)
@@ -181,6 +300,9 @@ func _commit(data: Dictionary, replace_profile: bool) -> Dictionary:
 	var current := _latest()
 	if not current.ok and current.code != "missing":
 		return current
+	if not expected.is_empty() and (not current.ok or current.revision != expected.revision \
+			or current.data.phase != expected.phase or _snapshot_identity(current.data) != _snapshot_identity(data)):
+		return _error("转场存档已改变，未提交结算。", "conflict")
 	var slot := 0
 	var revision := 1
 	if current.ok:

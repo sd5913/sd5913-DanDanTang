@@ -589,6 +589,7 @@ func run_probe() -> Dictionary:
 		game.physics_step()
 		metrics.ticks += 1
 		if game.phase != "FIELD" or not is_instance_valid(game.combat):
+			game.finish_transition(true)
 			break
 		metrics.last_release = maxi(int(metrics.last_release), int(game.combat.forces.camp.last_release))
 		metrics.max_living = maxi(int(metrics.max_living), game.combat.forces.units.size())

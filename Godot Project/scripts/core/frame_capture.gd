@@ -40,6 +40,8 @@ var field_view_us:=0
 var terrain_view_us:=0
 var range_view_us:=0
 var minimap_view_us:=0
+var presented_phase: String = ""
+var presented_commit := false
 
 func setup(owner_node:Node,destination:String) -> void:
 	host=owner_node
@@ -93,6 +95,12 @@ func record_drawn_frame() -> void:
 	if count>=stamps.size(): grow_buffers(count+100000)
 	stamps[count]=Time.get_ticks_usec()
 	frames[count]=Engine.get_frames_drawn()
+	var committing:bool=host.hud.commit_overlay.is_visible_in_tree()
+	if host.phase!=presented_phase or committing!=presented_commit:
+		presented_phase=host.phase
+		presented_commit=committing
+		annotations.append({"time_us":stamps[count],"phase":presented_phase,"commit_visible":committing,
+			"tick":host.run.get("tick",0),"map":host.run.get("map_instance_id",""),"operation":"presented phase"})
 	segments[count]=1 if host.phase=="FIELD" and not host.paused_sim and host.warming_frames==0 else 0
 	logic_us[count]=last_logic
 	last_logic=0
