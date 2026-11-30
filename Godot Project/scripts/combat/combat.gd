@@ -672,8 +672,12 @@ func float_font() -> int:
 
 
 func snapshot() -> Dictionary:
-	return pack({"version": SaveState.VERSION, "serial": serial, "tick": tick, "drop_rng": drop_rng,
-		"structures": structures.state(), "forces": forces.state(), "jobs": jobs, "fallback_weapons": fallback_weapons})
+	return pack(snapshot_data())
+
+
+func snapshot_data() -> Dictionary:
+	return {"version": SaveState.VERSION, "serial": serial, "tick": tick, "drop_rng": drop_rng,
+		"structures": structures.state(), "forces": forces.state(), "jobs": jobs, "fallback_weapons": fallback_weapons}
 
 
 static func validate_snapshot(encoded: Variant) -> bool:
@@ -722,7 +726,7 @@ func compatible_with_world(data: Dictionary) -> bool:
 	return true
 
 
-func pack(value: Variant) -> Variant:
+static func pack(value: Variant) -> Variant:
 	if value is Vector2i:
 		return {"@cell": [value.x, value.y]}
 	if value is Vector3:

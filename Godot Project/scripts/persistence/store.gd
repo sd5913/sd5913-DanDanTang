@@ -20,6 +20,9 @@ var _folder: String
 var _lock := Lock.new()
 var _profile_id := ""
 var _validated_hashes: Array[String] = []
+var _field_writer: Thread
+var _writing_field: Dictionary
+var _next_field: Dictionary
 
 
 func _init(folder: String = "user://profiles/v1") -> void:
@@ -40,10 +43,12 @@ func open_profile() -> Dictionary:
 
 
 func close_profile() -> void:
+	poll_field_write(true)
 	_lock.release()
 
 
 func load_state() -> Dictionary:
+	poll_field_write(true)
 	var current := _latest()
 	if not current.ok:
 		return current
@@ -53,10 +58,55 @@ func load_state() -> Dictionary:
 
 
 func save_state(data: Dictionary) -> Dictionary:
+	poll_field_write(true)
 	return _commit(data, false)
 
 
+func field_write_pending() -> bool:
+	return _field_writer != null
+
+
+# The caller hands off an independent copy from one simulation tick.
+func enqueue_field(data: Dictionary) -> Dictionary:
+	if field_write_pending():
+		_next_field = data
+		return {"ok": true}
+	return _start_field_write(data)
+
+
+func _start_field_write(data: Dictionary) -> Dictionary:
+	var writer := Thread.new()
+	if writer.start(_commit_field.bind(data)) != OK:
+		return _error("无法启动存档写入，请重试。", "unavailable")
+	_writing_field = data
+	_field_writer = writer
+	return {"ok": true}
+
+
+func _commit_field(data: Dictionary) -> Dictionary:
+	data.combat = Combat.pack(data.combat)
+	return _commit(data, false)
+
+
+func poll_field_write(wait: bool = false) -> Dictionary:
+	var completed: Dictionary = {}
+	while field_write_pending() and (wait or not _field_writer.is_alive()):
+		completed = _field_writer.wait_to_finish()
+		_field_writer = null
+		if completed.ok:
+			completed.data = _writing_field
+		_writing_field = {}
+		if not _next_field.is_empty():
+			var next := _next_field
+			_next_field = {}
+			var started := _start_field_write(next)
+			if not started.ok:
+				return started
+	return completed
+
+
 func export_state(path: String, data: Dictionary) -> Dictionary:
+	poll_field_write(true)
 	if not _valid_export_path(path):
 		return _error("请选择档案目录以外的 JSON 文件。", "invalid_path")
 	if FileAccess.file_exists(path) or DirAccess.dir_exists_absolute(path):
@@ -71,6 +121,7 @@ func export_state(path: String, data: Dictionary) -> Dictionary:
 
 
 func inspect_import(path: String) -> Dictionary:
+	poll_field_write(true)
 	var read := _read_raw(path)
 	if not read.ok:
 		return read
@@ -85,6 +136,7 @@ func inspect_import(path: String) -> Dictionary:
 
 
 func install_import(inspection: Dictionary) -> Dictionary:
+	poll_field_write(true)
 	if not _lock.owned():
 		return _error("档案只读，无法导入。", "locked")
 	if not inspection.get("ok", false) or not inspection.get("source_raw") is String:

@@ -59,6 +59,8 @@ func _run() -> void:
 	if check(game.writable and game.phase == "SHELTER", "native Main scene opens a fresh isolated profile"):
 		if "--fault-tests" in OS.get_cmdline_user_args():
 			transition_faults()
+		elif "--field-save-tests" in OS.get_cmdline_user_args():
+			await field_save_fence()
 		elif "--event-tests" in OS.get_cmdline_user_args():
 			event_deadlines()
 			actor_birth_and_motion()
@@ -94,6 +96,43 @@ func close_game() -> void:
 func reopen_game() -> void:
 	close_game()
 	open_game()
+
+
+func field_save_fence() -> void:
+	if not check(game.perform("deploy", {"seed": "12"}).ok, "background save starts from a normal expedition"):
+		return
+	var pressed := InputEventKey.new()
+	pressed.keycode = KEY_F5
+	pressed.pressed = true
+	for index: int in 3:
+		advance(4)
+		game._unhandled_input(pressed)
+		check(game.field_save_active, "F5 accepts a checkpoint at tick %d" % game.run.tick)
+	var expected: Dictionary = game.state_dict().duplicate(true)
+	advance(29)
+	var deadline := Time.get_ticks_msec() + 10000
+	while game.field_save_active and Time.get_ticks_msec() < deadline:
+		game.finish_field_save()
+		await process_frame
+	check(not game.field_save_active and game.run.tick == expected.run.tick + 29, "field keeps simulating through repeated writes")
+	var saved: Dictionary = game.storage.load_state()
+	if not check(saved.ok and saved.data.run.tick == expected.run.tick, "last pressed F5 wins in the stored generation"):
+		return
+	check(JSON.parse_string(JSON.stringify(saved.data.combat)) == JSON.parse_string(JSON.stringify(expected.combat)), "stored combat is exactly the press-time snapshot")
+	check(game.resume_data.run.tick == expected.run.tick, "completion publishes only the durable generation")
+	var broken: Dictionary = game.state_dict(true).duplicate(true)
+	broken.run.tick = -1
+	game.storage.enqueue_field(broken)
+	var rejected: Dictionary = game.storage.poll_field_write(true)
+	check(not rejected.ok and game.storage.load_state().data.run.tick == expected.run.tick, "failed background validation preserves the last valid generation")
+	game._unhandled_input(pressed)
+	var last_tick: int = game.run.tick
+	reopen_game()
+	check(game.perform("resume").ok and game.phase == "FIELD" and game.run.tick == last_tick, "closing fences the pending writer before the next process can claim the profile")
+	game._unhandled_input(pressed)
+	game.perform("abandon")
+	var final_save: Dictionary = game.storage.load_state()
+	check(game.phase == "RESULT" and final_save.ok and final_save.data.phase == "RESULT", "an older field write cannot replace a committed outcome")
 
 
 func transition_faults() -> void:

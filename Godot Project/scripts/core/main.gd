@@ -37,6 +37,8 @@ var last_seen_cell := Vector2i(-1,-1)
 var reload_pressed := false
 var suppress_held := false
 var writable := false
+var field_save_active := false
+var closing_after_save := false
 var resume_data:Dictionary = {}
 var summary := ""
 var pending := ""
@@ -138,10 +140,16 @@ func _notification(what:int) -> void:
 		clear_input()
 		if is_instance_valid(hud) and hud.is_node_ready(): hud.sync()
 	elif what==NOTIFICATION_WM_CLOSE_REQUEST:
+		if closing_after_save: return
 		if not pending.is_empty():
 			transition(pending)
 			if not pending.is_empty(): return
-		if phase=="FIELD" and not save_now(): return
+		if phase=="FIELD" and writable:
+			paused_sim=true
+			clear_input()
+			hud.sync()
+			closing_after_save=request_field_save()
+			return
 		get_tree().quit()
 
 func clear_input() -> void:
@@ -277,12 +285,41 @@ func enter_field(saved:Dictionary={}) -> bool:
 func vision_radius() -> float:
 	return 3.5+int(run.get("stats",{}).get("vision",0))
 
-func state_dict() -> Dictionary:
+func state_dict(raw_combat:bool=false) -> Dictionary:
 	if not is_instance_valid(world) and phase=="SHELTER" and resume_data.get("phase","")=="FIELD":
 		return resume_data
+	var battle:Dictionary={}
+	if is_instance_valid(combat):
+		battle=combat.snapshot_data() if raw_combat else combat.snapshot()
 	return {"profile":profile,"run":run,"phase":phase,"events":events.s if is_instance_valid(world) else {},
 		"world":world.snapshot() if is_instance_valid(world) else {},
-		"combat":combat.snapshot() if is_instance_valid(combat) else {}}
+		"combat":battle}
+
+func request_field_save() -> bool:
+	if not writable or phase!="FIELD": return false
+	if capture: capture.mark("field save snapshot begin")
+	var snapshot:Dictionary=state_dict(true).duplicate(true)
+	var queued:Dictionary=storage.enqueue_field(snapshot)
+	field_save_active=storage.field_write_pending()
+	if capture: capture.mark("field save snapshot end")
+	hud.notify("正在保存前线检查点…" if queued.ok else str(queued.message))
+	return queued.ok
+
+func finish_field_save() -> void:
+	var completed:Dictionary=storage.poll_field_write()
+	field_save_active=storage.field_write_pending()
+	if completed.is_empty(): return
+	if capture: capture.mark("field save completed" if completed.ok else "field save failed")
+	if completed.ok:
+		resume_data=completed.data
+	if field_save_active: return
+	if not completed.ok:
+		closing_after_save=false
+		hud.notify(str(completed.message))
+	elif closing_after_save:
+		get_tree().quit()
+	else:
+		hud.notify("前线检查点已保存")
 
 func save_now() -> bool:
 	if not writable: return false
@@ -400,7 +437,7 @@ func _unhandled_input(event:InputEvent) -> void:
 				elif mode!="fire": select_mode("fire")
 				else: perform("pause")
 			KEY_B,KEY_TAB: hud.open_panel("backpack")
-			KEY_F5: perform("save")
+			KEY_F5: request_field_save()
 			KEY_E: perform("interact")
 			KEY_R: reload_pressed=true
 			KEY_1,KEY_2: perform("weapon_slot",{"slot":1 if event.keycode==KEY_1 else 2})
@@ -465,6 +502,7 @@ func update_aim() -> void:
 	cursor.position=aim+Vector3.UP*.04
 
 func _process(_delta:float) -> void:
+	if field_save_active: finish_field_save()
 	if phase!="FIELD" or not is_instance_valid(actor): return
 	if warming_frames>0:
 		warming_frames-=1
@@ -651,6 +689,7 @@ func perform(action:String,payload:Dictionary={}) -> Dictionary:
 	return reply
 
 func dispatch(action:String,payload:Dictionary) -> Dictionary:
+	if closing_after_save: return result(false,"正在保存并退出")
 	if not writable: return result(false,"档案只读 · 请先关闭其他游戏窗口，或恢复备份")
 	if (not pending.is_empty() or str(resume_data.get("phase","")).ends_with("_COMMIT_PENDING")) and action not in ["deploy","resume","archive_export"]:
 		return result(false,"有一笔转场正在提交，请先继续并完成结算")

@@ -37,13 +37,14 @@ switch ($Action) {
     }
     'import' { Run-Godot @('--headless','--path',$projectRoot,'--import') }
     'test' {
-        $ruleTests=@('evacuation_test.gd','world/world_suite.gd','navigation/nav_suite.gd','combat/combat_scenarios.gd','progression/progression_test.gd','progression/panel_test.gd','progression/growth_integration_test.gd','balance/form_comparison.gd','balance/support_effects.gd','balance/element_effects.gd','balance/custody_edges.gd')
+        $ruleTests=@('evacuation_test.gd','world/world_suite.gd','navigation/nav_suite.gd','combat/combat_scenarios.gd','progression/progression_test.gd','progression/panel_test.gd','progression/growth_integration_test.gd','balance/form_comparison.gd','balance/support_effects.gd','balance/element_effects.gd','balance/custody_edges.gd','acceptance/form_gate_regression.gd')
         foreach ($file in $ruleTests) {
             Run-Godot @('--headless','--path',$projectRoot,'--script',("res://tests/"+$file))
         }
         $suite = 'res://tests/acceptance/native_acceptance.gd'
         Run-Godot @('--headless','--path',$projectRoot,'--script',$suite,'--',("--test-profile="+$Profile+'_run'))
         Run-Godot @('--headless','--path',$projectRoot,'--script',$suite,'--',("--test-profile="+$Profile+'_faults'),'--fault-tests')
+        Run-Godot @('--headless','--path',$projectRoot,'--script',$suite,'--',("--test-profile="+$Profile+'_saves'),'--field-save-tests')
         Run-Godot @('--headless','--path',$projectRoot,'--script',$suite,'--',("--test-profile="+$Profile+'_events'),'--event-tests')
         Run-Godot @('--headless','--path',$projectRoot,'--script',$suite,'--',("--test-profile="+$Profile+'_ui'),'--ui-tests')
     }
