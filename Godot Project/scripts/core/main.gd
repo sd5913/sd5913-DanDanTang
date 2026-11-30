@@ -275,6 +275,7 @@ func enter_field(saved:Dictionary={}) -> bool:
 	world.tick_visibility(actor.position,vision_radius(),run.tick)
 	if capture: world.profile_presentation(capture)
 	world.reserve_navigation_fields(ceili(float(combat.forces.units.size()) / 12.0))
+	combat.structures.prepare_target_footprints(run)
 	if DisplayServer.get_name()!="headless":
 		combat.visuals.prepare_effects()
 		warming_frames=2

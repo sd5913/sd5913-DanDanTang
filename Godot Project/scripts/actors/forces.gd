@@ -37,6 +37,8 @@ var _sight_candidates_revision := -1
 var _sight_sources: Array = []
 var _sight_sectors: Dictionary = {}
 var _step_tick := 0
+var _largest_body := 0.0
+var _unboosted_moves_on_even_ticks := false
 var _sidestep_left: Array[Basis] = [Basis(Vector3.UP, 0.75), Basis(Vector3.UP, -0.75), Basis(Vector3.UP, 1.55)]
 var _sidestep_right: Array[Basis] = [Basis(Vector3.UP, -0.75), Basis(Vector3.UP, 0.75), Basis(Vector3.UP, -1.55)]
 
@@ -44,6 +46,13 @@ var _sidestep_right: Array[Basis] = [Basis(Vector3.UP, -0.75), Basis(Vector3.UP,
 func setup(owner, run: Dictionary) -> void:
 	game = owner
 	_world = owner.world
+	for traits: Dictionary in Rules.ENEMIES.values():
+		_largest_body = maxf(_largest_body, float(traits["radius"]))
+	_unboosted_moves_on_even_ticks = Rules.WATER_MULTIPLIER <= 1.0
+	for traits: Dictionary in Rules.ENEMIES.values():
+		if float(traits["speed"]) > 3.0:
+			_unboosted_moves_on_even_ticks = false
+			break
 	rng.seed = int(run.get("map_seed", run.get("seed", 12))) ^ (int(run.get("tier", 1)) * 0x10191) ^ 0x45535444
 	var tier := clampi(int(run.get("tier", 1)), 1, 3)
 	var center: Vector3 = _world.camp_position()
@@ -264,6 +273,8 @@ func targetable(unit: Dictionary) -> bool:
 
 func can_stand(point: Vector3, radius: float, id: String) -> bool:
 	var reach := (radius + 0.40) * 0.63
+	var maximum_clearance := (radius + _largest_body) * 0.63
+	var maximum_distance := maximum_clearance * maximum_clearance if radius >= 0.0 else INF
 	var left := floori(point.x - reach)
 	var right := floori(point.x + reach) + 1
 	for z: int in range(floori(point.z - reach), floori(point.z + reach) + 1):
@@ -280,10 +291,13 @@ func can_stand(point: Vector3, radius: float, id: String) -> bool:
 				var origin: Vector3 = other["position"]
 				if absf(origin.y - point.y) >= 0.43:
 					continue
-				var clearance := (float(Rules.ENEMIES[other["kind"]]["radius"]) + radius) * 0.63
 				var dx := origin.x - point.x
 				var dz := origin.z - point.z
-				if dx * dx + dz * dz < clearance * clearance:
+				var distance := dx * dx + dz * dz
+				if distance >= maximum_distance:
+					continue
+				var clearance := (float(Rules.ENEMIES[other["kind"]]["radius"]) + radius) * 0.63
+				if distance < clearance * clearance:
 					return false
 	return true
 
@@ -688,17 +702,21 @@ func step_unit(unit: Dictionary, run: Dictionary) -> void:
 		if t >= int(swing["at"]):
 			land_attack(unit, swing, run)
 		return
-	if unit["duty"] == "garrison":
+	var duty: String = unit["duty"]
+	if duty == "garrison":
 		return
-	if unit["duty"] == "carrying":
+	if duty == "carrying":
 		step_carrier(unit, run)
 		return
 	if t < int(unit["recover_until"]) and unit["kind"] in ["boss", "demon"]:
 		unit["phase"] = "recover"
 		return
 	# Spaced approach decisions preserve immediate resolution for active swings and held contact.
-	if (t + int(unit["serial"])) % PLAN_TICKS != 0 and not bool(unit.get("holds_target", false)):
-		apply_motion(unit, run)
+	var offset_tick := t + int(unit["serial"])
+	if offset_tick % PLAN_TICKS != 0 and not bool(unit.get("holds_target", false)):
+		# At ordinary speed an odd stride phase cannot move or mutate the waypoint.
+		if offset_tick % 2 == 0 or not _unboosted_moves_on_even_ticks or bool(unit["anger"]):
+			apply_motion(unit, run)
 		return
 	var self_defense := int(unit["player_hits"]) >= 2 and t - int(unit["last_strike"]) <= Rules.SELF_DEFENSE_TICKS
 	var target: Dictionary = chosen_target(unit, self_defense)
@@ -1295,7 +1313,8 @@ func apply_motion(unit: Dictionary, run: Dictionary) -> void:
 	if waypoint == null or t < int(unit.get("move_wait", 0)):
 		return
 	var serial := int(unit["serial"])
-	var speed := float(Rules.ENEMIES[unit["kind"]]["speed"])
+	var traits: Dictionary = Rules.ENEMIES[unit["kind"]]
+	var speed := float(traits["speed"])
 	if unit["anger"]:
 		speed *= 2.0
 	if t < int(unit["slow_until"]):
@@ -1312,11 +1331,13 @@ func apply_motion(unit: Dictionary, run: Dictionary) -> void:
 		unit.erase("move_to")
 		return
 	var delta := direction.limit_length(speed * Rules.TICK_SECONDS * stride_ticks)
-	if try_move(unit, delta, run, MAX_MOTION_STEP):
+	var cell: Vector2i = unit["cell"]
+	var id: String = unit["id"]
+	if _try_move_from(unit, delta, run, MAX_MOTION_STEP, position, cell, traits, id):
 		return
 	var sidesteps := _sidestep_left if serial % 2 == 0 else _sidestep_right
 	for rotation: Basis in sidesteps:
-		if try_move(unit, rotation * delta, run, MAX_MOTION_STEP):
+		if _try_move_from(unit, rotation * delta, run, MAX_MOTION_STEP, position, cell, traits, id):
 			return
 	unit["move_wait"] = t + 4 + serial % 4
 	unit.erase("move_to")
@@ -1367,15 +1388,17 @@ func path_step(unit: Dictionary, target: Vector2i, dig_dps: float, speed: float)
 
 
 func try_move(unit: Dictionary, delta: Vector3, run: Dictionary, max_step: float = INF) -> bool:
-	var position: Vector3 = unit["position"]
+	return _try_move_from(unit, delta, run, max_step, unit["position"], unit["cell"], Rules.ENEMIES[unit["kind"]], unit["id"])
+
+
+func _try_move_from(unit: Dictionary, delta: Vector3, run: Dictionary, max_step: float,
+		position: Vector3, from_cell: Vector2i, traits: Dictionary, id: String) -> bool:
 	var next := position + delta
-	var from_cell: Vector2i = unit["cell"]
-	var cell: Vector2i = _world.cell_at(next)
-	var def: Dictionary = Rules.ENEMIES[unit["kind"]]
-	if cell != from_cell and space_left(cell) < int(def["cells"]):
+	var cell := _world.cell_at(next)
+	if cell != from_cell and space_left(cell) < int(traits["cells"]):
 		return false
-	var radius := float(def["radius"])
-	if not can_stand(next, radius, unit["id"]):
+	var radius := float(traits["radius"])
+	if not can_stand(next, radius, id):
 		return false
 	var collision_radius := radius * TERRAIN_BODY_SCALE
 	if cell != from_cell or minf(position.x, next.x) < cell.x + collision_radius \

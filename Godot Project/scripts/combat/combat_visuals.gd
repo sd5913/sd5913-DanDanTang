@@ -1,6 +1,9 @@
 extends Node3D
 
 const Rules := preload("res://scripts/combat/combat_rules.gd")
+const CombatWorld := preload("res://scripts/world/world.gd")
+const CombatForces := preload("res://scripts/actors/forces.gd")
+const CombatStructures := preload("res://scripts/combat/structures.gd")
 const ENEMY_COLORS := {"soldier": Color("cd7665"), "medium": Color("dc9459"), "heavy": Color("ed6152"),
 	"ranged": Color("dc6baa"), "sapper": Color("caa967"), "boss": Color("d45438"), "demon": Color("aa69dd")}
 const TOWER_COLORS := {"form.basic": Color("76b8b3"), "form.shotgun": Color("cf9064"), "form.extractor": Color("d9ae64"),
@@ -9,9 +12,60 @@ const ELEMENT_COLORS := {"gold": Color("e9b958"), "wood": Color("79c889"), "wate
 const MAX_FX := 72
 const MAX_TEXT := 18
 const MAX_FX_SIZE := 0.38
+const SLEEP_TINT := Color("776450")
+const STATUS_SLEEP := Color("8d9ba8")
+const STATUS_WINDUP := Color("ffc36e")
+const STATUS_ANGER := Color("ff8c4c")
+const STATUS_FRENZY := Color("df6390")
+const STATUS_FIRE := Color("e8834c")
+const STATUS_SLOW := Color("79d5df")
+const STATUS_FEAR := Color("87c8ae")
+const STATUS_CARRY := Color("f7d393")
+const HEALTH_TINT := Color("e9a55b")
+const HIGHLAND_TINT := Color("b8d3e0")
+
+
+class EnemyAppearance:
+	var mesh: MultiMesh
+	var basis: Basis
+	var ring_basis: Basis
+	var offset: Vector3
+	var tint: Color
+	var windup_tint: Color
+	var windup_ticks: float
+	var raised_windup: bool
+	var origins := PackedVector3Array()
+	var colors := PackedColorArray()
+	var count := 0
+	var previous_count := 0
+
+
+class BuildingView:
+	var structure: Dictionary
+	var position: Vector3
+
+	func _init(building: Dictionary, location: Vector3) -> void:
+		structure = building
+		position = location
+
 
 var game
-var enemy_meshes: Dictionary = {}
+var world: CombatWorld
+var forces: CombatForces
+var structures: CombatStructures
+var enemy_appearances: Dictionary = {}
+var appearance_list: Array[EnemyAppearance] = []
+var sleeping_windup_tint := SLEEP_TINT.lightened(0.27)
+var actor_mask := PackedByteArray()
+var previous_visible_cells := PackedInt32Array()
+var actor_visibility := -1
+var ring_transforms: Array[Transform3D] = []
+var ring_colors := PackedColorArray()
+var previous_ring_count := 0
+var building_views: Array[BuildingView] = []
+var camp_visible := false
+var building_visibility := -1
+var building_terrain := -1
 var nodes: Dictionary = {}
 var materials: Dictionary = {}
 var floaters: Dictionary = {}
@@ -29,6 +83,12 @@ var restore_marks: Array[Dictionary] = []
 
 func setup(owner) -> void:
 	game = owner
+	world = owner.world
+	forces = owner.forces
+	structures = owner.structures
+	actor_mask.resize(world.width * world.height)
+	ring_transforms.resize(Rules.LIVING_LIMIT)
+	ring_colors.resize(Rules.LIVING_LIMIT)
 	box = BoxMesh.new()
 	ring = TorusMesh.new()
 	ring.inner_radius = 0.455
@@ -53,7 +113,27 @@ func setup(owner) -> void:
 				cone.height = 1.0
 				cone.radial_segments = 6 if role == "medium" else 4
 				shape = cone
-		enemy_meshes[role] = make_batch(shape)
+		var appearance := EnemyAppearance.new()
+		appearance.mesh = make_batch(shape).multimesh
+		var spec: Dictionary = Rules.ENEMIES[role]
+		var radius := float(spec["radius"])
+		var height := float(spec["height"])
+		var scale := Vector3(radius * 2.17, height, radius * 2.17)
+		if role in ["soldier", "boss"]:
+			scale.y /= 1.5
+		var orientation := PI / 4.0 if role in ["heavy", "sapper", "ranged", "demon"] else 0.0
+		var size := radius * 2.7 + 0.14
+		appearance.basis = Basis(Vector3.UP, orientation).scaled(scale)
+		appearance.ring_basis = Basis.from_scale(Vector3(size, 0.17, size))
+		appearance.offset = Vector3.UP * height * 0.50
+		appearance.tint = ENEMY_COLORS[role]
+		appearance.windup_tint = appearance.tint.lightened(0.27)
+		appearance.windup_ticks = float(spec["windup"])
+		appearance.raised_windup = role not in ["boss", "demon"]
+		appearance.colors.resize(Rules.LIVING_LIMIT)
+		appearance.origins.resize(Rules.LIVING_LIMIT)
+		enemy_appearances[role] = appearance
+		appearance_list.append(appearance)
 	state_mesh = make_batch(ring)
 
 
@@ -153,15 +233,15 @@ func display_box(owner: Node3D, color: Color, position: Vector3, size: Vector3, 
 
 
 func field_visible(position: Vector3) -> bool:
-	if game == null or not is_instance_valid(game.world):
+	if not is_instance_valid(world):
 		return false
-	return game.world.is_cell_visible(game.world.cell_at(position))
+	return world.is_cell_visible(world.cell_at(position))
 
 
 func _process(_delta: float) -> void:
-	if game == null or not is_instance_valid(game.world):
+	if not is_instance_valid(world):
 		return
-	var visibility: int = game.world.visibility_revision
+	var visibility := world.visibility_revision
 	if last_tick == game.tick and last_visibility == visibility and restore_marks.is_empty():
 		return
 	last_tick = game.tick
@@ -177,92 +257,120 @@ func _process(_delta: float) -> void:
 
 
 func render_living() -> void:
-	var counts: Dictionary = {}
+	# Actors are already indexed by their authoritative current cell. Refresh the fog
+	# mask only when the world changes it while keeping the original drawing order.
+	if actor_visibility != world.visibility_revision:
+		for cell_index: int in previous_visible_cells:
+			actor_mask[cell_index] = 0
+		previous_visible_cells = world.visible_indices()
+		for cell_index: int in previous_visible_cells:
+			actor_mask[cell_index] = 1
+		actor_visibility = world.visibility_revision
+	for appearance: EnemyAppearance in appearance_list:
+		appearance.count = 0
+	var tick: int = game.tick
+	var low_flash: bool = game.reduce_flash()
+	var lookout_active := not structures.lookout_fields.is_empty()
+	var world_width := world.width
+	var rings := state_mesh.multimesh
 	var ring_count := 0
-	for unit: Dictionary in game.forces.units.values():
-		var point: Vector3 = unit["position"]
-		if not field_visible(point):
+	for unit: Dictionary in forces.units.values():
+		var cell: Vector2i = unit["cell"]
+		if actor_mask[cell.y * world_width + cell.x] == 0:
 			continue
-		var role: String = unit["kind"]
-		var spec: Dictionary = Rules.ENEMIES[role]
-		var tint: Color = ENEMY_COLORS[role]
-		if bool(unit["sleeping"]):
-			tint = Color("776450")
-		var index := int(counts.get(role, 0))
-		var radius := float(spec["radius"])
-		var height := float(spec["height"])
-		var scale := Vector3(radius * 2.17, height, radius * 2.17)
-		if role in ["soldier", "boss"]:
-			scale.y /= 1.5
-		var offset := Vector3.UP * height * 0.50
+		var point: Vector3 = unit["position"]
+		var appearance: EnemyAppearance = enemy_appearances[unit["kind"]]
+		var tint := SLEEP_TINT if unit["sleeping"] else appearance.tint
+		var offset := appearance.offset
 		var swing: Dictionary = unit["swing"]
-		if not swing.is_empty() and role not in ["boss", "demon"]:
-			var cadence := float(swing["at"] - game.tick) / float(spec["windup"])
+		if not swing.is_empty() and appearance.raised_windup:
+			var cadence := float(swing["at"] - tick) / appearance.windup_ticks
 			offset.y += 0.09 * maxf(0.0, 1.0 - cadence)
-			if not game.reduce_flash():
-				tint = tint.lightened(0.27)
-		var orientation := (PI / 4.0) if role in ["heavy", "sapper", "ranged", "demon"] else 0.0
-		var batch: MultiMesh = enemy_meshes[role].multimesh
-		batch.set_instance_transform(index, Transform3D(Basis(Vector3.UP, orientation).scaled(scale), point + offset))
-		batch.set_instance_color(index, tint)
-		counts[role] = index + 1
-		var mark := status_color(unit)
+			if not low_flash:
+				tint = sleeping_windup_tint if unit["sleeping"] else appearance.windup_tint
+		var index := appearance.count
+		var origin := point + offset
+		if index >= appearance.previous_count or appearance.origins[index] != origin:
+			appearance.mesh.set_instance_transform(index, Transform3D(appearance.basis, origin))
+			appearance.origins[index] = origin
+		if index >= appearance.previous_count or appearance.colors[index] != tint:
+			appearance.mesh.set_instance_color(index, tint)
+			appearance.colors[index] = tint
+		appearance.count += 1
+		var mark := status_color(unit, tick, swing, point, lookout_active)
 		if mark.a > 0.01 and ring_count < Rules.LIVING_LIMIT:
-			var size := radius * 2.7 + 0.14
-			state_mesh.multimesh.set_instance_transform(ring_count, Transform3D(Basis.from_scale(Vector3(size, 0.17, size)), point + Vector3.UP * 0.045))
-			state_mesh.multimesh.set_instance_color(ring_count, mark)
+			var pose := Transform3D(appearance.ring_basis, point + Vector3.UP * 0.045)
+			if ring_count >= previous_ring_count or ring_transforms[ring_count] != pose:
+				rings.set_instance_transform(ring_count, pose)
+				ring_transforms[ring_count] = pose
+			if ring_count >= previous_ring_count or ring_colors[ring_count] != mark:
+				rings.set_instance_color(ring_count, mark)
+				ring_colors[ring_count] = mark
 			ring_count += 1
-	for role: String in enemy_meshes:
-		enemy_meshes[role].multimesh.visible_instance_count = int(counts.get(role, 0))
-	state_mesh.multimesh.visible_instance_count = ring_count
+	for appearance: EnemyAppearance in appearance_list:
+		if appearance.count != appearance.previous_count:
+			appearance.mesh.visible_instance_count = appearance.count
+			appearance.previous_count = appearance.count
+	if ring_count != previous_ring_count:
+		rings.visible_instance_count = ring_count
+		previous_ring_count = ring_count
 
 
-func status_color(unit: Dictionary) -> Color:
-	if unit["sleeping"]: return Color("8d9ba8")
-	if unit["phase"] == "charge" or not (unit["swing"] as Dictionary).is_empty(): return Color("ffc36e")
-	if unit["anger"]: return Color("ff8c4c")
-	if unit["boosted"]: return Color("df6390")
-	if int(unit["fire_until"]) >= game.tick: return Color("e8834c")
-	if int(unit["slow_until"]) > game.tick: return Color("79d5df")
-	if int(unit.get("fear_until", 0)) > game.tick or game.structures.feared(unit["position"]): return Color("87c8ae")
-	if unit["duty"] == "carrying": return Color("f7d393")
+func status_color(unit: Dictionary, tick: int, swing: Dictionary, point: Vector3, lookout_active: bool) -> Color:
+	if unit["sleeping"]: return STATUS_SLEEP
+	if unit["phase"] == "charge" or not swing.is_empty(): return STATUS_WINDUP
+	if unit["anger"]: return STATUS_ANGER
+	if unit["boosted"]: return STATUS_FRENZY
+	if int(unit["fire_until"]) >= tick: return STATUS_FIRE
+	if int(unit["slow_until"]) > tick: return STATUS_SLOW
+	if int(unit.get("fear_until", 0)) > tick or (lookout_active and structures.feared(point)): return STATUS_FEAR
+	if unit["duty"] == "carrying": return STATUS_CARRY
 	return Color.TRANSPARENT
 
 
 func render_structures() -> void:
+	if building_visibility != world.visibility_revision or building_terrain != world.terrain_revision:
+		refresh_structure_views()
+		return
+	if camp_visible:
+		render_camp()
+	for view: BuildingView in building_views:
+		render_building(view.structure, view.position)
+
+
+func refresh_structure_views() -> void:
+	building_visibility = world.visibility_revision
+	building_terrain = world.terrain_revision
+	building_views.clear()
 	var shown: Dictionary = {}
-	if game.forces.camp_alive():
-		var camp: Dictionary = game.forces.camp
-		var location: Vector3 = camp["position"]
+	camp_visible = false
+	if forces.camp_alive():
+		camp_visible = world.is_cell_visible(forces.camp["cell"])
 		shown["camp"] = true
-		if field_visible(location):
-			update_structure("camp", "camp", "camp", location, float(camp["hp"]) / float(camp["max_hp"]), bool(camp["frenzy"]))
+		if camp_visible:
+			render_camp()
 		elif nodes.has("camp"):
 			nodes["camp"]["node"].visible = false
-	for structure: Dictionary in game.structures.by_id.values():
-		var location: Vector3 = game.world.center(structure["cell"])
+	for structure: Dictionary in structures.by_id.values():
+		var cell: Vector2i = structure["cell"]
 		var id: String = structure["id"]
 		shown[id] = true
-		if not field_visible(location):
+		if not world.is_cell_visible(cell):
 			if nodes.has(id):
 				nodes[id]["node"].visible = false
 			continue
-		var kind: String = structure["kind"]
-		var type: String = structure["form"] if kind == "tower" else String(structure["door"])
-		if structure["support"] == "soil":
-			location = game.world.surface_center(structure["cell"])
-		var health := float(structure["hp"]) / float(structure["max_hp"])
-		update_structure(id, kind, type, location, health, bool(structure["highland"]) and float(structure["high_hp"]) > 0.0)
-	for module: Dictionary in game.structures.modules.values():
-		var location: Vector3 = game.world.center(module["cell"])
+		var location := world.surface_center(cell) if structure["support"] == "soil" else world.center(cell)
+		building_views.append(BuildingView.new(structure, location))
+		render_building(structure, location)
+	for module: Dictionary in structures.modules.values():
+		var cell: Vector2i = module["cell"]
 		var id: String = module["id"]
 		shown[id] = true
-		if not field_visible(location):
+		if not world.is_cell_visible(cell):
 			if nodes.has(id):
 				nodes[id]["node"].visible = false
 			continue
-		if game.world.cell_kind(module["cell"]) == "soil":
-			location = game.world.surface_center(module["cell"])
+		var location := world.surface_center(cell) if world.cell_kind(cell) == "soil" else world.center(cell)
 		update_structure(id, "module", String(module["element"]), location, 1.0, false)
 	for id: String in nodes.keys():
 		if not shown.has(id):
@@ -270,14 +378,27 @@ func render_structures() -> void:
 			nodes.erase(id)
 
 
+func render_camp() -> void:
+	var camp := forces.camp
+	update_structure("camp", "camp", "camp", camp["position"], float(camp["hp"]) / float(camp["max_hp"]), bool(camp["frenzy"]))
+
+
+func render_building(structure: Dictionary, location: Vector3) -> void:
+	var kind: String = structure["kind"]
+	var type: String = structure["form"] if kind == "tower" else structure["door"]
+	var health := float(structure["hp"]) / float(structure["max_hp"])
+	update_structure(structure["id"], kind, type, location, health, bool(structure["highland"]) and float(structure["high_hp"]) > 0.0)
+
+
 func update_structure(id: String, kind: String, type: String, location: Vector3, health: float, highlight: bool) -> void:
-	var shape := kind + "+" + type
-	if nodes.has(id) and nodes[id]["shape"] != shape:
-		nodes[id]["node"].queue_free()
+	var result: Variant = nodes.get(id)
+	if result != null and (result["kind"] != kind or result["type"] != type):
+		result["node"].queue_free()
 		nodes.erase(id)
-	if not nodes.has(id):
-		nodes[id] = make_structure(kind, type)
-	var result: Dictionary = nodes[id]
+		result = null
+	if result == null:
+		result = make_structure(kind, type)
+		nodes[id] = result
 	var node: Node3D = result["node"]
 	if node.position != location:
 		node.position = location
@@ -290,7 +411,7 @@ func update_structure(id: String, kind: String, type: String, location: Vector3,
 	var bar: MeshInstance3D = result["bar"]
 	bar.visible = health < 0.999 or highlight
 	bar.scale.x = maxf(0.001, health * 0.55)
-	bar.material_override = material(Color("b8d3e0") if highlight else Color("e9a55b"))
+	bar.material_override = material(HIGHLAND_TINT if highlight else HEALTH_TINT)
 
 
 func make_structure(kind: String, type: String) -> Dictionary:
@@ -329,8 +450,8 @@ func make_structure(kind: String, type: String) -> Dictionary:
 			var color: Color = ELEMENT_COLORS.get(type, Color.WHITE)
 			display_box(owner, color.darkened(0.38), Vector3(0, 0.05, 0), Vector3(0.55, 0.09, 0.55), PI / 4.0)
 			display_box(owner, color, Vector3(0, 0.12, 0), Vector3(0.26, 0.16, 0.26), PI / 4.0)
-	var bar := display_box(owner, Color("e9a55b"), Vector3(0, height, 0), Vector3(0.55, 0.043, 0.075))
-	return {"node": owner, "bar": bar, "shape": kind + "+" + type}
+	var bar := display_box(owner, HEALTH_TINT, Vector3(0, height, 0), Vector3(0.55, 0.043, 0.075))
+	return {"node": owner, "bar": bar, "kind": kind, "type": type}
 
 
 func tracer(from: Vector3, to: Vector3, color: Color, tick: int, duration: int, width: float = 0.026) -> void:
@@ -399,7 +520,7 @@ func recycle_effect(node: MeshInstance3D) -> void:
 func damage_text(position: Vector3, amount: float, tick: int, color: Color) -> void:
 	if game.float_density() <= 0 or not field_visible(position):
 		return
-	var cell: Vector2i = game.world.cell_at(position)
+	var cell := world.cell_at(position)
 	if floaters.has(cell):
 		var active: Dictionary = floaters[cell]
 		active["amount"] = float(active["amount"]) + amount
@@ -488,7 +609,7 @@ func advance_effects() -> void:
 			effects.remove_at(index)
 	for cell: Vector2i in floaters.keys():
 		var effect: Dictionary = floaters[cell]
-		if game.tick >= int(effect["until"]) or not game.world.is_cell_visible(cell):
+		if game.tick >= int(effect["until"]) or not world.is_cell_visible(cell):
 			var label: Label3D = effect["node"]
 			label.hide()
 			label_pool.append(label)

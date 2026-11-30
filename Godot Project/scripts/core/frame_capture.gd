@@ -134,6 +134,7 @@ func record_drawn_frame() -> void:
 	if segments[count]==1 and simulated_ticks[count]>=last_sample_tick+100 and is_instance_valid(host.combat):
 		last_sample_tick=simulated_ticks[count]
 		annotations.append({"time_us":stamps[count],"tick":last_sample_tick,"map":host.run.get("map_instance_id",""),
+			"wall_seconds":Time.get_unix_time_from_system(),"clock_us":Time.get_ticks_usec(),
 			"metrics":host.combat.metrics_snapshot(),"status":host.run.get("combat_status",{}).duplicate(true)})
 	count+=1
 	frame_steps=0
