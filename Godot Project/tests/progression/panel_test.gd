@@ -62,8 +62,43 @@ func _run() -> void:
 	_click(_find_button(panel, "研究 · 50 金").get_global_rect().get_center())
 	await process_frame
 	_check(host.run.gold == 70 and not host.run.research.pools.tower.pending.is_empty(), "research purchase uses normal panel action")
+	panel.show_panel("workshop")
+	await process_frame
+	await process_frame
+	var signal_button: Button = panel._workshop_rows["item.signal"].button
+	var signal_id := signal_button.get_instance_id()
+	_check(signal_button.is_visible_in_tree() and not signal_button.disabled, "workshop shows the available signal recipe")
+	_click(signal_button.get_global_rect().get_center())
+	await process_frame
+	_check(host.run.gold == 65 and host.run.items.values().any(func(item: Dictionary) -> bool: return item.content_id == "item.signal")
+		and panel._workshop_rows["item.signal"].button.get_instance_id() == signal_id,
+		"manufacture delivers the actual signal and keeps the original button")
+	host.run.gold = 4
+	panel.refresh()
+	await process_frame
+	_check(signal_button.disabled and signal_button.get_instance_id() == signal_id, "the affordability threshold updates the existing control")
+	panel.show_panel("backpack")
+	await process_frame
+	host.run.gold = 15
+	panel.show_panel("workshop")
+	await process_frame
+	_check(signal_button.is_visible_in_tree() and not signal_button.disabled and signal_button.get_instance_id() == signal_id,
+		"leaving and reopening the workshop retains its controls and updates affordability")
+	var form := "form.extractor"
+	var form_button: Button = panel._workshop_rows[form].button
+	_check(form_button.disabled, "the current workshop displays the locked form gate")
+	host.profile.knowledge[form] = {"form.1": true, "form.2": true, "form.3": true, "form.4": true}
+	for stat: String in Panels.Content.FORMS[form].requirements:
+		host.run.stats[stat] = Panels.Content.FORMS[form].requirements[stat]
+	panel.refresh()
+	await process_frame
+	_check(not form_button.disabled and panel._workshop_progress[form].text.begins_with("蓝图 4/4"),
+		"archived knowledge and current research update the original recipe and progress text")
 	host.phase = "SHELTER"
 	host.run.phase = "SHELTER"
+	panel.refresh()
+	await process_frame
+	_check(signal_button.disabled and form_button.disabled, "the same workshop controls reflect shelter phase restrictions")
 	panel.show_panel("warehouse")
 	await process_frame
 	_check(is_instance_valid(_find_button(panel, "打开背包")), "warehouse tab opens cleanly")
@@ -159,7 +194,7 @@ class PanelHost extends Node:
 		actions.append({"action": action, "payload": payload.duplicate(true)})
 		if action == "item_use":
 			return {"ok": growth.mark_deployed(run, payload.id), "message": ""}
-		if action == "research_buy":
+		if action in ["research_buy", "craft"]:
 			payload.base_position = POS
 		return growth.command(action, payload, run, profile)
 

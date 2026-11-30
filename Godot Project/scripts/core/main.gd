@@ -273,7 +273,9 @@ func enter_field(saved:Dictionary={}) -> bool:
 	Art.box(helicopter,Vector3(2.8,.065,.12),Vector3(0,1.7,0),Art.material(Color("#323933")))
 	Art.box(helicopter,Vector3(.15,.18,1.45),Vector3(0,1.36,1.1),Art.material(Color("#597c75")))
 	world.tick_visibility(actor.position,vision_radius(),run.tick)
+	world.reserve_navigation_fields(ceili(float(combat.forces.units.size()) / 12.0))
 	if DisplayServer.get_name()!="headless":
+		combat.visuals.prepare_effects()
 		warming_frames=2
 		hud.notify("正在准备矿区…")
 	hud.map.reset()
@@ -413,6 +415,7 @@ func transition(target:String) -> void:
 		discard_scene()
 		paused_sim=false
 		summary=run.get("summary","")
+		hud.clear_notice()
 		hud.sync()
 
 func select_mode(next:String) -> void:
@@ -507,8 +510,7 @@ func _process(_delta:float) -> void:
 	if warming_frames>0:
 		warming_frames-=1
 		if warming_frames==0:
-			hud.notice_left=0.0
-			hud.feedback.text=""
+			hud.clear_notice()
 			if capture: capture.mark("playable map")
 	var pos:=point(run.player)
 	actor.position=pos
@@ -589,10 +591,7 @@ func physics_step() -> void:
 	if run.get("camp_destroyed",false) and events.s.camp_tick==-1:
 		events.camp_fell(run.tick)
 		guide("station","敌营已毁。前两阶可去北站继续，随身新发现仍有丢失风险；想存入仓库就呼叫直升机。")
-	var dist:=INF
-	if not events.s.landing.is_empty():
-		var dest:Array=events.s.landing
-		dist=pos.distance_to(world.center(Vector2i(int(dest[0]),int(dest[1]))))
+	var dist:=landing_distance(pos)
 	var held:bool=Input.is_key_pressed(KEY_E) and not suppress_held and not hud.panels.visible
 	for effect in events.step(run.tick,dist,run.get("hit_tick",-1)==run.tick,run.hp>0,held):
 		if capture: capture.mark("event "+effect)
@@ -668,6 +667,7 @@ func perform(action:String,payload:Dictionary={}) -> Dictionary:
 	if capture and reply.get("ok",false): capture.mark(action)
 	var message:String=str(reply.get("message",reply.get("reason","")))
 	if not message.is_empty(): hud.notify(message)
+	if reply.get("boarding",false): return reply
 	if phase=="FIELD" and reply.get("ok",false):
 		if action in ["build_tower","build_base","build_wall","item_use"]: field_feedback.sound("build")
 		elif action in ["collect_nearby","interact"] and is_instance_valid(field_feedback): field_feedback.sound("pickup")
@@ -907,15 +907,21 @@ func sync_combat_options() -> void:
 	opts.float_font=32 if opts.get("large_text",false) else 27
 	combat.options=opts
 
+func landing_distance(pos:Vector3) -> float:
+	var landing:Array=events.s.landing
+	if landing.is_empty(): return INF
+	return pos.distance_to(world.center(Vector2i(int(landing[0]),int(landing[1]))))
+
 func interact(pos:Vector3,cell:Vector2i) -> Dictionary:
+	if events.s.flight=="BOARDING_WINDOW" and landing_distance(pos)<=EventScript.BOARD_RADIUS:
+		return {"ok":true,"boarding":true,"message":"登机核心 · 长按 E 三秒"}
 	if pos.distance_to(world.north_position())<=1.6:
 		if not run.get("camp_destroyed",false): return result(false,"北站关闭 · 先摧毁本图敌营")
 		if int(run.tier)>=3: return result(false,"第三阶已是终点 · 请呼叫直升机带回物资")
 		transition("TRANSIT_COMMIT_PENDING")
 		return result(true,"经北站进入下一阶")
 	if events.can_signal():
-		var l:Array=events.s.landing
-		if pos.distance_to(world.center(Vector2i(int(l[0]),int(l[1]))))<=1.5:
+		if landing_distance(pos)<=1.5:
 			return dispatch("signal",{})
 	var loot:Dictionary=collect_visible(pos)
 	if loot.get("ok",false): return loot
@@ -998,7 +1004,7 @@ func objective_text() -> String:
 	if s.outside>0 and flight=="DEFENDING": text+="   返回 %d 秒" % ceili((1000.0-s.outside)/100)
 	return text
 
-func context_text() -> String:
+func context_text(selected_structure:Dictionary) -> String:
 	if not world: return ""
 	if mode=="explosive_target": return "瞄准炸药落点 · 左键投掷 · 右键取消"
 	if aim_on_camp: return "敌营   生命 %s / %s  ·  左键射击" % [run.get("camp_hp",0),run.get("camp_max_hp",0)]
@@ -1013,15 +1019,10 @@ func context_text() -> String:
 	if selected==world.cell_at(world.north_position()):
 		if int(run.tier)>=3: return "第三阶北站 · 最终带回需乘直升机"
 		return "北站 · 按 E 晋阶，随身新发现仍有丢失风险" if run.get("camp_destroyed",false) else "北站尚未开放 · 摧毁本图敌营后可以晋阶"
-	var selected_structure:Dictionary=combat.building_summary(selected)
 	if not selected_structure.is_empty():
 		var name_:String=Content.label(selected_structure.get("display_id",selected_structure.get("form","building."+str(selected_structure.get("kind","")))))
 		if selected_structure.has("stats"):
-			var stats:Dictionary=selected_structure.stats
-			var elements:Array[String]=[]
-			for element:String in selected_structure.groups:
-				elements.append(Content.label("element."+element)+("线形" if selected_structure.groups[element]=="line" else "方形"))
-			return "%s   伤害 %.1f + %.1f = %.1f   射程 %.1f + %.1f = %.1f\n间隔 %.2fs · 剩余 %.2fs · 高地护甲 %.1f · %s · %s" % [name_,stats.base_damage,stats.damage-stats.base_damage,stats.damage,stats.base_range,stats.range-stats.base_range,stats.range,float(stats.cooldown)*.01,float(selected_structure.cooldown_remaining)*.01,selected_structure.get("active_high_hp",0),"、".join(elements) if not elements.is_empty() else "无元素",selected_structure.get("reason","")]
+			return "%s   生命 %s/%s   冷却剩余 %.2f 秒   %s" % [name_,str(selected_structure.hp),str(selected_structure.max_hp),float(selected_structure.cooldown_remaining)*.01,selected_structure.get("reason","")]
 		return "%s   生命 %s/%s   有效高地层 %s   %s" % [name_,str(selected_structure.get("hp",0)),str(selected_structure.get("max_hp",0)),str(selected_structure.get("active_high_hp",0)),selected_structure.get("reason","")]
 	for item in run.items.values():
 		if item.location in ["ground","container_ground"] and world.cell_at(point(item.position))==selected:

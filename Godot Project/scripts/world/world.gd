@@ -704,6 +704,10 @@ func next_step(from: Vector2i, goal: Vector2i, dig_dps: float = 0.0, move_speed:
 	return Layout.coordinate(step)
 
 
+func reserve_navigation_fields(expected: int) -> void:
+	_navigation.reserve_fields(expected)
+
+
 func tick_navigation(budget: int = 112) -> int:
 	return _navigation.tick(maxi(0, budget))
 

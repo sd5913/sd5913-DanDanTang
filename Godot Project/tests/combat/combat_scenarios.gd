@@ -61,6 +61,7 @@ func run_scenarios() -> void:
 	test_soil_face_contact()
 	test_demon_entry_relocation()
 	test_restored_perception_phases()
+	test_structure_observer_cache()
 	test_combat_alert_priority()
 	test_recycled_effects()
 	measure_starting_camp_route()
@@ -569,6 +570,50 @@ func test_restored_perception_phases() -> void:
 			var phase := int(unit["next_look"]) % Rules.VISION_TICKS
 			phases[phase] = true
 	check(phases.size() >= Rules.VISION_TICKS / 2, "Restored sight checks rejoin their individual fixed phases in one tick.")
+	dispose(session)
+
+
+func test_structure_observer_cache() -> void:
+	var session := make_session()
+	var field: World = session.world
+	var combat: Combat = session.combat
+	var run: Dictionary = session.run
+	var origin := field.center(Vector2i(31, 119))
+	run.player = Rules.write_position(field.north_position())
+	var right: Dictionary = combat.structures.create_building("tower", Vector2i(33, 119), "sight.right", "sight.right", {}, run)
+	var left: Dictionary = combat.structures.create_building("tower", Vector2i(29, 119), "sight.left", "sight.left", {}, run)
+	var outer: Dictionary = combat.structures.create_building("tower", Vector2i(38, 118), "sight.outer", "sight.outer", {}, run)
+	var soldier: Dictionary = combat.forces.spawn_enemy("soldier", "patrol", "patrol", origin, "sight.test")
+	check(not soldier.is_empty() and right.support == "ground" and left.support == "ground" and outer.support == "ground",
+		"The observation fixture fits on three real flat ground positions.")
+	if soldier.is_empty():
+		dispose(session)
+		return
+	var id: String = soldier.id
+	var initial_candidates: Array = combat.forces.structures_in_sight_sector(origin)
+	check(initial_candidates == [right, left], "Local candidates omit the far structure and keep insertion order.")
+	combat.forces.observe(soldier, run)
+	check(soldier.siege == right.id, "Equidistant clear targets still choose the first inserted structure.")
+	soldier.siege = ""
+	var snapshot := JSON.parse_string(JSON.stringify(combat.snapshot())) as Dictionary
+	var unchanged_revision := field.terrain_revision
+	var crossed := true
+	for stride: int in 60:
+		if not combat.forces.try_move(soldier, Vector3.RIGHT * 0.05, run):
+			crossed = false
+			break
+	var moved: Vector3 = soldier.position
+	var moved_candidates: Array = combat.forces.structures_in_sight_sector(moved)
+	check(crossed and field.cell_at(moved) == Vector2i(34, 119) and field.terrain_revision == unchanged_revision
+		and moved_candidates == [right, left, outer], "Normal substeps across the observer sector refresh its geometric candidates.")
+	combat.structures.remove_building(right)
+	combat.forces.observe(soldier, run)
+	check(soldier.siege == outer.id, "An actual removal invalidates cached targets and the next visible tower is chosen.")
+	check(combat.restore(snapshot), "The complete observation checkpoint can reload over the modified field.")
+	var restored: Dictionary = combat.forces.units[id]
+	combat.forces.observe(restored, run)
+	check(restored.siege == right.id and field.cell_at(restored.position) == Vector2i(31, 119),
+		"Reloaded structures and unit pose restore the original equidistant observation order.")
 	dispose(session)
 
 

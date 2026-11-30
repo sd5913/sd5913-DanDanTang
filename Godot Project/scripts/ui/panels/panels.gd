@@ -20,6 +20,11 @@ var _title: Label
 var _tabs: HBoxContainer
 var _scroll: ScrollContainer
 var _body: VBoxContainer
+var _workshop: VBoxContainer
+var _workshop_rows: Dictionary = {}
+var _workshop_progress: Dictionary = {}
+var _workshop_price_cap := 0
+var _workshop_signature := ""
 var _notice: Label
 var _active := ""
 var _selected := ""
@@ -71,8 +76,13 @@ func setup(p_host: Node) -> void:
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	column.add_child(_scroll)
-	_body = _column(_scroll, 9)
+	var pages := _column(_scroll, 0)
+	pages.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_body = _column(pages, 9)
 	_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_workshop = _column(pages, 9)
+	_workshop.hide()
+	_build_workshop()
 	_dialog = FileDialog.new()
 	_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	_dialog.filters = PackedStringArray(["*.json ; ESTD 档案"])
@@ -183,6 +193,16 @@ func _rebuild_if_changed() -> void:
 	if _press_in_window and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		return
 	var signature := _state_signature()
+	if _active == "workshop":
+		_body.hide()
+		_workshop.show()
+		if signature != _workshop_signature or _refresh_force:
+			_workshop_signature = signature
+			_update_workshop()
+		_refresh_force = false
+		return
+	_workshop.hide()
+	_body.show()
 	if signature == _signature and not _refresh_force:
 		return
 	_refresh_force = false
@@ -193,7 +213,6 @@ func _rebuild_if_changed() -> void:
 	match _active:
 		"backpack": _build_backpack()
 		"research": _build_research()
-		"workshop": _build_workshop()
 		"warehouse": _build_warehouse()
 		"collection": _build_collection()
 		"archive": _build_archive()
@@ -228,8 +247,10 @@ func _state_signature() -> String:
 			view.append(profile.get("knowledge", {}))
 			view.append(profile.get("legacy_forms", {}))
 			view.append(profile.get("unlimited", {}))
-			view.append(run.get("gold", 0))
-			if _active == "collection":
+			if _active == "workshop":
+				view.append(mini(int(run.get("gold", 0)), _workshop_price_cap))
+			else:
+				view.append(run.get("gold", 0))
 				view.append(_knowledge_in_pack(run))
 				view.append(profile.get("titles", {}))
 		"warehouse":
@@ -405,36 +426,64 @@ func _build_research() -> void:
 
 
 func _build_workshop() -> void:
+	_section(_workshop, "基地制造")
+	for id: String in Content.CONSUMABLES:
+		_craft_row(id, int(Content.CONSUMABLES[id]))
+	_section(_workshop, "塔型改造")
+	for id: String in Content.FORMS:
+		var manufacture := _craft_row(id, int(Content.FORMS[id].price))
+		manufacture.tooltip_text = String(Content.FORMS[id].effect)
+		_workshop_progress[id] = _label(_workshop, "", 18, DIM)
+	_section(_workshop, "元素补购")
+	for element: String in Content.ELEMENTS:
+		_craft_row("module." + element.get_slice(".", 1), Content.ELEMENT_PRICE)
+	_update_workshop()
+
+
+func _update_workshop() -> void:
 	var run: Dictionary = host.run
 	var profile: Dictionary = host.profile
 	var field: bool = host.phase == "FIELD"
 	var gold := int(run.get("gold", 0))
-	_section(_body, "基地制造")
 	for id: String in Content.CONSUMABLES:
-		_craft_row(id, int(Content.CONSUMABLES[id]), field, gold)
-	_section(_body, "塔型改造")
+		_set_craft_available(_workshop_rows[id], field, gold)
 	for id: String in Content.FORMS:
 		var known := _growth.knowledge_count(id, run, profile)
-		var row := _craft_row(id, int(Content.FORMS[id].price), field and _growth.form_eligible(id, run, profile), gold)
-		row.tooltip_text = String(Content.FORMS[id].effect)
+		_set_craft_available(_workshop_rows[id], field and _growth.form_eligible(id, run, profile), gold)
 		var requirements: Array[String] = []
 		for stat: String in Content.FORMS[id].requirements:
 			var level := int(Content.FORMS[id].requirements[stat])
 			requirements.append("%s %d/%d" % [Content.STAT_NAMES[stat], int(run.get("stats", {}).get(stat, 0)), level])
-		_label(_body, "蓝图 %d/4  ·  %s" % [known, "  ".join(requirements)], 18, DIM)
-	_section(_body, "元素补购")
+		var progress: Label = _workshop_progress[id]
+		var text := "蓝图 %d/4  ·  %s" % [known, "  ".join(requirements)]
+		if progress.text != text:
+			progress.text = text
 	for element: String in Content.ELEMENTS:
 		var known := _growth.knowledge_count(element, run, profile)
-		_craft_row("module." + element.get_slice(".", 1), Content.ELEMENT_PRICE, field and known >= Content.KNOWLEDGE_REQUIRED, gold, " · %d/4" % known)
+		var id := "module." + element.get_slice(".", 1)
+		var entry: Dictionary = _workshop_rows[id]
+		_set_craft_available(entry, field and known >= Content.KNOWLEDGE_REQUIRED, gold)
+		var title: Label = entry.title
+		var text := Content.label(id) + " · %d/4" % known
+		if title.text != text:
+			title.text = text
 
 
-func _craft_row(id: String, price: int, eligible: bool, gold: int, suffix: String = "") -> Button:
-	var row := _row(_body)
-	var title := _label(row, Content.label(id) + suffix, 20)
+func _craft_row(id: String, price: int) -> Button:
+	var row := _row(_workshop)
+	var title := _label(row, Content.label(id), 20)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var manufacture := _button(row, "制造 · %d 金" % price, _dispatch.bind("craft", {"id": id}))
-	manufacture.disabled = not eligible or gold < price
+	_workshop_rows[id] = {"title": title, "button": manufacture, "price": price}
+	_workshop_price_cap = maxi(_workshop_price_cap, price)
 	return manufacture
+
+
+func _set_craft_available(entry: Dictionary, eligible: bool, gold: int) -> void:
+	var button: Button = entry.button
+	var disabled := not eligible or gold < int(entry.price)
+	if button.disabled != disabled:
+		button.disabled = disabled
 
 
 func _build_warehouse() -> void:

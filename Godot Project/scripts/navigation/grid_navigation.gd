@@ -13,6 +13,7 @@ class DistanceField:
 	var dig_dps: float
 	var travel_time: float
 	var last_used: int
+	var last_slice: int
 	var distance := PackedFloat64Array()
 	var rhs := PackedFloat64Array()
 	var steps := PackedInt32Array()
@@ -23,9 +24,6 @@ class DistanceField:
 	var dirty: Dictionary = {}
 
 	func _init(goal_id: int, digging_rate: float, movement_speed: float, size: int) -> void:
-		goal = goal_id
-		dig_dps = digging_rate
-		travel_time = 1.0 / movement_speed
 		distance.resize(size)
 		rhs.resize(size)
 		steps.resize(size)
@@ -36,6 +34,13 @@ class DistanceField:
 		steps.fill(-1)
 		heap_slots.fill(-1)
 		heap_keys.fill(INF)
+		if goal_id >= 0:
+			start(goal_id, digging_rate, movement_speed)
+
+	func start(goal_id: int, digging_rate: float, movement_speed: float) -> void:
+		goal = goal_id
+		dig_dps = digging_rate
+		travel_time = 1.0 / movement_speed
 		rhs[goal] = 0.0
 		set_open(goal, 0.0)
 
@@ -115,10 +120,12 @@ class DistanceField:
 
 
 var _edges := PackedInt32Array()
+var _reciprocal := PackedByteArray()
 var _kind := PackedByteArray()
 var _soil := PackedFloat64Array()
 var _blocked := PackedByteArray()
 var _fields: Dictionary = {}
+var _spares: Array[DistanceField] = []
 var _active: Dictionary = {}
 var _serial := 0
 var _tick := 0
@@ -127,15 +134,31 @@ var _turn := 0
 
 func configure(edges: PackedInt32Array, kinds: PackedByteArray, soil: PackedFloat64Array) -> void:
 	_edges = edges
+	_reciprocal.resize(kinds.size())
+	_reciprocal.fill(1)
+	for id: int in kinds.size():
+		for direction: int in 4:
+			var other := edges[id * 4 + direction]
+			if other >= 0 and edges[other * 4 + ((direction + 2) % 4)] != id:
+				_reciprocal[id] = 0
+				break
 	_kind = kinds.duplicate()
 	_soil = soil.duplicate()
 	_blocked.resize(kinds.size())
 	_blocked.fill(0)
 	_fields.clear()
+	_spares.clear()
 	_active.clear()
 	_serial = 0
 	_tick = 0
 	_turn = 0
+
+
+func reserve_fields(amount: int) -> void:
+	# Reserve empty buffers while the map is being built. Actual path requests
+	# still select their own destination and receive the ordinary work budget.
+	while _spares.size() + _fields.size() < mini(amount, MAX_FIELDS):
+		_spares.append(DistanceField.new(-1, 0.0, 1.0, _kind.size()))
 
 
 func change_cell(id: int, terrain: int, hp: float, blocked: bool) -> void:
@@ -179,7 +202,11 @@ func next_step(from: int, goal: int, dig_dps: float, speed: float) -> int:
 	if field == null:
 		if _fields.size() >= MAX_FIELDS:
 			_evict_oldest()
-		field = DistanceField.new(goal, key.y * 0.001, key.z * 0.001, _kind.size())
+		if _spares.is_empty():
+			field = DistanceField.new(goal, key.y * 0.001, key.z * 0.001, _kind.size())
+		else:
+			field = _spares.pop_back()
+			field.start(goal, key.y * 0.001, key.z * 0.001)
 		_fields[key] = field
 	_serial += 1
 	field.last_used = _serial
@@ -198,17 +225,43 @@ func tick(budget: int) -> int:
 		return 0
 	var performed := 0
 	var starting_index := _turn % keys.size()
-	for offset in keys.size():
-		if performed >= budget:
-			break
-		var key: Vector3i = keys[(starting_index + offset) % keys.size()]
-		var field: DistanceField = _fields[key]
-		var quota := mini(budget - performed, WORK_SLICE)
-		performed += _work(field, quota)
-		if field.requests.is_empty():
-			_active.erase(key)
-		_turn += 1
+	var offset := 0
+	while offset < keys.size() and performed < budget:
+		# Each field has its own heap, distances and requests. Only the geometry
+		# is shared, and a simulation tick keeps it fixed until all jobs return.
+		var remaining := budget - performed
+		var count := mini(keys.size() - offset, floori(float(remaining) / WORK_SLICE))
+		if count >= 3:
+			var jobs := PackedInt64Array()
+			var fields: Array[DistanceField] = []
+			for j: int in count:
+				var key: Vector3i = keys[(starting_index + offset + j) % keys.size()]
+				var field: DistanceField = _fields[key]
+				fields.append(field)
+				if j + 1 < count:
+					jobs.append(WorkerThreadPool.add_task(_work_slice.bind(field), true))
+				else:
+					_work_slice(field)
+			for job: int in jobs:
+				WorkerThreadPool.wait_for_task_completion(job)
+			for j: int in count:
+				var key: Vector3i = keys[(starting_index + offset + j) % keys.size()]
+				performed += fields[j].last_slice
+				if fields[j].requests.is_empty(): _active.erase(key)
+			offset += count
+			_turn += count
+		else:
+			var key: Vector3i = keys[(starting_index + offset) % keys.size()]
+			var field: DistanceField = _fields[key]
+			performed += _work(field, mini(remaining, WORK_SLICE))
+			if field.requests.is_empty(): _active.erase(key)
+			offset += 1
+			_turn += 1
 	return performed
+
+
+func _work_slice(field: DistanceField) -> void:
+	field.last_slice = _work(field, WORK_SLICE)
 
 
 func _work(field: DistanceField, quota: int) -> int:
@@ -227,10 +280,14 @@ func _work(field: DistanceField, quota: int) -> int:
 		field.remove(0)
 		if field.distance[id] > field.rhs[id]:
 			field.distance[id] = field.rhs[id]
+			if field.dirty.is_empty():
+				_relax_neighbors(field, id)
+			else:
+				_update_neighbors(field, id)
 		else:
 			field.distance[id] = INF
 			_update(field, id)
-		_update_neighbors(field, id)
+			_update_neighbors(field, id)
 		count += 1
 	_remove_ready_requests(field)
 	return count
@@ -286,6 +343,51 @@ func _update(field: DistanceField, id: int) -> void:
 	var lookahead := field.rhs[id]
 	var consistent := distance == lookahead or is_equal_approx(distance, lookahead)
 	field.set_open(id, INF if consistent else minf(distance, lookahead))
+
+
+# Only this predecessor became cheaper. A strictly better route can be
+# installed directly. Recheck ties in the original directional order.
+func _relax_neighbors(field: DistanceField, id: int) -> void:
+	var edge_cost := _entry_cost(field, id)
+	if edge_cost == INF:
+		return
+	var offer := field.distance[id] + edge_cost
+	for direction: int in 4:
+		var neighbor := _edges[id * 4 + direction]
+		if neighbor < 0:
+			continue
+		# One-way geometry can leave an earlier outgoing edge without a
+		# reciprocal notification. Re-evaluate all edges on that boundary.
+		if not _reciprocal[neighbor] or _edges[neighbor * 4 + ((direction + 2) % 4)] != id:
+			_update(field, neighbor)
+			continue
+		if neighbor == field.goal or _blocked[neighbor] != 0:
+			continue
+		var kind := _kind[neighbor]
+		if kind > SOIL or (field.dig_dps <= 0.0 and kind != GROUND):
+			continue
+		var current := field.rhs[neighbor]
+		if offer == current and field.dig_dps <= 0.0:
+			var selected := field.steps[neighbor]
+			if selected != id:
+				var first := neighbor * 4
+				var incoming := (direction + 2) % 4
+				var existing := 0
+				while existing < incoming and _edges[first + existing] != selected:
+					existing += 1
+				if existing == incoming:
+					field.steps[neighbor] = id
+			continue
+		if offer > current + COST_EPSILON:
+			continue
+		if offer >= current - 2.0 * COST_EPSILON:
+			_update(field, neighbor)
+			continue
+		field.rhs[neighbor] = offer
+		field.steps[neighbor] = id
+		var distance := field.distance[neighbor]
+		var consistent := distance == offer or is_equal_approx(distance, offer)
+		field.set_open(neighbor, INF if consistent else minf(distance, offer))
 
 
 func _update_neighbors(field: DistanceField, id: int) -> void:

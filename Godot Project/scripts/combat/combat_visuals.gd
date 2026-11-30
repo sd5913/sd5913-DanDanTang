@@ -73,6 +73,60 @@ func make_batch(shape: Mesh) -> MultiMeshInstance3D:
 	return group
 
 
+func prepare_effects() -> void:
+	# The first volley can require several tracers and damage labels in the
+	# same frame. Reuse their actual meshes, font and material paths on entry.
+	for index: int in 12:
+		var node := new_effect()
+		node.hide()
+		effect_pool.append(node)
+	var preview := SubViewport.new()
+	preview.size = Vector2i(208, 64)
+	preview.own_world_3d = true
+	preview.render_target_update_mode = SubViewport.UPDATE_ONCE
+	add_child(preview)
+	var camera := Camera3D.new()
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 2.4
+	camera.position.z = 3.0
+	preview.add_child(camera)
+	var glyphs := new_damage_label()
+	glyphs.font_size = game.float_font()
+	glyphs.text = "0123456789.-"
+	preview.add_child(glyphs)
+	var marker := MeshInstance3D.new()
+	marker.mesh = ring
+	marker.scale = Vector3.ONE * .4
+	marker.rotation.x = PI * .5
+	marker.position.x = 1.05
+	marker.material_override = material(Rules.IMPACT_TINT)
+	preview.add_child(marker)
+	RenderingServer.frame_post_draw.connect(finish_effect_preparation.bind(preview, glyphs), CONNECT_ONE_SHOT)
+
+
+func finish_effect_preparation(preview: SubViewport, glyphs: Label3D) -> void:
+	glyphs.hide()
+	glyphs.reparent(self, false)
+	label_pool.append(glyphs)
+	preview.queue_free()
+
+
+func new_effect() -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(node)
+	game.record_metric("transient_meshes_created")
+	return node
+
+
+func new_damage_label() -> Label3D:
+	var label := Label3D.new()
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.outline_size = 4
+	label.pixel_size = 0.0095
+	return label
+
+
 func material(color: Color, vertex: bool = false) -> Material:
 	var key := color.to_html() + str(vertex)
 	if materials.has(key):
@@ -324,10 +378,7 @@ func pulse(position: Vector3, radius: float, color: Color, tick: int, duration: 
 func take_effect(shape: Mesh, color: Color) -> MeshInstance3D:
 	var node: MeshInstance3D
 	if effect_pool.is_empty():
-		node = MeshInstance3D.new()
-		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(node)
-		game.record_metric("transient_meshes_created")
+		node = new_effect()
 	else:
 		node = effect_pool.pop_back()
 		game.record_metric("transient_meshes_reused")
@@ -359,10 +410,7 @@ func damage_text(position: Vector3, amount: float, tick: int, color: Color) -> v
 		return
 	var label: Label3D
 	if label_pool.is_empty():
-		label = Label3D.new()
-		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		label.outline_size = 4
-		label.pixel_size = 0.0095
+		label = new_damage_label()
 		add_child(label)
 	else:
 		label = label_pool.pop_back()

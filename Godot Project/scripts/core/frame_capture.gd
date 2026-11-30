@@ -31,6 +31,11 @@ var cached_nodes:=0
 const COMBAT_PHASES := ["forces_us","structures_us","weapons_us","recoveries_us","actors_visual_us","fx_visual_us"]
 var last_totals:=PackedInt64Array()
 var tracked_combat:int=0
+var first_physics_at:=0
+var idle_at:=0
+var draw_at:=0
+var last_capture_end:=0
+var frame_steps:=0
 
 func setup(owner_node:Node,destination:String) -> void:
 	host=owner_node
@@ -38,7 +43,28 @@ func setup(owner_node:Node,destination:String) -> void:
 	last_totals.resize(COMBAT_PHASES.size())
 	grow_buffers(1500000)
 	RenderingServer.viewport_set_measure_render_time(host.get_viewport().get_viewport_rid(),true)
+	get_tree().physics_frame.connect(begin_physics)
+	get_tree().process_frame.connect(begin_idle)
+	RenderingServer.frame_pre_draw.connect(begin_draw)
 	RenderingServer.frame_post_draw.connect(record_drawn_frame)
+
+func begin_physics() -> void:
+	if frame_steps==0: first_physics_at=Time.get_ticks_usec()
+	frame_steps+=1
+
+func begin_idle() -> void:
+	idle_at=Time.get_ticks_usec()
+
+func begin_draw() -> void:
+	draw_at=Time.get_ticks_usec()
+
+func engine_intervals(previous:int,now:int) -> Dictionary:
+	var tree_begin:=first_physics_at if frame_steps>0 else idle_at
+	if previous>last_capture_end or last_capture_end>tree_begin or tree_begin>idle_at or idle_at>draw_at or draw_at>now:
+		return {"ordered":false,"physics_steps":frame_steps}
+	return {"ordered":true,"physics_steps":frame_steps,"previous_sampler_us":last_capture_end-previous,
+		"before_tree_us":tree_begin-last_capture_end,"physics_tree_us":idle_at-tree_begin,
+		"idle_tree_us":draw_at-idle_at,"draw_us":now-draw_at}
 
 func grow_buffers(capacity:int) -> void:
 	stamps.resize(capacity)
@@ -89,6 +115,7 @@ func record_drawn_frame() -> void:
 	if segments[count]==1 and is_instance_valid(host.combat):
 		var combat_id:int=host.combat.get_instance_id()
 		var same_scene:bool=tracked_combat==combat_id
+		if not same_scene: last_sample_tick=simulated_ticks[count]-100
 		var slow:bool=same_scene and count>0 and segments[count-1]==1 and stamps[count]-stamps[count-1]>16670
 		var phase_delta:Dictionary={}
 		for i:int in COMBAT_PHASES.size():
@@ -96,15 +123,21 @@ func record_drawn_frame() -> void:
 			if slow: phase_delta[COMBAT_PHASES[i]]=total-last_totals[i]
 			last_totals[i]=total
 		if slow:
-			annotations.append({"time_us":stamps[count],"tick":simulated_ticks[count],"duration_us":stamps[count]-stamps[count-1],"work":phase_delta})
+			annotations.append({"time_us":stamps[count],"tick":simulated_ticks[count],"duration_us":stamps[count]-stamps[count-1],
+				"work":phase_delta,"engine":engine_intervals(stamps[count-1],stamps[count])})
 		tracked_combat=combat_id
 	if segments[count]==1 and simulated_ticks[count]>=last_sample_tick+100 and is_instance_valid(host.combat):
 		last_sample_tick=simulated_ticks[count]
 		annotations.append({"time_us":stamps[count],"tick":last_sample_tick,"map":host.run.get("map_instance_id",""),
 			"metrics":host.combat.metrics_snapshot(),"status":host.run.get("combat_status",{}).duplicate(true)})
 	count+=1
+	frame_steps=0
+	last_capture_end=Time.get_ticks_usec()
 
 func _exit_tree() -> void:
+	if get_tree().physics_frame.is_connected(begin_physics): get_tree().physics_frame.disconnect(begin_physics)
+	if get_tree().process_frame.is_connected(begin_idle): get_tree().process_frame.disconnect(begin_idle)
+	if RenderingServer.frame_pre_draw.is_connected(begin_draw): RenderingServer.frame_pre_draw.disconnect(begin_draw)
 	if RenderingServer.frame_post_draw.is_connected(record_drawn_frame):
 		RenderingServer.frame_post_draw.disconnect(record_drawn_frame)
 	flush()

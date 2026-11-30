@@ -48,8 +48,32 @@ func run() -> void:
 	check(nav.next_step(ORIGIN, GAP, 0.0, 1.0) == GAP, "a blocked wall is still an adjacent destination for contact")
 	nav.change_cell(GAP, Nav.GROUND, 0.0, false)
 	check(arrive(nav, ORIGIN, GOAL, 0.0, 1.0) == GAP, "an opened wall restores the direct path")
+	check_one_way_frontier()
 	print("NAVIGATION_CHECKS ", checked, " failures=", failed)
 	quit(0 if failed == 0 else 1)
+
+
+func check_one_way_frontier() -> void:
+	var edges := grid_edges()
+	var cell := WIDTH + 1
+	var west := cell - 1
+	var north := cell - WIDTH
+	edges[north * 4 + 2] = -1
+	var kinds := PackedByteArray()
+	kinds.resize(WIDTH * HEIGHT)
+	var soil := PackedFloat64Array()
+	soil.resize(kinds.size())
+	var nav := Nav.new()
+	nav.configure(edges, kinds, soil)
+	var field := Nav.DistanceField.new(GOAL, 0.0, 1.0, kinds.size())
+	# The north leg already offers a shorter route. The one-way edge means
+	# its earlier expansion could not notify this cell.
+	field.distance[north] = 1.0
+	field.distance[west] = 5.0
+	field.rhs[cell] = 9.0
+	nav._relax_neighbors(field, west)
+	check(field.rhs[cell] == 2.0 and field.steps[cell] == north,
+		"a later repair on a one-way boundary sees earlier unannounced improvements")
 
 
 func grid_edges() -> PackedInt32Array:

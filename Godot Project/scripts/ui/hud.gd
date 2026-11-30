@@ -3,6 +3,7 @@ extends CanvasLayer
 const Atlas=preload("res://scripts/ui/atlas.gd")
 const Relief=preload("res://scripts/ui/relief.gd")
 const TowerRange=preload("res://scripts/ui/tower_range.gd")
+const TowerInspection=preload("res://scripts/ui/tower_inspection.gd")
 const INK=Color("#e6efe6")
 const DIM=Color("#a4bfbc")
 const AMBER=Color("#f1ba63")
@@ -18,6 +19,8 @@ var home_status:Label
 var hud_stats:Label
 var objective:Label
 var contextual:Label
+var inspection_box:PanelContainer
+var inspection:TowerInspection
 var feedback:Label
 var alert_line:Label
 var map:Control
@@ -168,6 +171,12 @@ func setup(h:Node,panel_script:Script) -> void:
 	map.texture_filter=CanvasItem.TEXTURE_FILTER_NEAREST
 	map.custom_minimum_size=Vector2(120,235)
 	mini.add_child(map)
+	inspection_box=area(field,Color("#10222bf4"),Vector4(1,1,1,1),Vector4(-452,-440,-24,-145))
+	inspection_box.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	inspection=TowerInspection.new()
+	inspection_box.add_child(inspection)
+	inspection.setup(self)
+	inspection_box.hide()
 	var bottom:=area(field,Color("#10222bef"),Vector4(0,1,1,1),Vector4(24,-120,-24,-20))
 	var tools_col:=group(bottom,true,4)
 	contextual=label(tools_col,"",18,DIM)
@@ -277,6 +286,10 @@ func notify(message:String) -> void:
 	feedback.text=message
 	notice_left=4.0
 
+func clear_notice() -> void:
+	feedback.text=""
+	notice_left=0.0
+
 func sync() -> void:
 	var in_field:bool=host.phase=="FIELD"
 	home.visible=not in_field
@@ -312,7 +325,12 @@ func refresh() -> void:
 	if int(state.get("reload_until",0))>int(r.tick): ammo="装填中"
 	hud_stats.text="第 %d 阶   生命 %s/%s   金币 %d   %s %s" % [int(r.tier),str(r.hp),str(r.max_hp),int(r.gold),host.Content.label(equipped.get("content_id","weapon.pistol")),ammo]
 	objective.text=host.objective_text()
-	contextual.text=host.context_text()
+	var selected_structure:Dictionary={}
+	if is_instance_valid(host.world) and host.world.is_cell_visible(host.selected):
+		selected_structure=host.combat.building_summary(host.selected)
+	contextual.text=host.context_text(selected_structure)
+	inspection_box.visible=selected_structure.has("stats") and not panels.visible and not host.paused_sim
+	if inspection_box.visible: inspection.show_tower(selected_structure)
 	map.pull()
 	if panels.visible:
 		panels.refresh()

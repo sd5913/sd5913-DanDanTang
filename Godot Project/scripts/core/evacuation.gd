@@ -4,6 +4,7 @@ const HOLD_TICKS := 12000
 const RETURN_TICKS := 1000
 const BOARDING_WINDOW := 3000
 const BOARD_TICKS := 300
+const BOARD_RADIUS := 1.25
 const DEMON_DELAY := 30000
 const WARNING_TICKS := 500
 const PIONEERS := 14
@@ -118,7 +119,7 @@ func step(tick: int, distance: float, wounded: bool, alive: bool, boarding: bool
 		if tick >= s.window_end:
 			abandon_flight()
 			effects.append("aborted")
-		elif boarding and distance <= 1.25 and not wounded:
+		elif boarding and distance <= BOARD_RADIUS and not wounded:
 			s.board += 1
 			if s.board >= BOARD_TICKS:
 				s.flight = "COMMIT"

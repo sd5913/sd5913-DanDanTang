@@ -83,11 +83,26 @@ static func valid_forces(data: Dictionary) -> bool:
 		return false
 	if not ids(camp["raid"], Rules.RAIDER_LIMIT) or not cells(data["rally"]):
 		return false
+	var scouts: Variant = camp.get("scouts", [])
+	if not scouts is Array or not ids(scouts, Rules.CAMP_SCOUT_SIZE):
+		return false
+	if camp.has("scout_check_at") and not integer(camp["scout_check_at"], 0, MAX_TICK):
+		return false
+	var known_site: Variant = camp.get("known_site", {})
+	if not known_site is Dictionary:
+		return false
+	if not known_site.is_empty() and (not known_site.get("id") is String or known_site["id"].is_empty() or not valid_notice(known_site)):
+		return false
 	var units: Dictionary = data["units"]
 	if units.size() > Rules.LIVING_LIMIT:
 		return false
 	for id: Variant in units:
 		if not id is String or not valid_unit(units[id]) or units[id]["id"] != id:
+			return false
+	for id: String in scouts:
+		if id in camp["raid"]:
+			return false
+		if units.has(id) and (units[id]["source"] != "camp" or units[id]["duty"] not in ["patrol", "carrying"]):
 			return false
 	var waves: Dictionary = data["waves"]
 	for key: Variant in waves:
@@ -139,6 +154,10 @@ static func valid_unit(value: Variant) -> bool:
 	for key: String in ["alarm_until", "carry_until", "rival_seen", "move_wait"]:
 		if row.has(key) and not integer(row[key], -MAX_TICK, MAX_TICK):
 			return false
+	if row.has("wandering_route") and not row["wandering_route"] is String:
+		return false
+	if row.has("site_patrol") and (not cells(row["site_patrol"]) or row["site_patrol"].is_empty() or row["site_patrol"].size() > 5):
+		return false
 	if row.has("charge"):
 		var charge: Variant = row["charge"]
 		if row["kind"] != "boss" or not charge is Dictionary or not fields(charge, ["until"], ["wall", "attack"], [], ["swing"], []):

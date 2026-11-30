@@ -51,6 +51,11 @@ func _run() -> void:
 	for arg: String in OS.get_cmdline_user_args():
 		if arg.begins_with("--test-profile="):
 			tag = arg.trim_prefix("--test-profile=")
+	if tag.is_valid_identifier() and tag.length() <= 72:
+		for arg: String in OS.get_cmdline_user_args():
+			if arg.begins_with("--contested-item="):
+				check_competing_window(arg.trim_prefix("--contested-item="))
+				return
 	if not tag.is_valid_identifier() or DirAccess.dir_exists_absolute("user://qa/" + tag):
 		printerr("Run with a new --test-profile=identifier after Godot's -- separator.")
 		quit(2)
@@ -91,6 +96,40 @@ func close_game() -> void:
 	root.remove_child(game)
 	game.free()
 	game = null
+
+
+func check_competing_window(item_id: String) -> void:
+	if not DirAccess.dir_exists_absolute("user://qa/" + tag):
+		quit(2)
+		return
+	open_game()
+	var initial: Dictionary = game.storage.load_state()
+	var ok: bool = initial.get("ok", false) and not game.writable
+	if ok:
+		var original: Dictionary = initial.data
+		var contender := "expedition.contender." + str(OS.get_process_id())
+		ok = original.profile.warehouse.has(item_id) and original.run.expedition_id != contender
+		game.run = {"expedition_id": contender}
+		var rejected: Dictionary = game.perform("item_take", {"id": item_id})
+		var other: Dictionary = original.duplicate(true)
+		other.run.expedition_id = contender
+		var denied: Dictionary = game.storage.save_state(other)
+		var reread: Dictionary = game.storage.load_state()
+		ok = ok and not rejected.ok and denied.get("code") == "locked" and reread.ok \
+			and reread.revision == initial.revision and reread.data.profile.warehouse.has(item_id)
+	print("CONTENDING_PROCESS pid=", OS.get_process_id(), " prevented=", ok)
+	close_game()
+	quit(0 if ok else 1)
+
+
+func verify_competing_process(item_id: String) -> bool:
+	var output: Array = []
+	var args := PackedStringArray(["--headless", "--path", ProjectSettings.globalize_path("res://"),
+		"--script", "res://tests/acceptance/native_acceptance.gd", "--", "--test-profile=" + tag,
+		"--contested-item=" + item_id])
+	var status := OS.execute(OS.get_executable_path(), args, output, true)
+	print("WAREHOUSE_OWNER pid=", OS.get_process_id(), " child=", output)
+	return status == 0
 
 
 func reopen_game() -> void:
@@ -352,6 +391,28 @@ func manifest_checks() -> void:
 	if not check(not paid.is_empty(), "ordinary tower is paid for through the native command"):
 		return
 	var buildings: Dictionary = game.combat.structures.by_id
+	game.selected=paid.cell
+	game.hud.refresh()
+	check(game.hud.inspection_box.visible and game.hud.inspection.title.text=="基础塔",
+		"hovering the paid tower opens its live attribute panel")
+	var viewed: Dictionary = game.combat.building_summary(paid.cell)
+	var preview_run: Dictionary = game.run.duplicate(true)
+	preview_run.stats={"attack":3,"range":1,"speed":2}
+	viewed.form="form.shotgun"
+	viewed.groups={"fire":"square","earth":"connected"}
+	viewed.highland=true
+	viewed.active_high_hp=2.5
+	viewed.stats=game.combat.structures.tower_stats(viewed,preview_run)
+	game.hud.inspection.show_tower(viewed)
+	var rows: Array = game.hud.inspection.values
+	check(is_equal_approx(rows[0].text.to_float(),2.0) and is_equal_approx(rows[3].text.to_float(),2.1)
+		and is_equal_approx(rows[4].text.to_float(),0.025) and is_equal_approx(rows[5].text.to_float(),-0.13)
+		and is_equal_approx(rows[6].text.to_float(),1.0) and is_equal_approx(rows[7].text.to_float(),-5.0),
+		"the panel distinguishes basic, form and research increments from the real combat rules")
+	check("5.1" in game.hud.inspection.final_values.text and "1.025" in game.hud.inspection.final_values.text
+		and "2.37" in game.hud.inspection.final_values.text and "周围灼烧场" in game.hud.inspection.elements.text
+		and "附近采掘支援" in game.hud.inspection.elements.text and "高地护甲 2.5" in game.hud.inspection.terrain.text,
+		"two elemental effects, terrain layer and final numbers are separately readable")
 	var manifest: Dictionary = game.growth.settlement_preview(game.run, game.profile, buildings)
 	check(manifest.left.size() == 1 and manifest.left[0].id == paid.id and manifest.carried.is_empty(), "directly paid deployed tower is accounted for as left behind")
 	var run_copy: Dictionary = game.run.duplicate(true)
@@ -667,6 +728,8 @@ func replay() -> void:
 	advance(1)
 	if not check(game.events.s.flight == "BOARDING_WINDOW", "defense boundary fixture reaches boarded-window state"):
 		return
+	var board_hint: Dictionary = game.perform("interact")
+	check(board_hint.get("boarding", false) and game.events.s.board == 0, "the boarding core explains the held key before any boarding time is earned")
 	# Fixture takes the elapsed-duration shortcuts only. The real Main board
 	# handler still consumes keyboard state, locks the outcome and commits it.
 	game.events.s.board = Flight.BOARD_TICKS - 1
@@ -676,7 +739,9 @@ func replay() -> void:
 	key_event(KEY_E, false)
 	if not check(game.phase == "SHELTER" and game.run.tier == 1 and game.profile.receipts.has(first_map + "/extract"), "E boarding commits one extraction without granting tier promotion"):
 		return
+	check(game.hud.feedback.text.is_empty(), "settlement clears the previous field interaction message")
 	check(game.profile.warehouse.has(tower.id) and not game.run.items.has(tower.id), "archive moves actual paid tower to a unique warehouse identity")
+	check(verify_competing_process(tower.id), "a second process with another expedition cannot withdraw the same warehouse tower or write the profile")
 	if not blueprint.is_empty():
 		check(game.profile.knowledge.get(blueprint.content_id, {}).has(blueprint.source_id), "blueprint archive records its real source")
 	reopen_game()
