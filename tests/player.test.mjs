@@ -109,3 +109,21 @@ test('a long frame cannot cross a wall and reopening its tile affects movement i
   assert.deepEqual(player.position, cellCenter(spawn));
   assert.deepEqual(player.cell, spawn);
 });
+
+test('movement tests for body contact along the terrain-approved axis before accepting the end point', () => {
+  const player = new Player({ col: 1, row: 1 });
+  const contacts = [];
+  player.move(1, 0, 50, mapWithWalls(), 1, (point) => {
+    contacts.push(point.x);
+    return point.x < 39 || point.x > 40;
+  });
+  assert.deepEqual(contacts, [37, 38, 39]);
+  assert.deepEqual(player.position, { x: 38, y: 36 });
+
+  const wall = mapWithWalls([{ col: 2, row: 1 }]);
+  player.move(1, 1, 50, wall, 1, (point) => {
+    assert.ok(point.x <= 2 * TILE_SIZE - PLAYER_HALF_SIZE);
+    return true;
+  });
+  assert.deepEqual(player.position, { x: 41, y: 36 + 6 / Math.sqrt(2) });
+});

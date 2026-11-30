@@ -147,14 +147,15 @@ export type WeaponSlot = 1 | 2;
 type Weapon = typeof R1.pistol | typeof R2.smg;
 interface WeaponState {
   readonly definition: Weapon;
+  readonly requiresReload: boolean;
   ammo: number;
   reserve: number | null;
   reloadUntil: number;
   nextShotAt: number;
 }
 
-function createWeapon(definition: Weapon, reserve: number | null): WeaponState {
-  return { definition, ammo: definition.magazine, reserve, reloadUntil: 0, nextShotAt: 0 };
+function createWeapon(definition: Weapon, reserve: number | null, requiresReload = true): WeaponState {
+  return { definition, requiresReload, ammo: definition.magazine, reserve, reloadUntil: 0, nextShotAt: 0 };
 }
 
 export interface BlueprintPickup {
@@ -165,19 +166,25 @@ export interface BlueprintPickup {
 
 export class R2Weapons {
   #slot: WeaponSlot = 1;
-  #pistol = createWeapon(R1.pistol, null);
+  readonly #pistol: WeaponState;
   #smg?: WeaponState;
   #discovered = new Set<BlueprintId>();
   #archived: readonly BlueprintId[];
   #triggerReadyAt = 0;
 
-  constructor(archivedBlueprints: readonly string[] = [], carrySmg = false) {
+  constructor(
+    archivedBlueprints: readonly string[] = [],
+    carrySmg = false,
+    { pistolNeedsReload = true }: { readonly pistolNeedsReload?: boolean } = {},
+  ) {
+    this.#pistol = createWeapon(R1.pistol, null, pistolNeedsReload);
     this.#archived = Object.freeze(BLUEPRINT_IDS.filter((id) => archivedBlueprints.includes(id)));
     if (carrySmg && hasCompleteBlueprints(this.#archived)) this.#smg = createWeapon(R2.smg, null);
   }
 
   get slot(): WeaponSlot { return this.#slot; }
   get weapon(): Weapon { return this.current.definition; }
+  get requiresReload(): boolean { return this.current.requiresReload; }
   get ammo(): number { return this.current.ammo; }
   get reserve(): number | null { return this.current.reserve; }
   get reloadUntil(): number { return this.current.reloadUntil; }
@@ -218,17 +225,20 @@ export class R2Weapons {
   fire(now: number): boolean {
     this.advance(now);
     const state = this.current;
-    if (!state.ammo || state.reloadUntil || now < state.nextShotAt || now < this.#triggerReadyAt) return false;
-    state.ammo -= 1;
+    if (state.requiresReload && (!state.ammo || state.reloadUntil)) return false;
+    if (now < state.nextShotAt || now < this.#triggerReadyAt) return false;
     state.nextShotAt = now + state.definition.intervalMs;
     this.#triggerReadyAt = state.nextShotAt;
-    if (state.ammo === 0) this.reload(now);
+    if (state.requiresReload) {
+      state.ammo -= 1;
+      if (state.ammo === 0) this.reload(now);
+    }
     return true;
   }
 
   reload(now: number): boolean {
     const state = this.current;
-    if (state.reloadUntil || state.ammo >= state.definition.magazine || state.reserve === 0) return false;
+    if (!state.requiresReload || state.reloadUntil || state.ammo >= state.definition.magazine || state.reserve === 0) return false;
     state.reloadUntil = now + state.definition.reloadMs;
     return true;
   }

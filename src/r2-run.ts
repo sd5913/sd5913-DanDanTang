@@ -109,6 +109,7 @@ export class R2Run extends R1Run {
   }
 
   override reload(): void {
+    if (!this.weapons.requiresReload) return;
     this.cancelExtraction("action");
     super.reload();
   }

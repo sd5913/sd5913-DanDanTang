@@ -27,6 +27,8 @@ interface PassableTarget extends StructureTarget {
   readonly kind: "tower" | "base";
 }
 
+type VisibleStructure = PassableTarget | (StructureTarget & { readonly kind: "wall" });
+
 interface WallTarget extends StructureTarget {
   readonly side: GridPosition;
   readonly slot: number;
@@ -90,12 +92,15 @@ interface Unit extends R1Body {
   aggroTargetId?: string;
   aggroAt?: number;
   investigation?: EnemyObservation;
+  observedStructure?: { readonly target: VisibleStructure; revision: number };
+  nextStructureSenseAt?: number;
   returning?: boolean;
   sensedInRange?: boolean;
   marchTarget?: readonly GridPosition[];
   exitDiversion?: readonly GridPosition[];
   nextDiversionAt?: number;
   scoutIndex?: number;
+  scoutRevision?: number;
   scoutReached?: boolean;
   readonly kind: "soldier" | "heavy";
   deployed: boolean;
@@ -302,10 +307,12 @@ export class R1Enemies {
   private readonly unitCells = new Map<number, Set<Unit>>();
   private readonly raids = new Map<string, Raid>();
   private readonly navigation: EnemyNavigation;
+  private readonly exteriorNavigation?: EnemyNavigation;
+  private readonly raidNavigation?: EnemyNavigation;
   private readonly patrols: PatrolState[];
   private modifiers?: R1EnemyModifiers;
   private bossBody?: R1Body;
-  private groundStructureCache?: { revision: number; targets: readonly PassableTarget[] };
+  private structureCache?: { revision: number; targets: readonly VisibleStructure[] };
   private nextProductionAt = Infinity;
   private departureNoticeUntil = 0;
   private earlyDefenders = 0;
@@ -322,6 +329,7 @@ export class R1Enemies {
   private lastUpdateAt = 0;
   private readonly rallyKeys: ReadonlySet<number>;
   private readonly campScoutTargets: readonly (readonly GridPosition[])[];
+  private raidExitAccess?: { readonly revision: number; readonly cells: readonly GridPosition[] };
   private rallyAccess?: { readonly revision: number; readonly cells: readonly GridPosition[] };
   private retryProductionAt = 0;
   private readonly singleTargets = new Map<number, readonly GridPosition[]>();
@@ -354,6 +362,12 @@ export class R1Enemies {
     this.navigation = new EnemyNavigation(map);
     const ai02 = pressure?.ai02;
     this.rallyKeys = new Set(ai02?.rallyCells.map((cell) => this.cellKey(cell)));
+    if (ai02) {
+      const exitKeys = new Set(ai02.exitCells.map((cell) => this.cellKey(cell)));
+      const staging = (cell: GridPosition) => this.rallyKeys.has(this.cellKey(cell));
+      this.exteriorNavigation = this.restrictNavigation((cell) => !staging(cell));
+      this.raidNavigation = this.restrictNavigation((cell) => staging(cell) || exitKeys.has(this.cellKey(cell)));
+    }
     const { col, row } = knownActivity;
     const survey = [{ col: col - 8, row: row - 5 }, { col: col - 5, row: row - 5 },
       { col: col - 2, row: row - 5 }, { col: col + 2, row: row - 5 }]
@@ -383,7 +397,14 @@ export class R1Enemies {
     return this.units;
   }
 
-  get navigationTimeMs(): number { return this.navigation.searchTimeMs + this.decisionStats.routeTimeMs; }
+  get navigationTimeMs(): number {
+    return this.navigation.searchTimeMs + (this.exteriorNavigation?.searchTimeMs ?? 0)
+      + (this.raidNavigation?.searchTimeMs ?? 0) + this.decisionStats.routeTimeMs;
+  }
+
+  private get navigationSearches(): number {
+    return this.navigation.searchCount + (this.exteriorNavigation?.searchCount ?? 0) + (this.raidNavigation?.searchCount ?? 0);
+  }
 
   get firstAggroAt(): number | undefined { return this.firstDiscoveredAt; }
 
@@ -415,7 +436,7 @@ export class R1Enemies {
       live: this.units.length + Number(!!this.bossBody),
       simulated: this.units.reduce((count, unit) => count + Number(unit.deployed), Number(!!this.bossBody)),
       camp: this.liveSource("camp"), patrol: this.liveSource("patrol"),
-      event: this.eventPopulation(), pathSearches: this.navigation.searchCount,
+      event: this.eventPopulation(), pathSearches: this.navigationSearches,
     };
   }
 
@@ -452,7 +473,9 @@ export class R1Enemies {
         hp: unit.hp, maxHp: unit.maxHp, wallDamage: unit.wallDamage, playerDamage: unit.playerDamage,
         stance: unit.stance, point: unit.point, waitReason: unit.waitReason, waitSince: unit.waitSince,
         passive: unit.passive, raidId: unit.raidId, aggroTargetId: unit.aggroTargetId, aggroAt: unit.aggroAt,
-        currentActionTarget: unit.wall?.id ?? unit.tower?.id ?? (unit.stance === "player" ? unit.aggroTargetId : undefined),
+        investigation: unit.investigation,
+        currentActionTarget: unit.wall?.id ?? unit.tower?.id ?? unit.observedStructure?.target.id
+          ?? (unit.stance === "player" ? unit.aggroTargetId : undefined),
         waypoint: unit.waypoint, wall: unit.wall, firstEngagementAt: unit.firstEngagementAt,
         firstContactAt: unit.firstContactAt, firstDamageAt: unit.firstDamageAt, nextAttackAt: unit.nextAttackAt, swing: unit.swing,
       })),
@@ -597,6 +620,45 @@ export class R1Enemies {
     return killed;
   }
 
+  touchGarrison(player: Point, at: number): boolean {
+    if (!this.pressure?.ai02 || !this.camp.rally) return false;
+    const reach = PLAYER_HALF_SIZE + rules.heavy.radius;
+    const first = tileAt({ x: player.x - reach, y: player.y - reach });
+    const last = tileAt({ x: player.x + reach, y: player.y + reach });
+    const touched: Unit[] = [];
+    for (let row = Math.max(0, first.row); row <= Math.min(last.row, this.map.rows - 1); row += 1) {
+      for (let col = Math.max(0, first.col); col <= Math.min(last.col, this.map.columns - 1); col += 1) {
+        for (const enemy of this.unitCells.get(this.cellKey({ col, row })) ?? []) {
+          if (!enemy.passive || enemy.source !== "camp" || enemy.hp <= 0
+            || boxDistance(enemy.point, player, PLAYER_HALF_SIZE) > enemy.radius + EPSILON
+            || !this.canSee(enemy.point, player)) continue;
+          touched.push(enemy);
+        }
+      }
+    }
+    if (!touched.length) return false;
+
+    const playerCell = tileAt(player);
+    const wakeRadius = AI02_ENEMIES.garrisonWakeRadiusTiles * TILE_SIZE;
+    const members: number[] = [];
+    // Measure every local alert from the guards in physical contact.
+    for (const enemy of this.units) {
+      if (!enemy.passive || enemy.source !== "camp" || enemy.hp <= 0) continue;
+      const contact = touched.find((guard) => distance(guard.point, enemy.point) <= wakeRadius);
+      if (!contact) continue;
+      this.releaseAi02(enemy);
+      members.push(enemy.id);
+      if (touched.includes(enemy)) {
+        this.recordTactic({ type: "garrison-contact", at, enemyId: enemy.id, source: enemy.source,
+          cell: playerCell, from: enemy.point, to: player });
+        this.discoverAi02(enemy, at, player, playerCell);
+      } else enemy.investigation = { at, by: contact.id, source: "contact", cell: playerCell };
+    }
+    this.recordTactic({ type: "garrison-wake", at, source: "camp", sourceId: campRules.id, cell: playerCell, members });
+    this.countRally();
+    return true;
+  }
+
   update(now: number, deltaMs: number, player: Point, hitPlayer: (damage: number, at: number) => void,
     isVisible?: (cell: GridPosition) => boolean): void {
     if (!Number.isFinite(now) || !Number.isFinite(deltaMs) || deltaMs <= 0) return;
@@ -604,8 +666,10 @@ export class R1Enemies {
     let at = now - deltaMs;
     while (at < now - EPSILON) {
       const end = Math.min(now, at + (this.pressure?.ai02 ? R1.stepMs : STEP_MS));
-      if (this.pressure?.ai02) this.produceAi02(end, player);
-      else this.produce(end, player);
+      if (this.pressure?.ai02) {
+        this.touchGarrison(player, end);
+        this.produceAi02(end, player);
+      } else this.produce(end, player);
       this.producePatrols(end, player, isVisible);
       if (this.pressure?.ai02) this.updateAi02(end, end - at, player, hitPlayer);
       if (this.pressure?.tactics) this.updateTacticalSquads(end, end - at, player, hitPlayer);
@@ -621,7 +685,7 @@ export class R1Enemies {
       this.stats.peakWallAttackers = Math.max(this.stats.peakWallAttackers, this.stats.wallAttackers);
       at = end;
     }
-    this.stats.pathSearches = this.navigation.searchCount + this.decisionStats.routes;
+    this.stats.pathSearches = this.navigationSearches + this.decisionStats.routes;
   }
 
   private callDefenders(at: number): void {
@@ -691,10 +755,11 @@ export class R1Enemies {
   }
 
   private ai02SpawnTiles(at: number, kind: Unit["kind"]): readonly GridPosition[] {
+    const exits = this.pressure!.ai02!.exitCells;
     const occupiedRoutes = new Set<number>();
     const beyondFirstRaid = this.raids.size > 0;
     if (beyondFirstRaid) {
-      for (const exit of this.pressure!.ai02!.exitCells) {
+      for (const exit of exits) {
         for (const cell of cardinalCells(exit)) occupiedRoutes.add(this.cellKey(cell));
       }
       for (const unit of this.units) {
@@ -705,11 +770,21 @@ export class R1Enemies {
       }
     }
     const slots = this.connectedRally().filter((cell) => !occupiedRoutes.has(this.cellKey(cell)) && !this.map.getBuilding(cell))
-      .map((cell) => ({ cell, occupied: this.occupiedAt(cell) }));
+      .map((cell) => ({ cell, occupied: this.occupiedAt(cell, true) }));
     const empty = slots.filter(({ occupied }) => occupied === 0).length;
-    const reserve = kind === "soldier" && empty <= this.upcomingHeavies(at);
-    const parkingPriority = ({ occupied }: { occupied: number }) => reserve && !occupied ? rules.cellCapacity + 1 : occupied;
-    return slots.sort((a, b) => parkingPriority(a) - parkingPriority(b)).map(({ cell }) => cell);
+    const pendingHeavies = kind === "soldier" ? this.upcomingHeavies(at) : 0;
+    const reserve = kind === "soldier" && empty <= pendingHeavies;
+    const canGroup = !pendingHeavies || empty <= AI02_ENEMIES.heavyWaveParkingRoom;
+    const capacity = AI02_ENEMIES.passiveCellCapacity;
+    const parkingPriority = ({ cell, occupied }: { cell: GridPosition; occupied: number }) => {
+      if (reserve && !occupied) return capacity + 3;
+      const nearExit = exits.some((exit) => gridDistance(cell, exit) <= 2);
+      if (canGroup && !nearExit && occupied && occupied < AI02_ENEMIES.passiveGroupSize) return 0;
+      if (!occupied) return nearExit ? 2 : 1;
+      return 3 + occupied;
+    };
+    return slots.filter(({ occupied }) => occupied <= capacity - (kind === "heavy" ? capacity : 1))
+      .sort((a, b) => parkingPriority(a) - parkingPriority(b)).map(({ cell }) => cell);
   }
 
   private strengthStage(at: number): R1StrengthStage | undefined {
@@ -915,11 +990,11 @@ export class R1Enemies {
       if (canSpawn && !canSpawn(tile)) continue;
       if (ai02Regular && this.map.getBuilding(tile)) continue;
       const center = cellCenter(tile);
-      const offsets = kind === "heavy" ? [0] : rallyBirth && !this.occupiedAt(tile) ? [0, ...POSITION_OFFSETS] : POSITION_OFFSETS;
+      const offsets = kind === "heavy" ? [0] : rallyBirth && !this.occupiedAt(tile, true) ? [0, ...POSITION_OFFSETS] : POSITION_OFFSETS;
       for (const y of offsets) {
         for (const x of offsets) {
           const point = { x: center.x + x, y: center.y + y };
-          if (!this.canOccupy(point, radius, kind, player)) continue;
+          if (!this.canOccupy(point, radius, kind, player, undefined, !!rallyBirth)) continue;
           const enemy: Unit = {
             id, point, hp, radius, kind, home,
             bornAt: this.pressure?.tactics || ai02 ? at : undefined, stageAt: this.pressure?.tactics || ai02 ? stage?.atMs : undefined,
@@ -1034,10 +1109,12 @@ export class R1Enemies {
   }
 
   private discoverAi02(enemy: Unit, at: number, player: Point, playerCell: GridPosition): void {
+    this.clearObservedStructure(enemy);
     enemy.aggroTargetId = R1.player.id;
     enemy.aggroAt = at;
     enemy.investigation = undefined;
     enemy.returning = undefined;
+    enemy.exitDiversion = undefined;
     this.firstDiscoveredAt ??= at;
     this.recordTactic({ type: "permanent-aggro", at, enemyId: enemy.id, source: enemy.source,
       sourceId: enemy.sourceId, targetId: enemy.aggroTargetId, cell: playerCell, from: enemy.point, to: player });
@@ -1077,13 +1154,13 @@ export class R1Enemies {
     const raid = enemy.raidId && !this.raids.get(enemy.raidId)?.exits.has(enemy.id);
     const playerInside = this.rallyKeys.has(this.cellKey(playerCell));
     if (playerInside && enemy.aggroTargetId) enemy.exitDiversion = undefined;
-    if (raid && enemy.aggroTargetId && !enemy.exitDiversion && enemy.waitSince !== undefined && !playerInside
+    if (raid && !enemy.exitDiversion && enemy.waitSince !== undefined && !playerInside
       && at - enemy.waitSince >= TACTICS.commitmentMs && at >= (enemy.nextDiversionAt ?? 0)) {
       enemy.nextDiversionAt = at + TACTICS.decisionMs;
       enemy.exitDiversion = this.findRaidDiversion(enemy, from);
     }
     if (enemy.exitDiversion) {
-      this.marchAi02(enemy, enemy.exitDiversion, true, at, elapsedMs, player);
+      this.marchAi02(enemy, enemy.exitDiversion, true, at, elapsedMs, player, true, this.raidNavigation);
       return;
     }
     if (enemy.aggroTargetId) {
@@ -1091,12 +1168,14 @@ export class R1Enemies {
       return;
     }
     if (raid) {
-      this.marchAi02(enemy, this.pressure!.ai02!.exitCells, true, at, elapsedMs, player);
+      this.marchAi02(enemy, this.raidExitTargets(), true, at, elapsedMs, player, true, this.raidNavigation);
       return;
     }
+    if (enemy.investigation?.source !== "contact" && this.advanceObservedStructure(enemy, from, at, elapsedMs, player)) return;
     if (enemy.investigation && at >= enemy.investigation.at + AI02_ENEMIES.investigateMs) {
       enemy.investigation = undefined;
       enemy.waypoint = undefined;
+      enemy.marchTarget = undefined;
       enemy.returning = enemy.source === "camp" && this.camp.phase !== "destroyed";
     }
     if (enemy.investigation) {
@@ -1104,7 +1183,8 @@ export class R1Enemies {
       return;
     }
     if (enemy.returning && this.camp.phase !== "destroyed") {
-      if (this.rallyKeys.has(this.cellKey(from))) {
+      if (this.rallyKeys.has(this.cellKey(from)) && !this.map.getBuilding(from)
+        && this.canOccupy(enemy.point, enemy.radius, enemy.kind, player, enemy, true)) {
         enemy.passive = true;
         enemy.deployed = false;
         enemy.returning = undefined;
@@ -1114,23 +1194,131 @@ export class R1Enemies {
         enemy.waypoint = undefined;
         this.clearWait(enemy);
         this.countRally();
-      } else this.marchAi02(enemy, this.singleTarget(this.entry), true, at, elapsedMs, player, false);
+      } else {
+        const parking = enemy.marchTarget && at < enemy.nextPathAt ? enemy.marchTarget[0]
+          : this.ai02SpawnTiles(at, enemy.kind).find((cell) => !sameCell(cell, from));
+        if (parking) this.marchAi02(enemy, this.singleTarget(parking), true, at, elapsedMs, player, false);
+        else this.tacticalWait(enemy, "rally-occupied", at);
+      }
       return;
     }
     if (enemy.source === "patrol" || enemy.home) this.patrolAi02(enemy, at, elapsedMs, player, from);
-    else {
-      const route = this.campScoutTargets;
-      if (!route.length) {
-        this.tacticalWait(enemy, "no-survey-destination", at);
-        return;
-      }
-      const index = enemy.scoutIndex ?? enemy.id % route.length;
-      enemy.scoutIndex = index;
-      const center = route[index][0];
-      if (gridDistance(from, center) <= 3) enemy.scoutReached = true;
-      if (enemy.scoutReached) this.roamAi02(enemy, center, from, at, elapsedMs, player);
-      else this.marchAi02(enemy, route[index], true, at, elapsedMs, player);
+    else this.scoutAi02(enemy, from, at, elapsedMs, player);
+  }
+
+  private restrictNavigation(inArea: (cell: GridPosition) => boolean): EnemyNavigation {
+    const map = this.map;
+    return new EnemyNavigation({
+      columns: map.columns, rows: map.rows,
+      get revision() { return map.navigationRevision; },
+      isWalkable: (cell) => inArea(cell) && map.isWalkable(cell),
+      getBuilding: (cell) => inArea(cell) ? map.getBuilding(cell) : undefined,
+      getAttackableBuilding: (cell) => inArea(cell) ? map.getAttackableBuilding(cell) : undefined,
+    });
+  }
+
+  private raidExitTargets(): readonly GridPosition[] {
+    const revision = this.map.navigationRevision;
+    if (this.raidExitAccess?.revision === revision) return this.raidExitAccess.cells;
+    const exits = this.pressure!.ai02!.exitCells;
+    const exterior = exits.filter((exit) => this.campScoutTargets.some((target) =>
+      this.exteriorNavigation!.march(exit, target, true, false).action.kind !== "unreachable"));
+    const cells = exterior.length ? exterior : exits;
+    this.raidExitAccess = { revision, cells };
+    return cells;
+  }
+
+  private scoutAi02(enemy: Unit, from: GridPosition, at: number, elapsedMs: number, player: Point): void {
+    const outside = this.exteriorNavigation!;
+    const survey = this.campScoutTargets;
+    const revision = this.map.navigationRevision;
+    if (enemy.scoutRevision !== revision) {
+      enemy.scoutRevision = revision;
+      const index = enemy.id % survey.length;
+      const order = [...survey.slice(index), ...survey.slice(0, index)];
+      const route = order.find((target) => outside.march(from, target, true, false).action.kind !== "unreachable");
+      enemy.scoutIndex = route ? survey.indexOf(route) : undefined;
+      enemy.scoutReached = false;
     }
+    const target = enemy.scoutIndex === undefined ? undefined : survey[enemy.scoutIndex];
+    if (!target) {
+      this.roamAi02(enemy, from, from, at, elapsedMs, player);
+      return;
+    }
+    const center = target[0];
+    if (gridDistance(from, center) <= 3) enemy.scoutReached = true;
+    if (enemy.scoutReached) this.roamAi02(enemy, center, from, at, elapsedMs, player);
+    else this.marchAi02(enemy, target, true, at, elapsedMs, player, false, outside);
+  }
+
+  private clearObservedStructure(enemy: Unit): void {
+    if (!enemy.observedStructure) return;
+    enemy.observedStructure = undefined;
+    enemy.nextStructureSenseAt = undefined;
+    enemy.wall = undefined;
+    enemy.reservationUntil = undefined;
+    this.releaseTower(enemy);
+    if (enemy.stance === "wall") enemy.stance = "moving";
+    enemy.waypoint = undefined;
+    enemy.marchTarget = undefined;
+    enemy.nextPathAt = 0;
+    this.clearWait(enemy);
+  }
+
+  private canSeeStructure(from: Point, target: VisibleStructure): boolean {
+    const center = cellCenter(target.cell);
+    if (distance(from, center) > rules.senseRange) return false;
+    if (target.kind !== "wall") return this.canSee(from, center);
+    const impact = traceTowerRay(this.map, toTiles(from), toTiles(center), false);
+    return impact?.blocker === "BLOCKED_BY_FRIENDLY_WALL" && sameCell(impact.cell, target.cell);
+  }
+
+  private advanceObservedStructure(enemy: Unit, from: GridPosition, at: number, elapsedMs: number, player: Point): boolean {
+    const revision = this.map.navigationRevision;
+    const observed = enemy.observedStructure;
+    let target = observed?.target;
+    if (observed && target) {
+      const present = this.map.getAttackableBuilding(target.cell)?.id === target.id;
+      if (!present || (observed.revision !== revision && !this.canApproachStructure(from, target))) {
+        this.clearObservedStructure(enemy);
+        target = undefined;
+      } else observed.revision = revision;
+    }
+    if (!target && at >= (enemy.nextStructureSenseAt ?? 0)) {
+      enemy.nextStructureSenseAt = at + VISION_INTERVAL_MS;
+      let nearest = Infinity;
+      for (const candidate of this.structureTargets()) {
+        const gap = distance(enemy.point, cellCenter(candidate.cell));
+        if (gap >= nearest || !this.canSeeStructure(enemy.point, candidate) || !this.canApproachStructure(from, candidate)) continue;
+        target = candidate;
+        nearest = gap;
+      }
+      if (target) {
+        enemy.observedStructure = { target, revision };
+        enemy.waypoint = undefined;
+        enemy.marchTarget = undefined;
+        this.clearWait(enemy);
+        this.recordTactic({ type: "target-observed", at, enemyId: enemy.id, source: enemy.source,
+          targetId: target.id, cell: target.cell, reason: target.kind, from: enemy.point });
+      }
+    }
+    if (!target) return false;
+
+    const exact = target.kind !== "wall";
+    if (target.kind === "wall" && isNeighbor(from, target.cell)) {
+      this.advanceWallFront(enemy, target.id, target.cell, at, elapsedMs, player, from);
+    } else if (target.kind !== "wall" && this.inStructureContact(enemy, target) && this.canSeeStructure(enemy.point, target)) {
+      enemy.tower = target;
+      this.tacticalContact(enemy, target.kind, at, target.cell, target.id);
+      this.advanceTower(enemy, target, at, elapsedMs, player);
+    } else if (target.kind !== "wall" && sameCell(from, target.cell)) {
+      this.advanceTower(enemy, target, at, elapsedMs, player);
+    } else this.marchAi02(enemy, this.singleTarget(target.cell), exact, at, elapsedMs, player, false);
+    return true;
+  }
+
+  private canApproachStructure(from: GridPosition, target: VisibleStructure): boolean {
+    return this.navigation.march(from, this.singleTarget(target.cell), target.kind !== "wall", false).action.kind !== "unreachable";
   }
 
   private findRaidDiversion(enemy: Unit, from: GridPosition): readonly GridPosition[] | undefined {
@@ -1141,7 +1329,7 @@ export class R1Enemies {
     for (const cell of exits) {
       if (cell === current || !this.map.isWalkable(cell) || this.occupiedAt(cell) > rules.cellCapacity - room) continue;
       const target = this.singleTarget(cell);
-      if (this.navigation.march(from, target, true, false).action.kind === "move") return target;
+      if (this.raidNavigation!.march(from, target, true, false).action.kind === "move") return target;
     }
   }
 
@@ -1191,7 +1379,7 @@ export class R1Enemies {
   }
 
   private marchAi02(enemy: Unit, targets: readonly GridPosition[], exact: boolean, at: number, elapsedMs: number,
-    player: Point, allowBreach = true): void {
+    player: Point, allowBreach = true, navigation = this.navigation): void {
     const revision = this.map.navigationRevision;
     const from = tileAt(enemy.point);
     const currentWall = enemy.wall;
@@ -1220,7 +1408,7 @@ export class R1Enemies {
     enemy.waypointRevision = revision;
     enemy.nextPathAt = at + TACTICS.decisionMs;
     this.decisionStats.decisions += 1;
-    const { action, alternatives } = this.navigation.march(from, targets, exact, allowBreach);
+    const { action, alternatives } = navigation.march(from, targets, exact, allowBreach);
     if (action.kind === "wall") {
       if (currentWall?.id !== action.wallId) enemy.wall = undefined;
       this.advanceWallFront(enemy, action.wallId, action.cell, at, elapsedMs, player, from);
@@ -1229,8 +1417,7 @@ export class R1Enemies {
     enemy.wall = undefined;
     if (!enemy.swing && allowBreach) {
       const tower = this.findGroundStructure(enemy);
-      if (tower && boxDistance(enemy.point, cellCenter(tower.cell), tower.kind === "base" ? R2.base.groundHalfSize
-        : R1.tower.groundHalfSize) <= enemy.radius + rules.attackRange + EPSILON) {
+      if (tower && this.inStructureContact(enemy, tower)) {
         enemy.tower = tower;
         this.tacticalContact(enemy, tower.kind, at, tower.cell, tower.id);
         this.advanceTower(enemy, tower, at, elapsedMs, player);
@@ -1244,6 +1431,7 @@ export class R1Enemies {
       if (!next && enemy.waitSince !== undefined && at - enemy.waitSince >= TACTICS.commitmentMs) {
         const across = from.row === action.cell.row ? "col" : "row";
         next = cardinalCells(from).find((cell) => from[across] === cell[across]
+          && navigation.isWalkable(cell)
           && this.canStartLane(enemy, from, cell, player, elapsedMs));
       }
       next ??= action.cell;
@@ -1552,11 +1740,13 @@ export class R1Enemies {
     return true;
   }
 
-  private occupiedAt(cell: GridPosition): number {
+  private occupiedAt(cell: GridPosition, parking = false): number {
     let count = 0;
     const units = this.pressure?.ai02 ? this.unitCells.get(this.cellKey(cell)) : this.units;
     for (const enemy of units ?? []) {
-      if (sameCell(tileAt(enemy.point), cell)) count += enemy.kind === "heavy" ? rules.cellCapacity : 1;
+      if ((parking || !enemy.passive) && sameCell(tileAt(enemy.point), cell)) {
+        count += enemy.kind === "heavy" ? (parking ? AI02_ENEMIES.passiveCellCapacity : rules.cellCapacity) : 1;
+      }
     }
     return count;
   }
@@ -2015,19 +2205,25 @@ export class R1Enemies {
     else enemy.stance = "waiting";
   }
 
-  /** Building changes can update local targets without invalidating the route fields. */
-  private findGroundStructure(enemy: Unit): PassableTarget | undefined {
-    if (this.groundStructureCache?.revision !== this.map.revision) {
-      const targets: PassableTarget[] = [];
+  private structureTargets(): readonly VisibleStructure[] {
+    if (this.structureCache?.revision !== this.map.revision) {
+      const targets: VisibleStructure[] = [];
       for (const building of this.map.getBuildings()) {
-        if (!this.map.isPassableStructure(building)) continue;
-        targets.push({ id: building.id, cell: building.cell, kind: this.map.isBase(building) ? "base" : "tower" });
+        const { id, cell } = building;
+        if (this.map.isPassableStructure(building)) {
+          targets.push({ id, cell, kind: this.map.isBase(building) ? "base" : "tower" });
+        } else if (building.kind === "wall" && this.map.getAttackableBuilding(cell)) targets.push({ id, cell, kind: "wall" });
       }
-      this.groundStructureCache = { revision: this.map.revision, targets };
+      this.structureCache = { revision: this.map.revision, targets };
     }
+    return this.structureCache.targets;
+  }
+
+  private findGroundStructure(enemy: Unit): PassableTarget | undefined {
     let closest: PassableTarget | undefined;
     let nearestDistance: number = rules.senseRange;
-    for (const tower of this.groundStructureCache.targets) {
+    for (const tower of this.structureTargets()) {
+      if (tower.kind === "wall") continue;
       const center = cellCenter(tower.cell);
       const gap = distance(enemy.point, center);
       if (gap > nearestDistance || (closest && gap === nearestDistance) || !this.canSee(enemy.point, center)) continue;
@@ -2049,6 +2245,11 @@ export class R1Enemies {
     enemy.tower = undefined;
     enemy.waypoint = undefined;
     if (enemy.stance === "tower" || enemy.stance === "base") enemy.stance = "moving";
+  }
+
+  private inStructureContact(enemy: Unit, target: PassableTarget): boolean {
+    const halfSize = target.kind === "base" ? R2.base.groundHalfSize : R1.tower.groundHalfSize;
+    return boxDistance(enemy.point, cellCenter(target.cell), halfSize) <= enemy.radius + rules.attackRange + EPSILON;
   }
 
   private advanceTower(enemy: Unit, tower: PassableTarget, at: number, elapsedMs: number, player: Point): void {
@@ -2239,7 +2440,7 @@ export class R1Enemies {
     if (!bucket?.size) this.unitCells.delete(key);
   }
 
-  private canOccupy(point: Point, radius: number, kind: Unit["kind"], player: Point, self?: Unit): boolean {
+  private canOccupy(point: Point, radius: number, kind: Unit["kind"], player: Point, self?: Unit, parking = false): boolean {
     const first = worldToCell(point.x - radius, point.y - radius);
     const last = worldToCell(point.x + radius, point.y + radius);
     for (let row = first.row; row <= last.row; row += 1) {
@@ -2254,7 +2455,8 @@ export class R1Enemies {
     if (boss && (sameCell(tileAt(boss.point), cell) || distance(boss.point, point) < boss.radius + radius - EPSILON)) {
       return false;
     }
-    let occupied = kind === "heavy" ? rules.cellCapacity : 1;
+    const capacity = parking ? AI02_ENEMIES.passiveCellCapacity : rules.cellCapacity;
+    let occupied = kind === "heavy" ? capacity : 1;
     if (this.pressure?.ai02) {
       const reach = radius + rules.heavy.radius;
       const start = worldToCell(point.x - reach, point.y - reach);
@@ -2265,14 +2467,20 @@ export class R1Enemies {
           const units = this.unitCells.get(this.cellKey({ col, row }));
           if (!units) continue;
           for (const other of units) {
-            if (other === self) continue;
+            if (other === self || (self && !parking && other.passive)) continue;
             const separation = radius + other.radius - EPSILON;
-            if ((other.point.x - point.x) ** 2 + (other.point.y - point.y) ** 2 < separation ** 2) return false;
-            if (col === cell.col && row === cell.row) occupied += other.kind === "heavy" ? rules.cellCapacity : 1;
+            const gapSquared = (other.point.x - point.x) ** 2 + (other.point.y - point.y) ** 2;
+            if (gapSquared < separation ** 2) {
+              // A wake-up may inherit an overlap with a unit that was passing through.
+              if (!self || parking || gapSquared + EPSILON < (other.point.x - self.point.x) ** 2
+                + (other.point.y - self.point.y) ** 2) return false;
+            }
+            if (col === cell.col && row === cell.row) occupied += other.kind === "heavy" ? capacity : 1;
           }
         }
       }
-      return occupied <= rules.cellCapacity;
+      // Let a newly deployed group drain the tile it occupied while asleep.
+      return occupied <= capacity || (!!self && !parking && sameCell(tileAt(self.point), cell));
     }
     for (const other of this.units) {
       if (other === self) continue;

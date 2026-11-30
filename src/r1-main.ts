@@ -88,7 +88,7 @@ document.body.innerHTML = `
         ${exploration ? '<section id="r2-controls" class="r1-section" aria-label="探索与研究"></section>' : ""}
         <section class="r1-section">
           <h2>操作</h2>
-          <p>WASD 移动 · 鼠标瞄准 · 按住左键射击 · F 换弹${exploration ? " · 1/2 切枪 · E 交互" : ""}</p>
+          <p>WASD 移动 · 鼠标瞄准 · 按住左键射击 · ${fullMode && !ai01Regression ? "F 冲锋枪换弹" : "F 换弹"}${exploration ? " · 1/2 切枪 · E 交互" : ""}</p>
           <p>可见土台或空地建塔 · 身边空地筑墙 · Esc 取消</p>
         </section>
         <p id="r1-hover" class="r1-inspect"></p>
@@ -238,8 +238,9 @@ function updateHud(run: R1Run, aim: Point | undefined): void {
   write(weaponLabel, armory.weapons.slot === 2 ? "冲锋枪" : "手枪");
   const magazine = armory.weapons.weapon.magazine;
   const reserve = armory.weapons.reserve;
-  write(ammo, (armory.reloadUntil ? "换弹中" : armory.ammo + "/" + magazine)
-    + (r2Run ? " · " + (reserve ?? "∞") : ""));
+  write(ammo, armory.weapons.requiresReload
+    ? (armory.reloadUntil ? "换弹中" : armory.ammo + "/" + magazine) + (r2Run ? " · " + (reserve ?? "∞") : "")
+    : "∞ · 无需换弹");
   const visibleCamp = run.isVisible(camp.cell);
   if (hordePlaytest) {
     const production = camp.productionBlocked === "source-cap" || camp.productionBlocked === "active-cap" ? "容量已满"
@@ -352,7 +353,7 @@ function updateHud(run: R1Run, aim: Point | undefined): void {
         blueprints: JSON.stringify(r2Run.weapons.discoveredBlueprints),
         knownBlueprints: JSON.stringify(r2Run.weapons.ownedBlueprints),
         smgFires: armory.smgFires, slot: armory.weapons.slot, reserve: reserve ?? "infinite",
-        magazineAmmo: armory.ammo,
+        magazineAmmo: armory.weapons.requiresReload ? armory.ammo : undefined,
         soilHitsByTier: JSON.stringify(armory.soilHitsByTier),
         soilBreaksByTier: JSON.stringify(armory.soilBreaksByTier),
         firstSoilBreakAt: JSON.stringify(armory.firstSoilBreakAt),

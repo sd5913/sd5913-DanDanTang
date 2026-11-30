@@ -156,6 +156,7 @@ test("the trial consumes exactly its stock, including a partial final refill", (
 
 test("switching cannot bypass the firing deadline or restart a reload", () => {
   const arms = new R2Weapons(BLUEPRINT_IDS, true);
+  assert.equal(arms.requiresReload, true);
   assert.equal(arms.fire(0), true);
   assert.equal(arms.reload(1), true);
   assert.equal(arms.switch(2), true);
@@ -170,6 +171,59 @@ test("switching cannot bypass the firing deadline or restart a reload", () => {
   assert.equal(arms.switch(1), true);
   assert.equal(arms.ammo, R1.pistol.magazine);
   assert.equal(arms.reloadUntil, 0);
+});
+
+test("the continuous pistol fires across its former magazines at its original interval", () => {
+  const arms = new R2Weapons([], false, { pistolNeedsReload: false });
+  assert.equal(arms.requiresReload, false);
+  assert.equal(arms.weapon, R1.pistol);
+  for (let shot = 0; shot < 26; shot += 1) {
+    const shotAt = shot * R1.pistol.intervalMs;
+    if (shot > 0) assert.equal(arms.fire(shotAt - 1), false);
+    assert.equal(arms.fire(shotAt), true, `shot ${shot + 1}`);
+    assert.equal(arms.reload(shotAt + 1), false);
+    assert.equal(arms.reloadUntil, 0);
+  }
+  assert.equal(arms.ammo, R1.pistol.magazine);
+  assert.equal(arms.reserve, null);
+});
+
+test("the continuous pistol shares firing cooldowns with an SMG that still reloads", () => {
+  const arms = new R2Weapons([], false, { pistolNeedsReload: false });
+  arms.discover(BLUEPRINT_IDS[0]);
+  assert.equal(arms.fire(0), true);
+  assert.equal(arms.switch(2), true);
+  assert.equal(arms.requiresReload, true);
+  const firstSmgShotAt = R1.pistol.intervalMs;
+  assert.equal(arms.fire(firstSmgShotAt - 1), false);
+  assert.equal(arms.fire(firstSmgShotAt), true);
+  assert.equal(arms.ammo, R2.smg.magazine - 1);
+  assert.equal(arms.reload(firstSmgShotAt + 1), true);
+  const manualReloadAt = firstSmgShotAt + 1 + R2.smg.reloadMs;
+  assert.equal(arms.reloadUntil, manualReloadAt);
+
+  assert.equal(arms.switch(1), true);
+  assert.equal(arms.requiresReload, false);
+  assert.equal(arms.reloadUntil, 0);
+  const pistolShotAt = firstSmgShotAt + R2.smg.intervalMs;
+  assert.equal(arms.fire(pistolShotAt - 1), false);
+  assert.equal(arms.fire(pistolShotAt), true);
+
+  assert.equal(arms.switch(2), true);
+  assert.equal(arms.fire(manualReloadAt - 1), false);
+  arms.advance(manualReloadAt);
+  assert.equal(arms.ammo, R2.smg.magazine);
+  assert.equal(arms.reserve, R2.smg.trialReserve - 1);
+  for (let shot = 0; shot < R2.smg.magazine; shot += 1) {
+    assert.equal(arms.fire(manualReloadAt + shot * R2.smg.intervalMs), true);
+  }
+  const lastShotAt = manualReloadAt + (R2.smg.magazine - 1) * R2.smg.intervalMs;
+  assert.equal(arms.ammo, 0);
+  assert.equal(arms.reloadUntil, lastShotAt + R2.smg.reloadMs);
+  assert.equal(arms.fire(lastShotAt + R2.smg.intervalMs), false);
+  arms.advance(lastShotAt + R2.smg.reloadMs);
+  assert.equal(arms.ammo, R2.smg.magazine);
+  assert.equal(arms.reserve, R2.smg.trialReserve - 1 - R2.smg.magazine);
 });
 
 test("carrying the archived weapon is optional and requires all three distinct IDs", () => {

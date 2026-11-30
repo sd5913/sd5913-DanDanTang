@@ -37,6 +37,7 @@ export const FULL_BUILD = {
     extraction: [1, 1.25, 1.5, 1.75],
     values: {
       ...R2.research.values,
+      "research.player.vision": [3.5, 4.5, 5.5, 6.5],
       "research.tower.attack": [...R2.research.values["research.tower.attack"], 6, 7, 8, 9, 10, 11, 12],
       "research.tower.speed": [...R2.research.values["research.tower.speed"], 335, 305, 280, 255, 235, 215, 200],
       "research.tower.range": [...R2.research.values["research.tower.range"], 190, 200, 210, 220, 230, 240, 252],

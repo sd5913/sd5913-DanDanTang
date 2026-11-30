@@ -15,7 +15,7 @@ import { FULL_BOSS_ID, FullEvents } from "./full-events.ts";
 import type { FullEventReward } from "./full-events.ts";
 import { FullCollapse } from "./full-events.ts";
 
-export const FULL_PLAYTEST_VERSION = "1.2";
+export const FULL_PLAYTEST_VERSION = "1.2.4";
 
 export class FullRun extends R2Run {
   readonly ai02: boolean;
@@ -38,9 +38,9 @@ export class FullRun extends R2Run {
       ? requestedThreat : "threat.base";
     const ai02 = options?.ai02 ?? true;
     const field = createFullWorld(seed, threat, { legacy: !ai02 });
-    const research = new FullBuildResearch(field.world.effectiveSeed, history);
+    const research = new FullBuildResearch(field.world.effectiveSeed, history, { legacy: !ai02 });
     const known = BLUEPRINT_IDS.filter(id => history.blueprintIds.includes(id));
-    const weapons = new R2Weapons(known, carry);
+    const weapons = new R2Weapons(known, carry, { pistolNeedsReload: !ai02 });
     super(seed, runId, known, carry, onKill, {
       field: { ...field, pickups: [] }, weapons, progression: research,
       camp: field.camp, entry: field.entry,

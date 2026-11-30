@@ -42,7 +42,8 @@ export class R1View {
 
   follow(run: R1Run): void {
     const { map } = run.field;
-    this.scale = Math.max(this.width / (21 * TILE_SIZE), this.height / (map.rows * TILE_SIZE), 0.1);
+    const columns = run instanceof FullRun && run.ai02 ? 9 : 21;
+    this.scale = Math.max(this.width / (columns * TILE_SIZE), this.height / (map.rows * TILE_SIZE), 0.1);
     const { x, y } = run.player.position;
     const width = this.width / this.scale;
     const height = this.height / this.scale;

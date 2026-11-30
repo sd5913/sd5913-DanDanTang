@@ -37,7 +37,8 @@ export class Player {
     this.#position = cellCenter(spawn);
   }
 
-  move(horizontal: number, vertical: number, deltaMs: number, map: Pick<TerrainReader, 'isWalkable'>, speedMultiplier = 1): void {
+  move(horizontal: number, vertical: number, deltaMs: number, map: Pick<TerrainReader, 'isWalkable'>, speedMultiplier = 1,
+    acceptStep?: (point: Point) => boolean): void {
     const inputLength = Math.hypot(horizontal, vertical);
     if (inputLength === 0 || deltaMs <= 0) return;
 
@@ -47,10 +48,23 @@ export class Player {
 
     // Resolve each axis separately so the free component can slide along a wall.
     const { x, y } = this.#position;
-    const nextX = sweepAxis(x, y, dx, (col, row) => map.isWalkable({ col, row }));
-    const nextY = sweepAxis(y, nextX, dy, (row, col) => map.isWalkable({ col, row }));
+    const terrainX = sweepAxis(x, y, dx, (col, row) => map.isWalkable({ col, row }));
+    const nextX = acceptStep ? sweepContact(x, terrainX, (value) => acceptStep({ x: value, y })) : terrainX;
+    const terrainY = sweepAxis(y, nextX, dy, (row, col) => map.isWalkable({ col, row }));
+    const nextY = acceptStep ? sweepContact(y, terrainY, (value) => acceptStep({ x: nextX, y: value })) : terrainY;
     this.#position = { x: nextX, y: nextY };
   }
+}
+
+function sweepContact(from: number, to: number, acceptStep: (position: number) => boolean): number {
+  const steps = Math.ceil(Math.abs(to - from));
+  let accepted = from;
+  for (let step = 1; step <= steps; step += 1) {
+    const next = step === steps ? to : from + (to - from) * (step / steps);
+    if (!acceptStep(next)) return accepted;
+    accepted = next;
+  }
+  return accepted;
 }
 
 function sweepAxis(

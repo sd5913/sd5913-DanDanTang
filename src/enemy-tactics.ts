@@ -22,6 +22,10 @@ export const AI02_ENEMIES = {
   encounterCapacity: 36,
   eventCapacity: 24,
   activeCapacity: 160,
+  passiveCellCapacity: 8,
+  passiveGroupSize: 2,
+  heavyWaveParkingRoom: 7,
+  garrisonWakeRadiusTiles: 2,
   investigateMs: 6_000,
 } as const;
 

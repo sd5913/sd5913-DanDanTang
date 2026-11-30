@@ -6,7 +6,62 @@ import { FULL_BOSS } from "../src/full-events.ts";
 import { cellCenter } from "../src/player.ts";
 
 const empty = {blueprintIds:[],elementFragments:[],cardPoolEligibilityIds:[],unlockedContentIds:[]};
-const round = () => new FullRun(replay.seed,"run.integration",empty,false,"threat.base");
+const round = (options) => new FullRun(replay.seed,"run.integration",empty,false,"threat.base",undefined,options);
+
+test("opening fog keeps the camp hidden until the player reaches the new vision boundary", () => {
+  const run = round();
+  const legacy = round({ ai02: false });
+  const camp = run.forces.camp.cell;
+  const spawn = run.player.cell;
+  const offset = (columns, rows = 0) => ({ col: spawn.col + columns, row: spawn.row + rows });
+  const vision = "research.player.vision";
+  for (const [level, radius] of [3.5, 4.5, 5.5, 6.5].entries()) {
+    assert.equal(run.buildResearch.value(vision, level), radius);
+    assert.equal(legacy.buildResearch.value(vision, level), 8 + level);
+  }
+  assert.equal(run.fog.visibility(offset(3)), "visible");
+  assert.equal(run.fog.visibility(offset(3, 1)), "visible");
+  assert.equal(run.fog.visibility(offset(4)), "unknown");
+  assert.equal(run.fog.visibility(offset(3, 2)), "unknown");
+  assert.equal(run.fog.visibility(camp), "unknown");
+  assert.ok(legacy.isVisible(camp));
+
+  for (let step = 0; step < 80; step++) run.step(1, 0);
+  assert.deepEqual(run.player.cell, offset(4));
+  assert.equal(run.fog.visibility(camp), "unknown");
+  for (let step = 0; step < 20; step++) run.step(1, 0);
+  assert.deepEqual(run.player.cell, offset(5));
+  assert.equal(run.fog.visibility(camp), "visible");
+});
+
+test("each paid vision research level immediately reveals cells one tile farther away", () => {
+  const run = round();
+  const spawn = run.player.cell;
+  const base = { col: spawn.col - 1, row: spawn.row };
+  const vision = "research.player.vision";
+  assert.ok(run.field.map.placeBuilding("technology", base, 30));
+  run.armory.creditSupplies(100);
+
+  for (let distance = 4; distance <= 6; distance++) {
+    const boundary = { col: spawn.col + distance, row: spawn.row };
+    assert.equal(run.isVisible(boundary), false);
+    assert.ok(run.buyFullResearch(base, "player", vision));
+    assert.ok(run.chooseFullResearch(run.buildResearch.offer.id, vision));
+    assert.equal(run.isVisible(boundary), true);
+  }
+});
+
+test("the reload shortcut leaves an extraction alone while the continuous-fire pistol is equipped", () => {
+  const run = round();
+  run.player.reset(run.expedition.extraction);
+  run.step(0, 0);
+  assert.ok(run.interact());
+  assert.equal(run.weapons.requiresReload, false);
+  const deadline = run.extractionEndsAt;
+  run.reload();
+  assert.equal(run.extractionEndsAt, deadline);
+  assert.equal(run.armory.reloadUntil, 0);
+});
 
 test("full damage endpoints accept the fractional hits used by area and piercing recipes", () => {
   const run = round();
@@ -50,8 +105,8 @@ test("a remote flare expires from real fog and input eligibility at the 10 secon
   const run = round();
   const map=run.field.map;
   const baseCell={col:30,row:122};
-  const towerCell={col:34,row:122};
-  const target={col:42,row:122};
+  const towerCell={col:33,row:122};
+  const target={col:41,row:122};
   const base=map.placeBuilding("technology",baseCell,30);
   const tower=map.placeBuilding("tower",towerCell,12);
   assert.ok(base && tower);

@@ -74,6 +74,10 @@ export class EnemyNavigation {
     return this.computeTimeMs;
   }
 
+  isWalkable(cell: GridPosition): boolean {
+    return this.map.isWalkable(cell);
+  }
+
   next(from: GridPosition, target: GridPosition, allowBreach = true, allowStructureBreach = false): NavigationAction {
     if (!this.isInside(from) || !this.isInside(target) || !this.map.isWalkable(from)) return UNREACHABLE;
     const fromIndex = this.index(from);

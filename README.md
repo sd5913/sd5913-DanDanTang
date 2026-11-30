@@ -18,14 +18,14 @@ npm run build
 npm run preview -- --port 5175 --strictPort
 ```
 
-Open [the local playtest](http://127.0.0.1:5175/). The root page opens the v1.2 safehouse. Walk to a terminal with WASD and press **E**, or click it. The archive shows your collection and the trophy stand shows the Warden title. At the sortie terminal, select **开始探索** to start the expedition clock. Add `?seed=12` to repeat a map. In PowerShell use `npm.cmd` if needed.
+Open [the local playtest](http://127.0.0.1:5175/). The root page opens the v1.2.4 safehouse. Walk to a terminal with WASD and press **E**, or click it. The archive shows your collection and the trophy stand shows the Warden title. At the sortie terminal, select **开始探索** to start the expedition clock. Add `?seed=12` to repeat a map. In PowerShell use `npm.cmd` if needed.
 
 | Input | Action |
 | --- | --- |
 | WASD | Move while shooting. |
-| Mouse and left button | Aim and fire. Hold to keep firing as the pistol cycles. |
+| Mouse and left button | Aim and fire. Hold for continuous pistol fire without reloading. |
 | 1 / 2 | Switch between the pistol and an available submachine gun. |
-| F | Reload the current weapon. |
+| F | Reload the submachine gun when equipped. |
 | E | Interact with a nearby pickup, guarded cache, Warden seal or extraction site. |
 | Building button and a map click | Spend gold on a valid site. After a rejected click, choose another tile or press Esc to cancel. |
 | 拆卸 and a map click | Dismantle a nearby tower or base for a partial refund. |
@@ -38,6 +38,8 @@ Open [the local playtest](http://127.0.0.1:5175/). The root page opens the v1.2 
 
 You start with a pistol, 12 HP, and zero gold. Five shots break a soft soil tile and pay 2 gold. An enemy kill pays 1 gold. A basic tower and a wall each cost 5 gold. Build towers on intact excavatable soil or empty ground in current sight, including ground you have dug out. Walls require empty spaces in the eight neighboring cells. All construction requires a free building slot and clearance from units.
 
+The field camera normally frames nine tiles across. Your starting fog reveal radius is 3.5 tiles. Each level of vision research adds one tile, up to 6.5.
+
 Soil-mounted towers keep their intact foundations and fire from exposed side barrels. Ground towers fire from the cell center and leave the route walkable. Enemies can select and attack a ground tower in close range. They keep moving after destroying it. Both placements start with 12 HP. An unresearched basic tower fires for 2 damage every 550 ms with 144 world pixels of range on ordinary terrain. On high ground it gains another tile of range. Tower fire passes through friendly walls, ground towers and open water. The pistol also passes through ground towers and still stops at friendly walls. Intact soil and rock block fire. Hover a tower to see its firing zone.
 
 A **base** costs 20 gold. It occupies a construction slot on visible open ground and leaves the route walkable. Bases share production of one gold every three seconds and give access to tower, player, and economy research. A purchase offers up to three upgrades, and you choose one. Each category tracks its own purchases. The first three cost 12, 18 and 24 gold, then the price stays at 30. You can focus a research choice before paying. The other choices are drawn when you pay. You can still claim a paid choice if the base falls. Tower damage, speed and range reach level 10. Player and economy attributes reach level 3. A working plains base increases shared production by 20%. Additional plains bases keep that same bonus.
@@ -46,9 +48,9 @@ The starting pistol can excavate all four soil tiers. The two main routes cross 
 
 Dismantle a visible neighboring tower or base to recover 2 or 8 gold after 350 ms. The cell has an 800 ms redeployment lock. Enemy destruction pays no refund. The terrain beneath the building is preserved.
 
-Wild groups patrol seeded clearings along both approaches. Once cleared, a site stays empty for the rest of the sortie. The camp starts production when you deploy from the safehouse. It produces one soldier at a time and needs 50 living garrison members in its staging area to organize a raid. Stationary garrison members ignore the player unless attacked. Attacking the camp or a guard prompts the existing garrison to defend itself. Your automatic towers wait for a valid active target.
+Wild groups patrol seeded clearings along both approaches. Once cleared, a site stays empty for the rest of the sortie. The camp starts production when you deploy from the safehouse. It produces one soldier at a time and needs 50 living garrison members in its staging area to organize a raid. Idle garrison members gather closely and let active enemies move past. Bumping a waiting guard wakes every waiting guard within two tiles of that contact. Guards behind cover investigate the contact and still need a clear line of sight to acquire the player. Attacking the camp or a waiting guard prompts the existing garrison to defend itself. Your automatic towers wait for a valid active target.
 
-Wild enemies and raiders first acquire the player within a 120-world-pixel circular range and with a clear sightline. After that they continue to pursue, including off screen and after breaking a wall. Solid cover still blocks attacks. Only enemies that physically reach a wall can damage it. Ordinary soldiers can share a tile. Heavies have a diamond marker and need a tile to themselves. Base-threat soldiers start with 12 HP, or four pistol hits, and stronger units enter as time elapses.
+Wild enemies and raiders first acquire the player within a 120-world-pixel circular range and with a clear sightline. Before acquiring the player, active enemies can use the same sight range to spot and attack reachable walls, ground towers and bases. After acquiring the player they continue to pursue, including off screen and after breaking a wall. Solid cover still blocks attacks. Only enemies that physically reach a wall can damage it. Ordinary soldiers can share a tile. Heavies have a diamond marker and need a tile to themselves. Base-threat soldiers start with 12 HP, or four pistol hits, and stronger units enter as time elapses.
 
 Collect a blueprint to try the submachine gun with a 24-round magazine and 48 reserve rounds. Three different blueprints grant unlimited reserve. Archived blueprints count toward the three. You can extract with any number of discoveries and choose to carry the gun on a later sortie once all three have been archived.
 
@@ -60,7 +62,7 @@ The field contains two loose fragments and an element cache with two more of the
 
 The 64 × 128 map has two main approaches to the northern exit. Red side areas contain caches and the optional Warden encounter. You can prepare defenses before activating the Warden. It moves within its arena to find a clear attack. The sweep and pulse lock onto the marked tiles for one second. Move outside the marked area or put solid cover between it and you. Its title enters the archive after a successful return.
 
-Approach the northern device and press **E** to extract for three seconds. Moving out of range, taking damage, shooting, reloading, or placing construction interrupts extraction. Destroying the camp stops its production. Any survivors still on valid terrain remain in play until they are defeated or overtaken by collapse. A twelve-second warning precedes a south-to-north collapse. Prepare an escape route before attacking. Escaping the collapse unlocks high threat for future sorties. Ordinary extraction is available with the camp and Warden alive.
+Approach the northern device and press **E** to extract for three seconds. Moving out of range, taking damage, shooting, using the submachine gun reload control, or placing construction interrupts extraction. Destroying the camp stops its production. Any survivors still on valid terrain remain in play until they are defeated or overtaken by collapse. A twelve-second warning precedes a south-to-north collapse. Prepare an escape route before attacking. Escaping the collapse unlocks high threat for future sorties. Ordinary extraction is available with the camp and Warden alive.
 
 A successful extraction saves blueprint IDs, fragment progress, eligible cards, titles and threat unlocks to the browser profile for this origin. Gold, field buildings, cards and research levels belong to the sortie. Stay on the same host and port to keep using that profile. A failed save remains on the result screen for retry or export. The preparation screen can import an exported result. A restart or defeat discards unarchived discoveries. The browser prototype has no mid-run resume. Ramp-up, combat pressure and balance remain playtest candidates.
 
@@ -72,7 +74,6 @@ To refresh the Windows executable after changing the game, run `npm run package:
 npm test
 npm run typecheck
 npm run build
-node tests/browser-ai02.mjs ordinary candidate 12
 node tests/browser-full-shelter.mjs
 node tests/browser-full-play.mjs full
 node tests/browser-full-archive.mjs
@@ -83,11 +84,11 @@ node tests/browser-r2-failure.mjs
 npm run preview -- --port 5175 --strictPort
 ```
 
-The safehouse and archive tests use isolated Edge profiles. The v1.2 expedition test is in [browser-ai02.mjs](tests/browser-ai02.mjs). It uses normal-time keyboard and pointer actions. The earlier full-play and collapse routes build the historical v1.1 scenario by default. These routes cover an archived weapon, the Warden, a prepared collapse escape and a later defeat. The earlier `browser-enemy-tactics.mjs` replays compare v1.1 camp and arena behavior. To replay the five elemental acquisition routes through the rules, run `node tests/full-field-campaign.mjs`. The historical R2 Edge replay builds a separate R2 entry and uses an isolated browser profile. The archive suite verifies native storage and fault recovery separately. R1's scenarios remain available in an isolated build via `node tests/browser-r1.mjs`.
+The safehouse and archive tests use isolated Edge profiles. The historical v1.2 expedition route in [browser-ai02.mjs](tests/browser-ai02.mjs) uses normal-time keyboard and pointer actions with that version's wider view. To replay `node tests/browser-ai02.mjs ordinary candidate 12`, set `ESTD_FULL_PLAYTEST_URL` to the matching v1.2 build. The earlier full-play and collapse routes build the historical v1.1 scenario by default. These routes cover an archived weapon, the Warden, a prepared collapse escape and a later defeat. The earlier `browser-enemy-tactics.mjs` replays compare v1.1 camp and arena behavior. To replay the five elemental acquisition routes through the rules, run `node tests/full-field-campaign.mjs`. The historical R2 Edge replay builds a separate R2 entry and uses an isolated browser profile. The archive suite verifies native storage and fault recovery separately. R1's scenarios remain available in an isolated build via `node tests/browser-r1.mjs`.
 
 ## Rule replay and engine migration
 
-I chose Godot as the target engine for a future migration. The current playable reference is the v1.2 web build. Content definitions use stable IDs and versioned JSON-compatible data. The browser translates input into run actions and draws the resulting state. The R2 profile wraps the v1 archive and stores settlement receipts with the collection. The primary archive and settlement receipts share a single IndexedDB record. A read-write transaction merges and commits each settlement, including when two tabs save at the same time. The small pending recovery packets use local storage.
+I chose Godot as the target engine for a future migration. The current playable reference is the v1.2.4 web build. Content definitions use stable IDs and versioned JSON-compatible data. The browser translates input into run actions and draws the resulting state. The R2 profile wraps the v1 archive and stores settlement receipts with the collection. The primary archive and settlement receipts share a single IndexedDB record. A read-write transaction merges and commits each settlement, including when two tabs save at the same time. The small pending recovery packets use local storage.
 
 Grid positions are zero-based `{ col, row }`. The origin is the top-left, with right and down positive. The web simulation uses 24 world pixels per tile. Cell centers take a half-tile offset and world-to-grid conversion rounds down. Pointer coordinates start in CSS pixels and pass through the camera offset and scale. Canvas backing pixels use a separate device-pixel ratio. Movement speed is world pixels per second. The expedition advances in 10 ms simulation steps using elapsed browser time with a cap of 100 ms per frame.
 

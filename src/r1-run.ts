@@ -110,7 +110,10 @@ export class R1Run {
     this.time += dt;
     this.beforeActions();
     if (this.phase !== "playing") return;
-    this.player.move(horizontal, vertical, dt, this.field.map, this.armory.progression?.effects.moveMultiplier);
+    const camp = this.forces.camp;
+    const acceptStep = camp.passive !== undefined && camp.rally > 0
+      ? (point: Point) => !this.forces.touchGarrison(point, this.time) : undefined;
+    this.player.move(horizontal, vertical, dt, this.field.map, this.armory.progression?.effects.moveMultiplier, acceptStep);
     this.reveal();
     this.armory.advance(this.time);
     if (aim) this.shoot(aim);

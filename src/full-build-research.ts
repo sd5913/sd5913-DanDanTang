@@ -59,8 +59,11 @@ export class FullBuildResearch extends R2Progression {
   #extractorBuilt = false;
   #extractionLevel = 0;
 
-  constructor(seed: number, archived?: Discoveries) {
-    super(seed, FULL_BUILD.research.values, true);
+  constructor(seed: number, archived?: Discoveries, options?: { readonly legacy?: boolean }) {
+    const values = FULL_BUILD.research.values;
+    super(seed, options?.legacy ? {
+      ...values, "research.player.vision": R2.research.values["research.player.vision"],
+    } : values, true);
     for (const id of FULL_FORMS) {
       if (archived?.cardPoolEligibilityIds.includes(id)) this.#forms.add(id);
     }
