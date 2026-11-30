@@ -1,4 +1,5 @@
 import type { Discoveries } from "./progression-records.ts";
+import { exportPortableProfile } from "./r2-archive.ts";
 
 const terminals = [
   { id: "sortie", x: 9, y: 3, label: "出击终端", color: "#a3edcb" },
@@ -82,6 +83,22 @@ export class FullShelter {
       const counts = ["gold","wood","water","fire","earth"].map(e => fullName(e) + " " + (data?.elementFragments.find(f => f.elementId === "element." + e)?.count ?? 0) + "/4");
       const forms = data?.cardPoolEligibilityIds.filter(key => key.startsWith("form.")).map(fullName) ?? [];
       this.panel.textContent = "归档蓝图 " + (data?.blueprintIds.map(key => key.split(".").at(-1)?.toUpperCase()).join(" / ") || "无") + "　元素 " + counts.join(" · ") + "　形态 " + (forms.join("、") || "无");
+      const download = document.createElement("button");
+      download.textContent = "导出完整档案 JSON";
+      download.addEventListener("click", async () => {
+        try {
+          const copy = await exportPortableProfile();
+          const url = URL.createObjectURL(new Blob([JSON.stringify(copy)], { type: "application/json" }));
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = "ESTD-browser-profile.json";
+          link.click();
+          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch {
+          download.textContent = "档案读取失败 · 重试导出";
+        }
+      });
+      this.panel.append(download);
     } else this.panel.textContent = "";
     this.draw();
   }

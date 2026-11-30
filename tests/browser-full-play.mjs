@@ -585,6 +585,18 @@ try {
       await context.close();
       await launchEdge();
       await verifyReopened(page, origin, previous);
+      if (process.env.ESTD_TEST_EXPORT_PATH) {
+        await openSetup(page, origin, ordinarySeed);
+        const map = await page.locator("#full-shelter-map").boundingBox();
+        assert.ok(map);
+        await page.mouse.click(map.x + 3.5 / 12 * map.width, map.y + 3.5 / 8 * map.height);
+        const download = page.waitForEvent("download");
+        await page.getByRole("button", { name: "导出完整档案 JSON" }).click();
+        await (await download).saveAs(process.env.ESTD_TEST_EXPORT_PATH);
+        const exported = JSON.parse(await readFile(process.env.ESTD_TEST_EXPORT_PATH, "utf8"));
+        assert.equal(exported.profile.profileId, previous.profileId);
+        assert.deepEqual(exported.profile.receipts, previous.receipts);
+      }
       marker.reopenedAndFired = true;
       await saveMarker();
     }

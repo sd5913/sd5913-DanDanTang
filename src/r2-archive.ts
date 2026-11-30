@@ -325,6 +325,23 @@ function isApplied(profile: R2Profile, packet: R2PendingSettlement): boolean {
   return profile.profileId === packet.profileId && profile.receipts.some((receipt) => sameDiscovery(receipt, packet.increment));
 }
 
+/** Copy the browser's durable records without sweeping pending transactions. */
+export async function exportPortableProfile(platform: R2ArchivePlatform = browserPlatform) {
+  return platform.transaction("readonly", (source) => {
+    const current = currentProfile(source, platform);
+    const pending = listPending(platform.storage());
+    if (current.status !== "ok" || pending.status !== "ok") {
+      throw new Error("无法读取完整档案，原数据已保留。");
+    }
+    return {
+      schemaVersion: 1 as const,
+      recordType: "estd-web-profile-export" as const,
+      profile: current.profile,
+      pending: pending.packets,
+    };
+  });
+}
+
 export async function readR2Pending(platform: R2ArchivePlatform = browserPlatform): Promise<R2PendingRead> {
   try {
     const storage = platform.storage();
