@@ -34,6 +34,7 @@ func _run() -> void:
 	_discovery_and_archive()
 	_weapon_trials()
 	_warehouse()
+	_wall_carryover()
 	_persistence()
 	_field_checkpoint()
 	_import()
@@ -265,6 +266,36 @@ func _warehouse() -> void:
 	var next := _new_run(profile, "continued")
 	growth.apply_legacy(next, profile)
 	_check(next.stats.wall == 1 and next.stats.health == 0, "new expedition normalizes a single stat to level one")
+
+
+func _wall_carryover() -> void:
+	var profile := _profile()
+	var previous := _new_run(profile, "wall-source")
+	var saved := _drop(previous, "building.wall", "wall.source.reserve", {"state": {
+		"hp": 30.0, "max_hp": 60.0, "high_hp": 6.0, "high_max": 15.0, "expedition_id": previous.expedition_id,
+	}})
+	var exhausted := _drop(previous, "building.wall", "wall.source.exhausted", {"state": {
+		"hp": 30.0, "max_hp": 60.0, "high_hp": 0.0, "high_max": 15.0, "expedition_id": previous.expedition_id,
+	}})
+	_collect(previous, profile, saved.id)
+	_collect(previous, profile, exhausted.id)
+	growth.archive(previous, profile, "wall.return")
+	var next := _new_run(profile, "wall-next")
+	next.phase = "SHELTER"
+	_check(_cmd("item_take", {"id": saved.id}, next, profile).ok and saved.state.hp == 5.0 and saved.state.max_hp == 10.0
+		and saved.state.high_hp == 1.0 and saved.state.high_max == 2.5 and not profile.warehouse.has(saved.id),
+		"new expedition wall in bag preserves real and fractional highland health ratios and the original identity")
+	_check(_cmd("item_take", {"id": exhausted.id}, next, profile).ok
+		and exhausted.state.high_hp == 0.0 and exhausted.state.high_max == 2.5,
+		"a depleted highland reserve remains depleted at its new maximum")
+	_check(_cmd("item_store", {"id": saved.id}, next, profile).ok and _cmd("item_take", {"id": saved.id}, next, profile).ok
+		and saved.state.hp == 5.0 and saved.state.high_hp == 1.0,
+		"repeated storage and withdrawal on this expedition do not refill the reserve")
+	var cost := growth.repair_price(saved)
+	next.gold = cost
+	_check(cost == 3 and _cmd("shelter_repair", {"id": saved.id}, next, profile).ok and next.gold == 0
+		and saved.state.hp == 10.0 and saved.state.high_hp == 2.5 and next.items.has(saved.id),
+		"paid shelter repair restores both rescaled layers on the same physical wall")
 
 
 func _persistence() -> void:

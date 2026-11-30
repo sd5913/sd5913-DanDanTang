@@ -58,6 +58,7 @@ func run_scenarios() -> void:
 	test_tower_groups_and_contact()
 	test_boss_attack_and_reward()
 	test_breacher_and_demon_attacks()
+	test_soil_face_contact()
 	test_demon_entry_relocation()
 	test_restored_perception_phases()
 	test_combat_alert_priority()
@@ -468,6 +469,59 @@ func test_breacher_and_demon_attacks() -> void:
 		"Both opposing factions observe and land attacks through the regular actor loop.")
 	check(not combat.forces.units.has(opponent.get("id", "")) and float(run["gold"]) == 0.0,
 		"A soldier killed by the demon yields no player gold.")
+	dispose(session)
+
+
+func test_soil_face_contact() -> void:
+	var session := make_session()
+	var field: World = session.world
+	var run: Dictionary = session.run
+	var combat: Combat = session.combat
+	var spawn := field.spawn_position()
+	var cell := field.cell_at(spawn) + Vector2i.DOWN
+	var beside := spawn + Vector3.BACK * 0.20
+	var target := field.center(cell)
+	run.player = Rules.write_position(field.north_position())
+	var demon: Dictionary = combat.forces.spawn_enemy("demon", "demon", "incursion", beside, "fixture.soil-face")
+	check(not demon.is_empty(), "Demon fits at the actual 0.30-unit soil-face contact point.")
+	if not demon.is_empty():
+		var old_reach := field.can_dig_from(beside, cell, 0.27)
+		var blocked_step := not field.can_move(beside, spawn + Vector3.BACK * 0.23, 0.40 * 0.72)
+		check(not old_reach and blocked_step and combat.forces.touches_soil_face(demon, cell),
+			"The large collider can begin digging at feasible contact, without crossing its collision limit.")
+		var remote := field.cell_at(spawn) + Vector2i.UP + Vector2i.RIGHT
+		check(field.soil_hp(remote) > 0.0 and not combat.forces.touches_soil_face(demon, remote),
+			"A diagonal soil cell cannot be struck from this approach.")
+		combat.forces.plan_motion(demon, target, run, int(demon.serial))
+		check(demon.swing.get("kind") == "soil" and demon.swing.get("cell") == cell,
+			"A genuine approach acquires the adjacent face and starts the full windup.")
+		var windup: int = Rules.ENEMIES.demon.windup
+		advance(session, windup - 1)
+		check(field.soil_hp(cell) == 5.0 and demon.position.is_equal_approx(beside),
+			"Before the normal windup completes the actor stays outside and deals no damage.")
+		advance(session, 1)
+		check(field.cell_kind(cell) == "ground" and demon.position.is_equal_approx(beside) and float(run.gold) == 0.0,
+			"The same physical contact lands at windup completion, with no movement through soil or mining payout.")
+	dispose(session)
+
+	session = make_session()
+	field = session.world
+	run = session.run
+	combat = session.combat
+	run.player = Rules.write_position(field.north_position())
+	var rear := field.spawn_position() + Vector3.BACK * 0.25
+	var sapper: Dictionary = combat.forces.spawn_enemy("sapper", "pioneer", "incursion", rear, "fixture.soil-face")
+	check(not sapper.is_empty(), "Existing sapper fixture begins in its ordinary 0.27-unit reach.")
+	if not sapper.is_empty():
+		combat.forces.plan_motion(sapper, field.center(cell), run, int(sapper.serial))
+		check(sapper.swing.get("kind") == "soil", "An unobstructed sapper keeps its former hand reach.")
+		var front := rear + Vector3(0.07, 0, 0.16)
+		var blocker: Dictionary = combat.forces.spawn_enemy("soldier", "fixture", "garrison", front, "fixture.soil-face")
+		check(field.can_move(front, front, 0.115 * 0.72) and not blocker.is_empty()
+			and not combat.forces.touches_soil_face(sapper, cell),
+			"A physically placed front body cuts off a rear sapper's access to the face.")
+		advance(session, int(Rules.ENEMIES.sapper.windup))
+		check(field.soil_hp(cell) == 5.0, "A body that enters during windup also prevents impact through it.")
 	dispose(session)
 
 

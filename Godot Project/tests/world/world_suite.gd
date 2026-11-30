@@ -27,6 +27,7 @@ func _run() -> void:
 	_terrain_and_fog(world)
 	_local_visibility(world)
 	_height_and_rays(world)
+	_movement_footprints(world)
 	_previous_recipe(world)
 	_shared_navigation()
 	await _engine_collision()
@@ -278,6 +279,48 @@ func _local_visibility(world: World) -> void:
 	_check_sight_matches_rays(world, world.center(ramp) + Vector3(0.11, 0.08, -0.08), RADIUS, 45)
 	var water := _find_kind(world, "water")
 	_check_sight_matches_rays(world, world.center(water + Vector2i.UP), RADIUS, 46)
+
+
+func _movement_footprints(world: World) -> void:
+	world.setup(12, 1)
+	var blocker := Vector2i(33, 122)
+	var diagonal_soil := Vector2i(32, 123)
+	world.dig(diagonal_soil, world.soil_hp(diagonal_soil), "horde")
+	var a := world.center(Vector2i(32, 122))
+	var b := world.center(Vector2i(33, 123))
+	_check(world.can_move(a, b, 0.20) and world.can_move(b, a, 0.20),
+		"Two legal routes through a flat four-cell footprint are traversable in both directions")
+	world.set_building(blocker, "test.footprint", true)
+	_check(not world.can_move(a, b, 0.20) and not world.can_move(b, a, 0.20),
+		"A newly closed adjacent door invalidates all touching diagonal footprints")
+	_compare_sweeps(world, world.spawn_position(), 91)
+	world.set_building(blocker, "test.footprint", false)
+	_check(world.can_move(a, b, 0.20) and world.can_move(b, a, 0.20),
+		"Reopening the door restores the same swept footprint")
+	_compare_sweeps(world, world.spawn_position(), 97)
+	world.clear_building(blocker, "test.footprint")
+	var ramp := _route_cell(world, "highland", 107)
+	_compare_sweeps(world, world.center(ramp), 101)
+	_compare_sweeps(world, world.center(Vector2i(42, 81)), 103)
+
+
+func _compare_sweeps(world: World, anchor: Vector3, seed: int) -> void:
+	var random := RandomNumberGenerator.new()
+	random.seed = seed
+	var radii := [0.0, 0.0828, 0.24, 0.50]
+	for i in 256:
+		var first := anchor + Vector3(random.randf_range(-3.0, 3.0), 0.0, random.randf_range(-3.0, 3.0))
+		var distance := 0.07 if i % 2 == 0 else 1.5
+		var next := first + Vector3(random.randf_range(-distance, distance), 0.0, random.randf_range(-distance, distance))
+		var radius: float = radii[(i >> 1) % radii.size()]
+		var expected := world._move_sweep(first, next)
+		for direction: Vector2i in Layout.DIRECTIONS:
+			if not expected:
+				break
+			var offset := Vector3(direction.x, 0.0, direction.y) * radius
+			expected = world._move_sweep(first + offset, next + offset)
+		_check(world.can_move(first, next, radius) == expected,
+			"Cached footprint matches five exact sweeps for sample %d/%d" % [seed, i])
 
 
 func _check_sight_matches_rays(world: World, origin: Vector3, radius: float, tick: int) -> void:

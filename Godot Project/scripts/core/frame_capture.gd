@@ -28,10 +28,14 @@ var annotations:Array[Dictionary]=[]
 var last_sample_tick:=-1
 var cached_memory:=0.0
 var cached_nodes:=0
+const COMBAT_PHASES := ["forces_us","structures_us","weapons_us","recoveries_us","actors_visual_us","fx_visual_us"]
+var last_totals:=PackedInt64Array()
+var tracked_combat:int=0
 
 func setup(owner_node:Node,destination:String) -> void:
 	host=owner_node
 	target=destination
+	last_totals.resize(COMBAT_PHASES.size())
 	grow_buffers(1500000)
 	RenderingServer.viewport_set_measure_render_time(host.get_viewport().get_viewport_rid(),true)
 	RenderingServer.frame_post_draw.connect(record_drawn_frame)
@@ -82,6 +86,18 @@ func record_drawn_frame() -> void:
 	memory_mb[count]=cached_memory
 	node_count[count]=cached_nodes
 	entities[count]=int(host.run.get("combat_status",{}).get("active",0))
+	if segments[count]==1 and is_instance_valid(host.combat):
+		var combat_id:int=host.combat.get_instance_id()
+		var same_scene:bool=tracked_combat==combat_id
+		var slow:bool=same_scene and count>0 and segments[count-1]==1 and stamps[count]-stamps[count-1]>16670
+		var phase_delta:Dictionary={}
+		for i:int in COMBAT_PHASES.size():
+			var total:int=int(host.combat.metrics.get(COMBAT_PHASES[i],0))
+			if slow: phase_delta[COMBAT_PHASES[i]]=total-last_totals[i]
+			last_totals[i]=total
+		if slow:
+			annotations.append({"time_us":stamps[count],"tick":simulated_ticks[count],"duration_us":stamps[count]-stamps[count-1],"work":phase_delta})
+		tracked_combat=combat_id
 	if segments[count]==1 and simulated_ticks[count]>=last_sample_tick+100 and is_instance_valid(host.combat):
 		last_sample_tick=simulated_ticks[count]
 		annotations.append({"time_us":stamps[count],"tick":last_sample_tick,"map":host.run.get("map_instance_id",""),

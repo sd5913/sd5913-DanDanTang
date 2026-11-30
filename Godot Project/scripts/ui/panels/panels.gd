@@ -30,6 +30,7 @@ var _refresh_force := false
 var _drag_icon: Label
 var _dragging := false
 var _drag_pointer := Vector2.ZERO
+var _press_in_window := false
 var _dialog: FileDialog
 var _confirm: ConfirmationDialog
 var _confirmation: Callable
@@ -126,6 +127,9 @@ func cancel_targeting() -> bool:
 
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		_press_in_window = event.pressed and visible and is_instance_valid(_window) \
+			and _window.get_global_rect().has_point(event.position)
 	if not visible or not is_instance_valid(_dialog) or _dialog.visible or _confirm.visible:
 		return
 	if _dragging and event is InputEventMouse:
@@ -174,6 +178,10 @@ func _rebuild_if_changed() -> void:
 	_queued = false
 	if not visible or _dragging or _active.is_empty() or not is_instance_valid(host):
 		return
+	# Button callbacks run on release. Keep the pressed control alive until
+	# Godot has dispatched that release, even if the world changed meanwhile.
+	if _press_in_window and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		return
 	var signature := _state_signature()
 	if signature == _signature and not _refresh_force:
 		return
@@ -207,9 +215,13 @@ func _state_signature() -> String:
 			view.append(rows)
 			view.append(run.get("weapon_slot", 1))
 		"research":
-			view.append(run.get("research", {}))
+			var research: Dictionary = run.get("research", {})
+			view.append(research)
 			view.append(run.get("stats", {}))
-			view.append(run.get("gold", 0))
+			if phase == "FIELD" and not research.is_empty():
+				for pool: String in Content.POOLS:
+					if research.pools[pool].pending.is_empty():
+						view.append(int(run.gold) >= _growth.research_price(run, pool))
 		"workshop", "collection":
 			view.append(run.get("discovered", {}))
 			view.append(run.get("stats", {}))

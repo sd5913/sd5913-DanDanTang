@@ -148,7 +148,9 @@ func finish(code: int) -> void:
 	if code != 0:
 		printerr("PERFORMANCE_FIXTURE_FAILED ", failure)
 	close_game()
-	await process_frame
+	var audio_deadline := Time.get_ticks_msec() + 250
+	while Time.get_ticks_msec() < audio_deadline:
+		await process_frame
 	quit(code)
 
 

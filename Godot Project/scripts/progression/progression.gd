@@ -2,6 +2,7 @@ extends RefCounted
 
 const Content := preload("res://scripts/progression/progression_content.gd")
 const Pack := preload("res://scripts/inventory/pack_grid.gd")
+const CombatRules := preload("res://scripts/combat/combat_rules.gd")
 
 const CARRIED_LOCATIONS := ["bag", "equipped", "capacity"]
 const KNOWLEDGE_KINDS := ["blueprint", "element", "weapon_part"]
@@ -785,11 +786,17 @@ func _remove_equipment(id: String, run: Dictionary) -> void:
 func _rescale_building(item: Dictionary, run: Dictionary) -> void:
 	if item.kind != "wall" or item.state.get("expedition_id", "") == run.get("expedition_id", ""):
 		return
-	var old_max := maxf(1.0, float(item.state.get("max_hp", 10.0)))
-	var new_max := 10.0 + 10.0 * int(run.stats.wall)
-	item.state.hp = new_max * clampf(float(item.state.get("hp", old_max)) / old_max, 0.0, 1.0)
-	item.state.max_hp = new_max
-	item.state.expedition_id = run.get("expedition_id", "")
+	var state: Dictionary = item.state
+	var base_hp := float(CombatRules.BUILDINGS.wall.hp)
+	var old_max := maxf(1.0, float(state.get("max_hp", base_hp)))
+	var new_max := base_hp + CombatRules.WALL_HP_PER_LEVEL * int(run.stats.wall)
+	var old_high_max := float(state.get("high_max", old_max * CombatRules.HIGHLAND_MULTIPLIER))
+	var new_high_max := new_max * CombatRules.HIGHLAND_MULTIPLIER
+	state.hp = new_max * clampf(float(state.get("hp", old_max)) / old_max, 0.0, 1.0)
+	state.max_hp = new_max
+	state.high_hp = new_high_max * clampf(float(state.get("high_hp", old_high_max)) / maxf(old_high_max, 0.01), 0.0, 1.0)
+	state.high_max = new_high_max
+	state.expedition_id = run.get("expedition_id", "")
 
 
 func _shelter_item(id: String, run: Dictionary, profile: Dictionary) -> Dictionary:

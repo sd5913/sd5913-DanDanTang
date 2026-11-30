@@ -69,7 +69,11 @@ func _run() -> void:
 	if is_instance_valid(game.field_feedback) and is_instance_valid(game.field_feedback.player):
 		game.field_feedback.player.stop()
 	close_game()
-	await create_timer(.08).timeout
+	# Synchronous fixture steps can leave surplus simulation delta on this frame.
+	# The audio playback thread still has to release its last mixed block in real time.
+	var audio_deadline := Time.get_ticks_msec() + 250
+	while Time.get_ticks_msec() < audio_deadline:
+		await process_frame
 	print("NATIVE_ACCEPTANCE checks=", checks, " failures=", failures)
 	quit(1 if failures > 0 else 0)
 
@@ -254,6 +258,8 @@ func screen_targeting() -> void:
 	game.hud.dismiss()
 	await manifest_checks()
 	game.hud.dismiss()
+	await research_click_stability()
+	game.hud.dismiss()
 	if not check(game.has_method("resolve_aim"), "native aim resolver exposes the visible physical camp flag"):
 		return
 	var spawn: Vector3 = game.world.spawn_position()
@@ -282,6 +288,22 @@ func screen_targeting() -> void:
 	advance(30)
 	game.firing = false
 	check(game.run.camp_hp < before, "projected target drives real pistol damage through the open lane")
+	var observer := preload("res://scripts/core/observation.gd").new()
+	observer.setup(game, "")
+	var comparisons := 0
+	var mismatches := 0
+	for pan: Vector3 in [Vector3.ZERO, Vector3(0.18, 0, 0.26), Vector3(-0.31, 0.04, 0.49)]:
+		game.camera.position = player + game.offsets + pan
+		observer.warm_camera_picks()
+		for id: int in game.world.visible_indices():
+			var cell := Vector2i(id % game.world.width, floori(float(id) / game.world.width))
+			var projected: Vector2 = game.camera.unproject_position(game.world.center(cell) + Vector3.UP * .04)
+			var hit: Vector3 = game.world.pick_surface(game.camera.project_ray_origin(projected), game.camera.project_ray_normal(projected))
+			var actual: Vector2i = game.world.cell_at(hit) if hit.is_finite() else Vector2i(-1, -1)
+			comparisons += 1
+			if observer.camera_pick(cell, projected) != actual: mismatches += 1
+	observer.free()
+	check(comparisons > 20 and mismatches == 0, "cached physical cursor targets match every live column across camera motion")
 
 
 func manifest_checks() -> void:
@@ -319,6 +341,65 @@ func manifest_checks() -> void:
 					fire_row.assign([columns[i + 1].text, columns[i + 2].text])
 					break
 	check(fire_row == ["1/4", "2/4"], "collection distinguishes historical sources from two current expedition readings")
+
+
+func research_click_stability() -> void:
+	# The fixture sets wallet values to isolate a research refresh during a click.
+	game.run.gold = 70
+	if not check(not build_near("base").is_empty() and game.perform("research_buy", {"pool": "tower"}).ok,
+		"research click fixture opens a genuinely paid defense choice at a legal base"):
+		return
+	var content := preload("res://scripts/progression/progression_content.gd")
+	var choice_id: String = game.run.research.pools.tower.pending[0].id
+	var stat: String = content.RESEARCH[choice_id].stat
+	var panels: Control = game.hud.panels
+	panels.show_panel("research")
+	await process_frame
+	await process_frame
+	var choice: Button
+	for child: Node in panels.find_children("*", "Button", true, false):
+		if child.text.begins_with(content.label(choice_id) + " "):
+			choice = child
+			break
+	if not check(is_instance_valid(choice) and root.get_visible_rect().has_point(choice.get_global_rect().get_center()),
+		"real paid research Button is visible in the native viewport"):
+		return
+	var instance := choice.get_instance_id()
+	var screen := choice.get_global_rect().get_center()
+	game.run.gold = 1
+	panels.refresh()
+	await process_frame
+	check(is_instance_id_valid(instance), "an earned coin below every price threshold keeps paid controls stable")
+	var down: Array[bool] = []
+	if is_instance_id_valid(instance):
+		choice.button_down.connect(func() -> void: down.append(true))
+	viewport_left(screen, true)
+	check(not down.is_empty(), "native left press actually reaches the paid Button")
+	game.run.gold = 50
+	panels.refresh()
+	await process_frame
+	await process_frame
+	check(is_instance_id_valid(instance), "another pool becoming affordable does not remove the held Button")
+	viewport_left(screen, false)
+	await process_frame
+	check(game.run.stats[stat] == 1 and game.run.research.pools.tower.pending.is_empty(),
+		"native release applies the original paid choice exactly once")
+	var enabled_first_price := 0
+	for child: Node in panels.find_children("*", "Button", true, false):
+		if child.text == "研究 · 50 金" and not child.disabled:
+			enabled_first_price += 1
+	check(enabled_first_price == 2, "after release both newly affordable untouched pools refresh")
+
+
+func viewport_left(screen: Vector2, pressed: bool) -> void:
+	var input := InputEventMouseButton.new()
+	input.position = root.get_screen_transform() * screen
+	input.global_position = input.position
+	input.button_index = MOUSE_BUTTON_LEFT
+	input.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
+	input.pressed = pressed
+	Input.parse_input_event(input)
+	Input.flush_buffered_events()
 
 
 func advance(count: int) -> void:

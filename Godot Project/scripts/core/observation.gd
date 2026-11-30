@@ -7,16 +7,35 @@ var destination:String
 var elapsed:=0.0
 var sequence:=0
 var compact:=false
+var compact_flag:=""
 var writer:int=-1
+var surveyed_cells:Dictionary={}
+var remaining_cells:Array[Vector2i]=[]
+var surveyed_world:int=0
+var surveyed_revision:=-1
+var surveyed_visibility:=-1
+var surveyed_cell:=Vector2i(-1,-1)
+var surveyed_basis:=Basis()
 
 func setup(game:Node,path:String) -> void:
 	host=game
 	destination=path
 	compact="--measure-load" in OS.get_cmdline_user_args()
+	if not compact and host.qa_profile and destination.is_absolute_path():
+		var expected:=destination+".compact"
+		if ("--observation-compact-flag="+expected) in OS.get_cmdline_user_args():
+			compact_flag=expected
+			compact=FileAccess.file_exists(compact_flag)
 
 func _process(delta:float) -> void:
 	if not host: return
 	elapsed+=delta
+	if elapsed>=.25 and not compact_flag.is_empty():
+		compact=FileAccess.file_exists(compact_flag)
+	if not compact and host.phase=="FIELD" and is_instance_valid(host.world):
+		var warming_started:=Time.get_ticks_usec()
+		warm_camera_picks()
+		if host.capture: host.capture.last_observer+=Time.get_ticks_usec()-warming_started
 	if elapsed<.25: return
 	elapsed=0
 	if writer>=0:
@@ -32,6 +51,9 @@ func _process(delta:float) -> void:
 		"paused":host.paused_sim,"profile":host.profile.get("profile_id",""),"writable":host.writable,
 		"viewport":[viewport.x,viewport.y],"window":[window.x,window.y],"buttons":buttons,
 		"message":host.hud.feedback.text,"summary":host.summary,"mode":host.mode}
+	if not compact_flag.is_empty():
+		state.observer_mode="compact" if compact else "full"
+		state.node_count=int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
 	var data:Dictionary=host.run
 	state.run={"seed":data.get("seed"),"tier":data.get("tier"),"map":data.get("map_instance_id",""),
 		"expedition":data.get("expedition_id",""),"gold":data.get("gold",0),"hp":data.get("hp",0)}
@@ -74,12 +96,9 @@ func _process(delta:float) -> void:
 				if not host.world.is_cell_visible(at): continue
 				var here:Vector3=host.world.center(at)
 				var screen:Vector2=host.camera.unproject_position(here+Vector3.UP*.04)
-				var mouse_origin:Vector3=host.camera.project_ray_origin(screen)
-				var mouse_direction:Vector3=host.camera.project_ray_normal(screen)
-				var hit:Vector3=host.world.pick_surface(mouse_origin,mouse_direction)
-				var hit_cell:Vector2i=host.world.cell_at(hit) if hit.is_finite() else Vector2i(-1,-1)
+				var hit_cell:Vector2i=camera_pick(at,screen)
 				var tower:Dictionary=host.combat.structures.check_site("tower",at,r)
-				var base:Dictionary=host.combat.structures.check_site("base",at,r)
+				var base:Dictionary=tower if host.world.cell_kind(at)=="ground" else host.combat.structures.check_site("base",at,r)
 				var structure:Dictionary=host.combat.structures.by_cell.get(at,{})
 				cells.append({"c":[x,z],"h":here.y,"kind":host.world.cell_kind(at),"hp":host.world.soil_hp(at),
 					"walk":host.world.is_walkable(at),"screen":[screen.x,screen.y],"aims_at":[hit_cell.x,hit_cell.y],
@@ -94,6 +113,41 @@ func _process(delta:float) -> void:
 			"selected":[host.selected.x,host.selected.y],"panel":host.hud.panels.visible})
 	writer=WorkerThreadPool.add_task(write_sample.bind(destination,JSON.stringify(state)),false,"Write isolated QA observation")
 	if host.capture: host.capture.last_observer+=Time.get_ticks_usec()-started
+
+# Parallel camera rays through a fixed world point cross the same terrain column as the
+# orthographic camera follows the player. Dynamic occupancy is still queried at publication.
+func warm_camera_picks() -> void:
+	var world_id:int=host.world.get_instance_id()
+	var cell:Vector2i=host.world.cell_at(host.point(host.run.player))
+	var basis:Basis=host.camera.global_transform.basis
+	if world_id!=surveyed_world or host.world.terrain_revision!=surveyed_revision or not surveyed_basis.is_equal_approx(basis):
+		surveyed_cells.clear()
+		surveyed_world=world_id
+		surveyed_revision=host.world.terrain_revision
+		surveyed_basis=basis
+		surveyed_visibility=-1
+	if cell!=surveyed_cell or host.world.visibility_revision!=surveyed_visibility:
+		surveyed_cell=cell
+		surveyed_visibility=host.world.visibility_revision
+		remaining_cells.clear()
+		for z:int in range(cell.y-6,cell.y+7):
+			for x:int in range(cell.x-7,cell.x+8):
+				var at:=Vector2i(x,z)
+				if not surveyed_cells.has(at) and host.world.is_cell_visible(at):
+					remaining_cells.append(at)
+	for i:int in mini(4,remaining_cells.size()):
+		var at:Vector2i=remaining_cells.pop_back()
+		var screen:Vector2=host.camera.unproject_position(host.world.center(at)+Vector3.UP*.04)
+		camera_pick(at,screen)
+
+func camera_pick(at:Vector2i,screen:Vector2) -> Vector2i:
+	if surveyed_cells.has(at): return surveyed_cells[at]
+	var ray:Vector3=host.camera.project_ray_origin(screen)
+	var direction:Vector3=host.camera.project_ray_normal(screen)
+	var hit:Vector3=host.world.pick_surface(ray,direction)
+	var cell:Vector2i=host.world.cell_at(hit) if hit.is_finite() else Vector2i(-1,-1)
+	surveyed_cells[at]=cell
+	return cell
 
 static func write_sample(path:String,contents:String) -> void:
 	var file:=FileAccess.open(path,FileAccess.WRITE)

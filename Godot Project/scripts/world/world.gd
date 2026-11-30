@@ -13,6 +13,10 @@ const TERRAIN_NAMES := ["ground", "soil", "rock", "water"]
 const BLOCK_MOVE := 1
 const BLOCK_RAY := 2
 const PROTECT_SOIL := 4
+const WALK_SINGLE := 1
+const WALK_EAST := 2
+const WALK_SOUTH := 4
+const WALK_SQUARE := 8
 
 @export var render_geometry := true
 var width: int = Layout.WIDTH
@@ -27,9 +31,12 @@ var _presentation: Presentation
 var _kind := PackedByteArray()
 var _soil := PackedFloat64Array()
 # Terrain planes are derived from the same support geometry used for movement.
+var _floor_center := PackedVector3Array()
+var _floor_height := PackedFloat64Array()
 var _column_top := PackedFloat64Array()
 var _slope_gradient := PackedVector2Array()
 var _edges := PackedInt32Array()
+var _walk_masks := PackedByteArray()
 var _region := PackedInt32Array()
 var _flags := PackedByteArray()
 var _building_ids: Dictionary = {}
@@ -71,9 +78,16 @@ func _install(layout: Layout, soil_changes: Dictionary) -> void:
 		_soil[id] = soil_changes[id]
 		if _soil[id] == 0.0:
 			_kind[id] = Layout.Terrain.GROUND
+	_floor_center.resize(Layout.SIZE)
+	_floor_height.resize(Layout.SIZE)
 	_column_top.resize(Layout.SIZE)
-	for id in Layout.SIZE:
-		_column_top[id] = _support(id, 0.5, 0.5) + _terrain_rise(id)
+	for row in height:
+		for col in width:
+			var id := row * width + col
+			var floor_y := _support(id, 0.5, 0.5)
+			_floor_center[id] = Vector3(col + 0.5, floor_y, row + 0.5)
+			_floor_height[id] = floor_y
+			_column_top[id] = floor_y + _terrain_rise(id)
 	_slope_gradient.resize(Layout.Slope.size())
 	for slope in _slope_gradient.size():
 		var zero := Layout.support_height(0, slope, 0.0, 0.0)
@@ -86,6 +100,9 @@ func _install(layout: Layout, soil_changes: Dictionary) -> void:
 	_landing = Layout.INVALID
 	_consumed.clear()
 	_setup_edges()
+	_walk_masks.resize(Layout.SIZE)
+	for id in Layout.SIZE:
+		_update_walk_mask(id)
 	_setup_regions()
 	_navigation.configure(_edges, _kind, _soil)
 	_explored.resize(Layout.SIZE)
@@ -150,19 +167,20 @@ func cell_at(pos: Vector3) -> Vector2i:
 
 
 func center(cell: Vector2i) -> Vector3:
-	if not inside(cell):
-		return Vector3.INF
-	var id := Layout.index(cell)
-	var y := Layout.support_height(_layout.level[id], _layout.slopes[id], 0.5, 0.5)
-	return Vector3(cell.x + 0.5, y, cell.y + 0.5)
+	return _floor_center[cell.y * width + cell.x] if Layout.inside(cell) else Vector3.INF
 
 
 func height_at(pos: Vector3) -> float:
-	var cell := cell_at(pos)
-	if not inside(cell):
+	return height_at_cell(cell_at(pos), pos)
+
+
+func height_at_cell(cell: Vector2i, pos: Vector3) -> float:
+	if not Layout.inside(cell):
 		return 0.0
-	var id := Layout.index(cell)
-	return Layout.support_height(_layout.level[id], _layout.slopes[id], pos.x - cell.x, pos.z - cell.y)
+	var id := cell.y * width + cell.x
+	if _layout.slopes[id] == Layout.Slope.FLAT:
+		return _floor_height[id]
+	return _support(id, pos.x - cell.x, pos.z - cell.y)
 
 
 func surface_center(cell: Vector2i) -> Vector3:
@@ -231,14 +249,57 @@ func same_platform(a: Vector2i, b: Vector2i) -> bool:
 
 
 func is_walkable(cell: Vector2i) -> bool:
-	return inside(cell) and _walkable(Layout.index(cell))
+	return Layout.inside(cell) and (_walk_masks[cell.y * width + cell.x] & WALK_SINGLE) != 0
 
 
-func _walkable(id: int) -> bool:
+func _terrain_open(id: int) -> bool:
 	return _kind[id] == Layout.Terrain.GROUND and (_flags[id] & BLOCK_MOVE) == 0
 
 
+func _update_walk_mask(id: int) -> void:
+	if not _terrain_open(id):
+		_walk_masks[id] = 0
+		return
+	var flags := WALK_SINGLE
+	var east := _edges[id * 4 + 1]
+	var south := _edges[id * 4 + 2]
+	if east >= 0 and _terrain_open(east):
+		flags |= WALK_EAST
+	if south >= 0 and _terrain_open(south):
+		flags |= WALK_SOUTH
+	if (flags & (WALK_EAST | WALK_SOUTH)) == (WALK_EAST | WALK_SOUTH):
+		var corner := _edges[east * 4 + 2]
+		if corner >= 0 and corner == _edges[south * 4 + 1] and _terrain_open(corner):
+			flags |= WALK_SQUARE
+	_walk_masks[id] = flags
+
+
+func _refresh_walk_masks(cell: Vector2i) -> void:
+	var id := cell.y * width + cell.x
+	_update_walk_mask(id)
+	if cell.x > 0:
+		_update_walk_mask(id - 1)
+	if cell.y > 0:
+		_update_walk_mask(id - width)
+		if cell.x > 0:
+			_update_walk_mask(id - width - 1)
+
+
 func can_move(from_pos: Vector3, to_pos: Vector3, radius: float = 0.0) -> bool:
+	if not from_pos.is_finite() or not to_pos.is_finite() or is_nan(radius) or radius == INF:
+		return false
+	var margin := Vector2.ONE * maxf(radius, 0.0)
+	var lower := Vector2(minf(from_pos.x, to_pos.x), minf(from_pos.z, to_pos.z)) - margin
+	var upper := Vector2(maxf(from_pos.x, to_pos.x), maxf(from_pos.z, to_pos.z)) + margin
+	var first := Vector2i(floori(lower.x), floori(lower.y))
+	var last := Vector2i(floori(upper.x), floori(upper.y))
+	var size := last - first
+	# When every footprint cell and both routes around a corner are open,
+	# all five sweeps are clear. At a boundary, trace the actual paths.
+	if size.x <= 1 and size.y <= 1 and Layout.inside(first) and Layout.inside(last):
+		var shape := 1 << (size.x + size.y * 2)
+		if (_walk_masks[first.y * width + first.x] & shape) != 0:
+			return true
 	if not _move_sweep(from_pos, to_pos):
 		return false
 	if radius <= 0.0:
@@ -402,11 +463,14 @@ func set_building(cell: Vector2i, id: String, blocks_move: bool = false, blocks_
 	if existing == id and _flags[slot] == flags:
 		return
 	var ray_changed := ((_flags[slot] ^ flags) & BLOCK_RAY) != 0
+	var movement_changed := ((_flags[slot] ^ flags) & BLOCK_MOVE) != 0
 	_building_ids[slot] = id
 	_flags[slot] = flags
 	terrain_revision += 1
 	if ray_changed:
 		_invalidate_sight_at(cell)
+	if movement_changed:
+		_refresh_walk_masks(cell)
 	_navigation.change_cell(slot, _kind[slot], _soil[slot], blocks_move)
 
 
@@ -417,11 +481,14 @@ func clear_building(cell: Vector2i, id: String) -> void:
 	if _building_ids.get(slot) != id:
 		return
 	var was_opaque := (_flags[slot] & BLOCK_RAY) != 0
+	var was_blocked := (_flags[slot] & BLOCK_MOVE) != 0
 	_building_ids.erase(slot)
 	_flags[slot] = 0
 	terrain_revision += 1
 	if was_opaque:
 		_invalidate_sight_at(cell)
+	if was_blocked:
+		_refresh_walk_masks(cell)
 	_navigation.change_cell(slot, _kind[slot], _soil[slot], false)
 
 
@@ -496,9 +563,10 @@ func dig(cell: Vector2i, amount: float, source: String) -> Dictionary:
 	if remaining == 0.0:
 		var grade := _layout.grade[id]
 		_kind[id] = Layout.Terrain.GROUND
-		_column_top[id] = _support(id, 0.5, 0.5)
+		_column_top[id] = _floor_height[id]
 		terrain_revision += 1
 		_invalidate_sight_at(cell)
+		_refresh_walk_masks(cell)
 		result.destroyed = true
 		result.new_support = "ground"
 		result.reward = Layout.SOIL_REWARD[grade] if is_player else 0
