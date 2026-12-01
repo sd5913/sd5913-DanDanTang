@@ -496,23 +496,41 @@ func fire_ray(shot: Dictionary, rule: Dictionary, run: Dictionary) -> void:
 			fraction = touch
 			target = "camp"
 	var impact := from.lerp(to, fraction)
+	var impact_cue := ""
 	if target == "camp":
 		shot["hit_visible"] = world.is_cell_visible(forces.camp["cell"])
 		forces.damage_camp(float(rule["damage"]), pivot, run)
 		shot["kind"] = "camp"
+		if shot["hit_visible"]:
+			impact_cue = "camp"
 	elif not target.is_empty():
 		var unit: Dictionary = forces.units[target]
 		shot["hit_visible"] = world.is_position_visible(unit["position"])
 		forces.damage_enemy(target, float(rule["damage"]), "player", pivot, run)
 		shot["kind"] = "enemy"
 		shot["killed"] = not forces.units.has(target)
+		if shot["hit_visible"]:
+			impact_cue = "kill" if shot["killed"] else "body_hit"
 	elif terrain.get("kind") == "soil":
 		var cell: Vector2i = terrain["cell"]
 		var soil := float(rule["soil"]) + level(run, "mining") + structures.mining_support(cell, pivot)
-		var result := damage_soil(cell, soil, "player", run, impact.lerp(from, 0.006))
+		var result := damage_soil(cell, soil, "player", run, true)
 		shot["soil_damaged"] = result.get("ok", false)
 		shot["soil_destroyed"] = result.get("destroyed", false)
+		if world.is_cell_visible(cell):
+			if shot["soil_damaged"]:
+				impact_cue = "soil_break" if shot["soil_destroyed"] else "soil"
+			elif result.get("reason") == "tower_foundation":
+				impact_cue = "wall"
+	elif not terrain.is_empty() and world.is_cell_visible(terrain["cell"]):
+		if terrain["kind"] == "rock":
+			impact_cue = "rock"
+		elif terrain["kind"] == "building":
+			impact_cue = "wall"
+		elif terrain["kind"] in ["ground", "water"]:
+			impact_cue = "ground"
 	shot["impact"] = impact
+	shot["impact_cue"] = impact_cue if world.is_position_visible(impact) else ""
 	shot["hit_id"] = target
 	shot["blocked"] = shot["blocked"] and target.is_empty()
 	shot["impact_usec"] = Time.get_ticks_usec()
@@ -531,7 +549,7 @@ func soil_shot_preview(cell: Vector2i, run: Dictionary) -> Dictionary:
 	return {"hp": hp, "damage": damage, "shots": ceili(hp / damage)}
 
 
-func damage_soil(cell: Vector2i, amount: float, source: String, run: Dictionary, hit := Vector3.INF) -> Dictionary:
+func damage_soil(cell: Vector2i, amount: float, source: String, run: Dictionary, from_player_shot := false) -> Dictionary:
 	var player_source := source in ["player", "explosive"]
 	var danger: int = int(world.soil_grade(cell)) if player_source else 0
 	var previous_hp: float = world.soil_hp(cell) if profile_timing else 0.0
@@ -550,14 +568,15 @@ func damage_soil(cell: Vector2i, amount: float, source: String, run: Dictionary,
 			record_first_metric_tick(source + "_first_soil_destroyed_tick")
 	if destroyed:
 		record_metric("soil_destroyed")
-		visuals.soil_feedback(cell, point + Vector3.UP * 0.12, tick, true)
+		if not from_player_shot:
+			visuals.soil_feedback(cell, point + Vector3.UP * 0.12, tick, true)
 		structures.invalidate_terrain()
 		if player_source:
 			credit(run, float(result.get("reward", 0)) + level(run, "mining_reward"), "mining")
 			if roll_drop() < 0.035:
 				drop_fragment(run, point, "form.blueprint", "soil.%d.%d" % [cell.x, cell.y], danger)
-	elif source == "player":
-		visuals.soil_feedback(cell, hit if hit.is_finite() else point + Vector3.UP * 0.4, tick, false)
+	elif source == "player" and not from_player_shot:
+		visuals.soil_feedback(cell, point + Vector3.UP * 0.4, tick, false)
 	if source == "player":
 		player_soil_hit.emit(cell, destroyed)
 	return result

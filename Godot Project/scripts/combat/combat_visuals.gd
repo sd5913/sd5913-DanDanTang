@@ -13,12 +13,23 @@ const TOWER_COLORS := {"form.basic": Color("76b8b3"), "form.shotgun": Color("cf9
 	"form.lookout": Color("9cad71"), "form.gatling": Color("9bd2d5"), "form.sniper": Color("927bb2")}
 const ELEMENT_COLORS := {"gold": Color("e9b958"), "wood": Color("79c889"), "water": Color("55c9df"), "fire": Color("e87d5b"), "earth": Color("a88766")}
 const MAX_FX := 72
+const MAX_DIRECT_IMPACTS := 4
 const SCUFF_LIMIT := 54
 const MAX_TEXT := 18
 const MAX_FX_SIZE := 0.38
 const PROJECTILE_LIMIT := Rules.LIVING_LIMIT * 4
 const FALL_LIMIT := Rules.LIVING_LIMIT * 2
-const PLAYER_REACTION_TICKS := 8
+const PLAYER_REACTION_TICKS := 20
+const PLAYER_REACTION_HOLD := 5
+const PLAYER_REACTION_TRAVEL := 0.04
+const PLAYER_REACTION_COMPRESSION := 0.36
+const PLAYER_REACTION_TILT := 0.20
+const PLAYER_REACTION_TINT := Color(2.06, 1.83, 1.52)
+const BODY_IMPACT_TICKS := 18
+const BODY_IMPACT_FRAMES := ["body_hit", "body_hit_spread", "body_hit_tail"]
+const BODY_IMPACT_INK := Color("38241d")
+const REDUCED_IMPACT_TINT := Color("ada397")
+const IMPACT_TICKS := {"soil": 12, "soil_break": 21, "rock": 8, "wall": 8, "camp": 9, "ground": 8}
 const FLASH_LENGTH := 0.15
 const BOLT_TINT := Color("fb7772")
 const BLAST_TINT := Color("f4ba66")
@@ -45,9 +56,9 @@ class EnemyAppearance:
 	var windup_ticks: float
 	var raised_windup: bool
 	var scouting_height: float
-	var origins := PackedVector3Array()
+	var reaction_scale: float
+	var poses: Array[Transform3D] = []
 	var colors := PackedColorArray()
-	var reactions := PackedFloat32Array()
 	var count := 0
 	var previous_count := 0
 
@@ -82,6 +93,7 @@ var materials: Dictionary = {}
 var structure_models: Dictionary = {}
 var floaters: Dictionary = {}
 var effects: Array[Dictionary] = []
+var direct_impact_count := 0
 var bolt_batch: MultiMesh
 var blast_batch: MultiMesh
 var bolt_basis := Basis(Vector3.UP, PI / 4.0).scaled(Vector3.ONE * 0.085)
@@ -92,6 +104,7 @@ var box: BoxMesh
 var ring: TorusMesh
 var rubble: ArrayMesh
 var flash: ArrayMesh
+var impact_meshes: Dictionary = {}
 var fall_marks: MultiMesh
 var fall_positions := PackedVector3Array()
 var fall_radii := PackedFloat32Array()
@@ -138,9 +151,9 @@ func setup(owner) -> void:
 		appearance.windup_ticks = float(spec["windup"])
 		appearance.raised_windup = role not in ["boss", "demon"]
 		appearance.scouting_height = height + 0.12
+		appearance.reaction_scale = 0.5 if role in ["heavy", "boss", "demon"] else 1.0
 		appearance.colors.resize(Rules.LIVING_LIMIT)
-		appearance.origins.resize(Rules.LIVING_LIMIT)
-		appearance.reactions.resize(Rules.LIVING_LIMIT)
+		appearance.poses.resize(Rules.LIVING_LIMIT)
 		enemy_appearances[role] = appearance
 		appearance_list.append(appearance)
 	state_mesh = make_batch(ring)
@@ -149,6 +162,17 @@ func setup(owner) -> void:
 	scout_badges = badges.multimesh
 	rubble = rubble_model()
 	flash = flash_model()
+	impact_meshes = {
+		"body_hit": body_impact_model(0),
+		"body_hit_spread": body_impact_model(1),
+		"body_hit_tail": body_impact_model(2),
+		"body_hit_matte": matte_body_impact_model(),
+		"soil": soil_impact_model(false),
+		"soil_break": soil_impact_model(true),
+		"rock": spark_impact_model(Color("e7d5ba"), Color("a9c3ce"), 1.0, 0.91, 0.08),
+		"wall": spark_impact_model(Color("eed6a8"), Color("d4ad74"), 0.68, 1.24, -0.41),
+		"camp": spark_impact_model(Color("ebbb81"), Color("bc835a"), 1.12, 0.72, 0.57),
+	}
 	fall_marks = make_batch(fall_model(), FALL_LIMIT).multimesh
 	fall_positions.resize(FALL_LIMIT)
 	fall_radii.resize(FALL_LIMIT)
@@ -252,6 +276,10 @@ func prepare_effects(scene_markers: Array[MeshInstance3D] = []) -> void:
 	prewarm_effect(preview, box, material(Color("ffe2a4")), Vector3(1.54, 0.58, 0))
 	prewarm_effect(preview, rubble, material(Color.WHITE, true), Vector3(-1.05, 0.58, 0))
 	prewarm_effect(preview, flash, material(Color.WHITE, true), Vector3(-1.54, 0.58, 0))
+	var impact_preview_x := -2.0
+	for mesh: ArrayMesh in impact_meshes.values():
+		prewarm_effect(preview, mesh, material(Color.WHITE, true), Vector3(impact_preview_x, 0.94, 0))
+		impact_preview_x += 0.5
 	# A regular mesh does not exercise the Compatibility instancing variant.
 	prewarm_batch(preview, bolt_batch, material(BOLT_TINT), Vector3(-1.48, -0.56, 0))
 	prewarm_batch(preview, blast_batch, material(BLAST_TINT), Vector3(-0.78, -0.56, 0))
@@ -420,7 +448,9 @@ func render_living() -> void:
 		appearance.count = 0
 	var tick: int = game.tick
 	for id: String in player_reactions.keys():
-		if int(player_reactions[id]) <= tick:
+		var unit: Variant = forces.units.get(id)
+		if int(player_reactions[id]["until"]) <= tick or unit == null \
+				or not field_visible(unit["position"]) or (unit["kind"] == "boss" and is_winding_up(unit)):
 			player_reactions.erase(id)
 	var low_flash: bool = game.reduce_flash()
 	var lookout_active := not structures.lookout_fields.is_empty()
@@ -449,27 +479,38 @@ func render_living() -> void:
 			if not low_flash:
 				tint = sleeping_windup_tint if unit["sleeping"] else appearance.windup_tint
 		var index := appearance.count
-		var origin := point + offset
-		var reaction := 0.0
+		var pose := Transform3D(appearance.basis, point + offset)
 		if not player_reactions.is_empty():
-			reaction = maxf(0.0, float(int(player_reactions.get(unit["id"], tick)) - tick) / PLAYER_REACTION_TICKS)
-		if index >= appearance.previous_count or appearance.origins[index] != origin or appearance.reactions[index] != reaction:
-			var basis := appearance.basis
-			if reaction > 0.0:
-				basis = basis.scaled(Vector3(1.0 + reaction * 0.10, 1.0 - reaction * 0.14, 1.0 + reaction * 0.10))
-			appearance.mesh.set_instance_transform(index, Transform3D(basis, origin))
-			appearance.origins[index] = origin
-			appearance.reactions[index] = reaction
+			var reaction: Variant = player_reactions.get(unit["id"])
+			if reaction != null:
+				var direction: Vector3 = reaction["direction"]
+				var elapsed := tick - int(reaction["start"])
+				var release := float(elapsed - PLAYER_REACTION_HOLD) / (PLAYER_REACTION_TICKS - PLAYER_REACTION_HOLD)
+				var recoil := lerpf(1.0, -0.23, smoothstep(0.0, 0.63, release)) * (1.0 - smoothstep(0.63, 1.0, release))
+				var strength := appearance.reaction_scale * recoil
+				var compression := direction * (strength * PLAYER_REACTION_COMPRESSION)
+				var squeeze := Basis(Vector3.RIGHT - compression * direction.x,
+					Vector3.UP - compression * direction.y, Vector3.BACK - compression * direction.z)
+				var tilt := Basis.from_euler(Vector3.UP.cross(direction) * (strength * PLAYER_REACTION_TILT))
+				pose.basis = tilt * squeeze * pose.basis
+				pose.origin += direction * (strength * PLAYER_REACTION_TRAVEL)
+				if not low_flash and not is_winding_up(unit):
+					# The instance color multiplies the model's baked vertex colors.
+					var brightness := 0.57 + appearance.reaction_scale * 0.25
+					tint = tint.lerp(PLAYER_REACTION_TINT, maxf(0.0, recoil) * brightness)
+		if index >= appearance.previous_count or appearance.poses[index] != pose:
+			appearance.mesh.set_instance_transform(index, pose)
+			appearance.poses[index] = pose
 		if index >= appearance.previous_count or appearance.colors[index] != tint:
 			appearance.mesh.set_instance_color(index, tint)
 			appearance.colors[index] = tint
 		appearance.count += 1
 		var mark := status_color(unit, tick, swing, point, lookout_active)
 		if mark.a > 0.01 and ring_count < Rules.LIVING_LIMIT:
-			var pose := Transform3D(appearance.ring_basis, point + Vector3.UP * 0.045)
-			if ring_count >= previous_ring_count or ring_transforms[ring_count] != pose:
-				rings.set_instance_transform(ring_count, pose)
-				ring_transforms[ring_count] = pose
+			var ring_pose := Transform3D(appearance.ring_basis, point + Vector3.UP * 0.045)
+			if ring_count >= previous_ring_count or ring_transforms[ring_count] != ring_pose:
+				rings.set_instance_transform(ring_count, ring_pose)
+				ring_transforms[ring_count] = ring_pose
 			if ring_count >= previous_ring_count or ring_colors[ring_count] != mark:
 				rings.set_instance_color(ring_count, mark)
 				ring_colors[ring_count] = mark
@@ -784,6 +825,78 @@ func flash_model() -> ArrayMesh:
 	return model.mesh()
 
 
+func soil_impact_model(destroyed: bool) -> ArrayMesh:
+	var model := Art.Geometry.new()
+	model.block(Vector3(0.0, 0.023, 0.036), Vector3(0.15, 0.09, 0.088), Color("bd9269"), 0.25, 0.68)
+	model.block(Vector3(-0.083, 0.050, 0.095), Vector3(0.051, 0.048, 0.060), Color("d9b183"), 0.18)
+	model.block(Vector3(0.071, 0.009, 0.127), Vector3(0.046, 0.041, 0.049), Color("9f724f"), 0.20)
+	model.block(Vector3(0.019, 0.091, 0.153), Vector3(0.035, 0.040, 0.048), Color("e2bf92"), 0.18)
+	if destroyed:
+		model.block(Vector3(0.032, 0.040, 0.067), Vector3(0.22, 0.13, 0.14), Color("cfaa80"), 0.22, 0.75)
+		model.block(Vector3(-0.160, 0.082, 0.151), Vector3(0.068, 0.050, 0.071), Color("a87955"), 0.16)
+		model.block(Vector3(0.155, 0.046, 0.183), Vector3(0.060, 0.064, 0.055), Color("d9ac77"), 0.18)
+		model.block(Vector3(-0.054, 0.126, 0.225), Vector3(0.062, 0.047, 0.050), Color("e0bd90"), 0.18)
+		model.block(Vector3(0.028, -0.043, 0.214), Vector3(0.051, 0.038, 0.054), Color("ab815c"), 0.15)
+	return model.mesh()
+
+
+func spark_impact_model(core: Color, edge: Color, width: float, length: float, angle: float) -> ArrayMesh:
+	var model := Art.Geometry.new()
+	var basis := Basis(Vector3.BACK, angle).scaled_local(Vector3(width, width, length))
+	model.tube(Vector3.ZERO, basis * Vector3(0.021, 0.021, 0.160), 0.019, core, 4, 0.08)
+	for tip: Vector3 in [Vector3(-0.128, 0.065, 0.13), Vector3(0.093, -0.042, 0.17), Vector3(0.012, 0.112, 0.094)]:
+		var end := basis * tip
+		model.tube(end * 0.29, end, 0.011, edge, 4, 0.13)
+	return model.mesh()
+
+
+func body_impact_model(frame: int) -> ArrayMesh:
+	var model := Art.Geometry.new()
+	var core_size: float = [1.0, 0.90, 0.58][frame]
+	var spread: float = [1.0, 1.23, 1.34][frame]
+	var chip_size: float = [1.0, 0.92, 0.56][frame]
+	var bright := Color(1.23, 1.19, 1.10)
+	if frame == 2:
+		bright = Color("f3bd84")
+	body_impact_chip(model, Vector2(-0.015, 0.0), 0.0, Vector2(0.35, 0.235) * core_size, Color("f59f50"))
+	body_impact_facet(model, Vector2(-0.025, 0.0), Vector2(0.236, 0.0) * core_size, Vector2(0.0, 0.151) * core_size,
+		0.012, bright)
+	# The three fragments separate as the central contact collapses.
+	var drop := Vector2(0.0, -0.034 * frame)
+	body_impact_chip(model, Vector2(0.219, 0.153) * spread + drop, 0.51 + frame * 0.09,
+		Vector2(0.309, 0.077) * chip_size, Color("ffd497"))
+	body_impact_chip(model, Vector2(0.290, 0.027) * spread + drop, 0.07 + frame * 0.06,
+		Vector2(0.374, 0.085) * chip_size, bright)
+	body_impact_chip(model, Vector2(0.228, -0.130) * spread + drop, -0.43 - frame * 0.08,
+		Vector2(0.289, 0.079) * chip_size, Color("ed9c55"))
+	return model.mesh()
+
+
+func matte_body_impact_model() -> ArrayMesh:
+	var model := Art.Geometry.new()
+	body_impact_chip(model, Vector2(-0.015, 0.0), 0.0, Vector2(0.29, 0.19), Color("bf855d"))
+	body_impact_facet(model, Vector2(-0.025, 0.0), Vector2(0.137, 0.0), Vector2(0.0, 0.076),
+		0.012, Color("dbad82"))
+	return model.mesh()
+
+
+func body_impact_chip(model: Art.Geometry, center: Vector2, angle: float, size: Vector2, fill: Color) -> void:
+	var direction := Vector2.from_angle(angle)
+	var along := direction * size.x
+	var across := Vector2(-direction.y, direction.x) * size.y
+	body_impact_facet(model, center, along, across, 0.0, BODY_IMPACT_INK)
+	body_impact_facet(model, center, along * 0.71, across * 0.65, 0.006, fill)
+
+
+func body_impact_facet(model: Art.Geometry, center: Vector2, along: Vector2, across: Vector2, depth: float, tint: Color) -> void:
+	var tail := center - along * 0.45
+	var crest := center - along * 0.11 + across * 0.50
+	var tip := center + along * 0.55
+	var lip := center + along * 0.03 - across * 0.50
+	model.quad(Vector3(tail.x, tail.y, depth), Vector3(crest.x, crest.y, depth),
+		Vector3(tip.x, tip.y, depth), Vector3(lip.x, lip.y, depth), tint)
+
+
 func fall_model() -> ArrayMesh:
 	var model := Art.Geometry.new()
 	model.block(Vector3(0, 0, -0.32), Vector3(0.49, 0.031, 0.087), Color("f1c590"), 0.18)
@@ -805,30 +918,137 @@ func shot(event: Dictionary) -> void:
 	var shown_impact: Vector3 = impact if contact_visible else event["end"]
 	if body_hit and not contact_visible and terrain_visible:
 		shown_impact = terrain["position"]
+	event["impact_fx_queued"] = false
+	event["reaction_queued"] = false
+	var cue := String(event.get("impact_cue", ""))
+	var id: String = event["hit_id"]
+	var direction: Vector3 = event["direction"]
+	if cue == "body_hit" and contact_visible and field_visible(impact) and not direction.is_zero_approx():
+		var unit: Dictionary = forces.units.get(id, {})
+		if not unit.is_empty() and field_visible(unit["position"]):
+			var heading := direction.normalized()
+			event["reaction_queued"] = start_player_reaction(unit, heading, tick)
+			event["impact_fx_queued"] = body_impact(unit, impact, heading, tick)
+	elif cue == "kill":
+		player_reactions.erase(id)
+		for index in effects.size():
+			if effects[index].get("body_id", "") == id:
+				remove_effect(index)
+				break
 	event["flash_queued"] = muzzle_flash(from, shown_impact, tick, 0.66 if smg else 1.0, 4 if smg else 6)
 	event["tracer_queued"] = tracer(from, shown_impact, Color("fff4c9") if smg else Color("ffc97b"), tick, 5 if smg else 7, 0.019 if smg else 0.031)
-	if event["kind"] == "enemy":
-		if event.get("hit_visible", false) and not event.get("killed", false):
-			player_reactions[event["hit_id"]] = tick + PLAYER_REACTION_TICKS
-			sound_requested.emit("body_hit")
+	if IMPACT_TICKS.has(cue):
+		var cell: Vector2i = forces.camp["cell"] if cue == "camp" else terrain.get("cell", Rules.NO_CELL)
+		event["impact_fx_queued"] = surface_impact(cue, impact, direction, cell, tick)
+
+
+func is_winding_up(unit: Dictionary) -> bool:
+	return unit["phase"] == "charge" or not unit["swing"].is_empty()
+
+
+func start_player_reaction(unit: Dictionary, direction: Vector3, tick: int) -> bool:
+	if unit["kind"] == "boss" and is_winding_up(unit):
+		return false
+	player_reactions[unit["id"]] = {"direction": direction, "start": tick, "until": tick + PLAYER_REACTION_TICKS}
+	return true
+
+
+func body_impact(unit: Dictionary, point: Vector3, direction: Vector3, tick: int) -> bool:
+	var direct_full := direct_impact_count >= MAX_DIRECT_IMPACTS
+	var pool_full := effects.size() >= MAX_FX
+	var replacement := -1
+	for index in effects.size():
+		var active := effects[index]
+		if active.get("body_id", "") == unit["id"]:
+			replacement = index
+			break
+		var replace_direct := (direct_full or pool_full) and active.has("impact_cue")
+		var replace_tower := pool_full and not direct_full and active.has("tower_shot")
+		if replacement < 0 and (replace_direct or replace_tower):
+			replacement = index
+	if replacement >= 0:
+		remove_effect(replacement)
+	elif direct_full or pool_full:
+		return false
+	var at: Vector3 = unit["position"]
+	var node := take_effect(impact_meshes["body_hit"], Color.WHITE, true)
+	var effect := {"node": node, "impact_cue": "body_hit", "origin": point, "start": tick,
+		"until": tick + BODY_IMPACT_TICKS, "body_id": unit["id"], "body_offset": point - at, "direction": direction}
+	place_body_impact(effect, point, unit, tick)
+	effects.append(effect)
+	direct_impact_count += 1
+	return true
+
+
+func place_body_impact(effect: Dictionary, point: Vector3, unit: Dictionary, tick: int) -> void:
+	var node: MeshInstance3D = effect["node"]
+	var matte: bool = game.reduce_flash() or (unit["kind"] == "boss" and is_winding_up(unit))
+	var elapsed := tick - int(effect["start"])
+	var frame := mini(BODY_IMPACT_FRAMES.size() - 1, elapsed * BODY_IMPACT_FRAMES.size() / BODY_IMPACT_TICKS)
+	var mesh: Mesh = impact_meshes["body_hit_matte" if matte else BODY_IMPACT_FRAMES[frame]]
+	if node.mesh != mesh:
+		node.mesh = mesh
+	var camera := get_viewport().get_camera_3d()
+	var view := camera.global_transform.basis if camera else Basis.IDENTITY
+	var direction: Vector3 = effect["direction"]
+	var angle := Vector2(direction.dot(view.x), direction.dot(view.y)).angle()
+	var spec: Dictionary = Rules.ENEMIES[unit["kind"]]
+	var radius := float(spec["radius"])
+	if camera:
+		# Keep the ray contact's screen position while clearing the actor's own depth.
+		var top: Vector3 = unit["position"] + Vector3.UP * float(spec["height"])
+		var front := (top - point).dot(view.z) + radius * Vector2(view.z.x, view.z.z).length()
+		point += view.z * maxf(0.014, front + 0.014)
+	var size := 0.86 + radius * 1.15
+	if not matte:
+		var age := float(elapsed) / BODY_IMPACT_TICKS
+		size = (0.78 + radius * 1.30) * lerpf(0.94, 1.07, smoothstep(0.0, 0.34, age)) * lerpf(1.0, 0.77, smoothstep(0.68, 1.0, age))
+	node.transform = Transform3D((view * Basis(Vector3.BACK, angle)).scaled_local(Vector3.ONE * size), point)
+
+
+func surface_impact(cue: String, point: Vector3, direction: Vector3, cell: Vector2i, tick: int) -> bool:
+	if direct_impact_count >= MAX_DIRECT_IMPACTS or effects.size() >= MAX_FX:
+		return false
+	if not field_visible(point) or not world.is_cell_visible(cell):
+		return false
+	var contact := point - direction * 0.006
+	var pose: Transform3D
+	if cue == "ground":
+		pose = Transform3D(Basis.from_scale(Vector3(0.22, 0.0495, 0.22)), contact + Vector3.UP * 0.055)
+	else:
+		var up := Vector3.BACK if absf(direction.y) > 0.94 else Vector3.UP
+		pose = Transform3D(Basis.looking_at(direction, up), contact)
+	var node := take_effect(impact_meshes.get(cue, ring), Color.WHITE, cue != "ground")
+	var effect := {"node": node, "impact_cue": cue, "impact_pose": pose, "origin": point,
+		"visibility_cell": cell, "start": tick, "until": tick + int(IMPACT_TICKS[cue])}
+	place_surface_impact(effect, tick)
+	effects.append(effect)
+	direct_impact_count += 1
+	if cue in ["soil", "soil_break"]:
+		record_first_render("first_visible_debris_tick")
+	elif cue == "ground":
+		record_first_render("first_visible_pulse_tick")
+	return true
+
+
+func place_surface_impact(effect: Dictionary, tick: int) -> void:
+	var node: MeshInstance3D = effect["node"]
+	var pose: Transform3D = effect["impact_pose"]
+	var reduced: bool = game.reduce_flash()
+	if effect["impact_cue"] == "ground":
+		node.material_override = material(Color("a29282") if reduced else Color("c1a082"))
+		if reduced:
+			pose.basis = pose.basis.scaled_local(Vector3.ONE * 0.82)
+		node.transform = pose
 		return
-	var contact := impact.move_toward(from, 0.006)
-	if not contact_visible or not field_visible(contact):
-		return
-	match event["kind"]:
-		"soil":
-			if not event.get("soil_damaged", false):
-				sound_requested.emit("soil")
-				scuff(contact, tick, 0.23, 9, Color.WHITE)
-		"rock":
-			sound_requested.emit("rock")
-			scuff(contact, tick, 0.20, 10, Color("c0c8cd"))
-		"building", "camp":
-			sound_requested.emit("wall")
-			scuff(contact, tick, 0.22, 10, Color("c9c7b3"))
-		"ground", "water":
-			sound_requested.emit("ground")
-			pulse(contact, 0.11, Color("c1a082"), tick, 8)
+	var progress := float(tick - int(effect["start"])) / float(int(effect["until"]) - int(effect["start"]))
+	var spread := lerpf(0.78, 1.13, minf(progress * 3.0, 1.0)) * lerpf(1.0, 0.22, progress * progress)
+	if reduced:
+		spread *= 0.82
+	node.material_override = material(REDUCED_IMPACT_TINT if reduced else Color.WHITE, true)
+	pose.origin += pose.basis.z * (0.035 * progress)
+	pose.basis = pose.basis.scaled_local(Vector3(spread, spread * lerpf(1.0, 0.44, progress), spread))
+	node.transform = pose
 
 
 func tower_shot(id: String, from: Vector3, to: Vector3, tick: int) -> void:
@@ -837,8 +1057,10 @@ func tower_shot(id: String, from: Vector3, to: Vector3, tick: int) -> void:
 		if turret != null and turret.global_position.distance_squared_to(to) > 0.001:
 			var direction := turret.global_position.direction_to(to)
 			turret.look_at(to, Vector3.BACK if absf(direction.y) > 0.94 else Vector3.UP)
-	muzzle_flash(from, to, tick)
-	tracer(from, to, Color(1.0, 0.67, 0.22), tick, 9)
+	if muzzle_flash(from, to, tick):
+		effects.back()["tower_shot"] = true
+	if tracer(from, to, Color(1.0, 0.67, 0.22), tick, 9):
+		effects.back()["tower_shot"] = true
 
 
 func muzzle_flash(from: Vector3, to: Vector3, tick: int, size := 1.0, duration := 6) -> bool:
@@ -887,7 +1109,7 @@ func scuff(point: Vector3, tick: int, size: float, duration: int, tint: Color) -
 	record_first_render("first_visible_debris_tick")
 
 
-func enemy_fall(point: Vector3, radius: float, tick: int, ordinal: int) -> void:
+func enemy_fall(point: Vector3, radius: float, tick: int, ordinal: int, player_shot := false) -> void:
 	if not field_visible(point):
 		return
 	if fall_count >= FALL_LIMIT:
@@ -899,7 +1121,7 @@ func enemy_fall(point: Vector3, radius: float, tick: int, ordinal: int) -> void:
 	fall_angles[fall_count] = float(ordinal % 13) * PI / 26.0
 	fall_count += 1
 	if game.profile_timing: game.record_metric("visible_fall_marks")
-	if tick - last_kill_tone >= 12:
+	if not player_shot and tick - last_kill_tone >= 12:
 		last_kill_tone = tick
 		sound_requested.emit("kill")
 
@@ -1089,18 +1311,34 @@ func advance_effects(changed_visibility: bool) -> void:
 	for index: int in range(effects.size() - 1, -1, -1):
 		var effect := effects[index]
 		var node: MeshInstance3D = effect["node"]
+		var direct_impact := effect.has("impact_cue")
 		var expired: bool = game.tick >= int(effect["until"])
-		if not expired and changed_visibility:
+		var body: Dictionary = {}
+		var body_contact := Vector3.ZERO
+		if not expired and effect.has("body_id"):
+			body = forces.units.get(effect["body_id"], {})
+			if body.is_empty():
+				expired = true
+			else:
+				var at: Vector3 = body["position"]
+				body_contact = at + effect["body_offset"]
+				expired = not field_visible(at) or not field_visible(body_contact)
+		elif not expired and changed_visibility:
 			if effect.has("line_from"):
 				var clipped := visible_span(effect["line_from"], effect["line_to"])
 				expired = clipped.size() < 2 or clipped[0].distance_squared_to(clipped[1]) < 0.00001
 				if not expired:
 					place_tracer(node, clipped[0], clipped[1], effect["width"])
+			elif direct_impact:
+				expired = not field_visible(effect["origin"]) or not world.is_cell_visible(effect["visibility_cell"])
 			else:
 				expired = not field_visible(effect.get("origin", node.position))
 		if expired:
-			recycle_effect(node)
-			effects.remove_at(index)
+			remove_effect(index)
+		elif not body.is_empty():
+			place_body_impact(effect, body_contact, body, game.tick)
+		elif direct_impact:
+			place_surface_impact(effect, game.tick)
 		elif effect.has("start"):
 			var progress := float(game.tick - int(effect["start"])) / float(int(effect["until"]) - int(effect["start"]))
 			var scale := float(effect["size"]) * lerpf(0.54, 1.12, progress)
@@ -1117,3 +1355,11 @@ func advance_effects(changed_visibility: bool) -> void:
 		else:
 			var p: Vector3 = effect["from"]
 			effect["node"].position = p + Vector3.UP * (0.18 + 0.006 * (game.tick - int(effect["start"])))
+
+
+func remove_effect(index: int) -> void:
+	var effect := effects[index]
+	recycle_effect(effect["node"])
+	if effect.has("impact_cue"):
+		direct_impact_count -= 1
+	effects.remove_at(index)

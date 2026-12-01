@@ -2,6 +2,8 @@ extends Node3D
 
 const Art := preload("res://scripts/core/art.gd")
 const VOICE_COUNT := 4
+const FIRST_AMBIENT_VOICE := 1
+const SOUND_MIX_RATE := 22050
 const PICKUP_WARM_COUNT := 12
 const PICKUP_POOL_SIZE := 48
 const SOUND_SPACING := {"hurt": 9, "pistol_shot": 1, "smg_shot": 1, "soil": 10, "soil_break": 10,
@@ -9,6 +11,11 @@ const SOUND_SPACING := {"hurt": 9, "pistol_shot": 1, "smg_shot": 1, "soil": 10, 
 const SOUND_LEVEL := {"hurt": -11.0, "pistol_shot": -14.0, "smg_shot": -16.0, "soil": -20.0, "soil_break": -14.0,
 	"wall": -17.0, "breach": -13.0, "rock": -20.0, "ground": -23.0, "body_hit": -20.0,
 	"kill": -16.0, "pickup": -16.0, "build": -17.0}
+const IMPACT_LEVEL := {"soil": -14.0, "soil_break": -10.0, "rock": -15.0, "wall": -15.0,
+	"camp": -14.0, "body_hit": -14.0, "kill": -10.0, "ground": -23.0}
+const SMG_IMPACT_SPACING := 18
+const SMG_IMPACT_ATTENUATION := 6.0
+const SMG_BODY_HIT_ATTENUATION := 2.0
 
 var host: Node
 var markers: Dictionary = {}
@@ -20,7 +27,9 @@ var sounds: Dictionary = {}
 var voices: Array[AudioStreamPlayer] = []
 var weapon_voice: AudioStreamPlayer
 var sound_ready_at: Dictionary = {}
-var next_voice := 0
+var next_voice := FIRST_AMBIENT_VOICE
+var smg_impact_ready_at := 0
+var priority_impact_playing := false
 var sfx_gain := 1.0
 var marker_visibility := -1
 var recoil_weapon := ""
@@ -28,32 +37,69 @@ var recoil_remaining := 0.0
 var recoil_duration := 0.0
 
 
-static func make_tone(hz: float, length: float, fall: float, grain: float) -> AudioStreamWAV:
-	var rate := 22050
-	var samples := int(rate * length)
+static func make_tone(hz: float, length: float, fall: float, grain: float, noise_seed := 271) -> AudioStreamWAV:
+	var samples := int(SOUND_MIX_RATE * length)
 	var bytes := PackedByteArray()
 	bytes.resize(samples * 2)
 	var signal_phase := 0.0
-	var noise := 271
+	var noise := noise_seed
 	var filtered_noise := 0.0
 	for index in samples:
 		var elapsed := float(index) / samples
 		noise = (noise * 1664525 + 1013904223) & 0xffffffff
 		filtered_noise = lerpf(filtered_noise, float(noise) / 2147483648.0 - 1.0, 0.58)
-		signal_phase += TAU * hz * (1.0 - fall * elapsed) / rate
+		signal_phase += TAU * hz * (1.0 - fall * elapsed) / SOUND_MIX_RATE
 		var wave := (sin(signal_phase) * 0.82 + sin(signal_phase * 2.0) * 0.16) * (1.0 - grain)
 		wave += filtered_noise * grain
 		var envelope := minf(1.0, float(index) / 32.0) * pow(1.0 - elapsed, 3.0)
 		bytes.encode_s16(index * 2, roundi(wave * envelope * 17000.0))
+	return pcm_stream(bytes)
+
+
+static func pcm_stream(bytes: PackedByteArray) -> AudioStreamWAV:
 	var stream := AudioStreamWAV.new()
 	stream.format = AudioStreamWAV.FORMAT_16_BITS
-	stream.mix_rate = rate
+	stream.mix_rate = SOUND_MIX_RATE
 	stream.data = bytes
 	return stream
 
 
+static func mix_impact(layers: Array) -> AudioStreamWAV:
+	var samples := PackedFloat32Array()
+	# Layers specify a source, an onset in seconds, and a linear gain.
+	for layer: Array in layers:
+		var source: AudioStreamWAV = layer[0]
+		var offset := roundi(float(layer[1]) * SOUND_MIX_RATE)
+		var gain: float = layer[2]
+		var data := source.data
+		var count := data.size() >> 1
+		if samples.size() < offset + count:
+			samples.resize(offset + count)
+		for index in count:
+			samples[offset + index] += data.decode_s16(index * 2) * gain
+	var bytes := PackedByteArray()
+	bytes.resize(samples.size() * 2)
+	for index in samples.size():
+		bytes.encode_s16(index * 2, clampi(roundi(samples[index]), -32768, 32767))
+	return pcm_stream(bytes)
+
+
 static func sound_bank() -> Dictionary:
 	var confirm := make_tone(560.0, 0.077, -0.19, 0.14)
+	var dirt := make_tone(145.0, 0.084, 0.52, 0.49)
+	var grit := make_tone(580.0, 0.045, 0.71, 0.94, 731)
+	var crack := make_tone(880.0, 0.026, 0.58, 0.73, 197)
+	var rubble := make_tone(112.0, 0.149, 0.44, 0.82, 431)
+	var chip := make_tone(1270.0, 0.039, 0.66, 0.88, 613)
+	var rock_ring := make_tone(1715.0, 0.058, 0.36, 0.28, 809)
+	var wall_ring := make_tone(925.0, 0.069, 0.44, 0.32, 503)
+	var camp_ring := make_tone(555.0, 0.104, 0.26, 0.26, 1229)
+	var body := make_tone(205.0, 0.089, 0.39, 0.36, 887)
+	var body_snap := make_tone(1130.0, 0.023, 0.39, 0.84, 953)
+	var body_weight := make_tone(182.0, 0.035, 0.39, 0.32, 787)
+	var body_thump := make_tone(470.0, 0.060, 0.46, 0.51, 853)
+	var kill_first := make_tone(495.0, 0.071, -0.10, 0.10, 769)
+	var kill_second := make_tone(660.0, 0.103, -0.05, 0.11, 641)
 	return {
 		"hurt": make_tone(178.0, 0.12, 0.47, 0.32),
 		"pistol_shot": make_tone(188.0, 0.111, 0.73, 0.67),
@@ -74,6 +120,15 @@ static func sound_bank() -> Dictionary:
 		"cancel": make_tone(440.0, 0.079, 0.44, 0.13),
 		"invalid": make_tone(211.0, 0.093, 0.26, 0.20),
 		"research": make_tone(486.0, 0.19, -0.87, 0.05),
+		"impact.soil": mix_impact([[dirt, 0.0, 1.0], [grit, 0.009, 0.95], [grit, 0.027, 0.37]]),
+		"impact.soil_break": mix_impact([[crack, 0.0, 0.94], [rubble, 0.013, 1.23], [grit, 0.030, 0.79],
+			[chip, 0.064, 0.60], [grit, 0.098, 0.43]]),
+		"impact.rock": mix_impact([[chip, 0.0, 1.0], [rock_ring, 0.006, 0.85], [chip, 0.023, 0.45]]),
+		"impact.wall": mix_impact([[crack, 0.0, 0.78], [wall_ring, 0.008, 0.90], [chip, 0.026, 0.38]]),
+		"impact.camp": mix_impact([[crack, 0.0, 0.78], [camp_ring, 0.007, 0.91], [wall_ring, 0.023, 0.40]]),
+		"impact.body_hit": mix_impact([[body_snap, 0.011, 1.23], [body_weight, 0.013, 0.39],
+			[body_thump, 0.018, 1.49]]),
+		"impact.kill": mix_impact([[body, 0.0, 0.79], [kill_first, 0.013, 0.85], [kill_second, 0.062, 0.78]]),
 	}
 
 
@@ -101,7 +156,10 @@ func setup(game: Node) -> void:
 
 
 func apply_options() -> void:
-	sfx_gain = clampf(float(host.profile.get("options", {}).get("sfx_volume", 100.0)) * 0.01, 0.0, 1.0)
+	var options: Dictionary = host.profile.get("options", {})
+	sfx_gain = clampf(float(options.get("sfx_volume", 100.0)) * 0.01, 0.0, 1.0)
+	if float(options.get("master_volume", 100.0)) <= 0.0:
+		sfx_gain = 0.0
 	if sfx_gain <= 0.0:
 		for voice in voices:
 			voice.stop()
@@ -109,18 +167,43 @@ func apply_options() -> void:
 
 
 func sound(id: String) -> bool:
-	var tick := int(host.run.tick)
+	return play_sound(id, int(host.run.tick))
+
+
+func play_sound(id: String, tick: int) -> bool:
 	if sfx_gain <= 0.0 or not sounds.has(id) or tick < int(sound_ready_at.get(id, -1)):
 		return false
 	sound_ready_at[id] = tick + int(SOUND_SPACING.get(id, 9))
 	var voice := weapon_voice
 	if id != "pistol_shot" and id != "smg_shot":
 		voice = voices[next_voice]
-		next_voice = (next_voice + 1) % VOICE_COUNT
-	voice.stream = sounds[id]
-	voice.volume_db = float(SOUND_LEVEL.get(id, -24.0)) + linear_to_db(sfx_gain)
-	voice.play()
+		next_voice = FIRST_AMBIENT_VOICE if next_voice + 1 == VOICE_COUNT else next_voice + 1
+	play_voice(voice, sounds[id], float(SOUND_LEVEL.get(id, -24.0)))
 	return true
+
+
+func play_impact(cue: String, smg: bool, tick: int) -> String:
+	if sfx_gain <= 0.0 or not IMPACT_LEVEL.has(cue):
+		return ""
+	var voice := voices[0]
+	var priority := cue == "soil_break" or cue == "kill"
+	if not priority and ((priority_impact_playing and voice.playing) or (smg and tick < smg_impact_ready_at)):
+		return ""
+	var level: float = IMPACT_LEVEL[cue]
+	if smg:
+		smg_impact_ready_at = tick + SMG_IMPACT_SPACING
+		if not priority:
+			level -= SMG_BODY_HIT_ATTENUATION if cue == "body_hit" else SMG_IMPACT_ATTENUATION
+	var sound_id := "ground" if cue == "ground" else "impact." + cue
+	play_voice(voice, sounds[sound_id], level)
+	priority_impact_playing = priority
+	return cue
+
+
+func play_voice(voice: AudioStreamPlayer, stream: AudioStream, level: float) -> void:
+	voice.stream = stream
+	voice.volume_db = level + linear_to_db(sfx_gain)
+	voice.play()
 
 
 func _exit_tree() -> void:
@@ -144,6 +227,7 @@ func camera_offset() -> Vector3:
 func shot(event: Dictionary) -> void:
 	var id: String = event["weapon"]
 	var smg := id == "weapon.smg"
+	var tick: int = event["tick"]
 	if not recoil_weapon.is_empty() and recoil_weapon != id:
 		Art.recoil_weapon(host.actor, recoil_weapon, 0.0)
 	recoil_weapon = id
@@ -152,7 +236,8 @@ func shot(event: Dictionary) -> void:
 	Art.pose_weapon(host.actor, event["direction"], event["travel"])
 	Art.recoil_weapon(host.actor, id, 1.0)
 	event["recoil_usec"] = Time.get_ticks_usec()
-	event["audio_usec"] = Time.get_ticks_usec() if sound("smg_shot" if smg else "pistol_shot") else 0
+	event["audio_usec"] = Time.get_ticks_usec() if play_sound("smg_shot" if smg else "pistol_shot", tick) else 0
+	event["impact_audio_cue"] = play_impact(String(event.get("impact_cue", "")), smg, tick)
 
 
 func _process(delta: float) -> void:

@@ -1642,9 +1642,10 @@ func damage_enemy(id: String, amount: float, source: String, origin: Vector3, ru
 	var point := aim_position(unit)
 	game.visuals.damage_text(point, damage, game.tick, Color(1.0, 0.61, 0.32))
 	if float(unit["hp"]) > 0.0:
-		game.visuals.enemy_hit(point, game.tick)
+		if source != "player":
+			game.visuals.enemy_hit(point, game.tick)
 		return
-	game.visuals.enemy_fall(unit["position"], float(Rules.ENEMIES[unit["kind"]]["radius"]), game.tick, int(unit["serial"]))
+	game.visuals.enemy_fall(unit["position"], float(Rules.ENEMIES[unit["kind"]]["radius"]), game.tick, int(unit["serial"]), source == "player")
 	if source in ["player", "tower", "fire", "explosive"]:
 		var gold := float(Rules.ENEMIES[unit["kind"]]["gold"])
 		if gold > 0.0:

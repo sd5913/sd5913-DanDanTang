@@ -49,3 +49,5 @@ For the native scene and control revision, I used Codex to reproduce foreground 
 For the scouting and excavation revision, I used Codex to update the visibility and terrain rules, review save compatibility, compare generated maps and enemy routes, and replay Windows input. Separate agents implemented and reviewed the map, scouting, and test work. No external asset or code was added for this revision.
 
 For the performance follow-up, I used Codex to measure individual simulation steps, prototype and compare local movement changes, check the density statistics, and run the Windows extraction and 100 FPS input replays.
+
+For the hit-feedback pass, I used a Godot demonstration by 还没醒er as a reference for comparing the same attack one layer at a time. Codex helped adapt the approach to sustained fire, synthesize the impact sounds, build the local hit effects and test the Windows edition. After my playtest, Codex compared surviving enemies frame by frame and isolated the gunshot and impact sounds to check their timing. [Original demonstration on Bilibili](https://www.bilibili.com/video/BV1kvWg6aEdP/)
