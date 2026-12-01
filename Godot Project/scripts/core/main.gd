@@ -94,6 +94,7 @@ var aim_camera := Vector3.INF
 var aim_mode := ""
 var aim_available := false
 var aim_mining := false
+var aim_visible := false
 var previous_player_position := Vector3.ZERO
 var camera_lead := Vector3.ZERO
 var shot_preview: Dictionary = {}
@@ -426,7 +427,7 @@ func setup_build_views() -> void:
 
 func update_build_views(pointer_in_field: bool) -> void:
 	var placing := is_previewing_build()
-	cursor.visible = pointer_in_field and aim_available and world.is_cell_visible(selected)
+	cursor.visible = pointer_in_field and aim_available and aim_visible and world.is_cell_visible(selected)
 	if capture and cursor.visible and not captured_field_cursor:
 		captured_field_cursor = true
 		capture.mark("first visible field cursor")
@@ -704,11 +705,11 @@ func _unhandled_input(event:InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed:
 		if event.is_action_pressed(&"cancel_target"): select_mode("fire")
 		elif event.is_action_pressed(&"fire") and not ui_owns_left:
-			if capture and not captured_field_press:
-				captured_field_press = true
-				capture.mark("first accepted field pointer press")
 			update_aim(event.position)
 			if aim_available:
+				if capture and not captured_field_press:
+					captured_field_press = true
+					capture.mark("first accepted field pointer press")
 				if mode=="fire":
 					firing=true
 					pending_shot=shot_input()
@@ -728,6 +729,7 @@ func sample_aim(mouse: Vector2) -> Dictionary:
 	var closest:=origin.distance_to(hit) if hit.is_finite() else 256.0
 	var camp_target := false
 	var target := hit
+	var is_visible: bool = hit.is_finite() and world.is_cell_visible(world.cell_at(hit))
 	if mode in ["fire","explosive_target"] and not hud.panels.visible and not run.get("camp_destroyed",false):
 		var camp:Vector3=world.camp_position()
 		if world.is_cell_visible(world.cell_at(camp)):
@@ -738,12 +740,17 @@ func sample_aim(mouse: Vector2) -> Dictionary:
 				closest=origin.distance_to(contact)
 				target=camp
 				camp_target=true
-	if mode=="fire" and not hud.panels.visible and hit.is_finite() and world.is_cell_visible(world.cell_at(hit)):
+	if mode=="fire" and not hud.panels.visible and is_visible:
 		var enemy: Vector3 = combat.pick_fire_target(origin, dir, closest, hit)
 		if enemy.is_finite():
-			return {"target":enemy, "camp":false, "mining":false}
-	return {"target":target, "camp":camp_target, "mining":mode=="fire" and not camp_target and hit.is_finite()
-		and world.cell_kind(world.cell_at(hit))=="soil"}
+			return {"target":enemy, "camp":false, "mining":false, "visible":true}
+	if mode == "fire" and not camp_target and not is_visible and hit.is_finite() and absf(dir.y) > 0.00001:
+		# A blind shot uses player height, without exposing the hidden surface through gun pitch.
+		var bore_height := point(run.player).y + Art.PLAYER_BORE_HEIGHT
+		var blind_target := origin + dir * ((bore_height - origin.y) / dir.y)
+		target = blind_target if world.inside(world.cell_at(blind_target)) else Vector3.INF
+	return {"target":target, "camp":camp_target, "visible":camp_target or is_visible,
+		"mining":mode=="fire" and not camp_target and is_visible and world.cell_kind(world.cell_at(hit))=="soil"}
 
 func field_pointer_available(mouse: Vector2) -> bool:
 	return not paused_sim and not hud.panels.visible and not get_viewport().gui_is_dragging() \
@@ -760,6 +767,7 @@ func update_aim(mouse: Vector2) -> void:
 	var hit: Vector3 = resolved.target
 	aim_on_camp=resolved.camp
 	aim_mining=resolved.mining
+	aim_visible=resolved.visible
 	aim_available=hit.is_finite()
 	if not aim_available:
 		firing=false

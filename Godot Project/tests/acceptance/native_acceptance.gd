@@ -710,6 +710,27 @@ func screen_targeting() -> void:
 	advance(maxi(1, first_due - int(game.run.tick) + 1))
 	check(first_due > shot_until and game.combat.weapon_data(game.run).state.shot_until == first_due and game.pending_shot.is_empty(),
 		"a world click released before the next fixed step fires exactly once")
+	var blind_surface_checked := false
+	var bore_y: float = player.y + game.Art.PLAYER_BORE_HEIGHT
+	for dx in range(-7, 8):
+		for dz in range(-4, 5):
+			var at: Vector2i = game.world.cell_at(player) + Vector2i(dx, dz)
+			var surface: Vector3 = game.world.surface_center(at)
+			if not surface.is_finite(): continue
+			var pixel: Vector2 = game.camera.unproject_position(surface)
+			if not root.get_visible_rect().has_point(pixel): continue
+			var ray: Vector3 = game.camera.project_ray_normal(pixel)
+			var physical: Vector3 = game.world.pick_surface(game.camera.project_ray_origin(pixel), ray)
+			if not physical.is_finite() or game.world.is_cell_visible(game.world.cell_at(physical)):
+				continue
+			if absf(physical.y - bore_y) < 0.06: continue
+			var sample: Dictionary = game.sample_aim(pixel)
+			var anonymous_aim: Vector3 = sample.target
+			if anonymous_aim.is_finite() and not sample.visible and is_equal_approx(anonymous_aim.y, bore_y):
+				blind_surface_checked = true
+				break
+		if blind_surface_checked: break
+	check(blind_surface_checked, "unseen height never drives the blind fire aim pitch")
 	var observer := preload("res://scripts/core/observation.gd").new()
 	observer.setup(game, "")
 	var comparisons := 0
