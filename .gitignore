@@ -1,6 +1,7 @@
-/node_modules/
-/dist/
-/.npm-cache/
+/Prototype/node_modules/
+/Prototype/dist/
+/Prototype/.npm-cache/
+/Prototype/.estd-private/
 
 # Public course documents. All other files in the documentation folders are local.
 /AGENTS.md

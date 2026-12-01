@@ -24,7 +24,7 @@ Versions are from the project lockfile. EventEmitter3 is a Phaser dependency.
 | TypeScript 5.9.3 | Type checking | [Apache-2.0](https://github.com/microsoft/TypeScript/blob/v5.9.3/LICENSE.txt) |
 | Playwright Core 1.65.1 | Desktop browser test automation | [Apache-2.0](https://github.com/microsoft/playwright/blob/main/LICENSE) |
 
-Retain the applicable copyright and license notices when redistributing third-party code or bundles, including any relevant Apache NOTICE material. The browser launcher includes the notices for the Vite and Rolldown browser helpers, including the es-module-shims polyfill attribution. Run `".\Play ESTD.exe" --licenses` from Command Prompt to read the embedded text. [Launcher notices](../tools/windows/THIRD-PARTY-NOTICES.txt) The project has no declared repository-wide license.
+Retain the applicable copyright and license notices when redistributing third-party code or bundles, including any relevant Apache NOTICE material. The browser launcher includes the notices for the Vite and Rolldown browser helpers, including the es-module-shims polyfill attribution. Run `".\Prototype\Play ESTD.exe" --licenses` from Command Prompt to read the embedded text. [Launcher notices](../Prototype/tools/windows/THIRD-PARTY-NOTICES.txt) The project has no declared repository-wide license.
 
 ## Game assets and data
 
