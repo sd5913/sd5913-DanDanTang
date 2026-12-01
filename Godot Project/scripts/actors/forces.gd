@@ -5,6 +5,8 @@ const Rules := preload("res://scripts/combat/combat_rules.gd")
 const Flight := preload("res://scripts/core/evacuation.gd")
 const PLAN_TICKS := 4
 const MAX_MOTION_STEP := 0.0599
+const NO_SIDESTEPS: Array[Basis] = []
+const EMPTY_BUCKET := {}
 const MAX_BLOCKER_CACHE := 512
 const SIGHT_SECTOR_SIZE := 4
 const SIGHT_CANDIDATE_PADDING := ceili(Rules.VISION_RADIUS + 0.52)
@@ -15,6 +17,7 @@ const SOIL_CONTACT_MARGIN := 0.03
 var game
 var _world: WorldScript
 var units: Dictionary = {}
+# Keys inside each cell are unit IDs in movement order. The values are the live unit records.
 var buckets: Dictionary = {}
 var camp: Dictionary = {}
 var waves: Dictionary = {}
@@ -39,6 +42,8 @@ var _sight_sources: Array = []
 var _sight_sectors: Dictionary = {}
 var _step_tick := 0
 var _largest_body := 0.0
+var _standing_blocker_position := Vector3.ZERO
+var _standing_blocker_clearance_squared := 0.0
 var _profiled_wave_arrivals: Dictionary = {}
 var _unboosted_moves_on_even_ticks := false
 var _sidestep_left: Array[Basis] = [Basis(Vector3.UP, 0.75), Basis(Vector3.UP, -0.75), Basis(Vector3.UP, 1.55)]
@@ -226,28 +231,29 @@ func free_point(cell: Vector2i, kind: String) -> Vector3:
 
 func index(unit: Dictionary) -> void:
 	var cell: Vector2i = unit["cell"]
-	if not buckets.has(cell):
-		buckets[cell] = []
-	buckets[cell].append(unit["id"])
+	var occupants: Variant = buckets.get(cell)
+	if occupants == null:
+		buckets[cell] = {unit["id"]: unit}
+	else:
+		occupants[unit["id"]] = unit
 
 
 func unindex(unit: Dictionary) -> void:
 	var cell: Vector2i = unit["cell"]
-	var occupants: Array = buckets.get(cell, [])
+	var occupants: Variant = buckets.get(cell)
+	if occupants == null:
+		return
 	occupants.erase(unit["id"])
 	if occupants.is_empty():
 		buckets.erase(cell)
 
 
 func space_left(cell: Vector2i) -> int:
-	var occupants: Variant = buckets.get(cell)
-	if occupants == null:
-		return Rules.CELL_CAPACITY
+	var occupants: Dictionary = buckets.get(cell, EMPTY_BUCKET)
 	var used := 0
 	for id: String in occupants:
-		var unit: Variant = units.get(id)
-		if unit != null:
-			used += int(Rules.ENEMIES[unit["kind"]]["cells"])
+		var unit: Dictionary = occupants[id]
+		used += int(Rules.ENEMIES[unit["kind"]]["cells"])
 	return Rules.CELL_CAPACITY - used
 
 
@@ -258,9 +264,11 @@ func nearby(point: Vector3, distance: float) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for z: int in range(-radius, radius + 1):
 		for x: int in range(-radius, radius + 1):
-			for id: String in buckets.get(cell + Vector2i(x, z), []):
-				if units.has(id) and Rules.planar_distance_squared(point, units[id]["position"]) <= limit:
-					result.append(units[id])
+			var occupants: Dictionary = buckets.get(cell + Vector2i(x, z), EMPTY_BUCKET)
+			for id: String in occupants:
+				var unit: Dictionary = occupants[id]
+				if Rules.planar_distance_squared(point, unit["position"]) <= limit:
+					result.append(unit)
 	return result
 
 
@@ -281,15 +289,11 @@ func can_stand(point: Vector3, radius: float, id: String) -> bool:
 	var right := floori(point.x + reach) + 1
 	for z: int in range(floori(point.z - reach), floori(point.z + reach) + 1):
 		for x: int in range(left, right):
-			var occupants: Variant = buckets.get(Vector2i(x, z))
-			if occupants == null:
-				continue
+			var occupants: Dictionary = buckets.get(Vector2i(x, z), EMPTY_BUCKET)
 			for occupant: String in occupants:
 				if occupant == id:
 					continue
-				var other: Variant = units.get(occupant)
-				if other == null:
-					continue
+				var other: Dictionary = occupants[occupant]
 				var origin: Vector3 = other["position"]
 				if absf(origin.y - point.y) >= 0.43:
 					continue
@@ -299,7 +303,11 @@ func can_stand(point: Vector3, radius: float, id: String) -> bool:
 				if distance >= maximum_distance:
 					continue
 				var clearance := (float(Rules.ENEMIES[other["kind"]]["radius"]) + radius) * 0.63
-				if distance < clearance * clearance:
+				var clearance_squared := clearance * clearance
+				if distance < clearance_squared:
+					_standing_blocker_position = origin
+					# Reuse only within the original bucket query's reach.
+					_standing_blocker_clearance_squared = minf(clearance_squared, reach * reach)
 					return false
 	return true
 
@@ -1365,14 +1373,9 @@ func apply_motion(unit: Dictionary, run: Dictionary) -> void:
 		unit.erase("move_to")
 		return
 	var delta := direction.limit_length(speed * Rules.TICK_SECONDS * stride_ticks)
-	var cell: Vector2i = unit["cell"]
-	var id: String = unit["id"]
-	if _try_move_from(unit, delta, run, MAX_MOTION_STEP, position, cell, traits, id):
-		return
 	var sidesteps := _sidestep_left if serial % 2 == 0 else _sidestep_right
-	for rotation: Basis in sidesteps:
-		if _try_move_from(unit, rotation * delta, run, MAX_MOTION_STEP, position, cell, traits, id):
-			return
+	if _move_with_sidestep_options(unit, position, delta, run, MAX_MOTION_STEP, traits, sidesteps):
+		return
 	unit["move_wait"] = t + 4 + serial % 4
 	unit.erase("move_to")
 
@@ -1422,48 +1425,70 @@ func path_step(unit: Dictionary, target: Vector2i, dig_dps: float, speed: float)
 
 
 func try_move(unit: Dictionary, delta: Vector3, run: Dictionary, max_step: float = INF) -> bool:
-	return _try_move_from(unit, delta, run, max_step, unit["position"], unit["cell"], Rules.ENEMIES[unit["kind"]], unit["id"])
+	return _move_with_sidestep_options(unit, unit["position"], delta, run, max_step,
+		Rules.ENEMIES[unit["kind"]], NO_SIDESTEPS)
 
 
-func _try_move_from(unit: Dictionary, delta: Vector3, run: Dictionary, max_step: float,
-		position: Vector3, from_cell: Vector2i, traits: Dictionary, id: String) -> bool:
-	var next := position + delta
-	var cell := _world.cell_at(next)
-	if cell != from_cell and space_left(cell) < int(traits["cells"]):
-		return false
+func _move_with_sidestep_options(unit: Dictionary, position: Vector3, delta: Vector3, run: Dictionary, max_step: float,
+		traits: Dictionary, sidesteps: Array[Basis]) -> bool:
+	var from_cell: Vector2i = unit["cell"]
+	var id: String = unit["id"]
 	var radius := float(traits["radius"])
-	if not can_stand(next, radius, id):
-		return false
+	var required := int(traits["cells"])
 	var collision_radius := radius * TERRAIN_BODY_SCALE
-	if cell != from_cell or minf(position.x, next.x) < cell.x + collision_radius \
-			or maxf(position.x, next.x) > cell.x + 1.0 - collision_radius \
-			or minf(position.z, next.z) < cell.y + collision_radius \
-			or maxf(position.z, next.z) > cell.y + 1.0 - collision_radius:
-		if not _world.can_move(position, next, collision_radius):
-			return false
 	var player: Vector3 = _player_position if _stepping else game.player_point(run)
 	var player_clearance := Rules.PLAYER_RADIUS + radius * 0.72
-	var dx := next.x - player.x
-	var dz := next.z - player.z
-	var distance := dx * dx + dz * dz
-	if absf(next.y - player.y) < 0.42 and distance < player_clearance * player_clearance and Rules.planar_distance_squared(position, player) > distance:
-		return false
-	next.y = float(_world.height_at_cell(cell, next))
-	var actual := position.distance_squared_to(next)
-	if actual > max_step * max_step:
-		next = position.lerp(next, max_step / sqrt(actual))
-		cell = _world.cell_at(next)
+	var max_step_squared := max_step * max_step
+	var full_cell: Variant = null
+	var blocker_position := Vector3.ZERO
+	var blocker_clearance_squared := 0.0
+	for attempt: int in range(sidesteps.size() + 1):
+		var next := position + (delta if attempt == 0 else sidesteps[attempt - 1] * delta)
+		# Failed attempts leave the live buckets intact. A sidestep keeps the tested height.
+		if blocker_clearance_squared > 0.0:
+			var gap_x := blocker_position.x - next.x
+			var gap_z := blocker_position.z - next.z
+			if gap_x * gap_x + gap_z * gap_z < blocker_clearance_squared:
+				continue
+		var cell := _world.cell_at(next)
+		if cell != from_cell:
+			if cell == full_cell:
+				continue
+			if space_left(cell) < required:
+				full_cell = cell
+				continue
+		if not can_stand(next, radius, id):
+			blocker_position = _standing_blocker_position
+			blocker_clearance_squared = _standing_blocker_clearance_squared
+			continue
+		if cell != from_cell or minf(position.x, next.x) < cell.x + collision_radius \
+				or maxf(position.x, next.x) > cell.x + 1.0 - collision_radius \
+				or minf(position.z, next.z) < cell.y + collision_radius \
+				or maxf(position.z, next.z) > cell.y + 1.0 - collision_radius:
+			if not _world.can_move(position, next, collision_radius):
+				continue
+		var dx := next.x - player.x
+		var dz := next.z - player.z
+		var distance := dx * dx + dz * dz
+		if absf(next.y - player.y) < 0.42 and distance < player_clearance * player_clearance and Rules.planar_distance_squared(position, player) > distance:
+			continue
 		next.y = float(_world.height_at_cell(cell, next))
-		if position.distance_squared_to(next) > max_step * max_step + 0.000001:
-			return false
-	unit["position"] = next
-	if cell != from_cell:
-		unindex(unit)
-		unit["cell"] = cell
-		index(unit)
-	if game.profile_timing and unit["source"] in ["pioneer", "main"]:
-		_profile_wave_arrival(unit, next)
-	return true
+		var actual := position.distance_squared_to(next)
+		if actual > max_step_squared:
+			next = position.lerp(next, max_step / sqrt(actual))
+			cell = _world.cell_at(next)
+			next.y = float(_world.height_at_cell(cell, next))
+			if position.distance_squared_to(next) > max_step_squared + 0.000001:
+				continue
+		unit["position"] = next
+		if cell != from_cell:
+			unindex(unit)
+			unit["cell"] = cell
+			index(unit)
+		if game.profile_timing and unit["source"] in ["pioneer", "main"]:
+			_profile_wave_arrival(unit, next)
+		return true
+	return false
 
 
 func _profile_wave_arrival(unit: Dictionary, point: Vector3) -> void:
