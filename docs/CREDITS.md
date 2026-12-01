@@ -47,3 +47,5 @@ For the native art and interface revision, I used Codex to build procedural scen
 For the native scene and control revision, I used Codex to reproduce foreground occlusion, tune the camera and terrain presentation, implement continuous aiming and weapon feedback, and run separate Windows input and frame-time checks. The public reference was used to study framing and visible feedback. The game still uses its own models, interface and combat rules.
 
 For the scouting and excavation revision, I used Codex to update the visibility and terrain rules, review save compatibility, compare generated maps and enemy routes, and replay Windows input. Separate agents implemented and reviewed the map, scouting, and test work. No external asset or code was added for this revision.
+
+For the performance follow-up, I used Codex to measure individual simulation steps, prototype and compare local movement changes, check the density statistics, and run the Windows extraction and 100 FPS input replays.
