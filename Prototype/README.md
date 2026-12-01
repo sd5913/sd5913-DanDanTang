@@ -4,7 +4,9 @@ This folder contains the v1.2.4 browser edition. See the [project README](../REA
 
 ## Browser edition
 
-Pull the latest `main`, then double-click **[Play ESTD.exe](./Play%20ESTD.exe)** in this folder. The launcher includes the game, starts a local server and opens your default browser at `http://127.0.0.1:5175/`. Click **开始探索** in the safehouse. Keep the launcher window open while playing and close it before pulling the next update. Use the same browser profile to keep your collection. If that port is occupied by another version, close its launcher or preview window and try again.
+Double-click **[Play ESTD.exe](./Play%20ESTD.exe)** to run the historical browser build. The launcher starts a local server and opens your default browser at `http://127.0.0.1:5175/`. Click **开始探索** in the safehouse. Keep the launcher window open while playing. Use the same browser profile to keep your collection. If that port is occupied by another version, close its launcher or preview window and try again.
+
+The launcher predates the full collection export for Godot. To export a collection, run the source build below at the same host and port in the browser profile that holds your collection, then use the export action at the safehouse archive terminal.
 
 ## Run the browser edition from source
 
