@@ -23,8 +23,8 @@ const PLAYER_REACTION_TICKS := 20
 const PLAYER_REACTION_HOLD := 5
 const PLAYER_REACTION_TRAVEL := 0.04
 const PLAYER_REACTION_COMPRESSION := 0.36
-const PLAYER_REACTION_TILT := 0.20
-const PLAYER_REACTION_TINT := Color(2.06, 1.83, 1.52)
+const PLAYER_REACTION_TILT := 0.48
+const ENEMY_BODY_SHADER := preload("res://scripts/combat/enemy_body.gdshader")
 const BODY_IMPACT_TICKS := 18
 const BODY_IMPACT_FRAMES := ["body_hit", "body_hit_spread", "body_hit_tail"]
 const BODY_IMPACT_INK := Color("38241d")
@@ -114,6 +114,7 @@ var fall_count := 0
 var fall_tint := Color.WHITE
 var last_kill_tone := -100
 var player_reactions: Dictionary = {}
+var body_material := ShaderMaterial.new()
 var state_mesh: MultiMeshInstance3D
 var last_tick := -1
 var last_visibility := -1
@@ -134,9 +135,12 @@ func setup(owner) -> void:
 	ring.outer_radius = 0.5
 	ring.rings = 18
 	ring.ring_segments = 5
+	body_material.shader = ENEMY_BODY_SHADER
 	for role: String in ENEMY_COLORS:
 		var appearance := EnemyAppearance.new()
-		appearance.mesh = make_batch(enemy_model(role)).multimesh
+		var batch := make_batch(enemy_model(role))
+		batch.material_override = body_material
+		appearance.mesh = batch.multimesh
 		var spec: Dictionary = Rules.ENEMIES[role]
 		var radius := float(spec["radius"])
 		var height := float(spec["height"])
@@ -285,6 +289,7 @@ func prepare_effects(scene_markers: Array[MeshInstance3D] = []) -> void:
 	prewarm_batch(preview, blast_batch, material(BLAST_TINT), Vector3(-0.78, -0.56, 0))
 	prewarm_batch(preview, fall_marks, material(Color.WHITE, true), Vector3(0.68, -0.56, 0))
 	prewarm_batch(preview, state_mesh.multimesh, material(Color.WHITE, true), Vector3(1.40, -0.56, 0))
+	prewarm_batch(preview, appearance_list[0].mesh, body_material, Vector3(0.0, 0.58, 0))
 	var stand := Node3D.new()
 	preview.add_child(stand)
 	stand.scale = Vector3.ONE * 0.34
@@ -495,9 +500,8 @@ func render_living() -> void:
 				pose.basis = tilt * squeeze * pose.basis
 				pose.origin += direction * (strength * PLAYER_REACTION_TRAVEL)
 				if not low_flash and not is_winding_up(unit):
-					# The instance color multiplies the model's baked vertex colors.
-					var brightness := 0.57 + appearance.reaction_scale * 0.25
-					tint = tint.lerp(PLAYER_REACTION_TINT, maxf(0.0, recoil) * brightness)
+					# Mix the entire struck silhouette toward ivory, including dark armor and boots.
+					tint.a = 1.0 - maxf(0.0, recoil) * (0.64 + 0.26 * appearance.reaction_scale)
 		if index >= appearance.previous_count or appearance.poses[index] != pose:
 			appearance.mesh.set_instance_transform(index, pose)
 			appearance.poses[index] = pose
@@ -852,31 +856,25 @@ func spark_impact_model(core: Color, edge: Color, width: float, length: float, a
 
 func body_impact_model(frame: int) -> ArrayMesh:
 	var model := Art.Geometry.new()
-	var core_size: float = [1.0, 0.90, 0.58][frame]
-	var spread: float = [1.0, 1.23, 1.34][frame]
-	var chip_size: float = [1.0, 0.92, 0.56][frame]
-	var bright := Color(1.23, 1.19, 1.10)
-	if frame == 2:
-		bright = Color("f3bd84")
-	body_impact_chip(model, Vector2(-0.015, 0.0), 0.0, Vector2(0.35, 0.235) * core_size, Color("f59f50"))
-	body_impact_facet(model, Vector2(-0.025, 0.0), Vector2(0.236, 0.0) * core_size, Vector2(0.0, 0.151) * core_size,
-		0.012, bright)
-	# The three fragments separate as the central contact collapses.
-	var drop := Vector2(0.0, -0.034 * frame)
-	body_impact_chip(model, Vector2(0.219, 0.153) * spread + drop, 0.51 + frame * 0.09,
-		Vector2(0.309, 0.077) * chip_size, Color("ffd497"))
-	body_impact_chip(model, Vector2(0.290, 0.027) * spread + drop, 0.07 + frame * 0.06,
-		Vector2(0.374, 0.085) * chip_size, bright)
-	body_impact_chip(model, Vector2(0.228, -0.130) * spread + drop, -0.43 - frame * 0.08,
-		Vector2(0.289, 0.079) * chip_size, Color("ed9c55"))
+	# Leave the center open: even a small soldier's brightened torso and lean must be visible.
+	var distance: float = [0.31, 0.38, 0.44][frame]
+	var length: float = [0.22, 0.18, 0.10][frame]
+	var thickness: float = [0.098, 0.081, 0.054][frame]
+	var tint := Color("fff2d6") if frame < 2 else Color("e5b58b")
+	for arm in 4:
+		var angle := PI * 0.25 + arm * PI * 0.5
+		var axis := Vector2.from_angle(angle)
+		var center := axis * distance + Vector2.RIGHT * frame * 0.036
+		body_impact_chip(model, center, angle, Vector2(length, thickness), tint)
 	return model.mesh()
 
 
 func matte_body_impact_model() -> ArrayMesh:
 	var model := Art.Geometry.new()
-	body_impact_chip(model, Vector2(-0.015, 0.0), 0.0, Vector2(0.29, 0.19), Color("bf855d"))
-	body_impact_facet(model, Vector2(-0.025, 0.0), Vector2(0.137, 0.0), Vector2(0.0, 0.076),
-		0.012, Color("dbad82"))
+	for side: float in [-1.0, 1.0]:
+		var angle := side * 0.62
+		body_impact_chip(model, Vector2.from_angle(angle) * 0.29, angle,
+			Vector2(0.19, 0.081), Color("caa27c"))
 	return model.mesh()
 
 

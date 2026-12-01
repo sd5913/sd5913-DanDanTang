@@ -7,8 +7,26 @@ func run_scenarios() -> void:
 	test_surface_pool()
 	test_directional_reactions()
 	test_body_impact_pool_and_visibility()
+	test_readable_silhouette()
 	print("IMPACT_VISUALS ", {"checks": checks, "failures": failures})
 	quit(0 if failures == 0 else 1)
+
+
+func test_readable_silhouette() -> void:
+	var session := make_session()
+	var visuals: Visuals = session.combat.visuals
+	for key: String in ["body_hit", "body_hit_spread", "body_hit_tail", "body_hit_matte"]:
+		var triangles: PackedVector3Array = visuals.impact_meshes[key].get_faces()
+		var center_clear := true
+		for i in range(0, triangles.size(), 3):
+			var face := PackedVector2Array()
+			for v in range(i, i + 3):
+				face.append(Vector2(triangles[v].x, triangles[v].y))
+			for probe: Vector2 in [Vector2.ZERO, Vector2(0.12, 0), Vector2(-0.12, 0), Vector2(0, 0.12), Vector2(0, -0.12)]:
+				if Geometry2D.is_point_in_polygon(probe, face):
+					center_clear = false
+		check(not triangles.is_empty() and center_clear, "%s leaves the struck body visible at the contact center." % key)
+	dispose(session)
 
 
 func visual_shot(cue: String, position: Vector3, direction: Vector3, tick: int, terrain: Dictionary, id := "") -> Dictionary:
@@ -135,13 +153,13 @@ func test_directional_reactions() -> void:
 			check(appearance.colors[row].is_equal_approx(appearance.tint) and node.mesh == visuals.impact_meshes["body_hit_matte"],
 				"Reduced flash keeps the normal actor tint and displays the matte chip.")
 		else:
-			check(appearance.colors[row].r > 1.78 and appearance.mesh.use_colors and node.mesh == visuals.impact_meshes["body_hit"]
+			check(appearance.colors[row].a < 0.25 and appearance.mesh.use_colors and node.mesh == visuals.impact_meshes["body_hit"]
 				and node.mesh.get_aabb().size.x * node.basis.x.length() * 1280.0 / camera.size > 40.0,
-				"The presentation requests a bright tint and a burst wider than forty pixels at 720p.")
+				"The struck silhouette mixes toward ivory and its burst exceeds forty pixels at 720p.")
 			# The dummy renderer does not store instance color writes.
 			if DisplayServer.get_name().to_lower() != "headless":
-				check(absf(appearance.mesh.get_instance_color(row).r - appearance.colors[row].r) < 0.002,
-					"The renderer stores the full warm tint, including multipliers above 1.")
+				check(absf(appearance.mesh.get_instance_color(row).a - appearance.colors[row].a) < 0.004,
+					"The opaque enemy batch receives the silhouette pulse for this instance.")
 		combat.tick += Visuals.PLAYER_REACTION_HOLD
 		visuals.render_living()
 		visuals.advance_effects(false)
