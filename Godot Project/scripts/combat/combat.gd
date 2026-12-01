@@ -311,12 +311,14 @@ func blocks_movement(from: Vector3, to: Vector3) -> bool:
 	return false
 
 
-func bodies_in_cell(cell: Vector2i, run: Dictionary) -> bool:
+func bodies_in_cell(cell: Vector2i, run: Dictionary, scouted_only: bool = false) -> bool:
 	var center: Vector3 = world.center(cell)
 	if body_touches_cell(player_point(run), Rules.PLAYER_RADIUS, center):
 		return true
 	for unit: Dictionary in forces.nearby(center, 1.3):
-		if body_touches_cell(unit["position"], float(Rules.ENEMIES[unit["kind"]]["radius"]), center):
+		var position: Vector3 = unit["position"]
+		if (not scouted_only or world.is_position_visible(position)) \
+				and body_touches_cell(position, float(Rules.ENEMIES[unit["kind"]]["radius"]), center):
 			return true
 	return false
 
@@ -618,10 +620,11 @@ func explosive_preview(cell: Vector2i, run: Dictionary) -> Dictionary:
 	var previous: Vector3 = job["from"]
 	var path := PackedVector3Array([previous])
 	for time: int in range(int(job["start"]) + 1, int(job["until"]) + 1):
-		var sample := blast_segment(job, previous, time)
-		previous = sample["position"]
+		var next := projectile_position(job, time)
+		var contact: Vector3 = world.trace_observed_position(previous, next)
+		previous = contact if contact.is_finite() else next
 		path.append(previous)
-		if sample["landed"]:
+		if contact.is_finite():
 			break
 	return {"ok": true, "path": path, "impact": previous, "radius": float(Rules.BLAST["radius"])}
 
@@ -632,7 +635,7 @@ func blast_payload(cell: Vector2i, run: Dictionary) -> Dictionary:
 	if not world.inside(cell) or not world.is_explored(cell):
 		return Rules.result(false, "投掷落点必须已经探索")
 	var from := player_point(run) + Vector3.UP * 0.49
-	var target: Vector3 = world.surface_center(cell) + Vector3.UP * 0.11
+	var target: Vector3 = world.observed_surface_center(cell) + Vector3.UP * 0.11
 	if Rules.planar_distance(from, target) > float(Rules.BLAST["range"]) or absf(from.y - target.y) > 1.9:
 		return Rules.result(false, "落点超出炸药的五格投掷范围")
 	if world.cell_kind(cell) == "water":

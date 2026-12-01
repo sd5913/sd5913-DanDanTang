@@ -1520,7 +1520,7 @@ func build_preview(cell: Vector2i) -> Dictionary:
 	var cost:=int(buildings[kind].cost)
 	if not world.is_cell_visible(cell):
 		return {"ok":false,"message":"位置不在当前视野内","cost":cost}
-	var site:Dictionary=combat.structures.check_site(kind,cell,run)
+	var site:Dictionary=combat.structures.check_site(kind,cell,run,true)
 	if not site.ok: return {"ok":false,"message":site.get("message","此处无法布置"),"cost":cost}
 	var missing:=cost-int(run.gold)
 	if missing>0: return {"ok":false,"message":"金币还差 %d" % missing,"cost":cost}

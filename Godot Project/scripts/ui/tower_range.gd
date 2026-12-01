@@ -89,7 +89,8 @@ func draw_delivery() -> void:
 func draw_tower_range(cell: Vector2i, form: String) -> void:
 	var stats:Dictionary=game.combat.structures.tower_stats({"form":form,"highland":false,"high_hp":0},game.run)
 	for muzzle:Vector3 in game.world.tower_muzzles(cell):
-		draw_band(muzzle,float(stats.range))
+		if game.world.is_cell_visible(game.world.cell_at(muzzle)):
+			draw_band(muzzle,float(stats.range))
 
 func targeting_id() -> String:
 	return game.hud.panels.targeting_id() if is_instance_valid(game.hud.panels) else ""
@@ -138,7 +139,7 @@ func draw_wall_neighbours() -> void:
 			var cell := origin + Vector2i(x, y)
 			if cell == origin or not game.world.is_cell_visible(cell):
 				continue
-			if game.combat.structures.check_site("wall", cell, game.run).ok:
+			if game.combat.structures.check_site("wall", cell, game.run, true).ok:
 				draw_tile(cell, Color(ACTIVE, .36), 1.3)
 
 
@@ -197,7 +198,8 @@ func draw_explosive(cell: Vector2i) -> void:
 	if game.combat.bag_explosive_id(game.run).is_empty():
 		draw_caption(cell, "背包里没有炸药，可到基地制造", INVALID)
 		return
-	var key: Array = [game.run.map_instance_id, cell, game.run.player.duplicate(), game.world.terrain_revision]
+	var key: Array = [game.run.map_instance_id, cell, game.run.player.duplicate(),
+		game.world.terrain_revision, game.world.visibility_revision]
 	if key != blast_key:
 		blast_key = key
 		cached_blast = game.combat.explosive_preview(cell, game.run)
@@ -236,21 +238,9 @@ func draw_explosive(cell: Vector2i) -> void:
 	draw_caption(game.world.cell_at(impact), "爆炸落点", INVALID)
 
 
-# Preview segments are shorter than one cell. A diagonal can cross one extra
-# cell between visible endpoints.
 func visible_segment(from: Vector3, to: Vector3) -> bool:
-	var start: Vector2i = game.world.cell_at(from)
-	var end: Vector2i = game.world.cell_at(to)
-	if not game.world.is_cell_visible(start) or not game.world.is_cell_visible(end):
-		return false
-	if start.x == end.x or start.y == end.y:
-		return true
-	var horizontal := (maxi(start.x, end.x) - from.x) / (to.x - from.x)
-	var vertical := (maxi(start.y, end.y) - from.z) / (to.z - from.z)
-	if is_equal_approx(horizontal, vertical):
-		return true
-	var middle := Vector2i(end.x, start.y) if horizontal < vertical else Vector2i(start.x, end.y)
-	return game.world.is_cell_visible(middle)
+	var interval: Vector2 = game.world.scouted_line_interval(from, to)
+	return is_zero_approx(interval.x) and is_equal_approx(interval.y, 1.0)
 
 
 func draw_tile(cell:Vector2i,tint:Color,width:float) -> void:

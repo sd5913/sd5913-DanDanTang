@@ -64,7 +64,7 @@ func purchase(kind: String, cell: Vector2i, run: Dictionary) -> Dictionary:
 	return {"ok": true, "id": id, "kind": kind, "structure": structure}
 
 
-func check_site(kind: String, cell: Vector2i, run: Dictionary) -> Dictionary:
+func check_site(kind: String, cell: Vector2i, run: Dictionary, preview: bool = false) -> Dictionary:
 	if by_cell.has(cell) or modules.has(cell) or forces.campaign_cell(cell):
 		return Rules.result(false, "格子已被占用")
 	var placement := placement_check(cell, kind)
@@ -74,8 +74,9 @@ func check_site(kind: String, cell: Vector2i, run: Dictionary) -> Dictionary:
 		return Rules.result(false, "围墙必须建在可接近的八邻格")
 	if int(retired_cells.get(cell, 0)) > game.tick:
 		return Rules.result(false, "该格仍在清理，稍后重试")
-	if game.bodies_in_cell(cell, run):
-		return Rules.result(false, "格子里有单位")
+	if game.bodies_in_cell(cell, run, preview):
+		var body_known: bool = preview or game.bodies_in_cell(cell, run, true)
+		return Rules.result(false, "格子里有单位" if body_known else "此处暂无法布置")
 	return Rules.result(true)
 
 
@@ -98,7 +99,7 @@ func deploy_card(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dictionar
 	return {"ok": true, "id": id, "kind": kind}
 
 
-func deployment_site(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dictionary:
+func deployment_site(cell: Vector2i, card: Dictionary, run: Dictionary, preview: bool = false) -> Dictionary:
 	var kind: String = String(card.get("kind", ""))
 	var id: String = String(card.get("id", ""))
 	if not Rules.BUILDINGS.has(kind) or id.is_empty() or by_id.has(id):
@@ -106,7 +107,7 @@ func deployment_site(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dicti
 	var form := String(card.get("state", {}).get("form", "form.basic"))
 	if kind == "tower" and not meets_requirements(form, run):
 		return Rules.result(false, "当前远征的塔型研究等级不足")
-	var validation := check_site(kind, cell, run)
+	var validation := check_site(kind, cell, run, preview)
 	if not validation["ok"]:
 		return validation
 	return {"ok": true, "id": id, "kind": kind, "cell": cell, "form": form}
@@ -219,7 +220,7 @@ func apply_card(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dictionary
 func card_target_preview(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dictionary:
 	var kind := String(card.get("kind", ""))
 	if Rules.BUILDINGS.has(kind):
-		return deployment_site(cell, card, run)
+		return deployment_site(cell, card, run, true)
 	var target := card_effect_site(cell, card, run)
 	if target["ok"] and kind == "module":
 		target.merge(module_preview(cell, target))

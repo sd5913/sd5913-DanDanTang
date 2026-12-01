@@ -363,6 +363,10 @@ func _terrain_memory(world: World) -> void:
 		and world.pick_surface(ore_ray, Vector3.DOWN).y < ore_top.y
 		and world.pick_surface(base_ray, Vector3.DOWN).y < base_top.y,
 		"pointer geometry uses remembered soil and obstruction while physical rays hit the changed world")
+	_check(world.observed_surface_center(FIRST_ORE).is_equal_approx(ore_top)
+		and world.trace_observed_position(ore_ray, ore_ray + Vector3.DOWN * 16.0).is_equal_approx(ore_top)
+		and not world.observed_surface_center(unknown).is_finite(),
+		"throw selection and preview preserve the previously observed surface after hidden digging")
 	var saved: Dictionary = JSON.parse_string(JSON.stringify(world.snapshot()))
 	var saved_row := _fog_row(saved, FIRST_ORE)
 	_check(int(saved.fog_version) == World.FOG_MEMORY_VERSION

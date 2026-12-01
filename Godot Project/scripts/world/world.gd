@@ -215,6 +215,15 @@ func surface_center(cell: Vector2i) -> Vector3:
 	return point
 
 
+func observed_surface_center(cell: Vector2i) -> Vector3:
+	if not is_explored(cell):
+		return Vector3.INF
+	var point := center(cell)
+	var id := Layout.index(cell)
+	point.y += _terrain_rise_for(id, _observed_kind[id])
+	return point
+
+
 func cell_kind(cell: Vector2i) -> String:
 	if not inside(cell):
 		return "outside"
@@ -628,6 +637,11 @@ func trace_ray(a: Vector3, b: Vector3, ignore_cell: Vector2i = Layout.INVALID) -
 		"cell": cell, "kind": kind, "position": point, "fraction": hit.x,
 		"building_id": _building_ids.get(id, "") if kind == "building" else "",
 	}
+
+
+func trace_observed_position(a: Vector3, b: Vector3) -> Vector3:
+	var hit := _trace_columns(a, b, -1, true)
+	return Vector3.INF if hit.x == INF else a.lerp(b, hit.x)
 
 
 func pick_surface(ray_origin: Vector3, ray_dir: Vector3) -> Vector3:
