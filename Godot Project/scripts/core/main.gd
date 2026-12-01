@@ -53,7 +53,6 @@ var selected := Vector2i(-1,-1)
 var last_build_cell := Vector2i(-1,-1)
 var captured_field_cursor := false
 var captured_field_press := false
-var last_seen_cell := Vector2i(-1,-1)
 var reload_pressed := false
 var suppress_held := false
 var writable := false
@@ -92,6 +91,7 @@ var aim_tick := -1
 var aim_mouse := Vector2.INF
 var aim_camera := Vector3.INF
 var aim_mode := ""
+var aim_sight_revision := -1
 var aim_available := false
 var aim_mining := false
 var aim_visible := false
@@ -269,7 +269,6 @@ func discard_scene(retire_gradually:bool=false) -> void:
 	shot_preview.clear()
 	preview_origin=Vector3.INF
 	preview_revision=-1
-	last_seen_cell=Vector2i(-1,-1)
 
 func release_retired_nodes(finish:bool=false) -> void:
 	var deadline:=Time.get_ticks_usec()+650
@@ -427,7 +426,7 @@ func setup_build_views() -> void:
 
 func update_build_views(pointer_in_field: bool) -> void:
 	var placing := is_previewing_build()
-	cursor.visible = pointer_in_field and aim_available and aim_visible and world.is_cell_visible(selected)
+	cursor.visible = pointer_in_field and aim_available and aim_visible
 	if capture and cursor.visible and not captured_field_cursor:
 		captured_field_cursor = true
 		capture.mark("first visible field cursor")
@@ -449,7 +448,8 @@ func update_build_views(pointer_in_field: bool) -> void:
 		var obstructed := false
 		if mode == "fire" and shot_preview.get("blocked", false):
 			var impact: Vector3 = shot_preview.impact
-			if world.is_cell_visible(world.cell_at(impact)):
+			var impact_cell: Vector2i = shot_preview.terrain.get("cell", world.cell_at(impact))
+			if world.is_cell_visible(impact_cell):
 				obstructed = true
 				cursor.position = impact + Vector3.UP * 0.045
 		cursor.material_override.albedo_color = PLACE_BLOCKED_TINT if obstructed else FIELD_AIM_TINT
@@ -740,11 +740,16 @@ func sample_aim(mouse: Vector2) -> Dictionary:
 				closest=origin.distance_to(contact)
 				target=camp
 				camp_target=true
-	if mode=="fire" and not hud.panels.visible and is_visible:
-		var enemy: Vector3 = combat.pick_fire_target(origin, dir, closest, hit)
+	if mode=="fire" and not hud.panels.visible:
+		var candidate_end := hit
+		if not hit.is_finite() and dir.y < -0.00001:
+			# An exact actor anchor can still be in range when its terrain center is outside the disk.
+			var depth := clampf((-1.0 - origin.y) / dir.y, 0.0, closest)
+			candidate_end = origin + dir * depth
+		var enemy: Vector3 = combat.pick_fire_target(origin, dir, closest, candidate_end)
 		if enemy.is_finite():
 			return {"target":enemy, "camp":false, "mining":false, "visible":true}
-	if mode == "fire" and not camp_target and not is_visible and hit.is_finite() and absf(dir.y) > 0.00001:
+	if mode == "fire" and not camp_target and not is_visible and absf(dir.y) > 0.00001:
 		# A blind shot uses player height, without exposing the hidden surface through gun pitch.
 		var bore_height := point(run.player).y + Art.PLAYER_BORE_HEIGHT
 		var blind_target := origin + dir * ((bore_height - origin.y) / dir.y)
@@ -757,12 +762,14 @@ func field_pointer_available(mouse: Vector2) -> bool:
 		and get_viewport().get_visible_rect().has_point(mouse) and not hud.blocks_world_pointer(mouse)
 
 func update_aim(mouse: Vector2) -> void:
-	if aim_tick==int(run.tick) and aim_mouse==mouse and aim_camera==camera.position and aim_mode==mode:
+	var sight_revision: int = world.visibility_revision
+	if aim_tick==int(run.tick) and aim_mouse==mouse and aim_camera==camera.position and aim_mode==mode and aim_sight_revision==sight_revision:
 		return
 	aim_tick=run.tick
 	aim_mouse=mouse
 	aim_camera=camera.position
 	aim_mode=mode
+	aim_sight_revision=sight_revision
 	var resolved := sample_aim(mouse)
 	var hit: Vector3 = resolved.target
 	aim_on_camp=resolved.camp
@@ -903,9 +910,7 @@ func physics_step() -> void:
 	run.aim=coords(aim)
 	var nav_start:int=Time.get_ticks_usec() if capture else 0
 	world.tick_navigation()
-	if world.cell_at(pos)!=last_seen_cell or run.tick%15==0:
-		world.tick_visibility(pos,vision_radius(),run.tick)
-		last_seen_cell=world.cell_at(pos)
+	world.tick_visibility(pos,vision_radius(),run.tick)
 	if capture: capture.last_nav+=Time.get_ticks_usec()-nav_start
 	var combat_start:int=Time.get_ticks_usec() if capture else 0
 	var has_pressed_shot := not pending_shot.is_empty()
@@ -1370,7 +1375,7 @@ func interact(pos:Vector3,cell:Vector2i) -> Dictionary:
 	return result(false,"靠近物资、基地或北站，再按 E")
 
 func accessible_point(from:Vector3,to:Vector3,radius:float) -> bool:
-	return from.distance_squared_to(to)<=radius*radius and absf(from.y-to.y)<=0.8 and world.is_cell_visible(world.cell_at(to)) and world.clear_ray(from+Vector3.UP*.39,to+Vector3.UP*.39)
+	return from.distance_squared_to(to)<=radius*radius and absf(from.y-to.y)<=0.8 and world.is_position_visible(to) and world.clear_ray(from+Vector3.UP*.39,to+Vector3.UP*.39)
 
 func collect_visible(pos:Vector3) -> Dictionary:
 	var ids:Array[String]=[]

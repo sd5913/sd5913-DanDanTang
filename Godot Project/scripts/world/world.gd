@@ -4,8 +4,11 @@ const Layout = preload("res://scripts/world/world_layout.gd")
 const Navigation = preload("res://scripts/navigation/grid_navigation.gd")
 const Presentation = preload("res://scripts/world/world_presentation.gd")
 const SAVE_VERSION := 1
+const FOG_MEMORY_VERSION := 2
 const DEFAULT_VISION := 3.5
 const EPSILON := 0.00001
+const SCOUT_DISTANCE_TOLERANCE := 0.00001
+const UNKNOWN_OBSERVED_HP := -1.0
 const MOVE_HEIGHT_MARGIN := 0.65
 const TERRAIN_SOURCE_PLAYER := ["player", "explosive"]
 const TERRAIN_SOURCE_ENEMY := ["horde", "demon"]
@@ -23,6 +26,7 @@ var width: int = Layout.WIDTH
 var height: int = Layout.HEIGHT
 var terrain_revision := 0
 var visibility_revision := 0
+var scouting_revision := 0
 var layout_fingerprint := ""
 
 var _layout: Layout
@@ -47,19 +51,22 @@ var _landing := Layout.INVALID
 var _explored := PackedByteArray()
 var _visible_mask := PackedByteArray()
 var _observed_kind := PackedByteArray()
+var _observed_soil := PackedFloat64Array()
+var _observed_blockers := PackedByteArray()
 var _seen_now := PackedInt32Array()
-var _known_ids:=PackedInt32Array()
+var _known_ids := PackedInt32Array()
 var _reveals: Array[Dictionary] = []
-var _last_view := Vector3.INF
-var _last_radius := -1.0
-var _visibility_pending := false
+var _scout_center := Vector2.INF
+var _scout_radius_squared := -1.0
+var _scout_candidates := PackedInt32Array()
+var _scout_candidate_revision := -1
 var _view_tick := 0
 
 
-func setup(seed_value: int, tier: int) -> void:
-	_install(Layout.new(seed_value, tier), {})
+func setup(seed_value: int, tier: int, recipe: int = Layout.RECIPE_VERSION) -> void:
+	_install(Layout.new(seed_value, tier, recipe), {})
 	if not layout_validation().valid:
-		var fallback := Layout.new(12, tier)
+		var fallback := Layout.new(12, tier, recipe)
 		fallback.seed_requested = seed_value
 		fallback.used_fallback = true
 		_install(fallback, {})
@@ -112,14 +119,18 @@ func _install(layout: Layout, soil_changes: Dictionary) -> void:
 	_visible_mask.fill(0)
 	_observed_kind.resize(Layout.SIZE)
 	_observed_kind.fill(0)
+	_observed_soil.resize(Layout.SIZE)
+	_observed_soil.fill(UNKNOWN_OBSERVED_HP)
+	_observed_blockers.resize(Layout.SIZE)
+	_observed_blockers.fill(0)
 	_seen_now.clear()
 	_reveals.clear()
-	_last_view = Vector3.INF
-	_last_radius = -1.0
-	_visibility_pending = true
+	_scout_center = Vector2.INF
+	_scout_radius_squared = -1.0
 	_view_tick = 0
 	terrain_revision += 1
 	visibility_revision += 1
+	scouting_revision += 1
 	if is_instance_valid(_presentation):
 		_presentation.free()
 		_presentation = null
@@ -131,7 +142,7 @@ func _build_presentation() -> void:
 	_presentation = Presentation.new()
 	_presentation.name = "Terrain"
 	add_child(_presentation)
-	_presentation.setup(_layout, _kind, _soil, _explored, _visible_mask)
+	_presentation.setup(_layout, _kind, _soil, _explored, _visible_mask, _observed_kind, _observed_soil)
 	for id: String in _consumed:
 		_presentation.set_poi_consumed(id, true)
 
@@ -142,12 +153,12 @@ func update_foreground_view(camera: Camera3D, player_position: Vector3, delta: f
 
 
 func pick_visible_surface(ray_origin: Vector3, ray_dir: Vector3) -> Vector3:
-	var physical := pick_surface(ray_origin, ray_dir)
+	var known := _pick_surface(ray_origin, ray_dir, true)
 	if is_instance_valid(_presentation):
-		var revealed := _presentation.pick_relieved_floor(physical, ray_dir)
+		var revealed := _presentation.pick_relieved_floor(known, ray_dir)
 		if revealed.is_finite():
 			return revealed
-	return physical
+	return known
 
 
 func spawn_position() -> Vector3:
@@ -460,9 +471,13 @@ func _support(id: int, local_x: float, local_z: float) -> float:
 
 
 func _terrain_rise(id: int) -> float:
-	if _kind[id] == Layout.Terrain.WATER:
+	return _terrain_rise_for(id, _kind[id])
+
+
+func _terrain_rise_for(id: int, kind: int) -> float:
+	if kind == Layout.Terrain.WATER:
 		return -Layout.WATER_DEPTH
-	return Layout.obstacle_height(_kind[id], _layout.grade[id])
+	return Layout.obstacle_height(kind, _layout.grade[id])
 
 
 func set_building(cell: Vector2i, id: String, blocks_move: bool = false, blocks_ray: bool = false,
@@ -476,13 +491,12 @@ func set_building(cell: Vector2i, id: String, blocks_move: bool = false, blocks_
 	var flags := int(blocks_move) * BLOCK_MOVE | int(blocks_ray) * BLOCK_RAY | int(protects_soil) * PROTECT_SOIL
 	if existing == id and _flags[slot] == flags:
 		return
-	var ray_changed := ((_flags[slot] ^ flags) & BLOCK_RAY) != 0
 	var movement_changed := ((_flags[slot] ^ flags) & BLOCK_MOVE) != 0
 	_building_ids[slot] = id
 	_flags[slot] = flags
+	if _visible_mask[slot] != 0:
+		_observed_blockers[slot] = int((flags & BLOCK_RAY) != 0)
 	terrain_revision += 1
-	if ray_changed:
-		_invalidate_sight_at(cell)
 	if movement_changed:
 		_refresh_walk_masks(cell)
 	_navigation.change_cell(slot, _kind[slot], _soil[slot], blocks_move)
@@ -494,13 +508,12 @@ func clear_building(cell: Vector2i, id: String) -> void:
 	var slot := Layout.index(cell)
 	if _building_ids.get(slot) != id:
 		return
-	var was_opaque := (_flags[slot] & BLOCK_RAY) != 0
 	var was_blocked := (_flags[slot] & BLOCK_MOVE) != 0
 	_building_ids.erase(slot)
 	_flags[slot] = 0
+	if _visible_mask[slot] != 0:
+		_observed_blockers[slot] = 0
 	terrain_revision += 1
-	if was_opaque:
-		_invalidate_sight_at(cell)
 	if was_blocked:
 		_refresh_walk_masks(cell)
 	_navigation.change_cell(slot, _kind[slot], _soil[slot], false)
@@ -579,11 +592,14 @@ func dig(cell: Vector2i, amount: float, source: String) -> Dictionary:
 		_kind[id] = Layout.Terrain.GROUND
 		_column_top[id] = _floor_height[id]
 		terrain_revision += 1
-		_invalidate_sight_at(cell)
 		_refresh_walk_masks(cell)
 		result.destroyed = true
 		result.new_support = "ground"
 		result.reward = Layout.SOIL_REWARD[grade] if is_player else 0
+	if _visible_mask[id] != 0:
+		if _observed_kind[id] != _kind[id]:
+			visibility_revision += 1
+		_remember_terrain(id)
 	_navigation.change_cell(id, _kind[id], remaining, (_flags[id] & BLOCK_MOVE) != 0)
 	if is_instance_valid(_presentation):
 		_presentation.soil_changed(cell, _kind[id], remaining)
@@ -615,10 +631,14 @@ func trace_ray(a: Vector3, b: Vector3, ignore_cell: Vector2i = Layout.INVALID) -
 
 
 func pick_surface(ray_origin: Vector3, ray_dir: Vector3) -> Vector3:
+	return _pick_surface(ray_origin, ray_dir, false)
+
+
+func _pick_surface(ray_origin: Vector3, ray_dir: Vector3, observed: bool) -> Vector3:
 	if ray_dir.length_squared() <= EPSILON:
 		return Vector3.INF
 	var end := ray_origin + ray_dir.normalized() * 256.0
-	var trace := _trace_columns(ray_origin, end, -1)
+	var trace := _trace_columns(ray_origin, end, -1, observed)
 	if trace.x == INF:
 		return Vector3.INF
 	var result := ray_origin.lerp(end, trace.x)
@@ -627,7 +647,7 @@ func pick_surface(ray_origin: Vector3, ray_dir: Vector3) -> Vector3:
 	return result
 
 
-func _trace_columns(a: Vector3, b: Vector3, ignore_id: int, sight_cell: Vector2i = Layout.INVALID) -> Vector3:
+func _trace_columns(a: Vector3, b: Vector3, ignore_id: int, observed: bool = false) -> Vector3:
 	if not a.is_finite() or not b.is_finite():
 		return Vector3.INF
 	var path := b - a
@@ -646,21 +666,18 @@ func _trace_columns(a: Vector3, b: Vector3, ignore_id: int, sight_cell: Vector2i
 	var next_z := INF if step_z == 0 else (cell.y + int(step_z > 0) - a.z) / path.z
 	var t := bounds.x
 	while t <= bounds.y and inside(cell):
-		# A visible surface can be solid. Only another column can hide it.
-		if cell == sight_cell:
-			return Vector3.INF
 		var end := minf(minf(next_x, next_z), bounds.y)
-		var hit := _column_hit(a, path, cell, t, end, ignore_id)
+		var hit := _column_hit(a, path, cell, t, end, ignore_id, observed)
 		if hit != INF:
 			return Vector3(hit, cell.x, cell.y)
 		if end >= bounds.y:
 			break
 		if absf(next_x - next_z) <= EPSILON:
 			var across := cell + Vector2i(step_x, 0)
-			if inside(across) and _column_hit(a, path, across, end, end, ignore_id) != INF:
+			if inside(across) and _column_hit(a, path, across, end, end, ignore_id, observed) != INF:
 				return Vector3(end, across.x, across.y)
 			across = cell + Vector2i(0, step_z)
-			if inside(across) and _column_hit(a, path, across, end, end, ignore_id) != INF:
+			if inside(across) and _column_hit(a, path, across, end, end, ignore_id, observed) != INF:
 				return Vector3(end, across.x, across.y)
 			cell += Vector2i(step_x, step_z)
 			next_x += advance_x
@@ -690,11 +707,18 @@ func _clip_to_map(a: Vector3, path: Vector3) -> Vector2:
 	return bounds
 
 
-func _column_hit(a: Vector3, delta: Vector3, cell: Vector2i, start: float, end: float, ignore: int) -> float:
+func _column_hit(a: Vector3, delta: Vector3, cell: Vector2i, start: float, end: float, ignore: int,
+		observed: bool) -> float:
 	var id := cell.y * width + cell.x
-	var top := _column_top[id]
-	if id != ignore and (_flags[id] & BLOCK_RAY) != 0:
-		top += 1.25
+	var top: float
+	if observed:
+		if _explored[id] == 0:
+			return INF
+		top = _floor_height[id] + _terrain_rise_for(id, _observed_kind[id]) + 1.25 * _observed_blockers[id]
+	else:
+		top = _column_top[id]
+		if id != ignore and (_flags[id] & BLOCK_RAY) != 0:
+			top += 1.25
 	var slope := _layout.slopes[id]
 	var depth := top - (a.y + delta.y * start)
 	var end_depth := top - (a.y + delta.y * end)
@@ -852,6 +876,99 @@ func is_cell_visible(cell: Vector2i) -> bool:
 	return inside(cell) and _visible_mask[Layout.index(cell)] != 0
 
 
+func is_position_visible(pos: Vector3) -> bool:
+	if _scout_radius_squared < 0.0 or not (pos.x >= 0.0 and pos.x < width and pos.z >= 0.0 and pos.z < height):
+		return false
+	var anchor := Vector2(pos.x, pos.z)
+	if _in_scout_disk(anchor, _scout_center, _scout_radius_squared):
+		return true
+	for reveal: Dictionary in _reveals:
+		if _in_scout_disk(anchor, reveal.center, reveal.radius_squared):
+			return true
+	return false
+
+
+## First continuously scouted interval of a visual line, as fractions of that line.
+func scouted_line_interval(from: Vector3, to: Vector3) -> Vector2:
+	const EMPTY := Vector2(-1.0, -1.0)
+	if _scout_radius_squared < 0.0 or not from.is_finite() or not to.is_finite():
+		return EMPTY
+	var origin := Vector2(from.x, from.z)
+	var end := Vector2(to.x, to.z)
+	var delta := end - origin
+	var length_squared := delta.length_squared()
+	if length_squared < 0.00000001:
+		return Vector2(0, 1) if is_position_visible(from) else EMPTY
+
+	var bounds := Rect2(0.0, 0.0, width, height)
+	var limits := Vector2(0.0, 1.0)
+	if not (bounds.has_point(origin) and bounds.has_point(end)):
+		for axis in range(2):
+			if delta[axis] == 0.0:
+				if origin[axis] < 0.0 or origin[axis] >= bounds.size[axis]:
+					return EMPTY
+				continue
+			var near := -origin[axis] / delta[axis]
+			var far := (bounds.size[axis] - origin[axis]) / delta[axis]
+			limits.x = maxf(limits.x, minf(near, far))
+			limits.y = minf(limits.y, maxf(near, far))
+		if limits.x >= limits.y:
+			return EMPTY
+
+	var primary := _line_in_disk(origin, delta, length_squared, _scout_center, _scout_radius_squared, limits)
+	if _reveals.is_empty():
+		return primary
+	var spans: Array[Vector2] = []
+	if primary.x >= 0.0:
+		spans.append(primary)
+	for reveal: Dictionary in _reveals:
+		var span := _line_in_disk(origin, delta, length_squared, reveal.center, reveal.radius_squared, limits)
+		if span.x >= 0.0:
+			spans.append(span)
+	if spans.is_empty():
+		return EMPTY
+	spans.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
+	var result := spans[0]
+	for index in range(1, spans.size()):
+		if spans[index].x > result.y:
+			break
+		result.y = maxf(result.y, spans[index].y)
+	return result
+
+
+static func _line_in_disk(origin: Vector2, delta: Vector2, length_squared: float,
+		center: Vector2, radius_squared: float, limits: Vector2) -> Vector2:
+	var relative := center - origin
+	var closest := relative.dot(delta) / length_squared
+	var spare := radius_squared + SCOUT_DISTANCE_TOLERANCE - (relative - delta * closest).length_squared()
+	if spare <= 0.0:
+		return Vector2(-1.0, -1.0)
+	var extent := sqrt(spare / length_squared)
+	var start := maxf(limits.x, closest - extent)
+	var finish := minf(limits.y, closest + extent)
+	return Vector2(start, finish) if start < finish else Vector2(-1.0, -1.0)
+
+
+## Cells that can contain a scouted dynamic anchor. Check exact positions within these cells.
+func scouting_candidate_indices() -> PackedInt32Array:
+	if _scout_candidate_revision != scouting_revision:
+		_scout_candidate_revision = scouting_revision
+		_scout_candidates.clear()
+		if _scout_radius_squared >= 0.0:
+			_scout_candidates = _scout_disk_candidates(_scout_center, _scout_radius_squared)
+			if not _reveals.is_empty():
+				var included: Dictionary = {}
+				for id: int in _scout_candidates:
+					included[id] = true
+				for reveal: Dictionary in _reveals:
+					for id: int in reveal.candidates:
+						if not included.has(id):
+							included[id] = true
+							_scout_candidates.append(id)
+				_scout_candidates.sort()
+	return _scout_candidates.duplicate()
+
+
 func visible_indices() -> PackedInt32Array:
 	return _seen_now.duplicate()
 
@@ -861,81 +978,112 @@ func is_explored(cell: Vector2i) -> bool:
 
 
 func reveal_area(pos: Vector3, radius: float, expiry_tick: int) -> void:
-	if radius <= 0.0 or expiry_tick <= _view_tick or not inside(cell_at(pos)):
+	if not is_finite(radius) or radius <= 0.0 or radius > Layout.HEIGHT \
+			or expiry_tick <= _view_tick or not inside(cell_at(pos)):
 		return
-	_reveals.append({"position": pos, "radius": radius, "expiry": expiry_tick})
-	_visibility_pending = true
-
-
-func _invalidate_sight_at(cell: Vector2i) -> void:
-	if _visibility_pending:
-		return
-	if _disk_touches_cell(_last_view, _last_radius, cell):
-		_visibility_pending = true
-		return
-	for reveal in _reveals:
-		if reveal.expiry > _view_tick and _disk_touches_cell(reveal.position, reveal.radius, cell):
-			_visibility_pending = true
-			return
-
-
-func _disk_touches_cell(origin: Vector3, radius: float, cell: Vector2i) -> bool:
-	# A ray can intersect a cell's edge even when its center lies outside the disk.
-	var dx := origin.x - clampf(origin.x, cell.x, cell.x + 1.0)
-	var dz := origin.z - clampf(origin.z, cell.y, cell.y + 1.0)
-	return dx * dx + dz * dz <= radius * radius + EPSILON
+	var origin := Vector2(pos.x, pos.z)
+	var radius_squared := radius * radius
+	_reveals.append({
+		"position": pos, "center": origin, "radius": radius, "radius_squared": radius_squared,
+		"expiry": expiry_tick, "cells": _scout_disk(origin, radius_squared),
+		"candidates": _scout_disk_candidates(origin, radius_squared),
+	})
+	if _scout_radius_squared >= 0.0:
+		scouting_revision += 1
+		_refresh_scout_mask()
 
 
 func tick_visibility(pos: Vector3, radius: float, tick: int = -1) -> void:
-	if not inside(cell_at(pos)):
+	if not inside(cell_at(pos)) or not is_finite(radius):
 		return
 	if tick >= 0:
 		_view_tick = tick
+	var expired := false
 	for i in range(_reveals.size() - 1, -1, -1):
 		if _reveals[i].expiry <= _view_tick:
 			_reveals.remove_at(i)
-			_visibility_pending = true
-	if not _visibility_pending and radius == _last_radius \
-			and _last_view.distance_squared_to(pos) < 0.0225:
+			expired = true
+	var origin := Vector2(pos.x, pos.z)
+	var nonnegative_radius := maxf(0.0, radius)
+	var radius_squared := nonnegative_radius * nonnegative_radius
+	if not expired and radius_squared == _scout_radius_squared and origin == _scout_center:
 		return
-	_last_view = pos
-	_last_radius = radius
-	_visibility_pending = false
-	var old_visible:=_seen_now
-	for id in _seen_now:
-		_visible_mask[id] = 0
-	_seen_now=PackedInt32Array()
-	_sight_pocket(pos + Vector3.UP * 0.72, maxf(0.0, radius))
-	for reveal in _reveals:
-		_sight_pocket(reveal.position + Vector3.UP * 0.72, reveal.radius)
+	_scout_center = origin
+	_scout_radius_squared = radius_squared
+	scouting_revision += 1
+	_refresh_scout_mask()
+
+
+func _refresh_scout_mask() -> void:
+	var current := _scout_disk(_scout_center, _scout_radius_squared)
+	# During the merge, the low bit is previous membership and the high bit is current membership.
+	for id: int in current:
+		_visible_mask[id] |= 2
+	for reveal: Dictionary in _reveals:
+		for id: int in reveal.cells:
+			if (_visible_mask[id] & 2) == 0:
+				_visible_mask[id] |= 2
+				current.append(id)
+	var left := PackedInt32Array()
+	for id: int in _seen_now:
+		if _visible_mask[id] == 1:
+			_visible_mask[id] = 0
+			left.append(id)
+	var entered := PackedInt32Array()
+	for id: int in current:
+		if _visible_mask[id] == 2:
+			if _explored[id] == 0:
+				_known_ids.append(id)
+				_explored[id] = 1
+			_remember_terrain(id)
+			entered.append(id)
+		_visible_mask[id] = 1
+	if entered.is_empty() and left.is_empty():
+		return
+	_seen_now = current
 	visibility_revision += 1
 	if is_instance_valid(_presentation):
-		_presentation.update_visible_cells(old_visible,_seen_now,_explored,_visible_mask)
+		_presentation.update_visible_cells(left, entered, _explored, _visible_mask)
 
 
-func _sight_pocket(eye: Vector3, radius: float) -> void:
-	var from := Vector2(eye.x, eye.z)
-	var radius_squared := radius * radius
-	var first_x := maxi(floori(eye.x - radius), 0)
-	var last_x := mini(ceili(eye.x + radius), width - 1)
-	var first_z := maxi(floori(eye.z - radius), 0)
-	var last_z := mini(ceili(eye.z + radius), height - 1)
+func _scout_disk(origin: Vector2, radius_squared: float) -> PackedInt32Array:
+	var indices := PackedInt32Array()
+	var extent := sqrt(radius_squared + SCOUT_DISTANCE_TOLERANCE)
+	var first_x := maxi(ceili(origin.x - extent - 0.5), 0)
+	var last_x := mini(floori(origin.x + extent - 0.5), width - 1)
+	var first_z := maxi(ceili(origin.y - extent - 0.5), 0)
+	var last_z := mini(floori(origin.y + extent - 0.5), height - 1)
 	for z in range(first_z, last_z + 1):
 		for x in range(first_x, last_x + 1):
-			if from.distance_squared_to(Vector2(x + 0.5, z + 0.5)) > radius_squared:
-				continue
-			var id := z * width + x
-			if _visible_mask[id] != 0:
-				continue
-			var cell := Vector2i(x, z)
-			var target := Vector3(x + 0.5, _column_top[id] + 0.08, z + 0.5)
-			if _trace_columns(eye, target, -1, cell).x != INF:
-				continue
-			_visible_mask[id] = 1
-			if _explored[id]==0: _known_ids.append(id)
-			_explored[id] = 1
-			_observed_kind[id] = _kind[id]
-			_seen_now.append(id)
+			if _in_scout_disk(Vector2(x + 0.5, z + 0.5), origin, radius_squared):
+				indices.append(z * width + x)
+	return indices
+
+
+func _scout_disk_candidates(origin: Vector2, radius_squared: float) -> PackedInt32Array:
+	var indices := PackedInt32Array()
+	var extent := sqrt(radius_squared + SCOUT_DISTANCE_TOLERANCE)
+	var first_x := maxi(ceili(origin.x - extent) - 1, 0)
+	var last_x := mini(floori(origin.x + extent), width - 1)
+	var first_z := maxi(ceili(origin.y - extent) - 1, 0)
+	var last_z := mini(floori(origin.y + extent), height - 1)
+	for z in range(first_z, last_z + 1):
+		var nearest_z := clampf(origin.y, z, z + 1)
+		for x in range(first_x, last_x + 1):
+			var nearest := Vector2(clampf(origin.x, x, x + 1), nearest_z)
+			if _in_scout_disk(nearest, origin, radius_squared):
+				indices.append(z * width + x)
+	return indices
+
+
+static func _in_scout_disk(anchor: Vector2, origin: Vector2, radius_squared: float) -> bool:
+	return origin.distance_squared_to(anchor) <= radius_squared + SCOUT_DISTANCE_TOLERANCE
+
+
+func _remember_terrain(id: int) -> void:
+	_observed_kind[id] = _kind[id]
+	_observed_soil[id] = _soil[id] if _kind[id] == Layout.Terrain.SOIL else UNKNOWN_OBSERVED_HP
+	_observed_blockers[id] = int((_flags[id] & BLOCK_RAY) != 0)
 
 
 func minimap_updates(known_count:int,previous_visible:PackedInt32Array) -> Dictionary:
@@ -983,7 +1131,7 @@ func snapshot() -> Dictionary:
 	var fog: Array[Array] = []
 	for id in Layout.SIZE:
 		if _explored[id] != 0:
-			fog.append([id, _observed_kind[id]])
+			fog.append([id, _observed_kind[id], _observed_soil[id], _observed_blockers[id]])
 	var reveals: Array[Dictionary] = []
 	for reveal in _reveals:
 		var pos: Vector3 = reveal.position
@@ -993,7 +1141,8 @@ func snapshot() -> Dictionary:
 		"recipe_version": _layout.recipe_version, "fingerprint": layout_fingerprint, "tier": _layout.tier,
 		"requested_seed": _layout.seed_requested, "effective_seed": _layout.seed_effective, "fallback": _layout.used_fallback,
 		"random_algorithm": Layout.RANDOM_ID, "random_version": Layout.RANDOM_VERSION,
-		"random_states": _layout.random_states.duplicate(), "soil": changes, "fog": fog, "reveals": reveals,
+		"random_states": _layout.random_states.duplicate(), "soil": changes, "fog_version": FOG_MEMORY_VERSION,
+		"fog": fog, "reveals": reveals,
 		"view_tick": _view_tick, "landing": [_landing.x, _landing.y], "consumed": _consumed.keys(),
 	}
 
@@ -1003,6 +1152,9 @@ static func integral(value:Variant,low:int,high:int) -> bool:
 
 static func validate_snapshot(data:Dictionary,verify_layout:bool=false) -> bool:
 	if data.get("version")!=SAVE_VERSION or data.get("generator")!=Layout.GENERATOR_ID or data.get("generator_version")!=Layout.GENERATOR_VERSION or not integral(data.get("recipe_version"),1,Layout.RECIPE_VERSION) or data.get("random_version")!=Layout.RANDOM_VERSION or data.get("random_algorithm")!=Layout.RANDOM_ID: return false
+	var fog_version: Variant = data.get("fog_version", 1)
+	if not integral(fog_version, 1, FOG_MEMORY_VERSION):
+		return false
 	if not integral(data.get("requested_seed"),-2147483648,4294967295) or not integral(data.get("effective_seed"),0,4294967295) or not integral(data.get("tier"),1,3) or not integral(data.get("view_tick"),0,9007199254740991): return false
 	if not data.get("fingerprint") is String or data.fingerprint.length()!=8 or not data.fingerprint.is_valid_hex_number(false) or not data.get("fallback") is bool: return false
 	if not data.get("random_states") is Dictionary: return false
@@ -1011,12 +1163,22 @@ static func validate_snapshot(data:Dictionary,verify_layout:bool=false) -> bool:
 	for key in ["soil","fog","reveals","landing","consumed"]:
 		if not data.get(key) is Array or data[key].size()>Layout.SIZE: return false
 	for key in ["soil","fog"]:
-		var found:Dictionary={}
+		var found: Dictionary = {}
+		var row_size := 4 if key == "fog" and int(fog_version) == FOG_MEMORY_VERSION else 2
 		for row in data[key]:
-			if not row is Array or row.size()!=2 or not integral(row[0],0,Layout.SIZE-1) or found.has(int(row[0])): return false
-			found[int(row[0])]=true
-			if key=="fog" and not integral(row[1],0,TERRAIN_NAMES.size()-1): return false
-			if key=="soil" and (typeof(row[1]) not in [TYPE_FLOAT,TYPE_INT] or not is_finite(float(row[1])) or row[1]<0 or row[1]>Layout.SOIL_HP.max()): return false
+			if not row is Array or row.size() != row_size or not integral(row[0], 0, Layout.SIZE - 1) \
+					or found.has(int(row[0])):
+				return false
+			found[int(row[0])] = true
+			if key == "soil":
+				if typeof(row[1]) not in [TYPE_FLOAT, TYPE_INT] or not is_finite(float(row[1])) \
+						or row[1] < 0 or row[1] > Layout.SOIL_HP.max():
+					return false
+			else:
+				if not integral(row[1], 0, TERRAIN_NAMES.size() - 1):
+					return false
+				if row_size == 4 and not _valid_observed_state(row):
+					return false
 	var landing:Array=data.landing
 	if landing.size()!=2: return false
 	if not (landing[0]==-1 and landing[1]==-1) and (not integral(landing[0],0,Layout.WIDTH-1) or not integral(landing[1],0,Layout.HEIGHT-1)): return false
@@ -1036,6 +1198,16 @@ static func validate_snapshot(data:Dictionary,verify_layout:bool=false) -> bool:
 		for id in data.consumed:
 			if not ids.has(id): return false
 	return true
+
+
+static func _valid_observed_state(row: Array) -> bool:
+	if typeof(row[2]) not in [TYPE_FLOAT, TYPE_INT] or not is_finite(float(row[2])) \
+			or not integral(row[3], 0, 1):
+		return false
+	var remembered_hp := float(row[2])
+	return remembered_hp == UNKNOWN_OBSERVED_HP or (int(row[1]) == Layout.Terrain.SOIL \
+		and remembered_hp > 0.0 and remembered_hp <= Layout.SOIL_HP.max())
+
 
 func restore(data: Dictionary) -> bool:
 	if not validate_snapshot(data): return false
@@ -1058,14 +1230,15 @@ func restore(data: Dictionary) -> bool:
 		return false
 
 	_install(layout, changes["values"])
-	for record in data.get("fog", []):
-		if record is Array and record.size() == 2:
-			var id := int(record[0])
-			var kind := int(record[1])
-			if id >= 0 and id < Layout.SIZE and kind >= 0 and kind < TERRAIN_NAMES.size():
-				_known_ids.append(id)
-				_explored[id] = 1
-				_observed_kind[id] = kind
+	var fog_version := int(data.get("fog_version", 1))
+	for record: Array in data.fog:
+		var id := int(record[0])
+		_known_ids.append(id)
+		_explored[id] = 1
+		_observed_kind[id] = int(record[1])
+		if fog_version == FOG_MEMORY_VERSION:
+			_observed_soil[id] = float(record[2])
+			_observed_blockers[id] = int(record[3])
 	_view_tick = maxi(0, int(data.get("view_tick", 0)))
 	for record in data.get("reveals", []):
 		if record is Dictionary and record.get("pos") is Array and record.pos.size() == 3:

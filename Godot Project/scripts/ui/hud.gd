@@ -914,7 +914,10 @@ func _refresh_context(run: Dictionary) -> void:
 				words = host.context_text(structure)
 			else:
 				for item: Dictionary in run.get("items", {}).values():
-					if item.location in ["ground", "container_ground"] and host.world.cell_at(host.point(item.position)) == cell:
+					if not item.location in ["ground", "container_ground"]:
+						continue
+					var item_position: Vector3 = host.point(item.position)
+					if host.world.cell_at(item_position) == cell and host.world.is_position_visible(item_position):
 						words = "%s · 靠近后按 %s 拾取" % [host.growth.ground_item_info(item, run, host.profile), host.action_caption(&"interact")]
 						break
 	ExpeditionTheme.update_text(contextual, words)

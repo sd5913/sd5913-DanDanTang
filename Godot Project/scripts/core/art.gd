@@ -259,6 +259,31 @@ static func pose_movement(actor: Node3D, planar_velocity: Vector3, elapsed: floa
 	right.position = -step + Vector3.UP * (maxf(0.0, -stride) * effort * 0.042)
 
 
+static func scouting_badge(pickup: bool) -> ArrayMesh:
+	var shape := Geometry.new()
+	var left := Vector3(-0.077, 0.023, 0.0)
+	var right := Vector3(0.077, 0.023, 0.0)
+	var bottom := Vector3(0.0, -0.049, 0.0)
+	shape.tube(left, bottom, 0.012, Color.WHITE, 4)
+	shape.tube(bottom, right, 0.012, Color.WHITE, 4)
+	if pickup:
+		var top := Vector3(0.0, 0.095, 0.0)
+		shape.tube(left, top, 0.012, Color.WHITE, 4)
+		shape.tube(top, right, 0.012, Color.WHITE, 4)
+	return shape.mesh()
+
+
+static func scouting_badge_material(tint: Color) -> StandardMaterial3D:
+	var badge := StandardMaterial3D.new()
+	badge.albedo_color = tint
+	badge.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	badge.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	badge.no_depth_test = true
+	badge.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	badge.render_priority = 1
+	return badge
+
+
 static func helicopter(parent: Node3D) -> Node3D:
 	var aircraft := Node3D.new()
 	aircraft.name = "EvacuationAircraft"

@@ -14,6 +14,8 @@ var host: Node
 var markers: Dictionary = {}
 var marker_pool: Array[MeshInstance3D] = []
 var marker_meshes: Dictionary = {}
+var scout_badge_mesh: Mesh
+var scout_badge_material: StandardMaterial3D
 var sounds: Dictionary = {}
 var voices: Array[AudioStreamPlayer] = []
 var weapon_voice: AudioStreamPlayer
@@ -77,6 +79,8 @@ static func sound_bank() -> Dictionary:
 
 func setup(game: Node) -> void:
 	host = game
+	scout_badge_mesh = Art.scouting_badge(true)
+	scout_badge_material = Art.scouting_badge_material(Color("#a7dfdf"))
 	for cue in [["blueprint", "#89bcdb"], ["element", "#9dbf79"], ["module", "#ad9ac1"],
 			["weapon_part", "#ddae65"], ["container", "#7cafae"], ["other", "#dcb883"]]:
 		marker_meshes[cue[0]] = pickup_model(cue[0], Color(cue[1]))
@@ -158,11 +162,8 @@ func _process(delta: float) -> void:
 		recoil_remaining = maxf(0.0, recoil_remaining - delta)
 		var return_fraction := recoil_remaining / recoil_duration
 		Art.recoil_weapon(host.actor, recoil_weapon, return_fraction * return_fraction)
-	if host.world.visibility_revision == marker_visibility:
-		return
-	marker_visibility = host.world.visibility_revision
-	for marker: MeshInstance3D in markers.values():
-		marker.visible = host.world.is_cell_visible(host.world.cell_at(marker.position))
+	if host.world.scouting_revision != marker_visibility:
+		refresh_ground()
 
 
 func pickup_model(kind: String, tint: Color) -> ArrayMesh:
@@ -191,17 +192,22 @@ func pickup_model(kind: String, tint: Color) -> ArrayMesh:
 func new_pickup(model: Mesh) -> MeshInstance3D:
 	var marker := Art.mesh_model(self, model)
 	marker.rotation.y = 0.42
+	var badge := Art.mesh_model(marker, scout_badge_mesh)
+	badge.name = "ScoutedPickup"
+	badge.material_override = scout_badge_material
+	badge.position.y = 0.43
 	return marker
 
 
 func refresh_ground() -> void:
-	var position: Vector3 = host.point(host.run.player)
+	marker_visibility = host.world.scouting_revision
 	var active: Dictionary = {}
+	var camera: Camera3D = host.camera
 	for item in host.run.items.values():
 		if not item.location in ["ground", "container_ground"]:
 			continue
 		var at: Vector3 = host.point(item.position)
-		if at.distance_squared_to(position) > 160.0 or not host.world.is_cell_visible(host.world.cell_at(at)):
+		if not host.world.is_position_visible(at):
 			continue
 		var id: String = item.id
 		active[id] = true
@@ -219,6 +225,9 @@ func refresh_ground() -> void:
 			marker.mesh = model
 		if marker.position != at:
 			marker.position = at
+		if is_instance_valid(camera):
+			var badge := marker.get_node("ScoutedPickup") as MeshInstance3D
+			badge.global_basis = camera.global_transform.basis
 	for id: String in markers.keys():
 		if active.has(id):
 			continue

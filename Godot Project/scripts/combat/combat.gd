@@ -150,9 +150,8 @@ func tactical_snapshot() -> Dictionary:
 	var known: Array[Dictionary] = []
 	var contacts: Array[Vector2i] = []
 	for unit: Dictionary in forces.units.values():
-		var cell: Vector2i = unit["cell"]
-		if world.is_cell_visible(cell):
-			contacts.append(cell)
+		if world.is_position_visible(unit["position"]):
+			contacts.append(unit["cell"])
 	for structure: Dictionary in structures.by_id.values():
 		known.append({"cell": structure["cell"], "kind": structure["kind"]})
 	if forces.camp_alive() and world.is_explored(forces.camp["cell"]):
@@ -183,6 +182,11 @@ func step(run: Dictionary, input: Dictionary) -> void:
 
 func record_metric(key: String, amount: float = 1.0) -> void:
 	metrics[key] = float(metrics.get(key, 0.0)) + amount
+
+
+func record_first_metric_tick(key: String) -> void:
+	if not metrics.has(key):
+		metrics[key] = tick
 
 
 func record_run_event(run: Dictionary, category: String, id: String) -> void:
@@ -413,7 +417,7 @@ func pick_fire_target(ray_origin: Vector3, ray_direction: Vector3, max_distance:
 	var nearest := 1.0
 	var target := Vector3.INF
 	for unit: Dictionary in candidates:
-		if not world.is_cell_visible(unit["cell"]) or not forces.targetable(unit):
+		if not world.is_position_visible(unit["position"]) or not forces.targetable(unit):
 			continue
 		var center: Vector3 = forces.aim_position(unit)
 		var radius := float(Rules.ENEMIES[unit["kind"]]["radius"]) + PLAYER_HIT_PADDING
@@ -495,7 +499,7 @@ func fire_ray(shot: Dictionary, rule: Dictionary, run: Dictionary) -> void:
 		shot["kind"] = "camp"
 	elif not target.is_empty():
 		var unit: Dictionary = forces.units[target]
-		shot["hit_visible"] = world.is_cell_visible(unit["cell"])
+		shot["hit_visible"] = world.is_position_visible(unit["position"])
 		forces.damage_enemy(target, float(rule["damage"]), "player", pivot, run)
 		shot["kind"] = "enemy"
 		shot["killed"] = not forces.units.has(target)
@@ -527,12 +531,20 @@ func soil_shot_preview(cell: Vector2i, run: Dictionary) -> Dictionary:
 func damage_soil(cell: Vector2i, amount: float, source: String, run: Dictionary, hit := Vector3.INF) -> Dictionary:
 	var player_source := source in ["player", "explosive"]
 	var danger: int = int(world.soil_grade(cell)) if player_source else 0
+	var previous_hp: float = world.soil_hp(cell) if profile_timing else 0.0
 	var result: Dictionary = world.dig(cell, amount, source)
 	if not result.get("ok", false):
 		return result
 	record_metric("soil_hits")
 	var point: Vector3 = result.get("impact", world.center(cell))
 	var destroyed := bool(result.get("destroyed", false))
+	if profile_timing:
+		record_metric(source + "_soil_hits")
+		record_metric(source + "_soil_damage", previous_hp - float(result.hp))
+		record_first_metric_tick(source + "_first_soil_hit_tick")
+		if destroyed:
+			record_metric(source + "_soil_destroyed")
+			record_first_metric_tick(source + "_first_soil_destroyed_tick")
 	if destroyed:
 		record_metric("soil_destroyed")
 		visuals.soil_feedback(cell, point + Vector3.UP * 0.12, tick, true)
@@ -560,6 +572,12 @@ func damage_player(amount: float, origin: Vector3, run: Dictionary, cause: Strin
 	if float(run["hp"]) <= 3.0:
 		alert(run, "player_low", origin, "生命濒危")
 	visuals.damage_text(player_point(run) + Vector3.UP * 0.50, amount, tick, Color("f68172"))
+
+
+func damage_structure(id: String, amount: float, run: Dictionary, cause: String = "") -> void:
+	if profile_timing and amount > 0.0 and structures.by_id.get(id, {}).get("kind") == "wall":
+		record_first_metric_tick("first_wall_hit_tick")
+	structures.damage(id, amount, run, cause)
 
 
 func consume_explosive(cell: Vector2i, id: String, run: Dictionary) -> Dictionary:
@@ -703,7 +721,7 @@ func resolve_bolt(job: Dictionary, previous: Vector3, aim: Vector3, block: Dicti
 	if not target.is_empty():
 		var trace_cell: Vector2i = block.get("cell", Rules.NO_CELL)
 		if (finished and block.is_empty()) or (trace_cell == target["cell"] and block.get("kind") == "building"):
-			structures.damage(id, damage, run)
+			damage_structure(id, damage, run)
 			return true
 	var enemy: Dictionary = forces.units.get(id, {})
 	if not enemy.is_empty():

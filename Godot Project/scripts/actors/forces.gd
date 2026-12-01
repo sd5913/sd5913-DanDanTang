@@ -2,6 +2,7 @@ extends RefCounted
 
 const WorldScript := preload("res://scripts/world/world.gd")
 const Rules := preload("res://scripts/combat/combat_rules.gd")
+const Flight := preload("res://scripts/core/evacuation.gd")
 const PLAN_TICKS := 4
 const MAX_MOTION_STEP := 0.0599
 const MAX_BLOCKER_CACHE := 512
@@ -38,6 +39,7 @@ var _sight_sources: Array = []
 var _sight_sectors: Dictionary = {}
 var _step_tick := 0
 var _largest_body := 0.0
+var _profiled_wave_arrivals: Dictionary = {}
 var _unboosted_moves_on_even_ticks := false
 var _sidestep_left: Array[Basis] = [Basis(Vector3.UP, 0.75), Basis(Vector3.UP, -0.75), Basis(Vector3.UP, 1.55)]
 var _sidestep_right: Array[Basis] = [Basis(Vector3.UP, -0.75), Basis(Vector3.UP, 0.75), Basis(Vector3.UP, -1.55)]
@@ -377,6 +379,10 @@ func step_camp(run: Dictionary) -> void:
 			camp["serial"] = int(camp["serial"]) + 1
 			roster.append(soldier)
 			actual += 1
+			if game.profile_timing:
+				game.record_metric("camp_born_" + kind)
+		if game.profile_timing and not String(camp["production_block"]).is_empty():
+			game.record_metric("camp_production_" + camp["production_block"])
 		if actual > 0:
 			camp["next_at"] = t + (Rules.RESERVE_PRODUCTION if batch > 1 else Rules.FIRST_PRODUCTION)
 		else:
@@ -391,6 +397,10 @@ func step_camp(run: Dictionary) -> void:
 			for member: Dictionary in roster:
 				member["site_patrol"] = route
 		depart(roster, goal, false, "raid", true)
+		if game.profile_timing and not game.metrics.has("camp_first_full_release_tick"):
+			game.record_first_metric_tick("camp_first_full_release_tick")
+			for member: Dictionary in roster:
+				game.record_metric("camp_full_release_" + member["kind"])
 		camp["fifty"] = true
 		game.alert(run, "raid_departed", camp["position"], "敌营 50 名驻军出征")
 		return
@@ -663,6 +673,15 @@ func step_waves() -> void:
 		wave["spawn_cell"] = enemy["cell"]
 		wave["block_reason"] = ""
 		wave["next_at"] = game.tick + Rules.HORDE_TICKS
+		if game.profile_timing and kind != "demon":
+			var distance := point.distance_to(wave["goal"])
+			var nearest_key := kind + "_nearest_birth_to_landing_m"
+			game.metrics[nearest_key] = minf(distance, game.metrics.get(nearest_key, INF))
+			if n == 0:
+				var entrance: Vector2i = enemy["cell"]
+				game.record_first_metric_tick(kind + "_first_birth_tick")
+				game.metrics[kind + "_first_birth_col"] = entrance.x
+				game.metrics[kind + "_first_birth_row"] = entrance.y
 
 
 func activate_boss(cell: Vector2i, run: Dictionary) -> Dictionary:
@@ -1131,16 +1150,31 @@ func land_attack(unit: Dictionary, swing: Dictionary, run: Dictionary) -> void:
 	match kind:
 		"player":
 			if player_contact(unit, run):
+				var previous_hp := float(run["hp"]) if game.profile_timing else 0.0
 				game.damage_player(attack, unit["position"], run, unit["kind"])
+				if game.profile_timing and float(run["hp"]) < previous_hp and unit["source"] in ["pioneer", "main"]:
+					game.record_first_metric_tick(unit["source"] + "_first_defense_engagement_tick")
 		"enemy":
 			if enemy_contact(unit, id):
 				damage_enemy(id, attack, "enemy", unit["position"], run)
 		"structure":
 			if structure_contact(unit, id):
-				game.structures.damage(id, wall, run)
+				if game.profile_timing and unit["source"] in ["pioneer", "main"]:
+					var structure: Dictionary = game.structures.by_id.get(id, {})
+					game.record_first_metric_tick(unit["source"] + "_first_defense_engagement_tick")
+					if structure.get("kind") == "wall":
+						game.record_metric(unit["source"] + "_wall_hits")
+						game.record_first_metric_tick(unit["source"] + "_first_wall_hit_tick")
+				game.damage_structure(id, wall, run)
 		"soil":
 			if touches_soil_face(unit, swing["cell"]):
-				game.damage_soil(swing["cell"], float(attrs["dig"]), "demon" if unit["kind"] == "demon" else "horde", run)
+				var dug: Dictionary = game.damage_soil(swing["cell"], float(attrs["dig"]), "demon" if unit["kind"] == "demon" else "horde", run)
+				if game.profile_timing and dug.get("ok", false) and unit["source"] in ["pioneer", "main"]:
+					game.record_metric(unit["source"] + "_soil_hits")
+					game.record_first_metric_tick(unit["source"] + "_first_soil_hit_tick")
+					if dug.get("destroyed", false):
+						game.record_metric(unit["source"] + "_soil_destroyed")
+						game.record_first_metric_tick(unit["source"] + "_first_soil_destroyed_tick")
 		"ranged":
 			var from := aim_position(unit)
 			var point: Vector3 = swing["point"]
@@ -1173,7 +1207,7 @@ func try_ranged_attack(unit: Dictionary, target: Dictionary, run: Dictionary) ->
 		return false
 	if from.distance_to(aim) > Rules.RANGED_RANGE or not start_attack(unit, "ranged", id, aim):
 		return false
-	if id == "player" and not _world.is_cell_visible(unit["cell"]):
+	if id == "player" and not _world.is_position_visible(unit["position"]):
 		game.alert(run, "ranged_windup", unit["position"], "远程敌人正在瞄准")
 	game.visuals.tracer(from, aim, Color(1.0, 0.32, 0.35), game.tick, int(Rules.ENEMIES["ranged"]["windup"]))
 	game.visuals.pulse(aim, 0.36, Color(1.0, 0.36, 0.33), game.tick, int(Rules.ENEMIES["ranged"]["windup"]))
@@ -1235,7 +1269,7 @@ func resolve_major_attack(unit: Dictionary, swing: Dictionary, wall: float, atta
 			continue
 		var point: Vector3 = _world.center(building["cell"])
 		if lane_contact(source, end, point, width + 0.35) and visible_structure(from, point + Vector3.UP * 0.43, building["cell"], building["kind"]):
-			game.structures.damage(building["id"], wall, run, String(unit["kind"]))
+			game.damage_structure(building["id"], wall, run, String(unit["kind"]))
 	var player: Vector3 = game.player_point(run)
 	if lane_contact(source, end, player, width) and _world.clear_ray(from, player + Vector3.UP * 0.43):
 		game.damage_player(attack, source, run, String(unit["kind"]))
@@ -1427,7 +1461,24 @@ func _try_move_from(unit: Dictionary, delta: Vector3, run: Dictionary, max_step:
 		unindex(unit)
 		unit["cell"] = cell
 		index(unit)
+	if game.profile_timing and unit["source"] in ["pioneer", "main"]:
+		_profile_wave_arrival(unit, next)
 	return true
+
+
+func _profile_wave_arrival(unit: Dictionary, point: Vector3) -> void:
+	if _profiled_wave_arrivals.has(unit["id"]):
+		return
+	var source: String = unit["source"]
+	var wave: Dictionary = waves.get(source, {})
+	if wave.is_empty() or unit["squad"] != wave["id"] or point.distance_squared_to(wave["goal"]) > Flight.HOLD_RADIUS * Flight.HOLD_RADIUS:
+		return
+	_profiled_wave_arrivals[unit["id"]] = true
+	var count_key := source + "_arrivals_in_hold_area"
+	game.record_metric(count_key)
+	game.record_first_metric_tick(source + "_first_arrival_tick")
+	if int(game.metrics[count_key]) * 2 >= int(wave["count"]):
+		game.record_first_metric_tick(source + "_half_wave_arrived_tick")
 
 
 func assign_carriers(run: Dictionary) -> void:
@@ -1542,6 +1593,9 @@ func damage_enemy(id: String, amount: float, source: String, origin: Vector3, ru
 		return
 	var damage := minf(float(unit["hp"]), amount)
 	unit["hp"] = float(unit["hp"]) - damage
+	if game.profile_timing and unit["source"] in ["pioneer", "main"] and source in ["player", "tower", "fire", "explosive"]:
+		game.record_metric(unit["source"] + "_defense_damage_received", damage)
+		game.record_first_metric_tick(unit["source"] + "_first_defense_engagement_tick")
 	if source == "demon" and unit["kind"] != "demon":
 		game.record_metric("demon_vs_enemy_hits")
 	elif source == "enemy" and unit["kind"] == "demon":

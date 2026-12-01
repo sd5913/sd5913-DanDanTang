@@ -44,6 +44,7 @@ class EnemyAppearance:
 	var windup_tint: Color
 	var windup_ticks: float
 	var raised_windup: bool
+	var scouting_height: float
 	var origins := PackedVector3Array()
 	var colors := PackedColorArray()
 	var reactions := PackedFloat32Array()
@@ -67,9 +68,8 @@ var structures: CombatStructures
 var enemy_appearances: Dictionary = {}
 var appearance_list: Array[EnemyAppearance] = []
 var sleeping_windup_tint := SLEEP_TINT.lightened(0.27)
-var actor_mask := PackedByteArray()
-var previous_visible_cells := PackedInt32Array()
-var actor_visibility := -1
+var scout_badges: MultiMesh
+var scout_badge_transforms: Array[Transform3D] = []
 var ring_transforms: Array[Transform3D] = []
 var ring_colors := PackedColorArray()
 var previous_ring_count := 0
@@ -112,9 +112,9 @@ func setup(owner) -> void:
 	world = owner.world
 	forces = owner.forces
 	structures = owner.structures
-	actor_mask.resize(world.width * world.height)
 	ring_transforms.resize(Rules.LIVING_LIMIT)
 	ring_colors.resize(Rules.LIVING_LIMIT)
+	scout_badge_transforms.resize(Rules.LIVING_LIMIT)
 	box = BoxMesh.new()
 	ring = TorusMesh.new()
 	ring.inner_radius = 0.455
@@ -137,12 +137,16 @@ func setup(owner) -> void:
 		appearance.windup_tint = Color.WHITE
 		appearance.windup_ticks = float(spec["windup"])
 		appearance.raised_windup = role not in ["boss", "demon"]
+		appearance.scouting_height = height + 0.12
 		appearance.colors.resize(Rules.LIVING_LIMIT)
 		appearance.origins.resize(Rules.LIVING_LIMIT)
 		appearance.reactions.resize(Rules.LIVING_LIMIT)
 		enemy_appearances[role] = appearance
 		appearance_list.append(appearance)
 	state_mesh = make_batch(ring)
+	var badges := make_batch(Art.scouting_badge(false))
+	badges.material_override = Art.scouting_badge_material(Color("#f4a388"))
+	scout_badges = badges.multimesh
 	rubble = rubble_model()
 	flash = flash_model()
 	fall_marks = make_batch(fall_model(), FALL_LIMIT).multimesh
@@ -388,13 +392,13 @@ func display_box(owner: Node3D, color: Color, position: Vector3, size: Vector3, 
 func field_visible(position: Vector3) -> bool:
 	if not is_instance_valid(world):
 		return false
-	return world.is_cell_visible(world.cell_at(position))
+	return world.is_position_visible(position)
 
 
 func _process(_delta: float) -> void:
 	if not is_instance_valid(world):
 		return
-	var visibility := world.visibility_revision
+	var visibility := world.scouting_revision
 	if last_tick == game.tick and last_visibility == visibility and restore_marks.is_empty():
 		return
 	var changed_visibility := last_visibility != visibility
@@ -412,15 +416,6 @@ func _process(_delta: float) -> void:
 
 
 func render_living() -> void:
-	# Actors are already indexed by their authoritative current cell. Refresh the fog
-	# mask only when the world changes it while keeping the original drawing order.
-	if actor_visibility != world.visibility_revision:
-		for cell_index: int in previous_visible_cells:
-			actor_mask[cell_index] = 0
-		previous_visible_cells = world.visible_indices()
-		for cell_index: int in previous_visible_cells:
-			actor_mask[cell_index] = 1
-		actor_visibility = world.visibility_revision
 	for appearance: EnemyAppearance in appearance_list:
 		appearance.count = 0
 	var tick: int = game.tick
@@ -429,15 +424,22 @@ func render_living() -> void:
 			player_reactions.erase(id)
 	var low_flash: bool = game.reduce_flash()
 	var lookout_active := not structures.lookout_fields.is_empty()
-	var world_width := world.width
 	var rings := state_mesh.multimesh
 	var ring_count := 0
-	for unit: Dictionary in forces.units.values():
-		var cell: Vector2i = unit["cell"]
-		if actor_mask[cell.y * world_width + cell.x] == 0:
-			continue
+	var badge_count := 0
+	var camera := get_viewport().get_camera_3d()
+	var badge_basis := camera.global_transform.basis if camera else Basis.IDENTITY
+	var previous_badge_count := scout_badges.visible_instance_count
+	for unit: Dictionary in scouted_actors():
 		var point: Vector3 = unit["position"]
 		var appearance: EnemyAppearance = enemy_appearances[unit["kind"]]
+		if camera:
+			# Authorized contacts stay readable when actual terrain covers the body.
+			var badge := Transform3D(badge_basis, point + Vector3.UP * appearance.scouting_height)
+			if badge_count >= previous_badge_count or scout_badge_transforms[badge_count] != badge:
+				scout_badges.set_instance_transform(badge_count, badge)
+				scout_badge_transforms[badge_count] = badge
+			badge_count += 1
 		var tint := SLEEP_TINT if unit["sleeping"] else appearance.tint
 		var offset := appearance.offset
 		var swing: Dictionary = unit["swing"]
@@ -479,6 +481,21 @@ func render_living() -> void:
 	if ring_count != previous_ring_count:
 		rings.visible_instance_count = ring_count
 		previous_ring_count = ring_count
+	if badge_count != previous_badge_count:
+		scout_badges.visible_instance_count = badge_count
+
+
+func scouted_actors() -> Array[Dictionary]:
+	var actors: Array[Dictionary] = []
+	for index: int in world.scouting_candidate_indices():
+		var occupants: Variant = forces.buckets.get(Vector2i(index % world.width, index / world.width))
+		if occupants == null:
+			continue
+		for id: String in occupants:
+			var unit: Variant = forces.units.get(id)
+			if unit != null and world.is_position_visible(unit["position"]):
+				actors.append(unit)
+	return actors
 
 
 func status_color(unit: Dictionary, tick: int, swing: Dictionary, point: Vector3, lookout_active: bool) -> Color:
@@ -808,7 +825,7 @@ func shot(event: Dictionary) -> void:
 
 
 func tower_shot(id: String, from: Vector3, to: Vector3, tick: int) -> void:
-	if nodes.has(id) and field_visible(from):
+	if nodes.has(id) and field_visible(from) and field_visible(to):
 		var turret: Node3D = nodes[id]["turret"]
 		if turret != null and turret.global_position.distance_squared_to(to) > 0.001:
 			var direction := turret.global_position.direction_to(to)
@@ -936,40 +953,10 @@ func place_tracer(node: MeshInstance3D, from: Vector3, to: Vector3, width: float
 
 
 func visible_span(from: Vector3, to: Vector3) -> PackedVector3Array:
-	if not from.is_finite() or not to.is_finite():
+	var span := world.scouted_line_interval(from, to)
+	if span.x < 0.0:
 		return PackedVector3Array()
-	var cell := world.cell_at(from)
-	var delta := to - from
-	var step_x := int(signf(delta.x))
-	var step_z := int(signf(delta.z))
-	var edge_x := (cell.x + int(step_x > 0) - from.x) / delta.x if step_x != 0 else INF
-	var edge_z := (cell.y + int(step_z > 0) - from.z) / delta.z if step_z != 0 else INF
-	var stride_x := absf(1.0 / delta.x) if step_x != 0 else INF
-	var stride_z := absf(1.0 / delta.z) if step_z != 0 else INF
-	var enter := 0.0
-	var first := -1.0
-	var last := -1.0
-	while enter < 1.0:
-		var exit := minf(1.0, minf(edge_x, edge_z))
-		if exit > enter:
-			if world.is_cell_visible(cell):
-				if first < 0.0:
-					first = enter
-				last = exit
-			elif first >= 0.0:
-				break
-		if exit >= 1.0:
-			break
-		if edge_x <= exit:
-			cell.x += step_x
-			edge_x += stride_x
-		if edge_z <= exit:
-			cell.y += step_z
-			edge_z += stride_z
-		enter = exit
-	if first < 0.0:
-		return PackedVector3Array()
-	return PackedVector3Array([from.lerp(to, first), from.lerp(to, last)])
+	return PackedVector3Array([from.lerp(to, span.x), from.lerp(to, span.y)])
 
 
 func pulse(position: Vector3, radius: float, color: Color, tick: int, duration: int) -> void:
@@ -1115,7 +1102,7 @@ func advance_effects(changed_visibility: bool) -> void:
 			node.scale = Vector3(scale, scale * (1.0 - progress * 0.75), scale)
 	for cell: Vector2i in floaters.keys():
 		var effect: Dictionary = floaters[cell]
-		if game.tick >= int(effect["until"]) or not world.is_cell_visible(cell):
+		if game.tick >= int(effect["until"]) or not field_visible(effect["from"]):
 			var label: Label3D = effect["node"]
 			label.hide()
 			label_pool.append(label)

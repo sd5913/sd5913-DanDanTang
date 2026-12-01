@@ -101,10 +101,11 @@ var frame_capture: Node
 
 
 func setup(layout: Layout, terrain: PackedByteArray, hp: PackedFloat64Array, explored: PackedByteArray,
-		visible_now: PackedByteArray) -> void:
+		visible_now: PackedByteArray, observed_kind: PackedByteArray,
+		observed_soil: PackedFloat64Array) -> void:
 	_layout = layout
 	_kind = terrain.duplicate()
-	_memory_kind = terrain.duplicate()
+	_memory_kind = _layout.kind.duplicate()
 	_obstacle_fragments.resize(Layout.SIZE)
 	for quad: int in SUPPORT_CHUNK * SUPPORT_CHUNK * 5:
 		var first := quad * 4
@@ -113,20 +114,20 @@ func setup(layout: Layout, terrain: PackedByteArray, hp: PackedFloat64Array, exp
 	_view_pixels.resize(Layout.SIZE * 4)
 	_damage.resize(Layout.SIZE)
 	_actual_damage.resize(Layout.SIZE)
-	var observed: PackedByteArray = get_parent().minimap_snapshot()["kind"]
 	for id in Layout.SIZE:
 		_view_pixels[id * 4 + 1] = (_layout.level[id] << 3) | _layout.slopes[id]
-		if explored[id] != 0 and visible_now[id] == 0 and _layout.kind[id] == Layout.Terrain.SOIL and observed[id] != _kind[id]:
-			_memory_kind[id] = observed[id]
+		if explored[id] != 0:
+			_memory_kind[id] = _kind[id] if visible_now[id] != 0 else observed_kind[id]
+		if _memory_kind[id] != _kind[id]:
 			_adjust_difference(Vector2i(id % Layout.WIDTH, id / Layout.WIDTH), 1)
 		if _kind[id] == Layout.Terrain.SOIL:
-			var maximum: float = Layout.SOIL_HP[_layout.grade[id]]
-			_actual_damage[id] = roundi(254.0 * (1.0 - hp[id] / maximum))
-		elif _memory_kind[id] == Layout.Terrain.SOIL:
+			_actual_damage[id] = _soil_damage(id, hp[id])
+		elif _layout.kind[id] == Layout.Terrain.SOIL:
 			_actual_damage[id] = DESTROYED_DAMAGE_VALUE
-		# Older saves persist the observed shape, while a prior crack amount is session memory.
 		if visible_now[id] != 0:
 			_damage[id] = _actual_damage[id]
+		elif explored[id] != 0 and _memory_kind[id] == Layout.Terrain.SOIL and observed_soil[id] >= 0.0:
+			_damage[id] = _soil_damage(id, observed_soil[id])
 	_fog_texture = ImageTexture.create_from_image(_view_image())
 	_damage_texture = ImageTexture.create_from_image(_to_image(_damage))
 	_material.shader = TERRAIN_SHADER
@@ -157,6 +158,10 @@ func setup(layout: Layout, terrain: PackedByteArray, hp: PackedFloat64Array, exp
 	_flush_textures()
 
 
+func _soil_damage(id: int, hp: float) -> int:
+	return roundi(254.0 * (1.0 - clampf(hp / Layout.SOIL_HP[_layout.grade[id]], 0.0, 1.0)))
+
+
 func soil_changed(cell: Vector2i, kind: int, hp: float) -> void:
 	var id := Layout.index(cell)
 	var visible := _view_pixels[id * 4] == 255
@@ -175,8 +180,7 @@ func soil_changed(cell: Vector2i, kind: int, hp: float) -> void:
 		_mark_neighborhood(cell, flags)
 	var damage := DESTROYED_DAMAGE_VALUE if removed else 0
 	if kind == Layout.Terrain.SOIL:
-		var max_hp: float = Layout.SOIL_HP[_layout.grade[id]]
-		damage = roundi(254.0 * (1.0 - hp / max_hp))
+		damage = _soil_damage(id, hp)
 	_actual_damage[id] = damage
 	if visible:
 		_remember_damage(id)

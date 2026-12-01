@@ -948,7 +948,7 @@ func _inventory_locations() -> Dictionary:
 
 func _visible_ground(item: Dictionary) -> bool:
 	return host.phase == "FIELD" and "world" in host and is_instance_valid(host.world) \
-		and host.world.is_cell_visible(host.world.cell_at(host.point(item.position)))
+		and host.world.is_position_visible(host.point(item.position))
 
 
 func _button_text(control: Button, words: String) -> void:

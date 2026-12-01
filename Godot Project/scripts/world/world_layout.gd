@@ -5,7 +5,8 @@ const HEIGHT := 128
 const SIZE := WIDTH * HEIGHT
 const GENERATOR_ID := "estd.godot.terraces"
 const GENERATOR_VERSION := 1
-const RECIPE_VERSION := 2
+const DENSE_RECIPE_VERSION := 3
+const RECIPE_VERSION := DENSE_RECIPE_VERSION
 const RANDOM_ID := "lcg32-numerical-recipes"
 const RANDOM_VERSION := 1
 const SOIL_HP := [0.0, 5.0, 30.0, 80.0, 120.0]
@@ -23,6 +24,9 @@ const CAMP := Vector2i(39, 122)
 const NORTH_STATION := Vector2i(31, 5)
 const INVALID := Vector2i(-1, -1)
 const GATE_ROWS := [114, 104, 93, 82, 72, 61, 50, 39, 29, 17, 12]
+const ORE_BED_ROWS := [115, 102, 92, 81, 69, 59, 43, 33, 22, 13]
+const ORE_CHAMBER_ROWS := [96, 86, 75, 64, 38, 28, 17]
+const HIGHLAND_LEDGE_ROWS := [104, 85, 74, 62, 52, 37, 25, 16]
 const FORM_IDS := ["form.shotgun", "form.extractor", "form.lookout", "form.gatling", "form.sniper"]
 const ELEMENTS := ["gold", "fire", "water", "wood", "earth"]
 
@@ -66,6 +70,7 @@ var _extraction: LegacyRandom
 var _east: int
 var _west: int
 var _plain: int
+var _ramp_access := PackedByteArray()
 
 
 func _init(seed_value: int, expedition_tier: int, recipe:int=RECIPE_VERSION) -> void:
@@ -81,6 +86,8 @@ func _init(seed_value: int, expedition_tier: int, recipe:int=RECIPE_VERSION) -> 
 	_plain = 30 + _terrain.choose(3)
 	_east = 45 + _terrain.choose(3)
 	_fill_base()
+	if recipe_version >= DENSE_RECIPE_VERSION:
+		_ramp_access.resize(SIZE)
 	_stamp_landforms()
 	_stamp_routes()
 	_stamp_southern_staging()
@@ -162,15 +169,19 @@ func _stamp_landforms() -> void:
 		var anchor := Vector2i(4 + _terrain.choose(WIDTH - 9), 13 + _terrain.choose(100))
 		var half_width := 1 + _terrain.choose(4)
 		var half_depth := 1 + _terrain.choose(4)
+		var rock := i % 4 != 0
+		var shoulder := maxi(half_width, half_depth) + 1
+		if recipe_version >= DENSE_RECIPE_VERSION and not rock:
+			shoulder = 2
 		for dy in range(-half_depth, half_depth + 1):
 			for dx in range(-half_width, half_width + 1):
-				if abs(dx) + abs(dy) > maxi(half_width, half_depth) + 1:
+				if abs(dx) + abs(dy) > shoulder:
 					continue
 				var at := anchor + Vector2i(dx, dy)
 				if at.x == 0 or at.x == WIDTH - 1:
 					continue
 				var id := index(at)
-				kind[id] = Terrain.ROCK if i % 4 != 0 else Terrain.GROUND
+				kind[id] = Terrain.ROCK if rock else Terrain.GROUND
 				grade[id] = 0
 
 	var lake := Vector2i(55 + _terrain.choose(3), 69 + _terrain.choose(3))
@@ -213,6 +224,10 @@ func _stamp_routes() -> void:
 	]
 	routes = {"narrow": _join(narrow), "ore": _join(rich), "highland": _join(high)}
 
+	if recipe_version >= DENSE_RECIPE_VERSION:
+		_stamp_dense_routes()
+		return
+
 	_carve_route(routes.narrow, 0)
 	_carve_route(routes.ore, 1)
 	_carve_route(routes.highland, 1)
@@ -248,6 +263,88 @@ func _stamp_routes() -> void:
 		for dx in [-4, -3, 3, 4]:
 			var cell := site + Vector2i(dx, 0)
 			_soil(cell, mini(_grade_at(row) + int(_terrain.choose(3) == 0), 3))
+
+
+func _stamp_dense_routes() -> void:
+	_cut_dense_route("narrow", 0, 0, 3)
+	_cut_dense_route("ore", 1, 1, 4)
+	_cut_dense_route("highland", 1, -2, 3)
+	for row: int in ORE_CHAMBER_ROWS:
+		# Broad rooms are separated by intact ore beds and full-height banks.
+		_fill_area(_route_cell("ore", row), 2, 1)
+	for row: int in HIGHLAND_LEDGE_ROWS:
+		_fill_area(Vector2i(_east, row), 1, 1)
+	for row: int in [100, 76, 53, 27]:
+		var left := _route_cell("narrow", row).x
+		var center := _route_cell("ore", row).x
+		_dense_east_link(left, _east, row)
+		_dense_lateral_bed(left + 2, row, 2, 1)
+		_dense_lateral_bed(center + 3, row, 3, mini(2, _grade_at(row)))
+	for lane in range(_east - 1, _east + 2):
+		_dense_north_south_ramp(Vector2i(lane, 107), 0, Slope.NORTH)
+		_dense_north_south_ramp(Vector2i(lane, 90), 1, Slope.NORTH)
+		_dense_north_south_ramp(Vector2i(lane, 47), 1, Slope.SOUTH)
+		_dense_north_south_ramp(Vector2i(lane, 19), 0, Slope.SOUTH)
+	_fill_area(NORTH_STATION, 7, 3)
+	reserved[index(NORTH_STATION)] = 1
+
+
+func _cut_dense_route(route: String, half_width: int, shift: int, depth: int) -> void:
+	var beds := {}
+	for bed in ORE_BED_ROWS.size():
+		var row: int = ORE_BED_ROWS[bed] + shift
+		if bed != 0:
+			row += int((seed_effective + bed) % 3) - 1
+		for z in range(row - 1, row - 1 + depth):
+			beds[z] = bed
+	for cell: Vector2i in routes[route]:
+		for dx in range(-half_width, half_width + 1):
+			var at := cell + Vector2i(dx, 0)
+			if beds.has(cell.y):
+				var bed: int = beds[cell.y]
+				if dx == 0 or kind[index(at)] == Terrain.GROUND:
+					_soil(at, _route_soil_grade(route, cell.y, bed))
+			elif dx == 0:
+				_ground(at)
+
+
+func _route_soil_grade(route: String, row: int, bed: int) -> int:
+	if route == "ore":
+		return _grade_at(row) if bed % 3 == 1 else mini(2, _grade_at(row))
+	if route == "highland":
+		return mini(_grade_at(row), 2) if bed % 2 == 0 else 1
+	return mini(_grade_at(row), 2) if bed % 4 == 3 else 1
+
+
+func _dense_north_south_ramp(cell: Vector2i, elevation: int, slope: int) -> void:
+	_make_ramp(cell, elevation, slope)
+	_keep_ramp_access(cell + Vector2i.UP)
+	_keep_ramp_access(cell + Vector2i.DOWN)
+
+
+func _dense_east_link(left: int, right: int, row: int) -> void:
+	_connect_east(left, right, row)
+	var high := _east_elevation(row)
+	if high == 0:
+		return
+	if left < 42 and right >= 42:
+		_keep_ramp_access(Vector2i(41 - high, row))
+		_keep_ramp_access(Vector2i(42, row))
+	if left < 50 and right >= 50:
+		_keep_ramp_access(Vector2i(49, row))
+		_keep_ramp_access(Vector2i(50 + high, row))
+
+
+func _keep_ramp_access(cell: Vector2i) -> void:
+	_ground(cell)
+	_ramp_access[index(cell)] = 1
+
+
+func _dense_lateral_bed(first_col: int, row: int, depth: int, soil_grade: int) -> void:
+	for col in range(first_col, first_col + depth):
+		var cell := Vector2i(col, row)
+		if _ramp_access[index(cell)] == 0:
+			_soil(cell, soil_grade)
 
 
 func _stamp_southern_staging() -> void:
@@ -294,17 +391,24 @@ func _stamp_landing_areas() -> void:
 	for pad_index in pads.size():
 		var pad := pads[pad_index]
 		_fill_area(pad, 2, 2)
-		# Each landing has distinct open and excavatable approaches from the map edge.
 		var western := Vector2i(4 + _extraction.choose(2), pad.y)
-		_corridor(western, pad)
-		_fill_area(western, 1, 1)
 		var gate := Vector2i(14 + _extraction.choose(4), western.y)
-		_soil(gate, 1 + int(pad_index > 1))
-		_add_entrance(western, pad_index, true)
-		var eastern := Vector2i(58 + _extraction.choose(2), pad.y + 1)
-		_connect_east(pad.x, eastern.x, eastern.y)
-		_fill_area(eastern, 1, 1)
-		_add_entrance(eastern, pad_index, false)
+		var east_row := pad.y + 1
+		if recipe_version >= DENSE_RECIPE_VERSION and pad_index == 2:
+			# Keep a separate approach north of the vault chamber at row 57.
+			east_row -= 5
+		var eastern := Vector2i(58 + _extraction.choose(2), east_row)
+		if recipe_version >= DENSE_RECIPE_VERSION:
+			_stamp_dense_landing_approaches(pad_index, western, eastern, gate.x)
+		else:
+			# Each legacy landing has open and excavatable approaches from the map edge.
+			_corridor(western, pad)
+			_fill_area(western, 1, 1)
+			_soil(gate, 1 + int(pad_index > 1))
+			_add_entrance(western, pad_index, true)
+			_connect_east(pad.x, eastern.x, eastern.y)
+			_fill_area(eastern, 1, 1)
+			_add_entrance(eastern, pad_index, false)
 
 	# The radio stream selects across the entire legal set and remains independent of rewards.
 	for i in range(pads.size() - 1, 0, -1):
@@ -312,6 +416,35 @@ func _stamp_landing_areas() -> void:
 		var swap := pads[i]
 		pads[i] = pads[selected]
 		pads[selected] = swap
+
+
+func _stamp_dense_landing_approaches(pad_index: int, west: Vector2i, east: Vector2i, west_bed: int) -> void:
+	var pad := pads[pad_index]
+	_corridor(west, pad)
+	var east_turn := Vector2i(pad.x, east.y)
+	_corridor(pad, east_turn)
+	_dense_east_link(east_turn.x, east.x, east.y)
+	_dense_approach_bed(mini(west_bed - 2, pad.x - 7), west.y, west.y - 1, 4)
+	_dense_approach_bed(east.x - 5, east.y, east.y + 1, 3)
+	_fill_area(west, 1, 1)
+	_fill_area(east, 1, 1)
+	_add_entrance(west, pad_index, true)
+	_add_entrance(east, pad_index, true)
+
+
+func _dense_approach_bed(first: int, row: int, parallel_row: int, depth: int) -> void:
+	# Two attack faces at the deposit leave room for more than one miner. The
+	# shallow seams limit the arrival time and leave a route for the following wave.
+	_corridor(Vector2i(first - 1, parallel_row), Vector2i(first + depth, parallel_row))
+	_dense_lateral_bed(first, row, depth, 1)
+	_dense_lateral_bed(first, parallel_row, depth, 1)
+	var side := parallel_row - row
+	for shoulder_row: int in [row - side, parallel_row + side]:
+		for col in range(first, first + depth):
+			var cell := Vector2i(col, shoulder_row)
+			var id := index(cell)
+			if _ramp_access[id] == 0 and kind[id] == Terrain.GROUND:
+				_soil(cell, 1)
 
 
 func _add_entrance(cell: Vector2i, pad_index: int, requires_dig: bool) -> void:
@@ -400,11 +533,20 @@ func _add_patrol(id: String, cell: Vector2i, danger: int, roles: Array[String]) 
 
 func _red_site(id: String, type: String, cell: Vector2i, route: String, room: int, rewards: Array[String]) -> void:
 	var approach := _route_cell(route, cell.y)
-	_connect_east(mini(approach.x, cell.x), maxi(approach.x, cell.x), cell.y)
+	var left := mini(approach.x, cell.x)
+	var right := maxi(approach.x, cell.x)
+	if recipe_version >= DENSE_RECIPE_VERSION:
+		_dense_east_link(left, right, cell.y)
+	else:
+		_connect_east(left, right, cell.y)
 	_fill_area(cell, room, room)
 	var guard_x := cell.x + (room - 1 if approach.x > cell.x else 1 - room)
 	var gate_x := cell.x + (room + 1 if approach.x > cell.x else -room - 1)
-	_soil(Vector2i(gate_x, cell.y), 4)
+	if recipe_version >= DENSE_RECIPE_VERSION:
+		var door_start := gate_x if approach.x < cell.x else gate_x - 1
+		_dense_lateral_bed(door_start, cell.y, 2, 4)
+	else:
+		_soil(Vector2i(gate_x, cell.y), 4)
 	var alerts: Array[Vector2i] = [Vector2i(guard_x, cell.y), cell + Vector2i(0, room - 1)]
 	_add_site(id, type, cell, 4, rewards, alerts)
 
@@ -414,18 +556,40 @@ func _side_site(id: String, type: String, anchor: Vector2i, distance: int, rewar
 	# Keep interaction centers apart from each other and from prospective landing cores.
 	while _is_reserved_site(cell):
 		cell.y += 1
-	_corridor(anchor, Vector2i(anchor.x, cell.y))
-	_corridor(Vector2i(anchor.x, cell.y), cell)
+	var turn := Vector2i(anchor.x, cell.y)
+	if recipe_version >= DENSE_RECIPE_VERSION:
+		_stamp_dense_site_spur(anchor, turn, cell)
+	else:
+		_corridor(anchor, turn)
+		_corridor(turn, cell)
 	_ground(cell)
 	_add_site(id, type, cell, zone[index(cell)], rewards, [])
+
+
+func _stamp_dense_site_spur(anchor: Vector2i, turn: Vector2i, site: Vector2i) -> void:
+	var passage := _join([anchor, turn, site])
+	# Leave a mineable cap on side pockets and preserve landing decks and prior sites.
+	for i in range(1, passage.size() - 1):
+		var cell := passage[i]
+		if reserved[index(cell)] != 0 or _ramp_access[index(cell)] != 0 or _near_landing(cell, 2):
+			continue
+		var cap := i == passage.size() - 2
+		if cap and cell.y < 118:
+			_soil(cell, mini(_grade_at(cell.y), 2))
+		elif kind[index(cell)] == Terrain.ROCK:
+			_soil(cell, _grade_at(cell.y))
 
 
 func _is_reserved_site(cell: Vector2i) -> bool:
 	if reserved[index(cell)] != 0 or cell.y in GATE_ROWS:
 		return true
+	return _near_landing(cell)
+
+
+func _near_landing(cell: Vector2i, radius: int = 1) -> bool:
 	for pad in pads:
 		var delta := cell - pad
-		if absi(delta.x) <= 1 and absi(delta.y) <= 1:
+		if absi(delta.x) <= radius and absi(delta.y) <= radius:
 			return true
 	return false
 
@@ -468,6 +632,8 @@ func _make_ramp(cell: Vector2i, elevation: int, slope: int) -> void:
 	level[id] = elevation
 	slopes[id] = slope
 	biome[id] = Biome.HIGHLAND
+	if not _ramp_access.is_empty():
+		_ramp_access[id] = 1
 
 
 func _route_cell(route: String, row: int) -> Vector2i:

@@ -110,7 +110,7 @@ func _process(delta:float) -> void:
 			"from_enemy_hits":metrics.get("enemy_vs_demon_hits",0),"player_or_building":metrics.get("demon_hit_player_or_building",0)}
 		var actors:Array[Dictionary]=[]
 		for unit in host.combat.forces.nearby(pos,9):
-			if host.world.is_cell_visible(unit.cell):
+			if host.world.is_position_visible(unit.position):
 				actors.append({"id":unit.id,"kind":unit.kind,"position":host.coords(unit.position),"screen":projection(unit.position+Vector3.UP*.40)})
 		state.enemies=actors
 		var cells:Array[Dictionary]=[]
