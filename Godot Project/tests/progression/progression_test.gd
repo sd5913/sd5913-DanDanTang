@@ -28,6 +28,7 @@ func _run() -> void:
 		quit(0 if acquired == (args[0] == "lock-abandoned") else 1)
 		return
 	_research()
+	_expedition_health()
 	_research_without_delivery()
 	_inventory()
 	_rewards_and_ground_info()
@@ -43,6 +44,25 @@ func _run() -> void:
 	for failure: String in failures:
 		printerr(failure)
 	quit(0 if failures.is_empty() else 1)
+
+
+func _expedition_health() -> void:
+	var profile := _profile()
+	var fresh := _new_run(profile)
+	_check(fresh.hp == 2.0 and fresh.max_hp == 2.0, "An expedition starts with two HP before inheritance.")
+	var old_run := fresh.duplicate(true)
+	old_run.max_hp = 14.0
+	old_run.hp = 6.0
+	old_run.stats.health = 1
+	growth.setup(old_run, profile)
+	_check(old_run.hp == 6.0 and old_run.max_hp == 14.0, "Restoring a wounded older expedition retains both HP values.")
+	var choice := {"id": "research.player.health", "direction": "survival"}
+	old_run.research.pools.player.pending = [choice]
+	var upgraded := _cmd("research_choose", {"pool": "player", "id": choice.id}, old_run, profile)
+	_check(upgraded.ok and old_run.max_hp == 16.0 and old_run.hp == 8.0, "Health research adds two to the saved old maximum.")
+	profile.legacy_stat = "health"
+	growth.apply_legacy(fresh, profile)
+	_check(fresh.max_hp == 4.0 and fresh.hp == 4.0, "Earned health inheritance still benefits a new expedition.")
 
 
 func _research() -> void:

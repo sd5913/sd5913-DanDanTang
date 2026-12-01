@@ -91,6 +91,35 @@ float ordered_threshold(vec2 pixel) {
 	return (first * 4.0 + second + 0.5) / 16.0;
 }
 
+// Keep each top-face shape readable under the field camera and after desaturation.
+vec3 soil_face(vec3 tint, vec2 square, float edge, float grade) {
+	float inner = smoothstep(0.075, 0.16, edge);
+	if (grade == 1.0) {
+		float split = abs(square.y - (0.26 + square.x * 0.48 + sin(square.x * 17.0) * 0.036));
+		float branch = abs(square.y - (0.88 - square.x * 0.62));
+		float crack = 1.0 - smoothstep(0.014, 0.039, split);
+		crack = max(crack, (1.0 - smoothstep(0.012, 0.032, branch)) * smoothstep(0.48, 0.58, square.x));
+		return tint * (1.0 - crack * inner * 0.37);
+	}
+	if (grade == 2.0) {
+		float layer = abs(fract((square.y + square.x * 0.28) * 3.65) - 0.5);
+		float strata = 1.0 - smoothstep(0.075, 0.16, layer);
+		return tint * (1.04 - strata * inner * 0.43);
+	}
+	if (grade == 3.0) {
+		vec2 offset = square - vec2(0.51, 0.47);
+		float nodule = max(abs(offset.x * 0.85 + offset.y * 0.56), abs(offset.y * 0.85 - offset.x * 0.56) * 1.55);
+		float rim = 1.0 - smoothstep(0.22, 0.25, nodule);
+		float core = 1.0 - smoothstep(0.145, 0.175, nodule);
+		float facet = smoothstep(-0.02, 0.03, offset.x + offset.y * 0.46);
+		return mix(tint, mix(tint * 0.55, tint * (1.15 + 0.31 * facet), core), rim);
+	}
+	float seam = square.y - (0.22 + abs(square.x - 0.5) * 0.78);
+	float upper = 1.0 - smoothstep(0.038, 0.067, abs(seam));
+	float lower = 1.0 - smoothstep(0.038, 0.067, abs(seam - 0.25));
+	return mix(tint * 0.95, vec3(0.93, 0.65, 0.57), max(upper, lower) * inner * 0.81);
+}
+
 void fragment() {
 	vec2 square = fract(terrain_point.xz);
 	vec2 sample_at = (floor(terrain_point.xz) + vec2(0.5)) / grid_dimensions;
@@ -136,26 +165,15 @@ void fragment() {
 			float facet = mix(0.989, 1.011, smoothstep(-0.18, 0.18, square.x - square.y));
 			finish *= base * (top ? facet : 1.0) * mix(0.81, 1.0, lip) * (1.0 - crack * 0.58);
 			if (top) {
-				// One stamped bar per mining grade, distinct even in grayscale.
-				float grade = surface - 1.0;
-				float bar_x = (square.x - 0.5) * 9.0 + grade * 0.5;
-				float bar = step(0.0, bar_x) * (1.0 - step(grade, bar_x));
-				bar *= 1.0 - smoothstep(0.18, 0.30, abs(fract(bar_x) - 0.5));
-				bar *= 1.0 - smoothstep(0.028, 0.041, abs(square.y - 0.75));
-				finish *= 1.0 - bar * 0.39;
-				if (grade >= 3.0) {
-					float seam_y = abs(square.y - (square.x * 0.41 + 0.18));
-					float vein = (1.0 - smoothstep(0.033, 0.063, seam_y)) * smoothstep(0.13, 0.29, edge);
-					tint = mix(tint, grade == 4.0 ? vec3(0.67, 0.43, 0.35) : vec3(0.58, 0.65, 0.75), 0.48 * vein);
-				}
+				tint = soil_face(tint, square, edge, surface - 1.0);
 			}
 		} else if (surface == 6.0) {
 			vec2 rock = top ? square : vec2(side_x, terrain_point.y);
-			float cut_line = rock.x - 0.29 * rock.y;
-			float cut_facet = smoothstep(0.12, 0.16, cut_line) * (1.0 - smoothstep(0.48, 0.52, cut_line));
-			float vein = abs(fract(rock.y * 2.4 - rock.x * 0.82) - 0.5);
-			float mineral = (1.0 - smoothstep(0.015, 0.066, vein)) * cut_facet;
-			finish *= top ? 0.82 + 0.28 * cut_facet + 0.17 * mineral : 0.82 + 0.08 * layer + 0.09 * mineral;
+			float slab = rock.x + rock.y * 0.62;
+			float face = smoothstep(0.42, 0.46, slab) * (1.0 - smoothstep(0.94, 0.98, slab));
+			float ridge = 1.0 - smoothstep(0.016, 0.055, abs(slab - 0.47));
+			float fracture = smoothstep(0.24, 0.27, rock.y - rock.x * 0.31);
+			finish *= top ? 0.59 + face * (0.30 + 0.30 * fracture) + 0.43 * ridge : 0.72 + 0.13 * layer + 0.12 * face;
 		} else if (surface == 1.0 && top) {
 			vec2 downhill = normalize(normal.xz);
 			vec2 around = square - 0.5;

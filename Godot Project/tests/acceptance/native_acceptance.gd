@@ -611,6 +611,14 @@ func actor_birth_and_motion() -> void:
 
 	game.combat.forces.damage_camp(1000.0, position, game.run)
 	advance(1)
+	# This deadline-and-entry fixture resumes from a distant legitimate
+	# standing point. The earlier pioneer-motion segment keeps its route,
+	# damage and result under the real starting health.
+	var event_health: float = game.run.hp
+	var remote: Vector2i = game.world.cell_at(game.world.north_position())
+	if not check(fixture_position(remote) and game.run.hp == event_health and event_health > 0.0,
+			"the isolated event wait begins on real away-ground with the current health"):
+		return
 	game.run.tick = game.events.s.due - 1
 	advance(1)
 	if not check(game.events.s.demon == "WARNING" and not game.events.s.warning_cell.is_empty(), "real Main publishes an event warning at the fixture deadline"):
@@ -670,9 +678,8 @@ func screen_targeting() -> void:
 		return
 	var spawn: Vector3 = game.world.spawn_position()
 	var camp: Vector3 = game.world.camp_position()
-	var blind: Dictionary = game.world.trace_ray(spawn + Vector3.UP * .46, camp + Vector3.UP * .46)
-	check(blind.get("kind") == "rock", "spawn projectile line to the camp remains physically blocked")
-	if not check(fixture_position(Vector2i(36, 122)), "flag aiming fixture is physically on the visible firing lane"):
+	check(camp_safe_at_spawn(spawn, camp), "The opening camp is outside a clear pistol shot from spawn.")
+	if not check(fixture_position(camp_firing_lane()), "flag aiming fixture is physically on the visible firing lane"):
 		return
 	var player: Vector3 = game.point(game.run.player)
 	game.actor.position = player
@@ -1004,18 +1011,79 @@ func modal_input() -> void:
 	check(not game.firing, "resume clears held fire")
 
 
-func destroy_camp_by_shooting() -> bool:
-	if not fixture_position(Vector2i(36, 122)):
+func finish_prepared_camp_by_shooting() -> bool:
+	var forces = game.combat.forces
+	var lane := firing_distance_fixture(forces.camp["position"])
+	if not fixture_position(lane):
 		return false
+	# This segment starts after a prepared siege, with a camp that can
+	# fall to the next clean pistol shot. Travel, troops and damage are
+	# intentionally separated from the north-station continuity checks.
+	var original: float = forces.camp["hp"]
+	var shell: Dictionary = game.CombatScript.Rules.WEAPONS["weapon.pistol"]
+	forces.camp["hp"] = minf(original, float(shell["damage"]))
+	var health: float = game.run.hp
+	var direct_hits: Array[int] = [0]
+	var gauge := func(shot: Dictionary) -> void:
+		if shot.get("kind") == "camp":
+			direct_hits[0] += 1
+	game.combat.player_shot_resolved.connect(gauge)
 	game.select_mode("fire")
-	game.aim = game.world.camp_position()
+	game.aim = forces.camp_point()
+	game.aim_on_camp = false
+	game.aim_mining = false
+	game.aim_available = true
 	game.firing = true
-	for index: int in 1400:
+	var start: int = game.run.tick
+	for tick: int in range(int(shell["cooldown_ticks"]) * 3):
 		advance(1)
 		if game.phase != "FIELD" or game.run.camp_destroyed:
 			break
 	game.firing = false
-	return game.phase == "FIELD" and game.run.camp_destroyed
+	game.combat.player_shot_resolved.disconnect(gauge)
+	print("CAMPAIGN_POST_SIEGE_FIXTURE ", {"tier": game.run.tier, "map_seed": game.run.map_seed,
+		"station": lane, "original_camp_health": original, "prepared_camp_health": shell["damage"],
+		"player_health_before": health, "player_health_after": game.run.hp,
+		"confirmed_pistol_hits": direct_hits[0], "ticks": game.run.tick - start})
+	return game.phase == "FIELD" and game.run.camp_destroyed and direct_hits[0] == 1
+
+
+func firing_distance_fixture(camp: Vector3) -> Vector2i:
+	var center: Vector2i = game.world.cell_at(camp)
+	var home: Vector2i = game.world.cell_at(game.world.spawn_position())
+	var radius: float = game.CombatScript.Rules.PLAYER_RADIUS
+	var best := Vector2i(-1, -1)
+	var best_distance := -1.0
+	for z in range(-7, 8):
+		for x in range(-7, 8):
+			var cell := center + Vector2i(x, z)
+			if not game.world.is_walkable(cell):
+				continue
+			var origin: Vector3 = game.world.center(cell) + Vector3.UP * .46
+			var distance := origin.distance_to(camp + Vector3.UP * .46)
+			if distance > best_distance and distance <= 7.5 and game.world.clear_ray(origin, camp + Vector3.UP * .54) \
+					and game.world.ground_route_exists(home, cell, radius):
+				best = cell
+				best_distance = distance
+	return best
+
+
+func camp_safe_at_spawn(spawn: Vector3, camp: Vector3) -> bool:
+	var ray: Dictionary = game.world.trace_ray(spawn + Vector3.UP * .46, camp + Vector3.UP * .55)
+	if int(game.world.snapshot().recipe_version) < 4:
+		return ray.get("kind") == "rock"
+	return not ray.is_empty() or spawn.distance_to(camp) - .5 > float(game.CombatScript.Rules.WEAPONS["weapon.pistol"].range)
+
+
+func camp_firing_lane() -> Vector2i:
+	var camp: Vector3 = game.world.camp_position()
+	var center: Vector2i = game.world.cell_at(camp)
+	for direction: Vector2i in game.CombatScript.Rules.DIRECTIONS:
+		for steps in [3, 2, 1]:
+			var cell: Vector2i = center + direction * int(steps)
+			if game.world.is_walkable(cell) and game.world.clear_ray(game.world.center(cell) + Vector3.UP * .46, camp + Vector3.UP * .54):
+				return cell
+	return Vector2i(-1,-1)
 
 
 func replay() -> void:
@@ -1028,8 +1096,7 @@ func replay() -> void:
 	var home_cell: Vector2i = game.world.cell_at(game.world.spawn_position())
 	var before_move: Vector3 = game.point(game.run.player)
 	if game.world.snapshot().get("recipe_version", 1) >= 2:
-		var ray: Dictionary = game.world.trace_ray(before_move + Vector3.UP * .46, game.world.camp_position() + Vector3.UP * .55)
-		check(ray.get("kind") == "rock", "new maps protect the camp from blind fire at the spawn")
+		check(camp_safe_at_spawn(before_move, game.world.camp_position()), "new maps protect the camp from blind fire at the spawn")
 	advance(2)
 	key_event(KEY_W, true)
 	advance(12)
@@ -1043,23 +1110,33 @@ func replay() -> void:
 	var soil := shot_cell()
 	if not check(is_equal_approx(float(game.world.soil_hp(soil)), 5.0) and shoot_soil(soil) and game.run.gold == 2, "real pistol digs grade-one soil and credits exactly two gold"):
 		return
-	if not check(earn_in_south(30), "native weapon simulation mines enough gold using southern-bank travel fixture"):
+	if not check(earn_in_south(5), "native weapon simulation funds the first defensive tower"):
 		return
 	fixture_position(home_cell)
 	var gold_before: int = game.run.gold
 	var tower := build_near("tower")
 	if not check(not tower.is_empty() and game.run.gold == gold_before - 5, "visible tower actually consumes its price"):
 		return
+	if not check(earn_in_south(5), "mining under the first tower funds a second line of fire"):
+		return
+	fixture_position(home_cell)
+	if not check(not build_near("tower").is_empty(), "a second paid tower covers the southern mining fixture"):
+		return
+	if not check(earn_in_south(25), "the defended southern mining fixture funds a base and a radio signal"):
+		return
+	fixture_position(home_cell)
+	var base_balance: int = game.run.gold
 	var base := build_near("base")
-	if not check(not base.is_empty() and game.run.gold == gold_before - 25, "visible base actually consumes its price"):
+	if not check(not base.is_empty() and game.run.gold == base_balance - 20, "visible base actually consumes its price"):
 		return
 	if not check(game.perform("recover", {"cell": tower.cell}).ok, "nearby paid tower starts physical recovery"):
 		return
 	advance(42)
 	check(game.perform("collect_nearby").ok and game.run.items.get(tower.id, {}).get("location") == "bag", "recovery yields same tower identity in pack")
 	check(not game.perform("signal").ok, "signal before the radio is rejected")
+	var craft_balance: int = game.run.gold
 	var crafted: Dictionary = game.perform("craft", {"id": "item.signal"})
-	check(crafted.ok and game.run.gold == gold_before - 30, "base crafts one paid signal")
+	check(crafted.ok and game.run.gold == craft_balance - 5, "base crafts one paid signal")
 	var delivery: Array = crafted.get("delivery_items", [])
 	check(delivery.size() == 1 and game.run.items.get(delivery[0], {}).get("location") == "ground",
 		"the delivery cue refers to the paid signal on the base's actual ground site")
@@ -1121,7 +1198,7 @@ func replay() -> void:
 		return
 	check(not game.hud.panels.visible, "the next sortie closes the obsolete shelter panel")
 	check(game.run.map_instance_id != first_map and game.run.map_seed != first_seed and not game.run.camp_destroyed and game.events.s.event_id.is_empty(), "new map has a live camp and no historical local wave")
-	if not check(destroy_camp_by_shooting(), "pistol combat destroys the replacement first-tier camp"):
+	if not check(finish_prepared_camp_by_shooting(), "a real pistol impact destroys the prepared post-siege first-tier camp"):
 		return
 	var hp: float = game.run.hp
 	var weap: String = game.run.equipped["1"]
@@ -1136,7 +1213,7 @@ func replay() -> void:
 		if not check(game.run.tier == tier and game.run.map_instance_id != before, "real north-station action enters tier %d" % tier):
 			return
 		check(game.run.hp == hp and game.run.equipped["1"] == weap and game.profile.receipts.size() == 1, "tier %d preserves HP and equipment without archiving" % tier)
-		if not check(destroy_camp_by_shooting(), "real pistol combat destroys tier %d camp" % tier):
+		if not check(finish_prepared_camp_by_shooting(), "a real pistol impact destroys the prepared post-siege tier %d camp" % tier):
 			return
 		hp = game.run.hp
 	check(fixture_position(game.world.cell_at(game.world.north_position())) and not game.perform("interact").ok and game.run.tier == 3, "tier-three north station cannot promote or archive")

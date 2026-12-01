@@ -27,13 +27,13 @@ func run() -> void:
 	quit(0 if failures == 0 else 1)
 
 
-func session() -> Dictionary:
+func session(recipe: int = 3, seed: int = 12) -> Dictionary:
 	var world := World.new()
 	world.render_geometry = false
 	root.add_child(world)
-	world.setup(12, 1)
+	world.setup(seed, 1, recipe)
 	var spawn := Rules.write_position(world.spawn_position())
-	var data := {"seed": 12, "map_seed": 12, "map_instance_id": "recon.map", "expedition_id": "recon.test",
+	var data := {"seed": seed, "map_seed": seed, "map_instance_id": "recon.map", "expedition_id": "recon.test",
 		"tier": 1, "tick": 6600, "gold": 200, "hp": 12.0, "max_hp": 12.0, "player": spawn, "aim": spawn}
 	var profile := {}
 	Growth.new().setup(data, profile)
@@ -102,15 +102,29 @@ func current_scout(context: Dictionary) -> Dictionary:
 
 func no_buildings() -> void:
 	var context := session()
+	position_player(context, SAFE_POSITION)
+	var forces = context.forces
+	# Production and scouts use the same live records even with nothing built.
+	for tick: int in range(405):
+		advance(context)
+	var camp: Dictionary = forces.camp
+	check(camp.scouts.size() == Rules.CAMP_SCOUT_SIZE and camp.known_site.is_empty() and camp.raid.is_empty(),
+		"a calm camp dispatches its one real three-person scout team ahead of muster with no building")
+	var scouts: Array = camp.scouts.duplicate()
+	if not fill_guards(context, Rules.RAIDER_LIMIT - 1):
+		free_session(context)
+		return
+	step_camp(context, 1, false)
+	check(camp.raid.is_empty() and forces.garrison().size() == 49 and camp.scouts == scouts,
+		"the scout quota is separate from the 49 real residents and cannot provoke a raid")
 	if not fill_guards(context, Rules.RAIDER_LIMIT):
 		free_session(context)
 		return
 	step_camp(context, 1, false)
-	var camp: Dictionary = context.forces.camp
 	check(camp.fifty and camp.last_release == 50 and camp.raid.size() == 50, "the ordinary opening raid releases exactly 50")
 	var before: int = context.forces.units.size()
 	step_camp(context, 1, true)
-	check(camp.scouts.is_empty() and camp.known_site.is_empty(), "a map with no built structures starts no scout task")
+	check(camp.scouts == scouts and camp.known_site.is_empty(), "the same scout quota is retained following the full launch")
 	check(context.forces.garrison().size() == 10 and context.forces.units.size() == before + 10,
 		"normal camp refill keeps its full real birth and occupancy counts")
 	free_session(context)
@@ -127,8 +141,8 @@ func scout_and_save() -> void:
 	var forces = context.forces
 	var camp: Dictionary = forces.camp
 	step_camp(context, 1, false)
-	check(camp.scouts.is_empty() and camp.raid.is_empty() and forces.garrison().size() == 49,
-		"a hidden built base does not provoke an early scout or a 49-person raid")
+	check(camp.scouts.size() == 3 and camp.raid.is_empty() and forces.garrison().size() == 46 and camp.known_site.is_empty(),
+		"the finite scout team proceeds without learning an unseen base or provoking a 49-person raid")
 	if not fill_guards(context, Rules.RAIDER_LIMIT):
 		free_session(context)
 		return
@@ -136,10 +150,10 @@ func scout_and_save() -> void:
 	var raid: Array = camp.raid.duplicate()
 	check(raid.size() == 50 and camp.known_site.is_empty(), "the first 50 raid receives no hidden base coordinates")
 	var first: Dictionary = forces.units[raid[0]]
-	check(first.alarm != context.world.center(HIDDEN_SITE), "uninformed raiders are ordered to a district, not the hidden base")
+	check(first.goal != context.world.center(HIDDEN_SITE) and not first.has("alarm"), "uninformed raiders follow a regional patrol")
 	var before: int = forces.units.size()
 	step_camp(context, 1, true)
-	check(camp.scouts.size() == Rules.CAMP_SCOUT_SIZE and forces.garrison().size() == 7
+	check(camp.scouts.size() == Rules.CAMP_SCOUT_SIZE and forces.garrison().size() == 10
 		and forces.units.size() == before + 10 and camp.raid == raid and camp.last_release == 50,
 		"a three-person scout team borrows real reserves without changing the 50 release or births")
 	for id: String in camp.scouts:
@@ -218,6 +232,7 @@ func sealed_exit() -> void:
 		and guard.visible_at == context.combat.tick,
 		"a legally seen nearby player cannot provoke passive garrison members by proximity or construction")
 	position_player(context, Vector2i(36, 122))
+	forces.camp.scout_check_at = int(context.run.tick) + 1500
 	step_camp(context, 1, false)
 	check(forces.garrison().size() == 49 and forces.camp.scouts.is_empty() and guard.position == position,
 		"closing the real wall before muster does not mobilize the garrison or move the trapped guard")
@@ -236,11 +251,11 @@ func sealed_exit() -> void:
 	var total: int = forces.units.size()
 	step_camp(context, 1, false)
 	check(forces.camp.raid.size() == 50 and forces.camp.last_release == 50 and forces.units.size() == total
-		and guard.alarm == reported and guard.position == position,
+		and guard.last_seen == reported and guard.position == position,
 		"the real 50 release follows the genuine last report and retains all in-place bodies")
 	step_camp(context, 1, true)
 	check(forces.camp.scouts.is_empty() and forces.garrison().size() == 10,
-		"a completed wall-only enclosure sends no scouts even when reserves are available")
+		"an enclosure can fill real garrison slots on its registered side")
 	var direct := false
 	for tick: int in range(500):
 		advance(context)
@@ -262,8 +277,8 @@ func direct_guard_hit() -> void:
 		context.run.aim = Rules.write_position(victim.position)
 		context.run.tick += 1
 		context.combat.step(context.run, {"fire": true})
-		check(victim.hp < victim.max_hp and victim.duty == "patrol" and victim.anger
-			and neighbor.duty == "garrison" and forces.camp.phase == "muster"
-			and forces.camp.last_release == 1 and forces.camp.raid.is_empty(),
-			"an actual pistol hit releases only the injured guard in self-defense")
+		check(victim.hp < victim.max_hp and victim.duty == "defense" and victim.anger
+			and neighbor.duty == "defense" and neighbor.squad == victim.squad and forces.camp.phase == "muster"
+			and forces.camp.alarm.last_hit == context.run.tick and forces.camp.raid.is_empty(),
+			"an actual pistol hit to a local resident puts both genuine guards on the same defense")
 	free_session(context)

@@ -6,7 +6,8 @@ const SIZE := WIDTH * HEIGHT
 const GENERATOR_ID := "estd.godot.terraces"
 const GENERATOR_VERSION := 1
 const DENSE_RECIPE_VERSION := 3
-const RECIPE_VERSION := DENSE_RECIPE_VERSION
+const FRONTIER_RECIPE_VERSION := 4
+const RECIPE_VERSION := FRONTIER_RECIPE_VERSION
 const RANDOM_ID := "lcg32-numerical-recipes"
 const RANDOM_VERSION := 1
 const SOIL_HP := [0.0, 5.0, 30.0, 80.0, 120.0]
@@ -21,8 +22,18 @@ enum Slope { FLAT, NORTH, EAST, SOUTH, WEST }
 const DIRECTIONS := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
 const START := Vector2i(31, 122)
 const CAMP := Vector2i(39, 122)
+const LEGACY_CAMP_AREA := Rect2i(36, 118, 15, 9)
 const NORTH_STATION := Vector2i(31, 5)
 const INVALID := Vector2i(-1, -1)
+const WEST_BARRIER := Rect2i(13, 1, 3, HEIGHT - 2)
+const EAST_BARRIER := Rect2i(51, 1, 3, HEIGHT - 2)
+const CORE_MIN_COL := 16
+const CORE_MAX_COL := 50
+const CAMP_CANDIDATES: Array[Vector2i] = [
+	Vector2i(21, 121), Vector2i(21, 122), Vector2i(22, 121), Vector2i(22, 122),
+	Vector2i(43, 121), Vector2i(43, 122), Vector2i(44, 121), Vector2i(45, 121), Vector2i(45, 122),
+]
+const CAMP_FALLBACK := Vector2i(44, 122)
 const GATE_ROWS := [114, 104, 93, 82, 72, 61, 50, 39, 29, 17, 12]
 const ORE_BED_ROWS := [115, 102, 92, 81, 69, 59, 43, 33, 22, 13]
 const ORE_CHAMBER_ROWS := [96, 86, 75, 64, 38, 28, 17]
@@ -44,6 +55,7 @@ class LegacyRandom:
 var seed_requested: int
 var seed_effective: int
 var used_fallback := false
+var fallback_reason := ""
 var tier: int
 var kind := PackedByteArray()
 var grade := PackedByteArray()
@@ -59,6 +71,13 @@ var entrances: Array[Dictionary] = []
 var routes: Dictionary = {}
 var rally_cells: Array[Vector2i] = []
 var exits: Array[Vector2i] = [Vector2i(35, 122), Vector2i(44, 117)]
+var camp_cell := CAMP
+var camp_area := LEGACY_CAMP_AREA
+var camp_production := CAMP + Vector2i.RIGHT * 2
+var camp_gate: Array[Vector2i] = []
+var camp_approach: Array[Vector2i] = []
+var camp_attempts := 0
+var camp_fallback_reason := ""
 var random_states: Dictionary
 var fingerprint: String
 var recipe_version:int=RECIPE_VERSION
@@ -67,6 +86,9 @@ var _terrain: LegacyRandom
 var _events: LegacyRandom
 var _encounters: LegacyRandom
 var _extraction: LegacyRandom
+var _camp: LegacyRandom
+var _frontier: LegacyRandom
+var _breaches: Dictionary = {}
 var _east: int
 var _west: int
 var _plain: int
@@ -82,6 +104,14 @@ func _init(seed_value: int, expedition_tier: int, recipe:int=RECIPE_VERSION) -> 
 	_events = LegacyRandom.new(seed_effective ^ 0x46554c45 ^ (tier * 1009))
 	_encounters = LegacyRandom.new(seed_effective ^ 0x46554c50 ^ (tier * 1009))
 	_extraction = LegacyRandom.new(seed_effective ^ 0x45585452 ^ (tier * 1009))
+	if recipe_version >= FRONTIER_RECIPE_VERSION:
+		_camp = LegacyRandom.new(seed_effective ^ 0x43414d50 ^ (tier * 1009))
+		_frontier = LegacyRandom.new(seed_effective ^ 0x46524f4e ^ (tier * 1009))
+		# The first LCG draw groups adjacent small seeds. Advance the two new
+		# streams before selecting locations without changing the inherited streams.
+		for advance in 4:
+			_camp.choose(1)
+			_frontier.choose(1)
 	_west = 22 + _terrain.choose(3)
 	_plain = 30 + _terrain.choose(3)
 	_east = 45 + _terrain.choose(3)
@@ -94,10 +124,16 @@ func _init(seed_value: int, expedition_tier: int, recipe:int=RECIPE_VERSION) -> 
 	_stamp_landing_areas()
 	_stamp_world_sites()
 	_stamp_patrols()
+	if recipe_version >= FRONTIER_RECIPE_VERSION:
+		_stamp_frontier_barriers()
+		_stamp_seeded_camp()
 	random_states = {
 		"terrain": _terrain.state, "events": _events.state,
 		"encounters": _encounters.state, "extraction": _extraction.state,
 	}
+	if recipe_version >= FRONTIER_RECIPE_VERSION:
+		random_states["camp"] = _camp.state
+		random_states["frontier"] = _frontier.state
 	fingerprint = _make_fingerprint()
 
 
@@ -160,6 +196,8 @@ func _fill_base() -> void:
 			else:
 				kind[id] = Terrain.SOIL
 				var red := row >= 23 and row <= 102 and (col <= red_west or col >= red_east)
+				if recipe_version >= FRONTIER_RECIPE_VERSION:
+					red = col < CORE_MIN_COL or col > CORE_MAX_COL
 				grade[id] = 4 if red else depth_grade
 				zone[id] = grade[id]
 
@@ -349,7 +387,8 @@ func _dense_lateral_bed(first_col: int, row: int, depth: int, soil_grade: int) -
 
 func _stamp_southern_staging() -> void:
 	_fill_area(Vector2i(34, 122), 10, 4)
-	_fill_area(Vector2i(45, 122), 6, 4)
+	var east_width := 5 if recipe_version >= FRONTIER_RECIPE_VERSION else 6
+	_fill_area(Vector2i(45, 122), east_width, 4)
 	_ground(Vector2i(44, 117))
 	for cell in [
 		Vector2i(29, 121), Vector2i(30, 121), Vector2i(28, 122), Vector2i(29, 123),
@@ -359,12 +398,14 @@ func _stamp_southern_staging() -> void:
 		Vector2i(33, 118), Vector2i(27, 125), Vector2i(28, 125),
 	]:
 		_soil(cell, 1)
+	reserved[index(START)] = 1
+	if recipe_version >= FRONTIER_RECIPE_VERSION:
+		return
 	for x in [36, 37, 38, 39, 40]:
 		for row in [121, 123]:
 			var id := index(Vector2i(x, row))
 			kind[id] = Terrain.ROCK
 			grade[id] = 0
-	reserved[index(START)] = 1
 	reserved[index(CAMP)] = 1
 	# One outcrop breaks the line of fire from the insertion point to the camp.
 	# Both flanks stay open for scouts, the garrison and player-built defenses.
@@ -376,6 +417,80 @@ func _stamp_southern_staging() -> void:
 			var cell := Vector2i(col, row)
 			if kind[index(cell)] == Terrain.GROUND and cell != CAMP:
 				rally_cells.append(cell)
+
+
+func _stamp_seeded_camp() -> void:
+	var candidates := CAMP_CANDIDATES.duplicate()
+	while not candidates.is_empty():
+		var candidate: Vector2i = candidates.pop_at(_camp.choose(candidates.size()))
+		camp_attempts += 1
+		if _try_camp(candidate):
+			return
+	camp_attempts += 1
+	camp_fallback_reason = "seeded_candidates_rejected"
+	if not _try_camp(CAMP_FALLBACK):
+		camp_cell = INVALID
+		camp_area = Rect2i()
+		rally_cells.clear()
+		exits.clear()
+		camp_fallback_reason = "all_candidates_rejected"
+
+
+func _try_camp(candidate: Vector2i) -> bool:
+	var area := Rect2i(candidate - Vector2i(5, 3), Vector2i(11, 8))
+	var toward_start := signi(START.x - candidate.x)
+	var gate := candidate + Vector2i(toward_start * 5, 0)
+	var interface := Vector2i(START.x - toward_start * 2, START.y)
+	var approach := _join([gate, Vector2i(interface.x, gate.y), interface])
+	for row in range(area.position.y, area.end.y):
+		for col in range(area.position.x, area.end.x):
+			if not _camp_site_safe(Vector2i(col, row)):
+				return false
+	for cell in approach:
+		if not _camp_site_safe(cell):
+			return false
+	for side in [Vector2i.UP, Vector2i.DOWN]:
+		if not _camp_site_safe(gate + side + Vector2i(toward_start, 0)):
+			return false
+
+	camp_cell = candidate
+	camp_area = area
+	camp_production = candidate + Vector2i(toward_start, 0)
+	camp_gate.assign([gate, gate + Vector2i.UP, gate + Vector2i.DOWN])
+	camp_approach = approach
+	exits.assign([gate, interface])
+	for row in range(area.position.y, area.end.y):
+		for col in range(area.position.x, area.end.x):
+			var cell := Vector2i(col, row)
+			var boundary := (col == area.position.x or col == area.end.x - 1
+				or row == area.position.y or row == area.end.y - 1)
+			if boundary and cell not in camp_gate:
+				_soil(cell, 1)
+			else:
+				_ground(cell)
+				if cell != camp_cell and cell not in camp_gate:
+					rally_cells.append(cell)
+	for cell in approach:
+		_ground(cell)
+	for cell in camp_gate:
+		_ground(cell + Vector2i(toward_start, 0))
+	reserved[index(camp_cell)] = 1
+	rally_cells.sort_custom(_near_production)
+	return true
+
+
+func _camp_site_safe(cell: Vector2i) -> bool:
+	if cell.x < CORE_MIN_COL or cell.x > CORE_MAX_COL or cell.y <= 0 or cell.y >= HEIGHT - 1:
+		return false
+	var id := index(cell)
+	return (zone[id] == 1 and level[id] == 0 and slopes[id] == Slope.FLAT
+		and kind[id] <= Terrain.SOIL and reserved[id] == 0 and not _near_landing(cell, 2))
+
+
+func _near_production(a: Vector2i, b: Vector2i) -> bool:
+	var a_distance := a.distance_squared_to(camp_production)
+	var b_distance := b.distance_squared_to(camp_production)
+	return index(a) < index(b) if a_distance == b_distance else a_distance < b_distance
 
 
 func _stamp_landing_areas() -> void:
@@ -398,7 +513,9 @@ func _stamp_landing_areas() -> void:
 			# Keep a separate approach north of the vault chamber at row 57.
 			east_row -= 5
 		var eastern := Vector2i(58 + _extraction.choose(2), east_row)
-		if recipe_version >= DENSE_RECIPE_VERSION:
+		if recipe_version >= FRONTIER_RECIPE_VERSION:
+			_stamp_frontier_landing_approaches(pad_index, western, eastern)
+		elif recipe_version >= DENSE_RECIPE_VERSION:
 			_stamp_dense_landing_approaches(pad_index, western, eastern, gate.x)
 		else:
 			# Each legacy landing has open and excavatable approaches from the map edge.
@@ -416,6 +533,33 @@ func _stamp_landing_areas() -> void:
 		var swap := pads[i]
 		pads[i] = pads[selected]
 		pads[selected] = swap
+
+
+func _stamp_frontier_landing_approaches(pad_index: int, west: Vector2i, east: Vector2i) -> void:
+	var pad := pads[pad_index]
+	# Approaches meet the outer edge of the core. A normal landing never puts
+	# the horde or the player's evacuation route behind the optional IV belt.
+	west.x += 13
+	east.x -= 10
+	var offset_west := pad.x - west.x <= 10
+	if offset_west:
+		west.y -= 12
+	var turn := Vector2i(west.x, pad.y)
+	_corridor(west, turn)
+	_corridor(turn, pad)
+	if offset_west:
+		_soil(west + Vector2i(0, 3), 1)
+		_soil(west + Vector2i(0, 4), 1)
+	else:
+		_dense_approach_bed(west.x + 3, west.y, west.y - 1, 3)
+	var east_turn := Vector2i(pad.x, east.y)
+	_corridor(pad, east_turn)
+	_dense_east_link(east_turn.x, east.x, east.y)
+	_dense_approach_bed(east.x - 4, east.y, east.y + 1, 2)
+	_fill_area(west, 1, 1)
+	_fill_area(east, 1, 1)
+	_add_entrance(west, pad_index, true)
+	_add_entrance(east, pad_index, true)
 
 
 func _stamp_dense_landing_approaches(pad_index: int, west: Vector2i, east: Vector2i, west_bed: int) -> void:
@@ -496,10 +640,71 @@ func _stamp_world_sites() -> void:
 	var arena := Vector2i(10 + _events.choose(3), 32)
 	var paired_form: String = FORM_IDS[_events.choose(FORM_IDS.size())]
 	var smg_parts := ["blueprint.smg.i", "blueprint.smg.ii", "blueprint.smg.iii"]
-	_red_site("red.armory", "armory", armory, "narrow", 3,
-		[smg_parts[_events.choose(smg_parts.size())], "item.explosive", "item.repair"])
+	var armory_rewards: Array[String] = [smg_parts[_events.choose(smg_parts.size())], "item.explosive", "item.repair"]
+	if recipe_version >= FRONTIER_RECIPE_VERSION:
+		_stamp_frontier_sites(armory_rewards, [paired_form, paired_form])
+		return
+	_red_site("red.armory", "armory", armory, "narrow", 3, armory_rewards)
 	_red_site("red.vault", "vault", vault, "highland", 3, [paired_form, paired_form])
 	_red_site("red.siege", "siege_boss", arena, "narrow", 4, ["item.capacity", "item.explosive", "item.repair"])
+
+
+func _stamp_frontier_sites(armory_rewards: Array[String], vault_rewards: Array[String]) -> void:
+	var armory_west := _frontier.choose(2) == 0
+	var west_room := Vector2i(8 + _frontier.choose(2), 88 + _frontier.choose(7))
+	var east_room := Vector2i(57 + _frontier.choose(3), 52 + _frontier.choose(5))
+	var siege_room := Vector2i(6 + _frontier.choose(3), 29 + _frontier.choose(7))
+	_frontier_site("red.armory", "armory", west_room if armory_west else east_room, 3, armory_rewards)
+	_frontier_site("red.vault", "vault", east_room if armory_west else west_room, 3, vault_rewards)
+	_frontier_site("red.siege", "siege_boss", siege_room, 4, ["item.capacity", "item.explosive", "item.repair"])
+
+
+func _frontier_site(id: String, type: String, cell: Vector2i, room: int, rewards: Array[String]) -> void:
+	var west_side := cell.x < CORE_MIN_COL
+	var toward_core := 1 if west_side else -1
+	var anchor := _route_cell("narrow" if west_side else "highland", cell.y)
+	var left := mini(anchor.x, cell.x)
+	var right := maxi(anchor.x, cell.x)
+	_dense_east_link(left, right, cell.y)
+	_fill_area(cell, room, room)
+	var entrance := cell + Vector2i(toward_core * room, 0)
+	var breach := Vector2i(WEST_BARRIER.end.x - 1 if west_side else EAST_BARRIER.position.x, cell.y)
+	_breaches[cell.y] = breach
+	var alerts: Array[Vector2i] = [entrance - Vector2i(toward_core, 0), cell + Vector2i(0, room - 1)]
+	_add_site(id, type, cell, 4, rewards, alerts)
+	var site: Dictionary = sites.back()
+	var breach_cells: Array[Vector2i] = [breach]
+	site["side"] = "left" if west_side else "right"
+	site["entrance"] = entrance
+	site["breach_cells"] = breach_cells
+	site["room"] = Rect2i(cell - Vector2i.ONE * room, Vector2i.ONE * (room * 2 + 1))
+
+
+func _stamp_frontier_barriers() -> void:
+	for belt: Rect2i in [WEST_BARRIER, EAST_BARRIER]:
+		for row in range(belt.position.y, belt.end.y):
+			var breach: Vector2i = _breaches.get(row, INVALID)
+			var weak_row := belt.has_point(breach)
+			for col in range(belt.position.x, belt.end.x):
+				var cell := Vector2i(col, row)
+				if kind[index(cell)] == Terrain.WATER:
+					continue
+				if weak_row and cell != breach:
+					_ground(cell)
+				else:
+					_soil(cell, 4)
+	for col in WIDTH:
+		_world_boundary(Vector2i(col, 0))
+		_world_boundary(Vector2i(col, HEIGHT - 1))
+	for row in range(1, HEIGHT - 1):
+		_world_boundary(Vector2i(0, row))
+		_world_boundary(Vector2i(WIDTH - 1, row))
+
+
+func _world_boundary(cell: Vector2i) -> void:
+	var id := index(cell)
+	kind[id] = Terrain.ROCK
+	grade[id] = 0
 
 
 func _stamp_patrols() -> void:
@@ -528,7 +733,29 @@ func _stamp_patrols() -> void:
 
 func _add_patrol(id: String, cell: Vector2i, danger: int, roles: Array[String]) -> void:
 	var path: Array[Vector2i] = [cell, cell + Vector2i.UP, cell + Vector2i.ONE * -1, cell + Vector2i.LEFT]
+	if recipe_version >= FRONTIER_RECIPE_VERSION:
+		path = _patrol_loop(cell)
 	patrols.append({"id": id, "cell": cell, "zone": danger, "waypoints": path, "roles": roles})
+
+
+func _patrol_loop(cell: Vector2i) -> Array[Vector2i]:
+	for first: Vector2i in [Vector2i.UP, Vector2i.DOWN]:
+		for second: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT]:
+			var next := cell + first
+			var corner := next + second
+			var last := cell + second
+			if _same_patrol_deck(cell, next) and _same_patrol_deck(cell, corner) and _same_patrol_deck(cell, last):
+				return [cell, next, corner, last]
+	for direction: Vector2i in DIRECTIONS:
+		if _same_patrol_deck(cell, cell + direction):
+			return [cell, cell + direction]
+	return [cell]
+
+
+func _same_patrol_deck(origin: Vector2i, target: Vector2i) -> bool:
+	var id := index(target)
+	return (kind[id] == Terrain.GROUND and slopes[id] == Slope.FLAT
+		and slopes[index(origin)] == Slope.FLAT and level[id] == level[index(origin)])
 
 
 func _red_site(id: String, type: String, cell: Vector2i, route: String, room: int, rewards: Array[String]) -> void:
@@ -698,6 +925,13 @@ func _make_fingerprint() -> String:
 		hash_value = _hash_text(hash_value, "%s:%s:%s" % [patrol.id, index(patrol.cell), patrol.roles])
 	for pad in pads:
 		hash_value = _hash_text(hash_value, str(index(pad)))
+	if recipe_version >= FRONTIER_RECIPE_VERSION:
+		hash_value = _hash_text(hash_value, str([camp_cell, camp_production, camp_gate, camp_approach]))
+		for site in sites:
+			if site.has("entrance"):
+				hash_value = _hash_text(hash_value, str([site.entrance, site.breach_cells]))
+		for patrol in patrols:
+			hash_value = _hash_text(hash_value, str(patrol.waypoints))
 	return "%08x" % hash_value
 
 

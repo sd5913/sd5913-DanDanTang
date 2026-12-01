@@ -477,6 +477,7 @@ func player_shot_path(run: Dictionary, picked: Vector3, weapon: String, yaw: flo
 
 func fire_ray(shot: Dictionary, rule: Dictionary, run: Dictionary) -> void:
 	var from: Vector3 = shot["origin"]
+	forces.hear_player_shot(from)
 	var to: Vector3 = shot["end"]
 	var pivot: Vector3 = shot["pivot"]
 	var terrain: Dictionary = shot["terrain"]
@@ -699,7 +700,7 @@ func step_jobs(run: Dictionary) -> void:
 				job["last"] = sample["position"]
 			continue
 		var aim := projectile_position(job, tick)
-		var block: Dictionary = world.trace_ray(previous, aim)
+		var block: Dictionary = world.trace_hostile_ray(previous, aim)
 		var collision := float(block.get("fraction", INF))
 		var finished := tick >= int(job["until"])
 		if resolve_bolt(job, previous, aim, block, finished, run) or finished or collision < INF:
@@ -726,7 +727,7 @@ func resolve_blast(point: Vector3, run: Dictionary) -> void:
 		if point.distance_to(body) <= radius and world.clear_ray(point, body):
 			forces.damage_enemy(String(enemy["id"]), float(Rules.BLAST["enemy_damage"]), "explosive", point, run)
 	if forces.camp_alive() and point.distance_to(forces.camp_point()) <= radius and world.clear_ray(point, forces.camp_point()):
-		forces.damage_camp(float(Rules.BLAST["enemy_damage"]), point, run)
+		forces.damage_camp(float(Rules.BLAST["enemy_damage"]), point, run, "explosive")
 
 
 func resolve_bolt(job: Dictionary, previous: Vector3, aim: Vector3, block: Dictionary, finished: bool, run: Dictionary) -> bool:
@@ -737,8 +738,14 @@ func resolve_bolt(job: Dictionary, previous: Vector3, aim: Vector3, block: Dicti
 	if id == "player":
 		var t := Rules.body_contact(previous, aim, body, Rules.PLAYER_RADIUS + 0.05)
 		if t < limit:
+			var before := float(run.hp)
 			damage_player(damage, job["from"], run, "ranged")
+			record_metric("enemy_bolt_hit_player" if float(run.hp) < before else "enemy_bolt_contact_protected")
 			return true
+		if not block.is_empty():
+			record_metric("enemy_bolt_blocked")
+		elif finished:
+			record_metric("enemy_bolt_missed")
 		return false
 	var target: Dictionary = structures.by_id.get(id, {})
 	if not target.is_empty():
@@ -850,13 +857,20 @@ func restore(encoded: Dictionary) -> bool:
 	var state: Dictionary = unpack(encoded)
 	if not compatible_with_world(state):
 		return false
-	serial = int(state.get("serial", 0))
+	var previous_structures := structures.state().duplicate(true)
+	var previous_tick := tick
+	world.clear_building(forces.camp["cell"], "camp")
+	structures.restore(state["structures"])
 	tick = int(state.get("tick", run_ref.get("tick", 0)))
+	if not forces.restore(state["forces"]):
+		tick = previous_tick
+		structures.restore(previous_structures)
+		forces.register_camp()
+		return false
+	serial = int(state.get("serial", 0))
 	drop_rng = int(state.get("drop_rng", drop_rng))
 	jobs.assign(state.get("jobs", []))
 	fallback_weapons = state.get("fallback_weapons", {})
-	forces.restore(state["forces"])
-	structures.restore(state["structures"])
 	visuals.restore_telegraphs(forces.units)
 	return true
 
@@ -867,21 +881,14 @@ func compatible_with_world(data: Dictionary) -> bool:
 		return false
 	if not (camp["position"] as Vector3).is_equal_approx(world.camp_position()):
 		return false
-	var closed: Dictionary = {}
 	for building: Dictionary in data["structures"]["buildings"]:
 		var support: String = world.floor_support(building["cell"])
 		if support not in ["ground", "soil"] or (building["kind"] != "tower" and support != "ground") or (camp["phase"] != "destroyed" and building["cell"] == camp["cell"]):
 			return false
 		if world.is_landing_core(building["cell"]):
 			return false
-		if building["kind"] == "wall" and building["door"] == "closed":
-			closed[building["cell"]] = true
 	for module: Dictionary in data["structures"]["modules"]:
 		if String(world.floor_support(module["cell"])) not in ["ground", "soil"] or world.is_landing_core(module["cell"]):
-			return false
-	for unit: Dictionary in data["forces"]["units"].values():
-		var point: Vector3 = unit["position"]
-		if closed.has(unit["cell"]) or world.cell_kind(unit["cell"]) != "ground" or absf(point.y - float(world.height_at(point))) > 0.15:
 			return false
 	return true
 

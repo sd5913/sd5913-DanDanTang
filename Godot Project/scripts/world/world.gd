@@ -3,6 +3,7 @@ extends Node3D
 const Layout = preload("res://scripts/world/world_layout.gd")
 const Navigation = preload("res://scripts/navigation/grid_navigation.gd")
 const Presentation = preload("res://scripts/world/world_presentation.gd")
+const Rules = preload("res://scripts/combat/combat_rules.gd")
 const SAVE_VERSION := 1
 const FOG_MEMORY_VERSION := 2
 const DEFAULT_VISION := 3.5
@@ -16,10 +17,13 @@ const TERRAIN_NAMES := ["ground", "soil", "rock", "water"]
 const BLOCK_MOVE := 1
 const BLOCK_RAY := 2
 const PROTECT_SOIL := 4
+const BLOCK_HOSTILE_RAY := 8
 const WALK_SINGLE := 1
 const WALK_EAST := 2
 const WALK_SOUTH := 4
 const WALK_SQUARE := 8
+const SPAWN_HEIGHT_TOLERANCE := 0.025
+const ROUTE_CACHE_LIMIT := 24
 
 @export var render_geometry := true
 var width: int = Layout.WIDTH
@@ -42,8 +46,14 @@ var _slope_gradient := PackedVector2Array()
 var _edges := PackedInt32Array()
 var _walk_masks := PackedByteArray()
 var _region := PackedInt32Array()
+var _regions_without_camp := PackedInt32Array()
+var _camp_cell_index := -1
+var _blocking_camps := 0
 var _flags := PackedByteArray()
 var _building_ids: Dictionary = {}
+var _route_cache: Dictionary = {}
+var _route_cache_revision := -1
+var _validation_cache: Dictionary = {}
 var _soil_changes: Dictionary = {}
 var _consumed: Dictionary = {}
 var _landing := Layout.INVALID
@@ -65,17 +75,23 @@ var _view_tick := 0
 
 func setup(seed_value: int, tier: int, recipe: int = Layout.RECIPE_VERSION) -> void:
 	_install(Layout.new(seed_value, tier, recipe), {})
-	if not layout_validation().valid:
+	var validation := layout_validation()
+	if not validation.valid:
 		var fallback := Layout.new(12, tier, recipe)
 		fallback.seed_requested = seed_value
 		fallback.used_fallback = true
+		fallback.fallback_reason = "requested_layout_validation_failed"
 		_install(fallback, {})
+		if not layout_validation().valid:
+			push_error("Both requested world and deterministic fallback failed layout validation. %s / %s" %
+				[validation, layout_validation()])
 	tick_visibility(spawn_position(), DEFAULT_VISION, 0)
 	_build_presentation()
 
 
 func _install(layout: Layout, soil_changes: Dictionary) -> void:
 	_layout = layout
+	_validation_cache.clear()
 	layout_fingerprint = layout.fingerprint
 	_kind = layout.kind.duplicate()
 	_soil.resize(Layout.SIZE)
@@ -102,6 +118,7 @@ func _install(layout: Layout, soil_changes: Dictionary) -> void:
 			Layout.support_height(0, slope, 0.0, 1.0) - zero)
 	_soil_changes = soil_changes
 	_building_ids.clear()
+	_blocking_camps = 0
 	_flags.resize(Layout.SIZE)
 	_flags.fill(0)
 	_landing = Layout.INVALID
@@ -110,7 +127,9 @@ func _install(layout: Layout, soil_changes: Dictionary) -> void:
 	_walk_masks.resize(Layout.SIZE)
 	for id in Layout.SIZE:
 		_update_walk_mask(id)
-	_setup_regions()
+	_region = _build_regions()
+	_camp_cell_index = Layout.index(layout.camp_cell) if Layout.inside(layout.camp_cell) else -1
+	_regions_without_camp = _build_regions(_camp_cell_index) if _camp_cell_index >= 0 else _region
 	_navigation.configure(_edges, _kind, _soil)
 	_explored.resize(Layout.SIZE)
 	_explored.fill(0)
@@ -165,8 +184,12 @@ func spawn_position() -> Vector3:
 	return center(Layout.START)
 
 
+func recipe_version() -> int:
+	return _layout.recipe_version
+
+
 func camp_position() -> Vector3:
-	return center(Layout.CAMP)
+	return center(_layout.camp_cell)
 
 
 func north_position() -> Vector3:
@@ -177,8 +200,20 @@ func camp_staging_cells() -> Array[Vector2i]:
 	return _layout.rally_cells.duplicate()
 
 
+func camp_production_cells() -> Array[Vector2i]:
+	return camp_staging_cells()
+
+
+func camp_contains(cell: Vector2i) -> bool:
+	return _layout.camp_area.has_point(cell)
+
+
 func camp_exit_cells() -> Array[Vector2i]:
 	return _layout.exits.duplicate()
+
+
+func camp_gate_cells() -> Array[Vector2i]:
+	return _layout.camp_gate.duplicate()
 
 
 func inside(cell: Vector2i) -> bool:
@@ -284,6 +319,113 @@ func same_platform(a: Vector2i, b: Vector2i) -> bool:
 
 func is_walkable(cell: Vector2i) -> bool:
 	return Layout.inside(cell) and (_walk_masks[cell.y * width + cell.x] & WALK_SINGLE) != 0
+
+
+func ground_spawn_reason(position: Vector3, radius: float) -> String:
+	if not position.is_finite() or not is_finite(radius) or radius < 0.0:
+		return "no_support"
+	var cell := cell_at(position)
+	if not inside(cell):
+		return "no_support"
+	var id := Layout.index(cell)
+	if _kind[id] == Layout.Terrain.WATER:
+		return "water"
+	if _kind[id] != Layout.Terrain.GROUND:
+		return "solid_terrain"
+	if _building_ids.has(id):
+		return "blocked_building"
+	if absf(position.y - height_at_cell(cell, position)) > SPAWN_HEIGHT_TOLERANCE:
+		return "height"
+	if not can_move(position, position, radius):
+		return "clearance"
+	# Test the full disk near edges. In particular, a diagonal column can
+	# intersect the body without intersecting a cardinal movement sample.
+	var point := Vector2(position.x, position.z)
+	var first := (point - Vector2.ONE * radius).floor()
+	var last := (point + Vector2.ONE * radius).floor()
+	for row in range(int(first.y), int(last.y) + 1):
+		for col in range(int(first.x), int(last.x) + 1):
+			var neighbor := Vector2i(col, row)
+			if neighbor == cell:
+				continue
+			var nearest := point.clamp(Vector2(neighbor), Vector2(neighbor) + Vector2.ONE)
+			if point.distance_squared_to(nearest) >= radius * radius:
+				continue
+			if not is_walkable(neighbor):
+				return "clearance"
+			if _building_ids.has(Layout.index(neighbor)):
+				return "blocked_building"
+			var inside_neighbor := nearest.clamp(Vector2(neighbor) + Vector2.ONE * EPSILON,
+				Vector2(neighbor) + Vector2.ONE * (1.0 - EPSILON))
+			if not _move_sweep(position, Vector3(inside_neighbor.x, position.y, inside_neighbor.y)):
+				return "clearance"
+	return ""
+
+
+func ground_route_exists(from: Vector2i, to: Vector2i, radius: float, max_soil_grade: int = 0,
+		allow_structure_break: bool = false) -> bool:
+	if not inside(from) or not inside(to) or not is_finite(radius) or radius < 0.0 or radius >= 0.5:
+		return false
+	var from_id := Layout.index(from)
+	var to_id := Layout.index(to)
+	var grade_limit := clampi(max_soil_grade, 0, 4)
+	if grade_limit == 4 and allow_structure_break:
+		# All soil is passable for this query. Excavation and regular structures
+		# leave the support graph intact. A blocking camp has one reserved cell.
+		if _blocking_camps == 0:
+			return _region[from_id] >= 0 and _region[from_id] == _region[to_id]
+		if _blocking_camps == 1 and _camp_cell_index >= 0 and _building_ids.get(_camp_cell_index) == "camp" \
+				and (_flags[_camp_cell_index] & BLOCK_MOVE) != 0:
+			return _regions_without_camp[from_id] >= 0 and _regions_without_camp[from_id] == _regions_without_camp[to_id]
+	var reached := _cached_ground_reachability(to_id, grade_limit, allow_structure_break)
+	return reached[from_id] != 0
+
+
+func _cached_ground_reachability(goal: int, grade_limit: int, allow_structure_break: bool = false) -> PackedByteArray:
+	var key := Vector3i(goal, grade_limit, int(allow_structure_break))
+	if _route_cache_revision != terrain_revision:
+		_route_cache.clear()
+		_route_cache_revision = terrain_revision
+	var reached: PackedByteArray = _route_cache.get(key, PackedByteArray())
+	if reached.is_empty():
+		if _route_cache.size() >= ROUTE_CACHE_LIMIT:
+			_route_cache.erase(_route_cache.keys()[0])
+		reached = _ground_reachability(goal, grade_limit, allow_structure_break)
+		_route_cache[key] = reached
+	return reached
+
+
+func _ground_reachability(origin: int, max_grade: int, allow_structure_break: bool = false,
+		excluded: int = -1, initial_layout: bool = false) -> PackedByteArray:
+	var reached := PackedByteArray()
+	reached.resize(Layout.SIZE)
+	var terrain := _layout.kind if initial_layout else _kind
+	if origin == excluded or not _route_cell_open(origin, terrain[origin], max_grade, allow_structure_break, initial_layout):
+		return reached
+	var frontier := PackedInt32Array([origin])
+	reached[origin] = 1
+	var cursor := 0
+	# With radius below half a metre, an orthogonal sweep between centers
+	# touches just the two cells. These are the movement system's support edges.
+	while cursor < frontier.size():
+		var here := frontier[cursor]
+		cursor += 1
+		for direction in 4:
+			var next := _edges[here * 4 + direction]
+			if next < 0 or next == excluded or reached[next] != 0:
+				continue
+			if _route_cell_open(next, terrain[next], max_grade, allow_structure_break, initial_layout):
+				reached[next] = 1
+				frontier.append(next)
+	return reached
+
+
+func _route_cell_open(id: int, terrain: int, max_grade: int, allow_structure_break: bool, initial_layout: bool) -> bool:
+	if not initial_layout and (_flags[id] & BLOCK_MOVE) != 0 and (not allow_structure_break or _building_ids[id] == "camp"):
+		return false
+	if terrain == Layout.Terrain.SOIL:
+		return _layout.grade[id] <= max_grade
+	return terrain == Layout.Terrain.GROUND
 
 
 func _terrain_open(id: int) -> bool:
@@ -454,25 +596,27 @@ func _surfaces_join(a: int, b: int, across_x: bool) -> bool:
 		and is_equal_approx(_support(a, 1.0, 1.0), _support(b, 1.0, 0.0))
 
 
-func _setup_regions() -> void:
-	_region.resize(Layout.SIZE)
-	_region.fill(-1)
+func _build_regions(excluded := -1) -> PackedInt32Array:
+	var regions := PackedInt32Array()
+	regions.resize(Layout.SIZE)
+	regions.fill(-1)
 	var pocket := 0
 	for id in Layout.SIZE:
-		if _region[id] >= 0 or _kind[id] > Layout.Terrain.SOIL:
+		if id == excluded or regions[id] >= 0 or _kind[id] > Layout.Terrain.SOIL:
 			continue
 		var frontier := PackedInt32Array([id])
-		_region[id] = pocket
+		regions[id] = pocket
 		var cursor := 0
 		while cursor < frontier.size():
 			var here := frontier[cursor]
 			cursor += 1
 			for direction in 4:
 				var adjacent := _edges[here * 4 + direction]
-				if adjacent >= 0 and _region[adjacent] < 0 and _kind[adjacent] <= Layout.Terrain.SOIL:
-					_region[adjacent] = pocket
+				if adjacent >= 0 and adjacent != excluded and regions[adjacent] < 0 and _kind[adjacent] <= Layout.Terrain.SOIL:
+					regions[adjacent] = pocket
 					frontier.append(adjacent)
 		pocket += 1
+	return regions
 
 
 func _support(id: int, local_x: float, local_z: float) -> float:
@@ -490,7 +634,7 @@ func _terrain_rise_for(id: int, kind: int) -> float:
 
 
 func set_building(cell: Vector2i, id: String, blocks_move: bool = false, blocks_ray: bool = false,
-		protects_soil: bool = false) -> void:
+		protects_soil: bool = false, blocks_hostile_ray: bool = false) -> void:
 	if not inside(cell) or id.is_empty():
 		return
 	var slot := Layout.index(cell)
@@ -498,9 +642,13 @@ func set_building(cell: Vector2i, id: String, blocks_move: bool = false, blocks_
 	if not existing.is_empty() and existing != id:
 		return
 	var flags := int(blocks_move) * BLOCK_MOVE | int(blocks_ray) * BLOCK_RAY | int(protects_soil) * PROTECT_SOIL
+	if blocks_hostile_ray:
+		flags |= BLOCK_HOSTILE_RAY
 	if existing == id and _flags[slot] == flags:
 		return
 	var movement_changed := ((_flags[slot] ^ flags) & BLOCK_MOVE) != 0
+	if id == "camp" and movement_changed:
+		_blocking_camps += 1 if blocks_move else -1
 	_building_ids[slot] = id
 	_flags[slot] = flags
 	if _visible_mask[slot] != 0:
@@ -518,6 +666,8 @@ func clear_building(cell: Vector2i, id: String) -> void:
 	if _building_ids.get(slot) != id:
 		return
 	var was_blocked := (_flags[slot] & BLOCK_MOVE) != 0
+	if id == "camp" and was_blocked:
+		_blocking_camps -= 1
 	_building_ids.erase(slot)
 	_flags[slot] = 0
 	if _visible_mask[slot] != 0:
@@ -622,8 +772,22 @@ func clear_ray(a: Vector3, b: Vector3) -> bool:
 
 
 func trace_ray(a: Vector3, b: Vector3, ignore_cell: Vector2i = Layout.INVALID) -> Dictionary:
+	return _trace_ray_result(a, b, ignore_cell, BLOCK_RAY)
+
+
+func clear_hostile_ray(a: Vector3, b: Vector3) -> bool:
+	if not inside(cell_at(a)) or not inside(cell_at(b)):
+		return false
+	return _trace_columns(a, b, -1, false, BLOCK_RAY | BLOCK_HOSTILE_RAY).x >= 1.0 - EPSILON
+
+
+func trace_hostile_ray(a: Vector3, b: Vector3, ignore_cell: Vector2i = Layout.INVALID) -> Dictionary:
+	return _trace_ray_result(a, b, ignore_cell, BLOCK_RAY | BLOCK_HOSTILE_RAY)
+
+
+func _trace_ray_result(a: Vector3, b: Vector3, ignore_cell: Vector2i, blocking_mask: int) -> Dictionary:
 	var ignore_id := Layout.index(ignore_cell) if inside(ignore_cell) else -1
-	var hit := _trace_columns(a, b, ignore_id)
+	var hit := _trace_columns(a, b, ignore_id, false, blocking_mask)
 	if hit.x == INF:
 		return {}
 	var cell := Vector2i(roundi(hit.y), roundi(hit.z))
@@ -631,7 +795,7 @@ func trace_ray(a: Vector3, b: Vector3, ignore_cell: Vector2i = Layout.INVALID) -
 	var id := Layout.index(cell)
 	var shape := _support(id, point.x - cell.x, point.z - cell.y) + _terrain_rise(id)
 	var kind: String = TERRAIN_NAMES[_kind[id]]
-	if id != ignore_id and (_flags[id] & BLOCK_RAY) != 0 and point.y > shape + EPSILON:
+	if id != ignore_id and (_flags[id] & blocking_mask) != 0 and point.y > shape + EPSILON:
 		kind = "building"
 	return {
 		"cell": cell, "kind": kind, "position": point, "fraction": hit.x,
@@ -661,7 +825,7 @@ func _pick_surface(ray_origin: Vector3, ray_dir: Vector3, observed: bool) -> Vec
 	return result
 
 
-func _trace_columns(a: Vector3, b: Vector3, ignore_id: int, observed: bool = false) -> Vector3:
+func _trace_columns(a: Vector3, b: Vector3, ignore_id: int, observed: bool = false, blocking_mask: int = BLOCK_RAY) -> Vector3:
 	if not a.is_finite() or not b.is_finite():
 		return Vector3.INF
 	var path := b - a
@@ -681,17 +845,17 @@ func _trace_columns(a: Vector3, b: Vector3, ignore_id: int, observed: bool = fal
 	var t := bounds.x
 	while t <= bounds.y and inside(cell):
 		var end := minf(minf(next_x, next_z), bounds.y)
-		var hit := _column_hit(a, path, cell, t, end, ignore_id, observed)
+		var hit := _column_hit(a, path, cell, t, end, ignore_id, observed, blocking_mask)
 		if hit != INF:
 			return Vector3(hit, cell.x, cell.y)
 		if end >= bounds.y:
 			break
 		if absf(next_x - next_z) <= EPSILON:
 			var across := cell + Vector2i(step_x, 0)
-			if inside(across) and _column_hit(a, path, across, end, end, ignore_id, observed) != INF:
+			if inside(across) and _column_hit(a, path, across, end, end, ignore_id, observed, blocking_mask) != INF:
 				return Vector3(end, across.x, across.y)
 			across = cell + Vector2i(0, step_z)
-			if inside(across) and _column_hit(a, path, across, end, end, ignore_id, observed) != INF:
+			if inside(across) and _column_hit(a, path, across, end, end, ignore_id, observed, blocking_mask) != INF:
 				return Vector3(end, across.x, across.y)
 			cell += Vector2i(step_x, step_z)
 			next_x += advance_x
@@ -722,7 +886,7 @@ func _clip_to_map(a: Vector3, path: Vector3) -> Vector2:
 
 
 func _column_hit(a: Vector3, delta: Vector3, cell: Vector2i, start: float, end: float, ignore: int,
-		observed: bool) -> float:
+		observed: bool, blocking_mask: int) -> float:
 	var id := cell.y * width + cell.x
 	var top: float
 	if observed:
@@ -731,7 +895,7 @@ func _column_hit(a: Vector3, delta: Vector3, cell: Vector2i, start: float, end: 
 		top = _floor_height[id] + _terrain_rise_for(id, _observed_kind[id]) + 1.25 * _observed_blockers[id]
 	else:
 		top = _column_top[id]
-		if id != ignore and (_flags[id] & BLOCK_RAY) != 0:
+		if id != ignore and (_flags[id] & blocking_mask) != 0:
 			top += 1.25
 	var slope := _layout.slopes[id]
 	var depth := top - (a.y + delta.y * start)
@@ -790,9 +954,14 @@ func route_cells() -> Dictionary:
 
 
 func layout_validation() -> Dictionary:
+	if not _validation_cache.is_empty():
+		return _validation_cache.duplicate(true)
 	var start_region := _region[Layout.index(Layout.START)]
 	var north_reachable := start_region >= 0 and start_region == _region[Layout.index(Layout.NORTH_STATION)]
-	var reachable_landings := landing_candidates(spawn_position()).size()
+	var reachable_landings := 0
+	for pad in _layout.pads:
+		if start_region == _region[Layout.index(pad)] and _valid_pad(pad, true):
+			reachable_landings += 1
 	var valid_routes: Dictionary = {}
 	for route: String in _layout.routes:
 		var cells: Array[Vector2i] = _layout.routes[route]
@@ -807,10 +976,107 @@ func layout_validation() -> Dictionary:
 		if start_region != _region[Layout.index(site.cell)]:
 			missing.append(site.id)
 	var valid := north_reachable and reachable_landings > 0 and valid_routes.values().count(true) >= 2 and missing.is_empty()
-	return {
+	var result := {
 		"valid": valid, "north_reachable": north_reachable, "landings": reachable_landings,
 		"routes": valid_routes, "unreachable_sites": missing, "fallback": _layout.used_fallback,
 	}
+	if _layout.recipe_version >= Layout.FRONTIER_RECIPE_VERSION:
+		var frontier := _frontier_validation()
+		result["frontier"] = frontier
+		result["valid"] = valid and frontier.valid
+		result["fallback_reason"] = _layout.fallback_reason
+	_validation_cache = result
+	return result.duplicate(true)
+
+
+func _frontier_validation() -> Dictionary:
+	var start := Layout.index(Layout.START)
+	var core := _ground_reachability(start, 3, false, -1, true)
+	var dug := _ground_reachability(start, 4, false, -1, true)
+	var undug := _ground_reachability(start, 0, false, -1, true)
+	var leaked: Array[Vector2i] = []
+	for row in range(1, height - 1):
+		for col in range(1, width - 1):
+			if col >= Layout.WEST_BARRIER.position.x and col < Layout.EAST_BARRIER.end.x:
+				continue
+			var cell := Vector2i(col, row)
+			if core[Layout.index(cell)] != 0:
+				leaked.append(cell)
+
+	var boundary_intact := true
+	for col in width:
+		if _layout.kind[col] != Layout.Terrain.ROCK or _layout.kind[(height - 1) * width + col] != Layout.Terrain.ROCK:
+			boundary_intact = false
+	for row in height:
+		if _layout.kind[row * width] != Layout.Terrain.ROCK or _layout.kind[(row + 1) * width - 1] != Layout.Terrain.ROCK:
+			boundary_intact = false
+
+	var events: Dictionary = {}
+	var side_count := {"left": 0, "right": 0}
+	for site in _layout.sites:
+		if not site.has("side"):
+			continue
+		side_count[site.side] += 1
+		var open_room := true
+		var room: Rect2i = site.room
+		for row in range(room.position.y, room.end.y):
+			for col in range(room.position.x, room.end.x):
+				var id := Layout.index(Vector2i(col, row))
+				if _layout.kind[id] != Layout.Terrain.GROUND or dug[id] == 0:
+					open_room = false
+		events[site.id] = (open_room and dug[Layout.index(site.entrance)] != 0
+			and core[Layout.index(site.cell)] == 0 and core[Layout.index(site.entrance)] == 0)
+
+	var core_landings: Array[Vector2i] = []
+	for pad in _layout.pads:
+		if core[Layout.index(pad)] != 0 and _valid_pad(pad, true):
+			core_landings.append(pad)
+
+	var camp_connected := _initial_camp_connected()
+	var missing_patrols := _invalid_initial_patrols(dug)
+	var north_core := core[Layout.index(Layout.NORTH_STATION)] != 0
+	var needs_mining := undug[Layout.index(Layout.NORTH_STATION)] == 0
+	var event_valid: bool = side_count.left > 0 and side_count.right > 0 and not events.values().has(false)
+	return {"valid": leaked.is_empty() and boundary_intact and event_valid and north_core and needs_mining
+			and core_landings.size() == _layout.pads.size() and camp_connected and missing_patrols.is_empty(),
+		"leaked": leaked, "boundary_intact": boundary_intact, "events": events, "side_count": side_count,
+		"north_core": north_core, "north_requires_mining": needs_mining, "core_landings": core_landings,
+		"camp_connected": camp_connected, "camp_attempts": _layout.camp_attempts,
+		"camp_fallback_reason": _layout.camp_fallback_reason, "invalid_patrols": missing_patrols}
+
+
+func _initial_camp_connected() -> bool:
+	if _layout.exits.size() < 2 or _layout.rally_cells.size() < Rules.RAIDER_LIMIT:
+		return false
+	var camp := _layout.camp_cell
+	if zone_at(camp) != 1 or _layout.kind[Layout.index(camp)] != Layout.Terrain.GROUND:
+		return false
+	var from_start := _ground_reachability(Layout.index(Layout.START), 0, false, Layout.index(camp), true)
+	for cell in _layout.exits:
+		if from_start[Layout.index(cell)] == 0:
+			return false
+	var firing_distance := Rules.planar_distance(spawn_position(), camp_position())
+	if firing_distance <= float(Rules.WEAPONS["weapon.pistol"]["range"]) + 0.5:
+		return false
+	for cell in _layout.rally_cells:
+		if not camp_contains(cell) or from_start[Layout.index(cell)] == 0:
+			return false
+	return not camp_contains(_layout.exits[1]) and _layout.rally_cells[0] == _layout.camp_production
+
+
+func _invalid_initial_patrols(dug: PackedByteArray) -> Array[String]:
+	var result: Array[String] = []
+	for patrol in _layout.patrols:
+		var loop: Array[Vector2i] = patrol.waypoints
+		var legal := loop.size() > 1 and dug[Layout.index(patrol.cell)] != 0
+		for i in loop.size():
+			var a := loop[i]
+			var b := loop[(i + 1) % loop.size()]
+			if _layout.kind[Layout.index(a)] != Layout.Terrain.GROUND or not _connected_edge(a, b):
+				legal = false
+		if not legal:
+			result.append(patrol.id)
+	return result
 
 
 func set_poi_consumed(id: String, consumed: bool = true) -> void:
@@ -831,8 +1097,12 @@ func landing_candidates(from: Vector3) -> Array[Vector2i]:
 	if region_id < 0:
 		return result
 	for pad in _layout.pads:
-		if _region[Layout.index(pad)] == region_id and _valid_pad(pad):
-			result.append(pad)
+		if _region[Layout.index(pad)] != region_id or not _valid_pad(pad):
+			continue
+		if _layout.recipe_version >= Layout.FRONTIER_RECIPE_VERSION and not ground_route_exists(pad, Layout.START,
+				Rules.PLAYER_RADIUS, 3, true):
+			continue
+		result.append(pad)
 	return result
 
 
@@ -851,12 +1121,16 @@ func is_landing_core(cell: Vector2i) -> bool:
 	return _inside_landing(cell)
 
 
-func _valid_pad(pad: Vector2i) -> bool:
+func _valid_pad(pad: Vector2i, initial_layout: bool = false) -> bool:
 	var support := center(pad).y
+	var terrain := _layout.kind if initial_layout else _kind
 	for dz in range(-1, 2):
 		for dx in range(-1, 2):
 			var cell := pad + Vector2i(dx, dz)
-			if not is_walkable(cell) or _building_ids.has(Layout.index(cell)) or floor_support(cell) != "ground":
+			var id := Layout.index(cell)
+			if not inside(cell) or terrain[id] != Layout.Terrain.GROUND or _layout.slopes[id] != Layout.Slope.FLAT:
+				return false
+			if not initial_layout and _building_ids.has(id):
 				return false
 			if not is_equal_approx(center(cell).y, support):
 				return false
@@ -867,11 +1141,14 @@ func perimeter_spawn_cells(target: Vector2i, away_from: Vector3, dig_dps: float 
 	var related: Array[Vector2i] = []
 	for entrance in _layout.entrances:
 		var cell: Vector2i = entrance.cell
-		if entrance.pad != target or (entrance.requires_dig and dig_dps <= 0.0) or not is_walkable(cell):
+		if entrance.pad != target or (entrance.requires_dig and dig_dps <= 0.0):
 			continue
-		if center(cell).distance_squared_to(away_from) < 100.0:
+		var point := center(cell)
+		if point.distance_squared_to(away_from) < 100.0 or not ground_spawn_reason(point, 0.4).is_empty():
 			continue
-		if _region[Layout.index(cell)] == _region[Layout.index(target)]:
+		var permitted_grade := 4 if _layout.recipe_version < Layout.FRONTIER_RECIPE_VERSION else 3
+		var max_grade := permitted_grade if dig_dps > 0.0 else 0
+		if ground_route_exists(cell, target, 0.4, max_grade, true):
 			related.append(cell)
 	return related
 
@@ -1150,7 +1427,7 @@ func snapshot() -> Dictionary:
 	for reveal in _reveals:
 		var pos: Vector3 = reveal.position
 		reveals.append({"pos": [pos.x, pos.y, pos.z], "radius": reveal.radius, "expiry": reveal.expiry})
-	return {
+	var data := {
 		"version": SAVE_VERSION, "generator": Layout.GENERATOR_ID, "generator_version": Layout.GENERATOR_VERSION,
 		"recipe_version": _layout.recipe_version, "fingerprint": layout_fingerprint, "tier": _layout.tier,
 		"requested_seed": _layout.seed_requested, "effective_seed": _layout.seed_effective, "fallback": _layout.used_fallback,
@@ -1159,6 +1436,10 @@ func snapshot() -> Dictionary:
 		"fog": fog, "reveals": reveals,
 		"view_tick": _view_tick, "landing": [_landing.x, _landing.y], "consumed": _consumed.keys(),
 	}
+	if _layout.recipe_version >= Layout.FRONTIER_RECIPE_VERSION:
+		data["fallback_reason"] = _layout.fallback_reason
+		data["camp_fallback_reason"] = _layout.camp_fallback_reason
+	return data
 
 
 static func integral(value:Variant,low:int,high:int) -> bool:
@@ -1174,6 +1455,14 @@ static func validate_snapshot(data:Dictionary,verify_layout:bool=false) -> bool:
 	if not data.get("random_states") is Dictionary: return false
 	for key in ["terrain","events","encounters","extraction"]:
 		if not integral(data.random_states.get(key),0,4294967295): return false
+	if int(data.recipe_version) >= Layout.FRONTIER_RECIPE_VERSION:
+		for key in ["camp", "frontier"]:
+			if not integral(data.random_states.get(key), 0, 4294967295):
+				return false
+		if not data.get("fallback_reason") is String or not data.get("camp_fallback_reason") is String:
+			return false
+		if bool(data.fallback) == data.fallback_reason.is_empty():
+			return false
 	for key in ["soil","fog","reveals","landing","consumed"]:
 		if not data.get(key) is Array or data[key].size()>Layout.SIZE: return false
 	for key in ["soil","fog"]:
@@ -1237,6 +1526,7 @@ func restore(data: Dictionary) -> bool:
 	var layout := Layout.new(12 if fallback else requested, tier,int(data.recipe_version))
 	layout.seed_requested = requested
 	layout.used_fallback = fallback
+	layout.fallback_reason = String(data.get("fallback_reason", ""))
 	if data.get("fingerprint") != layout.fingerprint or int(data.get("effective_seed", -1)) != layout.seed_effective:
 		return false
 	var changes := _validated_soil(data.get("soil", []), layout)

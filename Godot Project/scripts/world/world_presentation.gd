@@ -14,9 +14,9 @@ const HIGHLAND_COLOR := Color("#75828e")
 const SHORE_COLOR := Color("#768c85")
 const RED_GROUND := Color("#8d7361")
 const SOIL_COLORS := [
-	Color("#947853"), Color("#bf9a6f"), Color("#ae916f"), Color("#9290a8"), Color("#94716a"),
+	Color("#947853"), Color("#cca675"), Color("#7e9ba6"), Color("#9c789b"), Color("#ad5d68"),
 ]
-const ROCK_COLOR := Color("#738198")
+const ROCK_COLOR := Color("#566779")
 const WATER_COLOR := Color("#54889a")
 const SURFACE_RAMP := 1
 const SURFACE_SOIL_START := 1

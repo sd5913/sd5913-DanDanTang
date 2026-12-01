@@ -230,7 +230,7 @@ func shelter_text() -> String:
 
 func fresh_run(seed_value:int) -> void:
 	run={"expedition_id":uid("expedition"),"seed":seed_value,"tier":1,"map_serial":0,
-		"tick":0,"hp":12.0,"max_hp":12.0,"gold":0,"weapon":"weapon.pistol",
+		"tick":0,"gold":0,"weapon":"weapon.pistol",
 		"player":[0,0,0],"aim":[0,0,0],"hit_tick":-1,"phase":"SHELTER"}
 	growth.setup(run,profile)
 	growth.apply_legacy(run,profile)
@@ -1564,6 +1564,8 @@ func context_text(selected_structure:Dictionary) -> String:
 	var kind:String=world.cell_kind(selected)
 	if kind=="soil":
 		var estimate:Dictionary=combat.soil_shot_preview(selected,run)
-		return "%d 级土层   耐久 %s   单发 %s   预计 %d 发    ·   左键开采  /  T 建塔" % [world.soil_grade(selected),str(estimate.hp),str(estimate.damage),int(estimate.shots)]
+		var grade: int = world.soil_grade(selected)
+		return "可挖 · %s 阶土层   耐久 %s   单发 %s   预计 %d 发    ·   左键开采  /  T 建塔" % [["I", "II", "III", "IV"][grade - 1], str(estimate.hp), str(estimate.damage), int(estimate.shots)]
+	if kind=="rock": return "山岩 · 不可破坏"
 	if mode!="fire": return "选择目标 · %s确认 · %s取消" % [action_caption(&"fire"),action_caption(&"cancel_target")]
 	return ""

@@ -98,7 +98,9 @@ func install_group(session: Dictionary, tower: Dictionary, element: String, shap
 func hold_target(session: Dictionary, at: Vector3) -> Dictionary:
 	var combat: Combat = session.combat
 	var unit: Dictionary = combat.forces.spawn_enemy("soldier", "patrol", "patrol", at, "fixture.element")
-	check(not unit.is_empty(), "Spawned a real target at %s." % at)
+	if unit.is_empty() and combat.forces.spawn_failure == "blocked_building":
+		unit = walk_fixture_soldier(session, at, "fixture.element")
+	check(not unit.is_empty(), "A real target reaches its exact firing-lane position %s." % at)
 	if not unit.is_empty():
 		# Keep targets on the selected test ray while the normal clock and status logic run.
 		unit.event_goal = at

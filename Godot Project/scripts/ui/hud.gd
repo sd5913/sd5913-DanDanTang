@@ -905,9 +905,8 @@ func _refresh_context(run: Dictionary) -> void:
 			words = String(preview.get("message", ""))
 		elif host.mode != "fire" or not structure.is_empty() or host.aim_on_camp or host.events.s.get("flight", "") == "BOARDING_WINDOW":
 			words = host.context_text(structure)
-		elif visible_cell and host.world.cell_kind(host.selected) == "soil":
-			var estimate: Dictionary = host.combat.soil_shot_preview(host.selected, run)
-			words = "%d 级土层 · 耐久 %s · 预计 %d 发" % [host.world.soil_grade(host.selected), estimate.hp, estimate.shots]
+		elif visible_cell and host.world.cell_kind(host.selected) in ["soil", "rock"]:
+			words = host.context_text(structure)
 		elif visible_cell:
 			var cell: Vector2i = host.selected
 			if cell == host.world.cell_at(host.world.north_position()):

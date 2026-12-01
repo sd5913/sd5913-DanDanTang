@@ -118,6 +118,9 @@ func test_carrier_custody() -> void:
 
 	# Establish the handoff independently from the farther carrier's route.
 	var shore := camp + Vector2i.RIGHT
+	for index: int in range(35):
+		combat.forces.try_move(runner, Vector3.RIGHT * 0.04, run)
+	hold_position(runner)
 	var near := ground_signal(session, "fixture.near_handoff", shore)
 	var contact := actual_soldier(session, field.center(shore))
 	if contact.is_empty() or near.is_empty():
@@ -169,8 +172,8 @@ func test_occupied_camp_edge_and_closed_box() -> void:
 		{"id": box.id, "position": run.player}, run, profile).ok and pickup_item(session, contents.id) and growth.command(
 		"container_store", {"container_id": box.id, "id": contents.id}, run, profile).ok
 	check(boxed, "A real expansion item becomes a ground box with one contained signal.")
-	var watcher := actual_soldier(session, field.center(box_cell))
 	stand_at(session, HOME)
+	var watcher := actual_soldier(session, field.center(box_cell))
 	var blocked_edge := camp + Vector2i.RIGHT
 	var heavy: Dictionary = combat.forces.spawn_enemy("heavy", "patrol", "patrol",
 		field.center(blocked_edge), "fixture.occupied_camp_edge")
@@ -346,7 +349,7 @@ func test_front_ranks_refill() -> void:
 	var center := field.center(LOW_WALL)
 	var front: Array[Dictionary] = []
 	for x: float in [-0.30, -0.10, 0.10, 0.30]:
-		var body := actual_soldier(session, center + Vector3(x, 0.0, 0.57))
+		var body := actual_soldier(session, center + Vector3(x, 0.0, 0.61))
 		if not body.is_empty():
 			body.siege = wall.id
 			front.append(body)
@@ -393,14 +396,16 @@ func test_door_with_enemy_present() -> void:
 		dispose(session)
 		return
 	var center := field.center(LOW_WALL)
-	var striker := actual_soldier(session, center + Vector3(0.0, 0.0, 0.57))
+	var striker := actual_soldier(session, center + Vector3(0.0, 0.0, 0.61))
 	if striker.is_empty():
 		dispose(session)
 		return
 	var target := {"kind": "structure", "id": wall.id, "point": center, "cell": LOW_WALL}
 	combat.forces.perform_target(striker, target, run)
 	var open := combat.command("toggle_door", LOW_WALL, run)
-	var occupant := actual_soldier(session, center)
+	var occupant := walk_fixture_soldier(session, center, "fixture.custody")
+	if not occupant.is_empty():
+		hold_position(occupant)
 	var closing := combat.command("toggle_door", LOW_WALL, run)
 	check(open.ok and not occupant.is_empty() and closing.ok and wall.door == "closing" and field.is_walkable(LOW_WALL)
 		and int(wall.close_at) == int(run.tick) + Rules.DOOR_TICKS, "Opening permits an enemy body, and closing starts a ten-second traversable interval.")
@@ -441,7 +446,7 @@ func test_fatal_recovery_races() -> void:
 		var deadline: int = wall.recover_at
 		advance(session, deadline - int(Rules.ENEMIES.soldier.windup))
 		var target_point := field.center(HOME if player_dies else LOW_WALL)
-		var origin_offset := Vector3.LEFT * 0.40 if player_dies else Vector3.BACK * 0.57
+		var origin_offset := Vector3.LEFT * 0.40 if player_dies else Vector3.BACK * 0.61
 		var unit := actual_soldier(session, target_point + origin_offset)
 		if unit.is_empty():
 			dispose(session)

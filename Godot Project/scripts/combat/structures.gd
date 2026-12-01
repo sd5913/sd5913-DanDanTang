@@ -140,7 +140,8 @@ func create_building(kind: String, cell: Vector2i, id: String, source: String, s
 
 func register(structure: Dictionary) -> void:
 	var kind: String = structure["kind"]
-	world.set_building(structure["cell"], structure["id"], kind == "wall" and structure["door"] == "closed", kind == "base", kind == "tower")
+	var closed_wall: bool = kind == "wall" and structure["door"] == "closed"
+	world.set_building(structure["cell"], structure["id"], closed_wall, kind == "base", kind == "tower", closed_wall)
 
 
 func service_available(cell: Vector2i, run: Dictionary) -> bool:
@@ -816,9 +817,9 @@ func strike(tower: Dictionary, primary: Dictionary, damage: float, attack_range:
 	game.visuals.tower_shot(tower["id"], from, end, game.tick)
 	for target: String in hit:
 		if target == "camp":
-			forces.damage_camp(float(hit[target]), from, run)
+			forces.damage_camp(float(hit[target]), from, run, "tower", tower["id"])
 		else:
-			forces.damage_enemy(target, float(hit[target]), "tower", from, run)
+			forces.damage_enemy(target, float(hit[target]), "tower", from, run, tower["id"])
 			forces.apply_elements(target, groups.get("fire") == "line", groups.get("water") == "line")
 
 

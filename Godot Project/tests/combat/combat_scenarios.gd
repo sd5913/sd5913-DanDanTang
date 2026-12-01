@@ -14,11 +14,11 @@ func _initialize() -> void:
 	call_deferred("run_scenarios")
 
 
-func make_session(seed: int = 12) -> Dictionary:
+func make_session(seed: int = 12, recipe: int = 3) -> Dictionary:
 	var field := World.new()
 	field.render_geometry = false
 	root.add_child(field)
-	field.setup(seed, 1)
+	field.setup(seed, 1, recipe)
 	var origin := field.spawn_position()
 	var run := {"tick": 0, "seed": seed, "map_instance_id": "test.map", "expedition_id": "test.expedition", "tier": 1,
 		"player": Rules.write_position(origin), "aim": Rules.write_position(origin), "gold": 0.0, "hp": 12.0, "max_hp": 12.0}
@@ -48,6 +48,52 @@ func advance(session: Dictionary, count: int, input: Dictionary = {}) -> void:
 		run["tick"] = int(run["tick"]) + 1
 		session["world"].tick_navigation()
 		session["combat"].step(run, input)
+
+
+func walk_fixture_soldier(session: Dictionary, at: Vector3, squad: String) -> Dictionary:
+	var field: World = session.world
+	var forces = session.combat.forces
+	var cell := field.cell_at(at)
+	var radius := float(Rules.ENEMIES["soldier"]["radius"]) * float(forces.TERRAIN_BODY_SCALE)
+	if not field.is_walkable(cell):
+		return {}
+	var starts := []
+	for offset: Vector2i in Rules.DIRECTIONS:
+		var candidate := cell + offset
+		if not field.is_walkable(candidate):
+			continue
+		var start := field.center(candidate)
+		if offset.x != 0:
+			start.z = clampf(at.z, float(candidate.y) + 0.12, float(candidate.y) + 0.88)
+		else:
+			start.x = clampf(at.x, float(candidate.x) + 0.12, float(candidate.x) + 0.88)
+		start.y = field.height_at(start)
+		if forces.spawn_reason("soldier", "patrol", "patrol", start).is_empty():
+			starts.append(start)
+	starts.sort_custom(func(a: Vector3, b: Vector3) -> bool: return a.distance_squared_to(at) < b.distance_squared_to(at))
+	for start: Vector3 in starts:
+		if not field.can_move(start, at, radius):
+			continue
+		var gap := start.distance_to(at)
+		var clear := true
+		for station: int in range(1, ceili(gap / 0.04) + 1):
+			var sample := start.move_toward(at, float(station) * 0.04)
+			if not forces.can_stand(sample, float(Rules.ENEMIES["soldier"]["radius"]), ""):
+				clear = false
+				break
+		if not clear:
+			continue
+		var body: Dictionary = forces.spawn_enemy("soldier", "patrol", "patrol", start, squad)
+		if body.is_empty():
+			continue
+		for i: int in range(55):
+			var point: Vector3 = body.position
+			if point.is_equal_approx(at):
+				return body
+			if not forces.try_move(body, (at - point).limit_length(0.04), session.run):
+				return {}
+		return {}
+	return {}
 
 
 func run_scenarios() -> void:
@@ -108,6 +154,8 @@ func test_mining_and_recovery() -> void:
 		check(combat.command("toggle_door", target, run)["ok"] and field.is_walkable(target), "An open door is traversable.")
 		combat.command("toggle_door", target, run)
 		run["player"] = Rules.write_position(field.center(target))
+		# This deadline fixture tests the player alone in the doorway.
+		combat.forces.camp.next_at = int(run.tick) + Rules.DOOR_TICKS + Rules.SALVAGE_TICKS + 10
 		advance(session, 1000)
 		check(combat.structure_at(target)["door"] == "closing" and field.is_walkable(target), "Closing waits while a body is in the doorway.")
 		run["player"] = Rules.write_position(origin)
@@ -127,22 +175,26 @@ func test_camp_and_snapshot() -> void:
 	var run: Dictionary = session["run"]
 	var field: World = session["world"]
 	combat.forces.damage_camp(3.0, field.spawn_position(), run)
-	check(combat.forces.camp["phase"] == "muster" and combat.forces.garrison().size() == 0 and combat.forces.camp["raid"].is_empty(),
-		"Damage with zero residents preserves muster and creates no phantom raid.")
-	advance(session, 1332)
-	check(combat.forces.camp["departed"] == 50 and combat.forces.camp["raid"].size() == 50 and combat.forces.garrison().is_empty(),
-		"The emergency cadence grows 50 living units before a single departure.")
+	check(combat.forces.camp["phase"] == "muster" and combat.forces.garrison().size() == 0
+		and combat.forces.camp["raid"].is_empty() and not combat.forces.camp["alarm"].is_empty(),
+		"Damage with zero residents starts a camp alarm without creating a phantom raid.")
+	advance(session, Rules.FIRST_PRODUCTION)
+	var defenders: Array = combat.forces.units.values().filter(func(unit: Dictionary) -> bool:
+		return unit.duty == "defense" and unit.source == "camp")
+	check(defenders.size() == Rules.RESERVE_BURST and combat.forces.camp["raid"].is_empty(),
+		"The emergency cadence produces a real batch that joins the current defense.")
 	var snapshot := JSON.parse_string(JSON.stringify(combat.snapshot())) as Dictionary
 	var prior_count: int = combat.forces.units.size()
-	check(Combat.validate_snapshot(snapshot) and combat.restore(snapshot) and combat.forces.units.size() == prior_count and combat.forces.camp["departed"] == 50,
-		"The JSON combat snapshot restores the same live units and the frozen 50-person roster.")
+	check(Combat.validate_snapshot(snapshot) and combat.restore(snapshot) and combat.forces.units.size() == prior_count
+		and defenders.all(func(defender: Dictionary) -> bool: return combat.forces.units[defender.id].duty == "defense"),
+		"The JSON combat snapshot restores the same live defense members.")
 	var invalid := snapshot.duplicate(true)
 	invalid["version"] = 999
 	check(not Combat.validate_snapshot(invalid) and not combat.restore(invalid) and combat.forces.units.size() == prior_count,
 		"An unsupported format leaves the current live game unchanged.")
 	invalid = snapshot.duplicate(true)
 	invalid["forces"]["camp"]["cell"] = {"@cell": [999, 3]}
-	check(not Combat.validate_snapshot(invalid) and not combat.restore(invalid) and combat.forces.camp["departed"] == 50,
+	check(not Combat.validate_snapshot(invalid) and not combat.restore(invalid) and combat.forces.units.size() == prior_count,
 		"An invalid typed coordinate leaves the roster and camp untouched.")
 	var sleeping: Dictionary = combat.forces.units[combat.forces.boss_site["unit"]]
 	var boss_max := float(sleeping["max_hp"])
@@ -155,6 +207,22 @@ func test_camp_and_snapshot() -> void:
 	advance(session, 1)
 	check(bool(run["camp_destroyed"]) and float(run["gold"]) == before_gold + 8.0 and combat.forces.units.size() == prior_count,
 		"The camp pays once, stops production and keeps surviving units.")
+	dispose(session)
+	session = make_session()
+	combat = session.combat
+	for index: int in range(Rules.RAIDER_LIMIT):
+		var pose: Vector3 = combat.forces.find_rally_slot("soldier")
+		var body: Dictionary = combat.forces.spawn_enemy("soldier", "camp", "garrison", pose, "camp.reserve")
+		if body.is_empty():
+			check(false, "The prepared muster must consist of 50 real legal bodies.")
+			dispose(session)
+			return
+	advance(session, 1)
+	var roster: Array = combat.forces.camp["raid"].duplicate()
+	var formed := JSON.parse_string(JSON.stringify(combat.snapshot())) as Dictionary
+	check(roster.size() == Rules.RAIDER_LIMIT and combat.restore(formed) and combat.forces.camp["raid"] == roster
+		and roster.all(func(id: String) -> bool: return combat.forces.units.has(id) and combat.forces.units[id].duty == "raid"),
+		"A separate calm 50-person expedition snapshot retains the original roster of physical raid members.")
 	dispose(session)
 
 
@@ -261,7 +329,7 @@ func test_tower_groups_and_contact() -> void:
 			if field.cell_kind(cell) == "soil":
 				field.dig(cell, 100.0, "horde")
 	var tower_cell := Vector2i(30, 124)
-	var wall_cell := Vector2i(31, 123)
+	var wall_cell := Vector2i(30, 122)
 	field.tick_visibility(field.spawn_position(), 10.0, 0)
 	run["gold"] = 30
 	var tower := combat.command("build_tower", tower_cell, run)
@@ -297,7 +365,7 @@ func test_tower_groups_and_contact() -> void:
 		if tower["ok"]:
 			combat.structures.by_id[tower["id"]]["recover_at"] = 90000
 		var cell: Vector3 = field.center(wall_cell)
-		var contact_z: float = cell.z + 0.57
+		var contact_z: float = cell.z + 0.61
 		var rear_z: float = cell.z + 0.94
 		for offset: float in [-0.30, -0.10, 0.10, 0.30]:
 			var body: Dictionary = combat.forces.spawn_enemy("soldier", "patrol", "patrol", Vector3(cell.x + offset, cell.y, contact_z), "contact")
@@ -314,14 +382,14 @@ func test_tower_groups_and_contact() -> void:
 
 func measure_starting_camp_route() -> void:
 	for seed: int in [12, 38, 515, 60]:
-		var session := make_session(seed)
+		var session := make_session(seed, 4)
 		var field: World = session["world"]
 		var run: Dictionary = session["run"]
 		var origin: Vector3 = field.spawn_position()
 		field.tick_visibility(origin, 3.5, 0)
-		run["aim"] = Rules.write_position(origin + Vector3.RIGHT * 3.0)
+		run["aim"] = Rules.write_position(session.combat.forces.camp_point())
 		advance(session, 500, {"fire": true})
-		check(float(run["camp_hp"]) == float(run["camp_max_hp"]), "The recipe 2 starting rock intercepts the blind camp ray for seed %d." % seed)
+		check(float(run["camp_hp"]) == float(run["camp_max_hp"]), "Blind pistol fire from the start cannot damage the frontier camp on seed %d." % seed)
 		print("START_CAMP_ROUTE ", {"seed": seed, "tick": run["tick"], "hp": run["camp_hp"], "player_hp": run["hp"],
 			"visible": field.is_cell_visible(field.cell_at(field.camp_position())), "departed": run["combat_status"]["departed"]})
 		dispose(session)
@@ -379,7 +447,10 @@ func test_legal_camp_approach() -> void:
 			run["aim"] = Rules.write_position(aim)
 			var guards: int = combat.forces.garrison().size()
 			advance(session, 1, {"fire": true})
-			check(float(run["camp_hp"]) < float(run["camp_max_hp"]) and int(combat.forces.camp["last_release"]) == guards,
+			var defense: Array = combat.forces.units.values().filter(func(unit: Dictionary) -> bool:
+				return unit.source == "camp" and unit.duty == "defense")
+			check(float(run["camp_hp"]) < float(run["camp_max_hp"]) and defense.size() == guards
+				and not combat.forces.camp["alarm"].is_empty() and combat.forces.camp["raid"].is_empty(),
 				"From the legal flank the starting pistol can damage camp and provokes the actual existing roster.")
 			print("CAMP_FLANK ", {"steps": lane.size() - 1, "cell": flank, "guards": guards, "camp_hp_after_first_shot": run["camp_hp"]})
 	dispose(session)

@@ -73,6 +73,15 @@ static func valid_forces(data: Dictionary) -> bool:
 		return false
 	if not String(data["rng"]).is_valid_int() or str(int(data["rng"])) != data["rng"]:
 		return false
+	if data.has("spawn_rules_version") and not integer(data["spawn_rules_version"], 1, 1):
+		return false
+	var migrations: Variant = data.get("spawn_migrations", [])
+	if not migrations is Array or migrations.size() > Rules.LIVING_LIMIT:
+		return false
+	for migration: Variant in migrations:
+		if not migration is Dictionary or not fields(migration, [], ["hp"], ["id", "source", "reason"], [], []) \
+				or not position(migration.get("from")) or not position(migration.get("to")):
+			return false
 	var camp: Dictionary = data["camp"]
 	if not fields(camp, ["start", "next_at", "serial", "quiet_since", "departed", "last_release"], ["hp", "max_hp", "rest_until"],
 		["phase", "production_block"], [], ["raid"], ["emergency", "responded", "signal_released", "frenzy", "fifty"]):
@@ -87,6 +96,19 @@ static func valid_forces(data: Dictionary) -> bool:
 	if not scouts is Array or not ids(scouts, Rules.CAMP_SCOUT_SIZE):
 		return false
 	if camp.has("scout_check_at") and not integer(camp["scout_check_at"], 0, MAX_TICK):
+		return false
+	var queued: Variant = camp.get("queue", [])
+	if not queued is Array or queued.size() > Rules.RESERVE_BURST:
+		return false
+	for kind: Variant in queued:
+		if kind not in ["soldier", "medium", "heavy", "ranged"]:
+			return false
+	var alarm: Variant = camp.get("alarm", {})
+	if not alarm is Dictionary:
+		return false
+	if not alarm.is_empty() and (camp["phase"] == "destroyed" \
+			or not fields(alarm, ["started", "last_hit", "last_engagement", "seen"], [], ["squad", "source", "id"], [], []) \
+			or not position(alarm.get("point")) or alarm["squad"].is_empty()):
 		return false
 	var known_site: Variant = camp.get("known_site", {})
 	if not known_site is Dictionary:
@@ -136,7 +158,7 @@ static func valid_unit(value: Variant) -> bool:
 		["hp", "max_hp", "base_hp"], ["id", "kind", "source", "squad", "duty", "target", "carry", "siege", "phase"], ["swing"], [], ["sleeping", "boosted", "anger"]):
 		return false
 	var row: Dictionary = value
-	if not Rules.ENEMIES.has(row["kind"]) or row["duty"] not in ["sleeping", "garrison", "patrol", "raid", "evac", "incursion", "carrying", "boss"]:
+	if not Rules.ENEMIES.has(row["kind"]) or row["duty"] not in ["sleeping", "garrison", "defense", "returning", "patrol", "raid", "evac", "incursion", "carrying", "boss"]:
 		return false
 	if not cell(row.get("cell")) or float(row["hp"]) <= 0.0 or float(row["hp"]) > float(row["max_hp"]) or float(row["base_hp"]) <= 0.0:
 		return false
@@ -148,13 +170,19 @@ static func valid_unit(value: Variant) -> bool:
 	var coords: Vector3 = Rules.read_position(row["position"]["@position"])
 	if Vector2i(floori(coords.x), floori(coords.z)) != Rules.read_cell(row["cell"]["@cell"]):
 		return false
-	for key: String in ["alarm", "event_goal", "rival_point", "move_to"]:
+	for key: String in ["alarm", "event_goal", "rival_point", "move_to", "defense_origin", "seen_player_position", "return_to", "patrol_check_pos", "march_exit"]:
 		if row.has(key) and not position(row[key]):
 			return false
-	for key: String in ["alarm_until", "carry_until", "rival_seen", "move_wait"]:
+	for key: String in ["alarm_until", "carry_until", "rival_seen", "move_wait", "defense_at", "return_check_at", "patrol_check_at", "search_step_until"]:
 		if row.has(key) and not integer(row[key], -MAX_TICK, MAX_TICK):
 			return false
 	if row.has("wandering_route") and not row["wandering_route"] is String:
+		return false
+	if row["duty"] == "defense" and (not row.has("defense_origin") or not row.has("defense_at") or row["source"] != "camp"):
+		return false
+	var velocity: Variant = row.get("last_seen_velocity", [0.0, 0.0])
+	if not velocity is Array or velocity.size() != 2 or not number(velocity[0]) or not number(velocity[1]) \
+			or Vector2(velocity[0], velocity[1]).length_squared() > 49.01:
 		return false
 	if row.has("site_patrol") and (not cells(row["site_patrol"]) or row["site_patrol"].is_empty() or row["site_patrol"].size() > 5):
 		return false

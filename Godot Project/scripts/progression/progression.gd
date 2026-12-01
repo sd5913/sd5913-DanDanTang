@@ -438,7 +438,8 @@ func _choose_research(payload: Dictionary, run: Dictionary, _profile: Dictionary
 			run.earned_stats = {}
 		run.earned_stats[stat] = int(run.earned_stats.get(stat, 0)) + 1
 		if stat == "health":
-			run.max_hp = Content.STARTING_HP + 2.0 * int(run.stats.health)
+			# Increase the expedition's saved maximum, including older expeditions.
+			run.max_hp = float(run.max_hp) + 2.0
 			run.hp = minf(float(run.hp) + 2.0, float(run.max_hp))
 	state.recent.append(String(choice.get("direction", "legacy")))
 	if state.recent.size() > Content.RESEARCH_WINDOW:
