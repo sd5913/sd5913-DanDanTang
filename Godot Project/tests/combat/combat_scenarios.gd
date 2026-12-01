@@ -684,7 +684,7 @@ func test_recycled_effects() -> void:
 	var first: MeshInstance3D = fx.effects[0]["node"]
 	var label: Label3D = fx.floaters[field.cell_at(origin)]["node"]
 	advance(session, 40)
-	fx.advance_effects()
+	fx.advance_effects(false)
 	check(not first.visible and not label.visible, "Expired transient records hide their reusable visuals.")
 	fx.tracer(origin, origin + Vector3.RIGHT * 0.3, Color.YELLOW, 40, 5)
 	fx.damage_text(origin, 2.0, 40, Color.WHITE)

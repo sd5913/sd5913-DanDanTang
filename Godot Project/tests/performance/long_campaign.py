@@ -203,7 +203,7 @@ class LongCampaign(Campaign):
             tile = self.visible_target(cell, state)
             if not tile or tile.get("structure", {}).get("kind") != "tower" or tile["kind"] != "soil":
                 raise
-            self.button("回收", True)
+            self.select_recovery()
             state = self.wait(lambda row: row.get("mode") == "recover", "selected normal tower recovery")
             tile = self.visible_target(cell, state)
             if not tile:
@@ -262,7 +262,8 @@ class LongCampaign(Campaign):
         state = self.field()
         if (state["tier"] == 2 and state["hp"] <= 6 and state["stats"]["health"] == 2
                 and state["gold"] >= 150 and not self.threats(state, 3.5)
-                and any(button["label"] == "研究" and not button["disabled"] for button in state["buttons"])):
+                and any(button["label"] in ("研究", "基地服务") and not button["disabled"]
+                        for button in state["buttons"])):
             self.paid_research(1, 150, "生命", "health")
 
     def north_transit(self, expedition, receipts):

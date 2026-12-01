@@ -1,22 +1,32 @@
 extends Node3D
 ## Static support chunks and small dirty chunks for movable excavation geometry.
 const Layout = preload("res://scripts/world/world_layout.gd")
+const Art = preload("res://scripts/core/art.gd")
 const TERRAIN_SHADER = preload("res://scripts/world/terrain.gdshader")
 const SUPPORT_CHUNK := 16
 const EXCAVATION_CHUNK := 8
 const REBUILD_BUDGET := 2
 const TERRAIN_COLLISION_LAYER := 2
 const CORNERS := [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]
-const GROUND_COLOR := Color("#6c7162")
-const PLAIN_COLOR := Color("#818567")
-const HIGHLAND_COLOR := Color("#797e8f")
-const SHORE_COLOR := Color("#779092")
-const RED_GROUND := Color("#815754")
+const GROUND_COLOR := Color("#7f845d")
+const PLAIN_COLOR := Color("#89925e")
+const HIGHLAND_COLOR := Color("#75828e")
+const SHORE_COLOR := Color("#768c85")
+const RED_GROUND := Color("#8d7361")
 const SOIL_COLORS := [
-	Color("#7c654f"), Color("#a1774f"), Color("#a9754e"), Color("#b47952"), Color("#ad5c4c"),
+	Color("#947853"), Color("#bf9a6f"), Color("#ae916f"), Color("#9290a8"), Color("#94716a"),
 ]
-const ROCK_COLOR := Color("#6a6c79")
-const WATER_COLOR := Color("#327490")
+const ROCK_COLOR := Color("#738198")
+const WATER_COLOR := Color("#54889a")
+const SURFACE_RAMP := 1
+const SURFACE_SOIL_START := 1
+const SURFACE_ROCK := 6
+const SURFACE_WATER := 7
+const RED_STAMP := 8
+const TERRACE := 16
+const DESTROYED_DAMAGE_VALUE := 255
+const REBUILD_ACTUAL := 1
+const REBUILD_MEMORY := 2
 
 class ChunkGeometry:
 	var vertices := PackedVector3Array()
@@ -59,12 +69,16 @@ class ChunkGeometry:
 
 var _layout: Layout
 var _kind := PackedByteArray()
+var _memory_kind := PackedByteArray()
 var _fog := PackedByteArray()
 var _damage := PackedByteArray()
+var _actual_damage := PackedByteArray()
 var _material := ShaderMaterial.new()
 var _fog_texture: ImageTexture
 var _damage_texture: ImageTexture
 var _soil_chunks: Dictionary = {}
+var _actual_meshes: Dictionary = {}
+var _differing_chunks: Dictionary = {}
 var _dirty: Dictionary = {}
 # Excavating one tile changes its faces and the adjoining faces of its four neighbors.
 var _obstacle_fragments: Array[ChunkGeometry] = []
@@ -81,6 +95,7 @@ func setup(layout: Layout, terrain: PackedByteArray, hp: PackedFloat64Array, exp
 		visible_now: PackedByteArray) -> void:
 	_layout = layout
 	_kind = terrain.duplicate()
+	_memory_kind = terrain.duplicate()
 	_obstacle_fragments.resize(Layout.SIZE)
 	for quad: int in SUPPORT_CHUNK * SUPPORT_CHUNK * 5:
 		var first := quad * 4
@@ -88,10 +103,20 @@ func setup(layout: Layout, terrain: PackedByteArray, hp: PackedFloat64Array, exp
 			_quad_indices.append(first + corner)
 	_fog.resize(Layout.SIZE)
 	_damage.resize(Layout.SIZE)
+	_actual_damage.resize(Layout.SIZE)
+	var observed: PackedByteArray = get_parent().minimap_snapshot()["kind"]
 	for id in Layout.SIZE:
+		if explored[id] != 0 and visible_now[id] == 0 and _layout.kind[id] == Layout.Terrain.SOIL and observed[id] != _kind[id]:
+			_memory_kind[id] = observed[id]
+			_adjust_difference(Vector2i(id % Layout.WIDTH, id / Layout.WIDTH), 1)
 		if _kind[id] == Layout.Terrain.SOIL:
 			var maximum: float = Layout.SOIL_HP[_layout.grade[id]]
-			_damage[id] = roundi(255.0 * (1.0 - hp[id] / maximum))
+			_actual_damage[id] = roundi(254.0 * (1.0 - hp[id] / maximum))
+		elif _memory_kind[id] == Layout.Terrain.SOIL:
+			_actual_damage[id] = DESTROYED_DAMAGE_VALUE
+		# Older saves persist the observed shape, while a prior crack amount is session memory.
+		if visible_now[id] != 0:
+			_damage[id] = _actual_damage[id]
 	_fog_texture = ImageTexture.create_from_image(_to_image(_fog))
 	_damage_texture = ImageTexture.create_from_image(_to_image(_damage))
 	_material.shader = TERRAIN_SHADER
@@ -108,7 +133,7 @@ func setup(layout: Layout, terrain: PackedByteArray, hp: PackedFloat64Array, exp
 			var at := Vector2i(col, row)
 			var node := _create_chunk("Excavation_%d_%d" % [col, row])
 			_soil_chunks[at] = node
-			_replace_geometry(node, _mesh_chunk(at, EXCAVATION_CHUNK, true))
+			_refresh_chunk(at, REBUILD_ACTUAL | REBUILD_MEMORY)
 	_place_landmarks()
 	update_fog(explored, visible_now)
 	_flush_textures()
@@ -116,25 +141,79 @@ func setup(layout: Layout, terrain: PackedByteArray, hp: PackedFloat64Array, exp
 
 func soil_changed(cell: Vector2i, kind: int, hp: float) -> void:
 	var id := Layout.index(cell)
+	var visible := _fog[id] == 255
+	var removed := _kind[id] == Layout.Terrain.SOIL and kind == Layout.Terrain.GROUND
 	if _kind[id] != kind:
+		var differed := _memory_kind[id] != _kind[id]
 		_kind[id] = kind
-		_mark_chunk(cell)
-		for dir: Vector2i in Layout.DIRECTIONS:
-			_mark_chunk(cell + dir)
-	var damage := 0
+		if visible:
+			_memory_kind[id] = kind
+		var differs := _memory_kind[id] != kind
+		if differs != differed:
+			_adjust_difference(cell, 1 if differs else -1)
+		var flags := REBUILD_ACTUAL | (REBUILD_MEMORY if visible else 0)
+		_mark_neighborhood(cell, flags)
+	var damage := DESTROYED_DAMAGE_VALUE if removed else 0
 	if kind == Layout.Terrain.SOIL:
 		var max_hp: float = Layout.SOIL_HP[_layout.grade[id]]
-		damage = roundi(255.0 * (1.0 - hp / max_hp))
-	if _damage[id] != damage:
-		_damage[id] = damage
+		damage = roundi(254.0 * (1.0 - hp / max_hp))
+	_actual_damage[id] = damage
+	if visible:
+		_remember_damage(id)
+
+
+func _remember_damage(id: int) -> void:
+	if _damage[id] != _actual_damage[id]:
+		_damage[id] = _actual_damage[id]
 		_damage_dirty = true
 
 
-func _mark_chunk(cell: Vector2i) -> void:
-	if Layout.inside(cell):
+func _remember_cell(id: int) -> void:
+	if _memory_kind[id] != _kind[id]:
+		var cell := Vector2i(id % Layout.WIDTH, id / Layout.WIDTH)
+		_memory_kind[id] = _kind[id]
+		_adjust_difference(cell, -1)
+		_mark_neighborhood(cell, REBUILD_MEMORY)
+	_remember_damage(id)
+
+
+func _chunk_at(cell: Vector2i) -> Vector2i:
+	return Vector2i(cell.x - cell.x % EXCAVATION_CHUNK, cell.y - cell.y % EXCAVATION_CHUNK)
+
+
+func _adjust_difference(cell: Vector2i, amount: int) -> void:
+	var center := _chunk_at(cell)
+	_count_difference(center, amount)
+	for direction: Vector2i in Layout.DIRECTIONS:
+		var adjacent := cell + direction
+		if not Layout.inside(adjacent):
+			continue
+		var other := _chunk_at(adjacent)
+		if center != other:
+			_count_difference(other, amount)
+
+
+func _count_difference(at: Vector2i, amount: int) -> void:
+	var count := int(_differing_chunks.get(at, 0)) + amount
+	if count == 0:
+		_differing_chunks.erase(at)
+	else:
+		_differing_chunks[at] = count
+
+
+func _mark_neighborhood(cell: Vector2i, flags: int) -> void:
+	_mark_chunk(cell, flags)
+	for direction: Vector2i in Layout.DIRECTIONS:
+		_mark_chunk(cell + direction, flags)
+
+
+func _mark_chunk(cell: Vector2i, flags: int) -> void:
+	if not Layout.inside(cell):
+		return
+	if flags & REBUILD_ACTUAL:
 		_obstacle_fragments[Layout.index(cell)] = null
-		var at := Vector2i(cell.x - cell.x % EXCAVATION_CHUNK, cell.y - cell.y % EXCAVATION_CHUNK)
-		_dirty[at] = true
+	var at := _chunk_at(cell)
+	_dirty[at] = int(_dirty.get(at, 0)) | flags
 
 
 func update_fog(explored: PackedByteArray, visible_now: PackedByteArray) -> void:
@@ -153,6 +232,7 @@ func update_visible_cells(previous:PackedInt32Array,current:PackedInt32Array,exp
 		if _fog[id]!=255:
 			_fog[id]=255
 			_fog_dirty=true
+			_remember_cell(id)
 	refresh_landmarks(visible_now)
 
 
@@ -179,11 +259,13 @@ func _process(_delta: float) -> void:
 	var started := Time.get_ticks_usec() if frame_capture else 0
 	var remaining := REBUILD_BUDGET
 	for at: Vector2i in _dirty.keys():
-		if remaining <= 0:
+		var flags: int = _dirty[at]
+		var cost := 2 if flags == (REBUILD_ACTUAL | REBUILD_MEMORY) and _differing_chunks.has(at) else 1
+		if remaining < cost:
 			break
-		_replace_geometry(_soil_chunks[at], _mesh_chunk(at, EXCAVATION_CHUNK, true))
+		_refresh_chunk(at, flags)
 		_dirty.erase(at)
-		remaining -= 1
+		remaining -= cost
 	_flush_textures()
 	if frame_capture: frame_capture.terrain_view_us += Time.get_ticks_usec() - started
 
@@ -219,50 +301,65 @@ func _create_chunk(chunk_name: String) -> MeshInstance3D:
 
 func _replace_geometry(node: MeshInstance3D, quad_mesh: ArrayMesh) -> void:
 	node.mesh = quad_mesh
+	_set_collider(node, quad_mesh)
+
+
+func _set_collider(node: MeshInstance3D, quad_mesh: ArrayMesh) -> void:
 	var collision := node.get_node("StaticTerrain/Faces") as CollisionShape3D
 	collision.shape = quad_mesh.create_trimesh_shape() if quad_mesh != null else null
 
 
-func _mesh_chunk(start: Vector2i, size: int, obstacle: bool) -> ArrayMesh:
+func _refresh_chunk(at: Vector2i, flags: int) -> void:
+	var node: MeshInstance3D = _soil_chunks[at]
+	if flags & REBUILD_ACTUAL:
+		var mesh := _mesh_chunk(at, EXCAVATION_CHUNK, true)
+		_actual_meshes[at] = mesh
+		_set_collider(node, mesh)
+	if flags & REBUILD_MEMORY:
+		node.mesh = _mesh_chunk(at, EXCAVATION_CHUNK, true, true) if _differing_chunks.has(at) else _actual_meshes[at]
+
+
+func _mesh_chunk(start: Vector2i, size: int, obstacle: bool, remembered := false) -> ArrayMesh:
 	var buffer := ChunkGeometry.new()
+	var terrain := _memory_kind if remembered else _kind
 	for y in range(start.y, mini(Layout.HEIGHT, start.y + size)):
 		for x in range(start.x, mini(Layout.WIDTH, start.x + size)):
 			var cell := Vector2i(x, y)
 			var id := Layout.index(cell)
-			var kind := _kind[id]
+			var kind := terrain[id]
 			var solid := kind == Layout.Terrain.SOIL or kind == Layout.Terrain.ROCK
 			if obstacle and not solid:
 				continue
-			if obstacle:
+			if obstacle and not remembered:
 				var fragment := _obstacle_fragments[id]
 				if fragment == null:
 					fragment = ChunkGeometry.new()
-					_append_cell(fragment, cell, id, kind, true)
+					_append_cell(fragment, cell, id, kind, true, terrain)
 					_obstacle_fragments[id] = fragment
 				buffer.append_fragment(fragment)
 			else:
-				_append_cell(buffer, cell, id, kind, false)
+				_append_cell(buffer, cell, id, kind, obstacle, terrain)
 	return buffer.draw(_material, _quad_indices)
 
 
-func _append_cell(buffer: ChunkGeometry, cell: Vector2i, id: int, kind: int, obstacle: bool) -> void:
+func _append_cell(buffer: ChunkGeometry, cell: Vector2i, id: int, kind: int, obstacle: bool, terrain: PackedByteArray) -> void:
 	var lift := 0.0
 	if obstacle:
 		lift = Layout.obstacle_height(kind, _layout.grade[id])
 	elif kind == Layout.Terrain.WATER:
 		lift = -Layout.WATER_DEPTH
-	var color := _color_at(cell, id, obstacle)
+	var color := _color_at(cell, id, kind, obstacle)
 	var top := PackedVector3Array()
 	for corner: Vector2 in CORNERS:
 		var at := Vector3(float(cell.x) + corner.x, _height_at(id, corner) + lift, float(cell.y) + corner.y)
 		top.append(at)
 	buffer.quad(top[0], top[1], top[2], top[3], color)
 	for dir in 4:
-		_side(buffer, cell, id, dir, top, color, obstacle)
+		_side(buffer, cell, id, dir, top, color, obstacle, terrain)
 
 
 func _side(buffer: ChunkGeometry, cell: Vector2i, id: int, dir: int, top: PackedVector3Array, color: Color,
-		obstacle: bool) -> void:
+		obstacle: bool, terrain: PackedByteArray) -> void:
 	var adjacent: Vector2i = cell + Layout.DIRECTIONS[dir]
 	var a := top[dir]
 	var b := top[(dir + 1) % 4]
@@ -270,9 +367,9 @@ func _side(buffer: ChunkGeometry, cell: Vector2i, id: int, dir: int, top: Packed
 	var bottom_b := -0.65
 	if Layout.inside(adjacent):
 		var neighbor := Layout.index(adjacent)
-		var neighbor_lift := -Layout.WATER_DEPTH if _kind[neighbor] == Layout.Terrain.WATER else 0.0
+		var neighbor_lift := -Layout.WATER_DEPTH if terrain[neighbor] == Layout.Terrain.WATER else 0.0
 		if obstacle:
-			neighbor_lift += Layout.obstacle_height(_kind[neighbor], _layout.grade[neighbor])
+			neighbor_lift += Layout.obstacle_height(terrain[neighbor], _layout.grade[neighbor])
 		bottom_a = _height_at(neighbor, Vector2(a.x - adjacent.x, a.z - adjacent.y)) + neighbor_lift
 		bottom_b = _height_at(neighbor, Vector2(b.x - adjacent.x, b.z - adjacent.y)) + neighbor_lift
 	if obstacle:
@@ -295,15 +392,19 @@ func _height_at(id: int, corner: Vector2) -> float:
 	return Layout.support_height(_layout.level[id], _layout.slopes[id], corner.x, corner.y)
 
 
-func _color_at(cell: Vector2i, id: int, obstacle: bool) -> Color:
+func _color_at(cell: Vector2i, id: int, kind: int, obstacle: bool) -> Color:
 	var color: Color
+	var red := _layout.zone[id] == 4
+	var depth := float(_layout.tier - 1)
 	if obstacle:
-		color = ROCK_COLOR if _kind[id] == Layout.Terrain.ROCK else SOIL_COLORS[_layout.grade[id]]
-		if _kind[id] == Layout.Terrain.ROCK and _layout.zone[id] == 4:
-			color = color.lerp(Color("#985d59"), 0.28)
-	elif _kind[id] == Layout.Terrain.WATER:
-		color = WATER_COLOR
-	elif _layout.zone[id] == 4:
+		color = ROCK_COLOR if kind == Layout.Terrain.ROCK else SOIL_COLORS[_layout.grade[id]]
+		if red and kind == Layout.Terrain.ROCK:
+			color = color.lerp(Color("#917266"), 0.30)
+		elif not red:
+			color = color.lerp(Color("#78869c"), depth * (0.12 if kind == Layout.Terrain.SOIL else 0.10))
+	elif kind == Layout.Terrain.WATER:
+		color = WATER_COLOR.lerp(Color("#47768b"), depth * 0.12)
+	elif red:
 		color = RED_GROUND
 	else:
 		match _layout.biome[id]:
@@ -311,8 +412,23 @@ func _color_at(cell: Vector2i, id: int, obstacle: bool) -> Color:
 			Layout.Biome.HIGHLAND: color = HIGHLAND_COLOR
 			Layout.Biome.SHORE: color = SHORE_COLOR
 			_: color = GROUND_COLOR
-	var variation := float((cell.x * 13 + cell.y * 37 + (cell.x * cell.y) % 17) % 13) / 130.0
-	return color.darkened(variation)
+		color = color.lerp(Color("#6b817d"), depth * 0.14)
+	var pattern := cell.x * 13 + cell.y * 37 + (cell.x * cell.y) % 17
+	var variation := float(pattern % 13) / 130.0
+	var surface := 0
+	if obstacle:
+		surface = SURFACE_ROCK if kind == Layout.Terrain.ROCK else SURFACE_SOIL_START + _layout.grade[id]
+	elif kind == Layout.Terrain.WATER:
+		surface = SURFACE_WATER
+	elif _layout.slopes[id] != Layout.Slope.FLAT:
+		surface = SURFACE_RAMP
+	color = color.darkened(variation * (0.19 if surface == 0 else 0.65))
+	var accents := TERRACE if _layout.level[id] > 0 else 0
+	if red and pattern % 5 == 0:
+		accents |= RED_STAMP
+	# The alpha channel encodes the opaque surface class and material accents.
+	color.a = float(surface | accents) / 32.0
+	return color
 
 
 func _place_landmarks() -> void:
@@ -339,19 +455,25 @@ func _place_landmarks() -> void:
 				_cache(marker, Color("#d1c291"), Vector3(0.53, 0.28, 0.44))
 
 	var station := _make_marker("north", Layout.NORTH_STATION)
-	var blue := Color("#6faaca")
-	_box(station, Vector3(0.14, 1.42, 0.16), Vector3(-0.92, 0.71, 0.0), blue)
-	_box(station, Vector3(0.14, 1.42, 0.16), Vector3(0.92, 0.71, 0.0), blue)
-	_box(station, Vector3(2.05, 0.23, 0.18), Vector3(0.0, 1.46, 0.0), blue.lightened(0.2))
-	_label(station, "北站", 1.83)
+	var blue := Color("#8dbec9")
+	var gantry := Art.Geometry.new()
+	for side: float in [-1.0, 1.0]:
+		gantry.block(Vector3(side * 0.83, 0.10, 0), Vector3(0.32, 0.20, 0.43), Art.INK, 0.17)
+		gantry.block(Vector3(side * 0.83, 0.69, 0), Vector3(0.14, 1.19, 0.19), Art.STEEL, 0.14)
+		gantry.block(Vector3(side * 0.72, 1.24, 0), Vector3(0.34, 0.12, 0.23), blue, 0.11)
+	gantry.block(Vector3(0, 1.38, 0), Vector3(1.93, 0.22, 0.30), blue, 0.13, 0.93)
+	gantry.block(Vector3(0, 1.43, 0.16), Vector3(0.83, 0.14, 0.033), Art.INK, 0.10)
+	gantry.tube(Vector3(0.69, 1.47, 0), Vector3(0.69, 1.79, 0), 0.019, Art.CREAM)
+	Art.mesh_model(station, gantry.mesh())
+	_label(station, "北站", 1.77)
 
 	for route in ["narrow", "ore", "highland"]:
 		var at := _route_start(route)
 		var route_marker := _make_marker("route." + route, at)
 		match route:
-			"narrow": _flag(route_marker, Color("#c9c59d"), "狭口")
-			"ore": _flag(route_marker, Color("#dcb56a"), "富矿")
-			"highland": _flag(route_marker, Color("#80b4c8"), "高地")
+			"narrow": _flag(route_marker, Color("#c9c59d"), "狭口", true)
+			"ore": _flag(route_marker, Color("#dcb56a"), "富矿", true)
+			"highland": _flag(route_marker, Color("#80b4c8"), "高地", true)
 
 
 func _route_start(route: String) -> Vector2i:
@@ -372,40 +494,35 @@ func _make_marker(id: String, cell: Vector2i) -> Node3D:
 
 
 func _cache(host: Node3D, color: Color, size: Vector3, tag: String = "") -> void:
-	_box(host, size, Vector3(0, size.y * 0.5, 0), color.darkened(0.35))
-	_box(host, Vector3(size.x + 0.025, 0.055, size.z + 0.025), Vector3(0, size.y, 0), color)
-	_box(host, Vector3(size.x * 0.31, size.y * 0.81, 0.035), Vector3(0, size.y * 0.55, size.z * 0.51), color)
+	var crate := Art.Geometry.new()
+	crate.block(Vector3.UP * size.y * 0.5, size, color.darkened(0.38), 0.15)
+	crate.block(Vector3.UP * size.y, Vector3(size.x + 0.025, 0.07, size.z + 0.025), color, 0.15, 0.92)
+	for side: float in [-1.0, 1.0]:
+		crate.block(Vector3(side * size.x * 0.26, size.y * 0.74, size.z * 0.51),
+			Vector3(size.x * 0.12, size.y * 0.47, 0.037), Art.CREAM, 0.11)
+	Art.mesh_model(host, crate.mesh())
 	if not tag.is_empty():
-		_label(host, tag, size.y + 0.57)
+		_label(host, tag, size.y + 0.41)
 
 
-func _flag(host: Node3D, color: Color, tag: String) -> void:
-	_box(host, Vector3(0.055, 0.71, 0.055), Vector3(-0.17, 0.355, 0.0), color.darkened(0.2))
-	_box(host, Vector3(0.27, 0.19, 0.055), Vector3(-0.02, 0.6, 0.0), color)
-	_label(host, tag, 0.98)
+func _flag(host: Node3D, color: Color, tag: String, route_sign := false) -> void:
+	var sign := Art.Geometry.new()
+	var offset := Vector3(-0.36, 0, 0.09) if route_sign else Vector3.ZERO
+	sign.block(Vector3(-0.05, 0.06, 0) + offset, Vector3(0.17, 0.12, 0.17), Art.INK, 0.15)
+	sign.block(Vector3(-0.05, 0.24, 0) + offset, Vector3(0.032, 0.43, 0.033), Art.STEEL)
+	sign.block(Vector3(0, 0.43, 0) + offset, Vector3(0.20, 0.13, 0.059), color, 0.12, 0.87)
+	Art.mesh_model(host, sign.mesh())
+	_label(host, tag, 0.61 if route_sign else 0.72, offset)
 
 
-func _box(host: Node3D, size: Vector3, pos: Vector3, color: Color) -> void:
-	var mesh := BoxMesh.new()
-	mesh.size = size
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mesh.material = mat
-	var node := MeshInstance3D.new()
-	node.mesh = mesh
-	node.position = pos
-	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	host.add_child(node)
-
-
-func _label(host: Node3D, tag: String, elevation: float) -> void:
+func _label(host: Node3D, tag: String, elevation: float, offset := Vector3.ZERO) -> void:
 	var label := Label3D.new()
 	label.text = tag
-	label.position = Vector3(0.0, elevation, 0.0)
+	label.position = offset + Vector3.UP * elevation
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.font_size = 22
-	label.pixel_size = 0.012
-	label.outline_size = 7
-	label.modulate = Color("#e6e9e8")
+	label.pixel_size = 0.007
+	label.outline_size = 4
+	label.modulate = Color("#eddfbf")
+	label.outline_modulate = Art.INK
 	host.add_child(label)

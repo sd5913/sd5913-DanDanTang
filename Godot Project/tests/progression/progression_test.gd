@@ -457,7 +457,8 @@ func _import() -> void:
 		"migrated weapon entitlement provisions the one legacy instance")
 	_check(not _cmd("shelter_upgrade_weapon", {}, run, profile).ok, "legacy weapon claim is one-time")
 	run.phase = "FIELD"
-	_check(_cmd("research_choose", {"pool": "tower", "id": "form.lookout", "base_position": POS}, run, profile).ok \
+	var delivery := _cmd("research_choose", {"pool": "tower", "id": "form.lookout", "base_position": POS}, run, profile)
+	_check(delivery.ok \
 		and not _cmd("research_choose", {"pool": "tower", "id": "form.lookout", "base_position": POS}, run, profile).ok,
 		"paid legacy card can be collected exactly once")
 	var card := {}
@@ -466,6 +467,8 @@ func _import() -> void:
 			card = item
 	_check(not card.is_empty() and card.content_id == "form.lookout" and not growth.form_eligible("form.lookout", run, profile),
 		"historical form card remains physical with current usage gate")
+	_check(not card.is_empty() and card.location == "ground" and delivery.get("delivery_items", []) == [card.id],
+		"research feedback points at the actual ground card with its original identity")
 	reopened.close_profile()
 
 

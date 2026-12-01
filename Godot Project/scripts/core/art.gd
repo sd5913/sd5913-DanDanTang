@@ -1,5 +1,86 @@
 extends RefCounted
 
+const INK := Color("#253b46")
+const STEEL := Color("#50717a")
+const CANVAS := Color("#548b82")
+const CREAM := Color("#d8d1ad")
+const AMBER := Color("#e7ad53")
+const LEATHER := Color("#80604a")
+
+static var baked_material: StandardMaterial3D
+
+
+class Geometry:
+	const KEY_LIGHT := Vector3(-0.44, 0.77, 0.46)
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colors := PackedColorArray()
+
+	func triangle(a: Vector3, b: Vector3, c: Vector3, tint: Color) -> void:
+		var normal := (c - a).cross(b - a).normalized()
+		var strength := 0.64 + 0.37 * maxf(0.0, normal.dot(KEY_LIGHT))
+		var shaded := Color(tint.r * strength, tint.g * strength, tint.b * strength, tint.a)
+		vertices.append(a)
+		vertices.append(b)
+		vertices.append(c)
+		for index in 3:
+			normals.append(normal)
+			colors.append(shaded)
+
+	func quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, tint: Color) -> void:
+		triangle(a, b, c, tint)
+		triangle(a, c, d, tint)
+
+	func shell(lower: PackedVector3Array, upper: PackedVector3Array, tint: Color) -> void:
+		for index in range(1, upper.size() - 1):
+			triangle(upper[0], upper[index], upper[index + 1], tint)
+			triangle(lower[0], lower[index + 1], lower[index], tint)
+		for index in upper.size():
+			var next := (index + 1) % upper.size()
+			quad(upper[index], lower[index], lower[next], upper[next], tint)
+
+	func block(center: Vector3, size: Vector3, tint: Color, corner := 0.0, top_scale := 1.0) -> void:
+		var outline := PackedVector2Array([Vector2(-0.5, -0.5), Vector2(0.5, -0.5), Vector2(0.5, 0.5), Vector2(-0.5, 0.5)])
+		if corner > 0.0:
+			var inner := 0.5 - corner
+			outline = PackedVector2Array([
+				Vector2(-inner, -0.5), Vector2(inner, -0.5), Vector2(0.5, -inner), Vector2(0.5, inner),
+				Vector2(inner, 0.5), Vector2(-inner, 0.5), Vector2(-0.5, inner), Vector2(-0.5, -inner),
+			])
+		var lower := PackedVector3Array()
+		var upper := PackedVector3Array()
+		for position in outline:
+			var horizontal := Vector3(position.x * size.x, 0.0, position.y * size.z)
+			lower.append(center + horizontal - Vector3.UP * size.y * 0.5)
+			upper.append(center + horizontal * top_scale + Vector3.UP * size.y * 0.5)
+		shell(lower, upper, tint)
+
+	func tube(from: Vector3, to: Vector3, radius: float, tint: Color, segments := 6, end_scale := 1.0) -> void:
+		var axis := (to - from).normalized()
+		var side := axis.cross(Vector3.FORWARD).normalized()
+		if side.length_squared() < 0.5:
+			side = Vector3.RIGHT
+		var across := side.cross(axis)
+		var lower := PackedVector3Array()
+		var upper := PackedVector3Array()
+		for index in segments:
+			var angle := TAU * float(index) / segments
+			var radial := (side * cos(angle) + across * sin(angle)) * radius
+			lower.append(from + radial)
+			upper.append(to + radial * end_scale)
+		shell(lower, upper, tint)
+
+	func mesh() -> ArrayMesh:
+		var arrays: Array = []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = vertices
+		arrays[Mesh.ARRAY_NORMAL] = normals
+		arrays[Mesh.ARRAY_COLOR] = colors
+		var result := ArrayMesh.new()
+		result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		return result
+
+
 static func material(color: Color, emissive := false) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = color
@@ -20,21 +101,147 @@ static func box(parent: Node3D, dimensions: Vector3, offset: Vector3, mat: Mater
 	instance.position = offset
 	return instance
 
+
+static func mesh_model(parent: Node3D, model: Mesh) -> MeshInstance3D:
+	if not is_instance_valid(baked_material):
+		baked_material = material(Color.WHITE)
+		baked_material.vertex_color_use_as_albedo = true
+		baked_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var view := MeshInstance3D.new()
+	view.mesh = model
+	view.material_override = baked_material
+	view.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(view)
+	return view
+
+
 static func explorer() -> Node3D:
 	var actor := Node3D.new()
-	var suit := material(Color("#3f7980"))
-	var dark := material(Color("#26383e"))
-	var helmet := material(Color("#edb55b"))
-	var light := material(Color("#c7fff3"),true)
-	box(actor,Vector3(0.28,0.34,0.19),Vector3(0,0.32,0),suit)
-	box(actor,Vector3(0.25,0.20,0.23),Vector3(0,0.58,0),helmet)
-	box(actor,Vector3(0.20,0.065,0.04),Vector3(0,0.57,-0.12),light)
-	box(actor,Vector3(0.19,0.24,0.14),Vector3(0,0.32,0.13),dark)
-	for side in [-1,1]:
-		box(actor,Vector3(0.085,0.17,0.13),Vector3(side*0.08,0.085,0),dark)
-		box(actor,Vector3(0.08,0.17,0.11),Vector3(side*0.18,0.31,-0.02),suit)
-	box(actor,Vector3(0.065,0.085,0.25),Vector3(0.17,0.30,-0.17),helmet)
+	actor.name = "Explorer"
+	var suit := Geometry.new()
+	suit.block(Vector3(0, 0.30, 0.0), Vector3(0.28, 0.29, 0.20), CANVAS, 0.16, 0.94)
+	suit.block(Vector3(0, 0.43, 0.0), Vector3(0.26, 0.08, 0.22), CREAM, 0.16, 0.97)
+	suit.block(Vector3(0, 0.54, -0.014), Vector3(0.22, 0.15, 0.21), LEATHER, 0.17)
+	suit.block(Vector3(0, 0.635, -0.015), Vector3(0.29, 0.15, 0.27), AMBER, 0.21, 0.76)
+	suit.block(Vector3(0, 0.578, -0.123), Vector3(0.23, 0.065, 0.075), INK, 0.16, 0.95)
+	suit.block(Vector3(-0.066, 0.604, -0.161), Vector3(0.073, 0.035, 0.022), CREAM)
+	suit.block(Vector3(0, 0.314, 0.145), Vector3(0.23, 0.28, 0.175), LEATHER, 0.17, 0.94)
+	suit.block(Vector3(0, 0.274, 0.238), Vector3(0.18, 0.145, 0.025), AMBER, 0.13)
+	for side: float in [-1.0, 1.0]:
+		suit.block(Vector3(side * 0.083, 0.12, 0), Vector3(0.097, 0.16, 0.13), INK)
+		suit.block(Vector3(side * 0.09, 0.039, -0.026), Vector3(0.112, 0.078, 0.185), STEEL, 0.12)
+		suit.block(Vector3(side * 0.149, 0.39, -0.044), Vector3(0.080, 0.142, 0.13), CANVAS, 0.12)
+		suit.block(Vector3(side * 0.093, 0.412, -0.151), Vector3(0.076, 0.075, 0.12), CREAM)
+	mesh_model(actor, suit.mesh())
+	var mount := Node3D.new()
+	mount.name = "WeaponMount"
+	mount.position.y = 0.46
+	actor.add_child(mount)
+	var pistol := mesh_model(mount, explorer_weapon(false))
+	pistol.name = "Pistol"
+	pistol.position.y = -mount.position.y
+	var smg := mesh_model(mount, explorer_weapon(true))
+	smg.name = "SMG"
+	smg.position.y = -mount.position.y
+	smg.hide()
+	explorer_shadow(actor)
+	var locator := marker(Color("#95cfb9"), 0.37)
+	var loop := locator.mesh as TorusMesh
+	loop.inner_radius = 0.154
+	locator.position.y = 0.035
+	var locator_material := locator.material_override as StandardMaterial3D
+	locator_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	locator_material.no_depth_test = true
+	locator_material.albedo_color = Color(0.55, 0.81, 0.70, 0.53)
+	actor.add_child(locator)
+	explorer_beacon(actor)
 	return actor
+
+
+static func explorer_shadow(actor: Node3D) -> void:
+	var shadow_mesh := CylinderMesh.new()
+	shadow_mesh.top_radius = 0.22
+	shadow_mesh.bottom_radius = 0.22
+	shadow_mesh.height = 0.006
+	shadow_mesh.radial_segments = 12
+	var shadow := MeshInstance3D.new()
+	shadow.mesh = shadow_mesh
+	shadow.position.y = 0.013
+	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var shading := material(Color(0.11, 0.16, 0.15, 0.24))
+	shading.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	shading.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	shadow.material_override = shading
+	actor.add_child(shadow)
+
+
+static func explorer_beacon(actor: Node3D) -> void:
+	var arrow := Geometry.new()
+	arrow.triangle(Vector3(-0.067, 0.032, 0), Vector3(0.067, 0.032, 0), Vector3(0, -0.040, 0), INK)
+	arrow.triangle(Vector3(-0.046, 0.025, 0.001), Vector3(0.046, 0.025, 0.001), Vector3(0, -0.026, 0.001), Color("#b4e3c9"))
+	var sign := mesh_model(actor, arrow.mesh())
+	sign.position.y = 0.81
+	var coating := material(Color(1.0, 1.0, 1.0, 0.90))
+	coating.vertex_color_use_as_albedo = true
+	coating.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	coating.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	coating.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	coating.no_depth_test = true
+	sign.material_override = coating
+
+
+static func explorer_weapon(smg: bool) -> ArrayMesh:
+	var frame := Geometry.new()
+	var receiver_length := 0.21 if smg else 0.14
+	frame.block(Vector3(0, 0.445, -0.045), Vector3(0.095, 0.09, receiver_length), INK, 0.12)
+	frame.block(Vector3(0, 0.468, -0.064), Vector3(0.087, 0.04, receiver_length), STEEL)
+	frame.block(Vector3(0, 0.373, -0.078), Vector3(0.068, 0.105 if smg else 0.071, 0.063), LEATHER)
+	frame.tube(Vector3(0, 0.46, -0.05), Vector3(0, 0.46, -0.238 if smg else -0.181), 0.031, STEEL)
+	return frame.mesh()
+
+
+static func set_weapon(actor: Node3D, id: String) -> void:
+	var pistol := actor.get_node("WeaponMount/Pistol") as MeshInstance3D
+	var smg := actor.get_node("WeaponMount/SMG") as MeshInstance3D
+	var use_smg := id == "weapon.smg"
+	pistol.visible = not use_smg
+	smg.visible = use_smg
+
+
+static func pitch_weapon(actor: Node3D, shot: Vector3) -> void:
+	if shot.length_squared() <= 0.0001:
+		return
+	var mount := actor.get_node("WeaponMount") as Node3D
+	mount.rotation.x = atan2(shot.y, Vector2(shot.x, shot.z).length())
+
+
+static func helicopter(parent: Node3D) -> Node3D:
+	var aircraft := Node3D.new()
+	aircraft.name = "EvacuationAircraft"
+	parent.add_child(aircraft)
+	var frame := Geometry.new()
+	frame.block(Vector3(0, 0.98, -0.10), Vector3(0.81, 0.54, 1.43), AMBER, 0.24, 0.80)
+	frame.block(Vector3(0, 1.19, -0.36), Vector3(0.63, 0.25, 0.53), INK, 0.19, 0.77)
+	frame.block(Vector3(0, 1.05, 0.86), Vector3(0.19, 0.19, 1.10), STEEL, 0.15)
+	frame.block(Vector3(0, 1.24, 1.35), Vector3(0.13, 0.49, 0.32), AMBER, 0.19, 0.67)
+	frame.block(Vector3(0, 0.86, 1.18), Vector3(0.63, 0.12, 0.18), CREAM, 0.17)
+	for side: float in [-1.0, 1.0]:
+		frame.tube(Vector3(side * 0.33, 0.51, -0.62), Vector3(side * 0.33, 0.51, 0.56), 0.042, INK)
+		frame.tube(Vector3(side * 0.33, 0.51, -0.28), Vector3(side * 0.26, 0.78, -0.28), 0.039, STEEL)
+		frame.tube(Vector3(side * 0.33, 0.51, 0.29), Vector3(side * 0.26, 0.78, 0.29), 0.039, STEEL)
+	mesh_model(aircraft, frame.mesh())
+	var rotor := Node3D.new()
+	rotor.name = "Rotor"
+	rotor.position.y = 1.47
+	aircraft.add_child(rotor)
+	var blades := Geometry.new()
+	blades.block(Vector3.ZERO, Vector3(2.80, 0.034, 0.12), INK, 0.10)
+	blades.block(Vector3.ZERO, Vector3(0.12, 0.033, 2.38), INK, 0.10)
+	for side: float in [-1.0, 1.0]:
+		blades.block(Vector3(side * 1.27, 0.004, 0), Vector3(0.17, 0.032, 0.115), CREAM)
+	mesh_model(rotor, blades.mesh())
+	return aircraft
+
 
 static func marker(tint:Color, diameter:float) -> MeshInstance3D:
 	var ring := TorusMesh.new()

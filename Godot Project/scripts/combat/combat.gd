@@ -1,6 +1,7 @@
 extends Node3D
 
 signal shot_fired(origin: Vector3, impact: Vector3)
+signal player_soil_hit(cell: Vector2i, destroyed: bool)
 
 const Rules := preload("res://scripts/combat/combat_rules.gd")
 const Structures := preload("res://scripts/combat/structures.gd")
@@ -252,7 +253,14 @@ func credit(run: Dictionary, amount: float, reason: String) -> void:
 	if not run.has("ledger"):
 		run["ledger"] = {}
 	run["ledger"]["gain." + reason] = int(run["ledger"].get("gain." + reason, 0)) + whole
-	alert(run, "gain", player_point(run), "金币已入账")
+	var description := "金币已入账"
+	match reason:
+		"mining": description = "开采金币已入账"
+		"production": description = "基地生产已入账"
+		"extraction": description = "提取收益已入账"
+		"kills": description = "战斗收益已入账"
+		"camp": description = "敌营奖励已入账"
+	alert(run, "gain", player_point(run), description)
 
 
 func spend(run: Dictionary, amount: int, reason: String) -> void:
@@ -392,10 +400,10 @@ func fire_ray(from: Vector3, to: Vector3, rule: Dictionary, run: Dictionary) -> 
 	elif terrain.get("kind") == "soil":
 		var cell: Vector2i = terrain["cell"]
 		var soil := float(rule["soil"]) + level(run, "mining") + structures.mining_support(cell, from)
-		damage_soil(cell, soil, "player", run)
-	else:
+		damage_soil(cell, soil, "player", run, impact.lerp(from, 0.006))
+	elif not terrain.is_empty():
 		visuals.pulse(impact, 0.12, Color("c1a082"), tick, 9)
-	visuals.tracer(from, impact, Color("ffe1a1"), tick, 6)
+	visuals.shot(from, impact, tick)
 	shot_fired.emit(from, impact)
 
 
@@ -408,7 +416,7 @@ func soil_shot_preview(cell: Vector2i, run: Dictionary) -> Dictionary:
 	return {"hp": hp, "damage": damage, "shots": ceili(hp / damage)}
 
 
-func damage_soil(cell: Vector2i, amount: float, source: String, run: Dictionary) -> Dictionary:
+func damage_soil(cell: Vector2i, amount: float, source: String, run: Dictionary, hit := Vector3.INF) -> Dictionary:
 	var player_source := source in ["player", "explosive"]
 	var danger: int = int(world.soil_grade(cell)) if player_source else 0
 	var result: Dictionary = world.dig(cell, amount, source)
@@ -416,16 +424,19 @@ func damage_soil(cell: Vector2i, amount: float, source: String, run: Dictionary)
 		return result
 	record_metric("soil_hits")
 	var point: Vector3 = result.get("impact", world.center(cell))
-	if bool(result.get("destroyed", false)):
+	var destroyed := bool(result.get("destroyed", false))
+	if destroyed:
 		record_metric("soil_destroyed")
-		visuals.pulse(point + Vector3.UP * 0.12, 0.48, Color("bd8b61"), tick, 21)
+		visuals.soil_feedback(cell, point + Vector3.UP * 0.12, tick, true)
 		structures.invalidate_terrain()
 		if player_source:
 			credit(run, float(result.get("reward", 0)) + level(run, "mining_reward"), "mining")
 			if roll_drop() < 0.035:
 				drop_fragment(run, point, "form.blueprint", "soil.%d.%d" % [cell.x, cell.y], danger)
 	elif source == "player":
-		visuals.pulse(point + Vector3.UP * 0.40, 0.16, Color("be936e"), tick, 11)
+		visuals.soil_feedback(cell, hit if hit.is_finite() else point + Vector3.UP * 0.4, tick, false)
+	if source == "player":
+		player_soil_hit.emit(cell, destroyed)
 	return result
 
 

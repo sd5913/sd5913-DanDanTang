@@ -5,6 +5,8 @@ const RETURN_TICKS := 1000
 const BOARDING_WINDOW := 3000
 const BOARD_TICKS := 300
 const BOARD_RADIUS := 1.25
+const HOLD_RADIUS := 5.0
+const SIGNAL_RADIUS := 1.5
 const DEMON_DELAY := 30000
 const WARNING_TICKS := 500
 const PIONEERS := 14
@@ -103,7 +105,7 @@ func step(tick: int, distance: float, wounded: bool, alive: bool, boarding: bool
 		effects.append("death")
 		return effects
 	if s.flight == "DEFENDING":
-		if distance <= 5.0:
+		if distance <= HOLD_RADIUS:
 			s.outside = 0
 			s.hold += 1
 			if s.hold >= HOLD_TICKS:

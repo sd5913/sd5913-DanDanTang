@@ -1,0 +1,40 @@
+ESTD UI Icon Drafts - creation notice
+
+These 24 vector drawings were newly drawn for this task using programmatic SVG
+primitives. They are not traced from, extracted from, or supplied by the reference
+games. No third-party icons, fonts, textures, filters, or external SVG resources
+are included. The drawings are implementation-ready drafts; test their final
+display size, contrast, tint, and rendering in the target Godot build.
+
+This notice records provenance only. It does not assert CC0 status, transfer
+copyright, or grant a separate third-party licence.
+
+Icon specification: 64 x 64 viewBox; transparent background; #F4EBD2 ink;
+4.5-unit rounded strokes; no text; no linked images; no filters.
+
+icons_overview.svg shows the full-size icons and a 24-pixel miniature per cell.
+Read cells left to right, top to bottom:
+01. pistol.svg
+02. smg.svg
+03. tower.svg
+04. wall.svg
+05. base.svg
+06. backpack.svg
+07. blueprint.svg
+08. research.svg
+09. coin.svg
+10. radio.svg
+11. helicopter.svg
+12. north_station.svg
+13. health.svg
+14. warning.svg
+15. repair.svg
+16. reclaim.svg
+17. element_metal.svg
+18. element_wood.svg
+19. element_water.svg
+20. element_fire.svg
+21. element_earth.svg
+22. map.svg
+23. save.svg
+24. lock.svg

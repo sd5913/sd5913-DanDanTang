@@ -109,7 +109,7 @@ func _process(delta:float) -> void:
 			"expedition":r.expedition_id,"player":r.player,"cell":[cell.x,cell.y],
 			"cells":cells,"events":host.events.s,"camp_destroyed":r.camp_destroyed,
 			"combat":r.get("combat_status",{}),"equipped":r.equipped,"items":r.items,
-			"stats":r.stats,"guide":host.profile.get("guide",{}),"objective":host.objective_text(),
+			"stats":r.stats,"guide":host.profile.get(host.Guide.PROFILE_KEY,{}),"objective":host.objective_text(),
 			"selected":[host.selected.x,host.selected.y],"panel":host.hud.panels.visible})
 	writer=WorkerThreadPool.add_task(write_sample.bind(destination,JSON.stringify(state)),false,"Write isolated QA observation")
 	if host.capture: host.capture.last_observer+=Time.get_ticks_usec()-started
@@ -190,5 +190,6 @@ func list_buttons(parent:Node,out:Array[Dictionary]) -> void:
 			var text:String=child.text
 			if text.is_empty() and child is LineEdit: text=child.placeholder_text
 			out.append({"label":text,"class":child.get_class(),"point":[center.x,center.y],
+				"rect":[rect.position.x,rect.position.y,rect.size.x,rect.size.y],
 				"disabled":child.disabled if child is BaseButton else false})
 		list_buttons(child,out)

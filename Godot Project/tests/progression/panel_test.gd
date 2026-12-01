@@ -20,11 +20,15 @@ func _run() -> void:
 	var panel := Panels.new()
 	root.add_child(panel)
 	panel.setup(host)
+	panel.prepare_backpack()
+	var prepared_token := _find_token(panel, host.wall_id)
 	panel.show_panel("backpack")
 	await process_frame
 	await process_frame
 	var token := _find_token(panel, host.wall_id)
 	_check(is_instance_valid(token), "bag has an interactive token for the physical wall card")
+	_check(is_instance_valid(prepared_token) and prepared_token == token,
+		"first backpack open keeps the item control prepared before the page was displayed")
 	if not is_instance_valid(token):
 		_finish()
 		return
@@ -47,6 +51,15 @@ func _run() -> void:
 		return
 	centre = current.get_global_rect().get_center()
 	var scene := Vector2(840, 390)
+	var minimap := Vector2(1040, 80)
+	_mouse_button(centre, true)
+	_mouse_motion(centre + Vector2(27, 1), MOUSE_BUTTON_MASK_LEFT)
+	_mouse_motion(minimap, MOUSE_BUTTON_MASK_LEFT)
+	_mouse_button(minimap, false)
+	await process_frame
+	_check(host.actions.is_empty() and host.run.items[host.wall_id].location == "bag"
+		and panel._notice.text == "未放置，物品保留在原位",
+		"physical release on a HUD surface refuses transfer and reports that ownership is unchanged")
 	_mouse_button(centre, true)
 	_mouse_motion(centre + Vector2(27, 1), MOUSE_BUTTON_MASK_LEFT)
 	_mouse_motion(scene, MOUSE_BUTTON_MASK_LEFT)
@@ -59,9 +72,25 @@ func _run() -> void:
 	panel.show_panel("research")
 	await process_frame
 	_check(is_instance_valid(_find_button(panel, "研究 · 50 金")), "research tab shows the actual first price")
+	var research_row: Dictionary = panel._research_rows.tower
+	_check(not research_row.options.visible and host.run.research.pools.tower.pending.is_empty(),
+		"an unpaid pool has no candidate controls on screen")
 	_click(_find_button(panel, "研究 · 50 金").get_global_rect().get_center())
 	await process_frame
 	_check(host.run.gold == 70 and not host.run.research.pools.tower.pending.is_empty(), "research purchase uses normal panel action")
+	var pending: Array = host.run.research.pools.tower.pending.duplicate(true)
+	var shown := 0
+	for slot: Dictionary in research_row.slots:
+		if slot.view.is_visible_in_tree() and not slot.effect.text.is_empty():
+			shown += 1
+	_check(shown == pending.size(), "only actual paid choices have visible cards and individual effect text")
+	var first_choice: Button = research_row.slots[0].button
+	panel.hide()
+	panel.show_panel("research")
+	await process_frame
+	_check(first_choice == panel._research_rows.tower.slots[0].button
+		and host.run.research.pools.tower.pending == pending and host.run.gold == 70,
+		"closing and reopening a paid pool reuses candidate controls and leaves the original draw and payment intact")
 	panel.show_panel("workshop")
 	await process_frame
 	await process_frame
@@ -79,6 +108,14 @@ func _run() -> void:
 	_check(signal_button.disabled and signal_button.get_instance_id() == signal_id, "the affordability threshold updates the existing control")
 	panel.show_panel("backpack")
 	await process_frame
+	_check(panel._context_window.is_visible_in_tree() and is_instance_valid(_find_button(panel, "拾取附近物资")),
+		"a physical delivery in reach opens the separate context with normal pickup")
+	host.growth.add_drop(host.run, {"content_id": "item.explosive", "source_id": "test.far.explosive",
+		"position": [35.0, 0.0, 35.0]})
+	panel.refresh()
+	await process_frame
+	_check(not _contains_label(panel._context_window, "炸药"),
+		"a ground item elsewhere on the map is absent from the pickup context")
 	host.run.gold = 15
 	panel.show_panel("workshop")
 	await process_frame
@@ -127,6 +164,15 @@ func _find_button(node: Node, caption: String) -> Button:
 		if is_instance_valid(found):
 			return found
 	return null
+
+
+func _contains_label(node: Node, words: String) -> bool:
+	if node is Label and node.is_visible_in_tree() and words in node.text:
+		return true
+	for child: Node in node.get_children():
+		if _contains_label(child, words):
+			return true
+	return false
 
 
 func _click(position: Vector2) -> void:

@@ -123,8 +123,9 @@ func _run() -> void:
 			await screen_targeting()
 		else:
 			replay()
-	if is_instance_valid(game.field_feedback) and is_instance_valid(game.field_feedback.player):
-		game.field_feedback.player.stop()
+	if is_instance_valid(game.field_feedback):
+		for voice: AudioStreamPlayer in game.field_feedback.voices:
+			voice.stop()
 	close_game()
 	# Synchronous fixture steps can leave surplus simulation delta on this frame.
 	# The audio playback thread still has to release its last mixed block in real time.
@@ -1021,7 +1022,11 @@ func replay() -> void:
 	advance(42)
 	check(game.perform("collect_nearby").ok and game.run.items.get(tower.id, {}).get("location") == "bag", "recovery yields same tower identity in pack")
 	check(not game.perform("signal").ok, "signal before the radio is rejected")
-	check(game.perform("craft", {"id": "item.signal"}).ok and game.run.gold == gold_before - 30, "base crafts one paid signal")
+	var crafted: Dictionary = game.perform("craft", {"id": "item.signal"})
+	check(crafted.ok and game.run.gold == gold_before - 30, "base crafts one paid signal")
+	var delivery: Array = crafted.get("delivery_items", [])
+	check(delivery.size() == 1 and game.run.items.get(delivery[0], {}).get("location") == "ground",
+		"the delivery cue refers to the paid signal on the base's actual ground site")
 	var local_pickup: Dictionary = game.perform("collect_nearby")
 	if not check(local_pickup.ok and game.run.items.values().any(func(item: Dictionary) -> bool: return item.content_id == "item.signal" and item.location == "bag"), "a paid base signal is physically reachable and carried"):
 		# Continue isolating later failures on an older build with an obstructed drop.

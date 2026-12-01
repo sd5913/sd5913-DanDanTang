@@ -1,6 +1,9 @@
 extends RefCounted
 
+const MODULES_PER_GROUP := 4
+
 const Rules := preload("res://scripts/combat/combat_rules.gd")
+const Content := preload("res://scripts/progression/progression_content.gd")
 const DAMAGE_ALERTS := {"wall": ["wall_under_attack", "围墙受击", "wall_breached", "围墙突破"],
 	"base": ["base_under_attack", "基地受击", "base_lost", "基地停产"],
 	"tower": ["tower_under_attack", "防御塔受击", "tower_lost", "防御塔损毁"]}
@@ -86,18 +89,27 @@ func placement_check(cell: Vector2i, kind: String) -> Dictionary:
 
 
 func deploy_card(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dictionary:
+	var site := deployment_site(cell, card, run)
+	if not site["ok"]:
+		return site
+	var kind: String = site["kind"]
+	var id: String = site["id"]
+	create_building(kind, cell, id, String(card.get("source_id", id)), card.get("state", {}), run)
+	return {"ok": true, "id": id, "kind": kind}
+
+
+func deployment_site(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dictionary:
 	var kind: String = String(card.get("kind", ""))
 	var id: String = String(card.get("id", ""))
-	var state: Dictionary = card.get("state", {})
 	if not Rules.BUILDINGS.has(kind) or id.is_empty() or by_id.has(id):
 		return Rules.result(false, "这张建筑卡无法部署")
-	if kind == "tower" and not meets_requirements(String(state.get("form", "form.basic")), run):
+	var form := String(card.get("state", {}).get("form", "form.basic"))
+	if kind == "tower" and not meets_requirements(form, run):
 		return Rules.result(false, "当前远征的塔型研究等级不足")
 	var validation := check_site(kind, cell, run)
 	if not validation["ok"]:
 		return validation
-	create_building(kind, cell, id, String(card.get("source_id", id)), state, run)
-	return {"ok": true, "id": id, "kind": kind}
+	return {"ok": true, "id": id, "kind": kind, "cell": cell, "form": form}
 
 
 func create_building(kind: String, cell: Vector2i, id: String, source: String, state: Dictionary, run: Dictionary) -> Dictionary:
@@ -189,6 +201,32 @@ func meets_requirements(form: String, run: Dictionary) -> bool:
 
 
 func apply_card(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dictionary:
+	var target := card_effect_site(cell, card, run)
+	if not target["ok"]:
+		return target
+	var structure: Dictionary = target["host"]
+	match String(card["kind"]):
+		"repair":
+			var repaired: float = target["repair_amount"]
+			structure["hp"] = float(structure["hp"]) + repaired
+			return {"ok": true, "repaired": repaired}
+		"form":
+			structure["form"] = target["form"]
+			return {"ok": true, "form": target["form"], "id": structure["id"]}
+	return register_module(cell, card, target)
+
+
+func card_target_preview(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dictionary:
+	var kind := String(card.get("kind", ""))
+	if Rules.BUILDINGS.has(kind):
+		return deployment_site(cell, card, run)
+	var target := card_effect_site(cell, card, run)
+	if target["ok"] and kind == "module":
+		target.merge(module_preview(cell, target))
+	return target
+
+
+func card_effect_site(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dictionary:
 	if not world.inside(cell) or not world.is_cell_visible(cell):
 		return Rules.result(false, "目标必须在当前视野内")
 	var structure: Dictionary = by_cell.get(cell, {})
@@ -200,8 +238,7 @@ func apply_card(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dictionary
 			if missing < 0.001:
 				return Rules.result(false, "围墙真实生命已满")
 			var repaired := minf(float(structure["max_hp"]) * Rules.WALL_REPAIR_FRACTION, missing)
-			structure["hp"] = float(structure["hp"]) + repaired
-			return {"ok": true, "repaired": repaired}
+			return {"ok": true, "kind": "repair", "cell": cell, "host": structure, "repair_amount": repaired}
 		"form":
 			var form: String = String(card.get("content_id", ""))
 			if structure.get("kind") != "tower" or int(structure.get("recover_at", -1)) >= 0:
@@ -210,9 +247,8 @@ func apply_card(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dictionary
 				return Rules.result(false, "形态相同或当前研究未达门槛")
 			if not Rules.FORMS[form]["modules"] and not attached_cells(String(structure["id"])).is_empty():
 				return Rules.result(false, "该塔型无法保留模块，请先拆下它们")
-			structure["form"] = form
-			return {"ok": true, "form": form, "id": structure["id"]}
-		"module": return install_module(cell, card)
+			return {"ok": true, "kind": "form", "cell": cell, "host": structure, "form": form}
+		"module": return module_site(cell, card)
 	return Rules.result(false, "这张卡无法使用在这里")
 
 
@@ -220,6 +256,10 @@ func install_module(cell: Vector2i, card: Dictionary) -> Dictionary:
 	var site := module_site(cell, card)
 	if not site["ok"]:
 		return site
+	return register_module(cell, card, site)
+
+
+func register_module(cell: Vector2i, card: Dictionary, site: Dictionary) -> Dictionary:
 	var host: Dictionary = site["host"]
 	var id := String(card.get("id", ""))
 	modules[cell] = {"id": id, "source_id": String(card.get("source_id", id)), "element": site["element"], "host": host["id"], "cell": cell}
@@ -232,6 +272,10 @@ func module_placement_preview(cell: Vector2i, card: Dictionary) -> Dictionary:
 	var site := module_site(cell, card)
 	if not site["ok"]:
 		return site
+	return module_preview(cell, site)
+
+
+func module_preview(cell: Vector2i, site: Dictionary) -> Dictionary:
 	var host: Dictionary = site["host"]
 	var element: String = site["element"]
 	var cells: Array[Vector2i] = []
@@ -239,7 +283,8 @@ func module_placement_preview(cell: Vector2i, card: Dictionary) -> Dictionary:
 		if modules[installed]["element"] == element:
 			cells.append(installed)
 	cells.append(cell)
-	return {"ok": true, "host_cell": host["cell"], "element": element, "cells": cells, "shape": group_shape(host["cell"], cells, element)}
+	return {"ok": true, "kind": "module", "cell": cell, "host_cell": host["cell"], "element": element,
+		"cells": cells, "shape": group_shape(host["cell"], cells, element)}
 
 
 func module_site(cell: Vector2i, card: Dictionary) -> Dictionary:
@@ -266,7 +311,7 @@ func module_site(cell: Vector2i, card: Dictionary) -> Dictionary:
 		if distance >= nearest or not shares_module_platform(origin, cell):
 			continue
 		var groups := groups_for(String(tower["id"]))
-		if groups.has(label) and groups[label].size() >= 4:
+		if groups.has(label) and groups[label].size() >= MODULES_PER_GROUP:
 			continue
 		if not groups.has(label) and groups.size() >= 2:
 			continue
@@ -353,7 +398,7 @@ func refresh_groups(tower: Dictionary) -> void:
 
 
 func group_shape(origin: Vector2i, cells: Array, element: String) -> String:
-	if cells.size() != 4:
+	if cells.size() != MODULES_PER_GROUP:
 		return ""
 	var connected: Array[Vector2i] = []
 	for offset: Vector2i in Rules.DIRECTIONS:
@@ -369,7 +414,7 @@ func group_shape(origin: Vector2i, cells: Array, element: String) -> String:
 			var adjacent := from_cell + offset
 			if adjacent in cells and adjacent not in connected and world.same_platform(from_cell, adjacent):
 				connected.append(adjacent)
-	if connected.size() != 4:
+	if connected.size() != MODULES_PER_GROUP:
 		return ""
 	if element == "wood" or element == "earth":
 		return "connected"
@@ -497,10 +542,11 @@ func damage(id: String, amount: float, run: Dictionary, cause: String = "") -> v
 	var messages: Array = DAMAGE_ALERTS[structure["kind"]]
 	if structure["kind"] == "wall":
 		game.record_metric("wall_hits")
+	var effect_at: Vector3 = world.surface_center(structure["cell"]) if structure["support"] == "soil" else at
+	game.visuals.structure_feedback(effect_at + Vector3.UP * 0.28, game.tick, float(structure["hp"]) <= 0.0)
 	if float(structure["hp"]) > 0.0:
 		game.alert(run, messages[0], at, messages[1])
 		return
-	game.visuals.pulse(at, 0.6, Color(1.0, 0.38, 0.21), game.tick, 30)
 	if structure["kind"] == "wall" and not run.has("first_breach_tick"):
 		run["first_breach_tick"] = game.tick
 	if structure["kind"] == "wall":
@@ -766,7 +812,7 @@ func strike(tower: Dictionary, primary: Dictionary, damage: float, attack_range:
 		for index: int in mini(choices.size(), Rules.GOLD_PIERCE_TARGETS - 1):
 			hit[choices[index]["id"]] = damage * Rules.GOLD_MULTIPLIER
 		end = from.lerp(end, limit)
-	game.visuals.tracer(from, end, Color(1.0, 0.67, 0.22), game.tick, 9)
+	game.visuals.tower_shot(tower["id"], from, end, game.tick)
 	for target: String in hit:
 		if target == "camp":
 			forces.damage_camp(float(hit[target]), from, run)
@@ -878,7 +924,7 @@ func extract(tower: Dictionary, stats: Dictionary, run: Dictionary) -> bool:
 							break
 	if removed <= 0:
 		return false
-	game.credit(run, float(removed) * (1.0 + float(game.level(run, "extraction")) * 0.25), "extraction")
+	game.credit(run, float(removed) * (1.0 + float(game.level(run, "extraction")) * Content.EXTRACTOR_YIELD_PER_LEVEL), "extraction")
 	tower["reason"] = "提取：%d" % removed
 	return true
 

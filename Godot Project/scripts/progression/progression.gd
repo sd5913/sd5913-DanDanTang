@@ -419,6 +419,7 @@ func _choose_research(payload: Dictionary, run: Dictionary, _profile: Dictionary
 			break
 	if choice.is_empty():
 		return _result(false, "该选项已失效或尚未付费。")
+	var delivery_items: Array[String] = []
 	if choice.has("content_id"):
 		var position: Array = payload.get("base_position", [])
 		if not _valid_position(position):
@@ -426,7 +427,8 @@ func _choose_research(payload: Dictionary, run: Dictionary, _profile: Dictionary
 		for index: int in range(int(choice.get("count", 1))):
 			var content_id := String(choice.content_id)
 			var forced_kind := "form" if Content.FORMS.has(content_id) else ""
-			_create_item(run, content_id, forced_kind, "ground", position)
+			var item := _create_item(run, content_id, forced_kind, "ground", position)
+			delivery_items.append(item.id)
 	else:
 		if not Content.RESEARCH.has(id):
 			return _result(false, "当前版本不支持这项历史研究。")
@@ -443,7 +445,10 @@ func _choose_research(payload: Dictionary, run: Dictionary, _profile: Dictionary
 		state.recent.pop_front()
 	state.pending = []
 	state.erase("paid")
-	return _result(true, "已领取 %s。" % Content.label(id))
+	var reply := _result(true, "已领取 %s。" % Content.label(id))
+	if not delivery_items.is_empty():
+		reply.delivery_items = delivery_items
+	return reply
 
 
 func _craft(payload: Dictionary, run: Dictionary, profile: Dictionary) -> Dictionary:
@@ -479,7 +484,10 @@ func _craft(payload: Dictionary, run: Dictionary, profile: Dictionary) -> Dictio
 	if not placement.is_empty():
 		Pack.place(item, "bag", placement)
 	_spend(run, "craft." + id, price)
-	return _result(true, "已制造 %s%s。" % [Content.label(id), "，取自基地交付点" if base_only else ""])
+	var reply := _result(true, "已制造 %s%s。" % [Content.label(id), "，取自基地交付点" if base_only else ""])
+	if item.location == "ground":
+		reply.delivery_items = [item.id]
+	return reply
 
 
 func _collect_nearby(payload: Dictionary, run: Dictionary, profile: Dictionary) -> Dictionary:

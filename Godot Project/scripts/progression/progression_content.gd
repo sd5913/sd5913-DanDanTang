@@ -26,6 +26,7 @@ const FORMS := {
 }
 const ELEMENT_PRICE := 15
 const ELEMENT_PACK_COUNT := 4
+const EXTRACTOR_YIELD_PER_LEVEL := 0.25
 const BUILDING_COSTS := {"wall": 5, "tower": 5, "base": 20}
 const CONSUMABLES := {"item.signal": 5, "item.repair": 5, "item.explosive": 8}
 const POOLS := {

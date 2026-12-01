@@ -1,0 +1,203 @@
+extends RefCounted
+
+const BACKGROUND := Color("#10212c")
+const PANEL := Color("#193342")
+const RAISED := Color("#264755")
+const EDGE := Color("#41616c")
+const TEXT := Color("#f4ebd2")
+const MUTED := Color("#c9d9d8")
+const FOCUS := Color("#f2bc63")
+const CONFIRM := Color("#7dd2ae")
+const DANGER := Color("#f06c65")
+const INFO := Color("#82c7df")
+const BODY := 24
+const SMALL := 18
+const HEADING := 32
+const BUTTON_HEIGHT := 52
+const SCREEN_MARGIN := 28
+const ICON_PATH := "res://assets/ui/icons/"
+const FONT_PATH := "res://assets/ui/fonts/NotoSansSC.ttf"
+
+static var _font: Font
+static var _font_weights: Dictionary = {}
+static var _icons: Dictionary = {}
+
+
+static func scale_for(options: Dictionary) -> float:
+	var scale := float(options.get("ui_scale", 1.25 if options.get("large_text", false) else 1.0))
+	return scale if scale in [1.0, 1.25, 1.5] else 1.0
+
+
+static func build(scale: float) -> Theme:
+	var theme := Theme.new()
+	theme.default_font = _weighted_typeface(500)
+	theme.default_font_size = roundi(BODY * scale)
+	theme.set_color("font_color", "Label", TEXT)
+	theme.set_stylebox("panel", "PanelContainer", flat(PANEL, EDGE, 16, 14, 12, scale))
+	theme.set_stylebox("panel", "Panel", flat(PANEL, EDGE, 16, 14, 12, scale))
+	_panel(theme, &"HudSurface", Color(PANEL, 0.94), EDGE, 16, 14, 10, scale)
+	_panel(theme, &"QuietSurface", Color(BACKGROUND, 0.94), EDGE, 12, 13, 8, scale)
+	_panel(theme, &"ToastSurface", Color(BACKGROUND, 0.94), EDGE, 14, 18, 9, scale)
+	_panel(theme, &"AlertSurface", Color("#45292b"), Color(DANGER, 0.85), 14, 18, 9, scale)
+	_button(theme, &"Button", RAISED, EDGE, TEXT, scale)
+	_button(theme, &"PrimaryButton", CONFIRM, CONFIRM, BACKGROUND, scale)
+	theme.set_font("font", "PrimaryButton", _weighted_typeface(650))
+	_button(theme, &"SelectedButton", Color("#59482f"), FOCUS, TEXT, scale)
+	_button(theme, &"ItemButton", RAISED, EDGE, TEXT, scale, 3, 2)
+	_button(theme, &"SelectedItemButton", Color("#59482f"), FOCUS, TEXT, scale, 3, 2)
+	for type: StringName in [&"CheckButton", &"CheckBox", &"OptionButton", &"LineEdit"]:
+		theme.set_color("font_color", type, TEXT)
+		theme.set_color("font_focus_color", type, TEXT)
+		theme.set_font_size("font_size", type, roundi(BODY * scale))
+	theme.set_stylebox("normal", "LineEdit", flat(BACKGROUND, EDGE, 10, 13, 10, scale))
+	theme.set_stylebox("focus", "LineEdit", _focus(scale))
+	theme.set_color("font_placeholder_color", "LineEdit", MUTED)
+	theme.set_color("font_selected_color", "LineEdit", BACKGROUND)
+	theme.set_color("selection_color", "LineEdit", FOCUS)
+	theme.set_stylebox("background", "ProgressBar", flat(BACKGROUND, EDGE, 4, 0, 0, scale))
+	theme.set_stylebox("fill", "ProgressBar", flat(CONFIRM, Color.TRANSPARENT, 4, 0, 0, scale))
+	theme.set_type_variation(&"ObjectiveProgress", &"ProgressBar")
+	theme.set_stylebox("fill", "ObjectiveProgress", flat(INFO, Color.TRANSPARENT, 4, 0, 0, scale))
+	theme.set_constant("separation", "HBoxContainer", roundi(8 * scale))
+	theme.set_constant("separation", "VBoxContainer", roundi(8 * scale))
+	for axis: StringName in [&"h_separation", &"v_separation"]:
+		theme.set_constant(axis, "HFlowContainer", roundi(8 * scale))
+	return theme
+
+
+static func flat(color: Color, border: Color, radius: int, horizontal: int, vertical: int, scale: float = 1.0) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = color
+	style.border_color = border
+	style.set_border_width_all(0 if border.a == 0.0 else maxi(1, roundi(scale)))
+	style.set_corner_radius_all(roundi(radius * scale))
+	style.content_margin_left = horizontal * scale
+	style.content_margin_right = horizontal * scale
+	style.content_margin_top = vertical * scale
+	style.content_margin_bottom = vertical * scale
+	return style
+
+
+static func icon(id: String) -> Texture2D:
+	if id.is_empty():
+		return null
+	if not _icons.has(id):
+		var path := ICON_PATH + id + ".svg"
+		if ResourceLoader.exists(path, "Texture2D"):
+			_icons[id] = load(path) as Texture2D
+	return _icons.get(id) as Texture2D
+
+
+static func item_icon(item: Dictionary) -> String:
+	match String(item.get("kind", "")):
+		"weapon": return String(item.get("content_id", "")).get_slice(".", 1)
+		"tower", "wall", "base": return String(item.kind)
+		"blueprint", "weapon_part", "form": return "blueprint"
+		"repair": return "repair"
+		"signal": return "radio"
+		"capacity", "container": return "backpack"
+		"ammo": return "smg"
+		"explosive": return "warning"
+		"module", "element":
+			var element := String(item.get("content_id", "")).get_slice(".", 1)
+			return "element_" + ("metal" if element == "gold" else element)
+	return ""
+
+
+static func weapon_ammo(item: Dictionary, tick: int) -> String:
+	if item.get("content_id", "") == "weapon.pistol":
+		return "∞ · 无需换弹"
+	var state: Dictionary = item.get("state", {})
+	if int(state.get("reload_until", 0)) > tick:
+		return "装填中"
+	var reserve := int(state.get("reserve", 0))
+	return "%d / %s" % [int(state.get("ammo", 0)), "∞" if reserve < 0 else str(reserve)]
+
+
+static func size_text(control: Control, point_size: int, scale: float) -> void:
+	control.set_meta(&"base_font_size", point_size)
+	control.add_theme_font_size_override("font_size", roundi(point_size * scale))
+	if point_size >= 26 and control is Label:
+		control.add_theme_font_override("font", _weighted_typeface(650))
+
+
+static func resize_text_tree(node: Node, scale: float) -> void:
+	if node is Control and node.has_meta(&"base_font_size"):
+		node.add_theme_font_size_override("font_size", roundi(int(node.get_meta(&"base_font_size")) * scale))
+	for child: Node in node.get_children():
+		resize_text_tree(child, scale)
+
+
+static func update_text(label: Label, words: String) -> void:
+	if label.text != words:
+		label.text = words
+
+
+static func prepare_label_glyphs(control: Control, words: String) -> void:
+	var font := control.get_theme_font("font")
+	var faces := font.get_rids()
+	if faces.is_empty():
+		return
+	var server := TextServerManager.get_primary_interface()
+	var size := Vector2i(control.get_theme_font_size("font_size"), 0)
+	var seen: Dictionary = {}
+	for index: int in words.length():
+		var character := words.unicode_at(index)
+		if not seen.has(character):
+			seen[character] = true
+			server.font_render_range(faces[0], size, character, character)
+
+
+static func _typeface() -> Font:
+	if not _font:
+		if ResourceLoader.exists(FONT_PATH, "FontFile"):
+			_font = load(FONT_PATH) as Font
+		if not _font:
+			var fallback := SystemFont.new()
+			fallback.font_names = PackedStringArray(["Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"])
+			_font = fallback
+	return _font
+
+
+static func _weighted_typeface(weight: int) -> Font:
+	if not _font_weights.has(weight):
+		var variation := FontVariation.new()
+		variation.base_font = _typeface()
+		var weight_tag := TextServerManager.get_primary_interface().name_to_tag("wght")
+		if variation.base_font.get_supported_variation_list().has(weight_tag):
+			variation.variation_opentype = {weight_tag: weight}
+		else:
+			variation.variation_embolden = 0.45 if weight >= 650 else 0.15
+		_font_weights[weight] = variation
+	return _font_weights[weight]
+
+
+static func _panel(theme: Theme, type: StringName, color: Color, border: Color, radius: int, horizontal: int, vertical: int, scale: float) -> void:
+	theme.set_type_variation(type, &"PanelContainer")
+	theme.set_stylebox("panel", type, flat(color, border, radius, horizontal, vertical, scale))
+
+
+static func _button(theme: Theme, type: StringName, color: Color, border: Color, ink: Color, scale: float, horizontal: int = 13, vertical: int = 9) -> void:
+	if type != &"Button":
+		theme.set_type_variation(type, &"Button")
+	theme.set_stylebox("normal", type, flat(color, border, 10, horizontal, vertical, scale))
+	theme.set_stylebox("hover", type, flat(color.lightened(0.15), FOCUS, 10, horizontal, vertical, scale))
+	theme.set_stylebox("pressed", type, flat(color.darkened(0.09), FOCUS, 10, horizontal, vertical, scale))
+	theme.set_stylebox("hover_pressed", type, flat(color.lightened(0.05), FOCUS, 10, horizontal, vertical, scale))
+	theme.set_stylebox("disabled", type, flat(BACKGROUND, EDGE, 10, horizontal, vertical, scale))
+	theme.set_stylebox("focus", type, _focus(scale))
+	for state: String in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
+		theme.set_color(state, type, ink)
+	theme.set_color("font_disabled_color", type, MUTED)
+	for state: String in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_hover_pressed_color", "icon_focus_color"]:
+		theme.set_color(state, type, ink)
+	theme.set_color("icon_disabled_color", type, MUTED)
+	theme.set_constant("h_separation", type, roundi(8 * scale))
+	theme.set_constant("icon_max_width", type, roundi(26 * scale))
+
+
+static func _focus(scale: float) -> StyleBoxFlat:
+	var box := flat(Color.TRANSPARENT, FOCUS, 10, 0, 0, scale)
+	box.set_border_width_all(maxi(2, roundi(scale * 2)))
+	box.draw_center = false
+	return box

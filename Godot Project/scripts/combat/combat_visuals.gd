@@ -1,18 +1,26 @@
 extends Node3D
 
+signal sound_requested(id: String)
+
+const Art := preload("res://scripts/core/art.gd")
 const Rules := preload("res://scripts/combat/combat_rules.gd")
 const CombatWorld := preload("res://scripts/world/world.gd")
 const CombatForces := preload("res://scripts/actors/forces.gd")
 const CombatStructures := preload("res://scripts/combat/structures.gd")
-const ENEMY_COLORS := {"soldier": Color("cd7665"), "medium": Color("dc9459"), "heavy": Color("ed6152"),
-	"ranged": Color("dc6baa"), "sapper": Color("caa967"), "boss": Color("d45438"), "demon": Color("aa69dd")}
+const ENEMY_COLORS := {"soldier": Color("bc705b"), "medium": Color("d6955d"), "heavy": Color("a85850"),
+	"ranged": Color("ba809e"), "sapper": Color("c7a258"), "boss": Color("a55e59"), "demon": Color("8d6fa6")}
 const TOWER_COLORS := {"form.basic": Color("76b8b3"), "form.shotgun": Color("cf9064"), "form.extractor": Color("d9ae64"),
 	"form.lookout": Color("9cad71"), "form.gatling": Color("9bd2d5"), "form.sniper": Color("927bb2")}
 const ELEMENT_COLORS := {"gold": Color("e9b958"), "wood": Color("79c889"), "water": Color("55c9df"), "fire": Color("e87d5b"), "earth": Color("a88766")}
 const MAX_FX := 72
+const SCUFF_LIMIT := 54
 const MAX_TEXT := 18
 const MAX_FX_SIZE := 0.38
-const SLEEP_TINT := Color("776450")
+const PROJECTILE_LIMIT := Rules.LIVING_LIMIT * 4
+const FALL_LIMIT := Rules.LIVING_LIMIT * 2
+const BOLT_TINT := Color("fb7772")
+const BLAST_TINT := Color("f4ba66")
+const SLEEP_TINT := Color("aa9f8a")
 const STATUS_SLEEP := Color("8d9ba8")
 const STATUS_WINDUP := Color("ffc36e")
 const STATUS_ANGER := Color("ff8c4c")
@@ -68,13 +76,27 @@ var building_visibility := -1
 var building_terrain := -1
 var nodes: Dictionary = {}
 var materials: Dictionary = {}
+var structure_models: Dictionary = {}
 var floaters: Dictionary = {}
 var effects: Array[Dictionary] = []
-var projectiles: Dictionary = {}
+var bolt_batch: MultiMesh
+var blast_batch: MultiMesh
+var bolt_basis := Basis(Vector3.UP, PI / 4.0).scaled(Vector3.ONE * 0.085)
+var blast_basis := Basis(Vector3.UP, PI / 4.0).scaled(Vector3.ONE * 0.15)
 var effect_pool: Array[MeshInstance3D] = []
 var label_pool: Array[Label3D] = []
 var box: BoxMesh
 var ring: TorusMesh
+var rubble: ArrayMesh
+var flash: ArrayMesh
+var fall_marks: MultiMesh
+var fall_positions := PackedVector3Array()
+var fall_radii := PackedFloat32Array()
+var fall_expiry := PackedInt32Array()
+var fall_angles := PackedFloat32Array()
+var fall_count := 0
+var fall_tint := Color.WHITE
+var last_kill_tone := -100
 var state_mesh: MultiMeshInstance3D
 var last_tick := -1
 var last_visibility := -1
@@ -96,38 +118,19 @@ func setup(owner) -> void:
 	ring.rings = 18
 	ring.ring_segments = 5
 	for role: String in ENEMY_COLORS:
-		var shape: PrimitiveMesh
-		match role:
-			"soldier", "boss":
-				var capsule := CapsuleMesh.new()
-				capsule.radius = 0.5
-				capsule.height = 1.5
-				capsule.radial_segments = 8
-				capsule.rings = 3
-				shape = capsule
-			"heavy", "sapper": shape = box
-			"medium", "ranged", "demon":
-				var cone := CylinderMesh.new()
-				cone.top_radius = 0.08 if role == "demon" else (0.4 if role == "medium" else 0.26)
-				cone.bottom_radius = 0.5
-				cone.height = 1.0
-				cone.radial_segments = 6 if role == "medium" else 4
-				shape = cone
 		var appearance := EnemyAppearance.new()
-		appearance.mesh = make_batch(shape).multimesh
+		appearance.mesh = make_batch(enemy_model(role)).multimesh
 		var spec: Dictionary = Rules.ENEMIES[role]
 		var radius := float(spec["radius"])
 		var height := float(spec["height"])
-		var scale := Vector3(radius * 2.17, height, radius * 2.17)
-		if role in ["soldier", "boss"]:
-			scale.y /= 1.5
-		var orientation := PI / 4.0 if role in ["heavy", "sapper", "ranged", "demon"] else 0.0
+		var scale := Vector3(radius * 2.04, height, radius * 2.04)
+		var orientation := -PI / 5.0 if role in ["heavy", "sapper", "ranged", "demon"] else PI / 7.0
 		var size := radius * 2.7 + 0.14
 		appearance.basis = Basis(Vector3.UP, orientation).scaled(scale)
 		appearance.ring_basis = Basis.from_scale(Vector3(size, 0.17, size))
-		appearance.offset = Vector3.UP * height * 0.50
-		appearance.tint = ENEMY_COLORS[role]
-		appearance.windup_tint = appearance.tint.lightened(0.27)
+		appearance.offset = Vector3.ZERO
+		appearance.tint = Color("dddad2")
+		appearance.windup_tint = Color.WHITE
 		appearance.windup_ticks = float(spec["windup"])
 		appearance.raised_windup = role not in ["boss", "demon"]
 		appearance.colors.resize(Rules.LIVING_LIMIT)
@@ -135,14 +138,68 @@ func setup(owner) -> void:
 		enemy_appearances[role] = appearance
 		appearance_list.append(appearance)
 	state_mesh = make_batch(ring)
+	rubble = rubble_model()
+	flash = flash_model()
+	fall_marks = make_batch(fall_model(), FALL_LIMIT).multimesh
+	fall_positions.resize(FALL_LIMIT)
+	fall_radii.resize(FALL_LIMIT)
+	fall_expiry.resize(FALL_LIMIT)
+	fall_angles.resize(FALL_LIMIT)
+	var bolts := make_batch(box, PROJECTILE_LIMIT)
+	bolts.material_override = material(BOLT_TINT)
+	bolt_batch = bolts.multimesh
+	var blasts := make_batch(box, PROJECTILE_LIMIT)
+	blasts.material_override = material(BLAST_TINT)
+	blast_batch = blasts.multimesh
 
 
-func make_batch(shape: Mesh) -> MultiMeshInstance3D:
+func enemy_model(role: String) -> ArrayMesh:
+	var model := Art.Geometry.new()
+	var cloth: Color = ENEMY_COLORS[role]
+	var armor := cloth.darkened(0.35)
+	var visor := Color("e4c7a0")
+	var soldier_width := 0.58
+	if role in ["heavy", "boss"]:
+		soldier_width = 0.77
+	elif role == "demon":
+		soldier_width = 0.69
+	model.block(Vector3(0, 0.48, 0.018), Vector3(soldier_width, 0.43, 0.55), cloth, 0.13, 0.95)
+	model.block(Vector3(0, 0.78, -0.035), Vector3(0.58, 0.35, 0.58), armor, 0.19, 0.72)
+	model.block(Vector3(0, 0.767, -0.334), Vector3(0.42, 0.11, 0.055), visor)
+	for side: float in [-1.0, 1.0]:
+		model.block(Vector3(side * 0.174, 0.148, -0.036), Vector3(0.245, 0.296, 0.49), Art.INK, 0.09)
+	if role == "sapper":
+		model.block(Vector3(-0.32, 0.46, -0.28), Vector3(0.27, 0.30, 0.37), armor, 0.16)
+		model.tube(Vector3(-0.33, 0.50, -0.29), Vector3(-0.33, 0.45, -0.50), 0.14, visor, 5, 0.35)
+		model.block(Vector3(0, 0.947, -0.055), Vector3(0.096, 0.042, 0.28), visor)
+	elif role in ["heavy", "boss"]:
+		for side: float in [-1.0, 1.0]:
+			model.block(Vector3(side * 0.366, 0.57, -0.02), Vector3(0.27, 0.32, 0.62), armor, 0.17, 0.83)
+		if role == "boss":
+			model.block(Vector3(0, 0.90, 0.14), Vector3(0.88, 0.20, 0.51), cloth, 0.22, 0.64)
+			model.tube(Vector3(0, 0.74, -0.23), Vector3(0, 0.72, -0.50), 0.18, visor, 5, 0.70)
+		else:
+			model.block(Vector3(0, 0.947, -0.08), Vector3(0.28, 0.036, 0.093), visor)
+	elif role == "demon":
+		for side: float in [-1.0, 1.0]:
+			model.tube(Vector3(side * 0.28, 0.70, 0.04), Vector3(side * 0.43, 1.0, 0.18), 0.14, cloth, 5, 0.13)
+			model.block(Vector3(side * 0.34, 0.41, -0.29), Vector3(0.27, 0.21, 0.37), Art.INK, 0.18, 0.71)
+	elif role == "ranged":
+		model.tube(Vector3(0.25, 0.54, 0.29), Vector3(0.25, 0.54, -0.50), 0.138, Art.INK, 5)
+		model.block(Vector3(0.31, 0.73, 0.10), Vector3(0.21, 0.34, 0.18), visor, 0.13)
+	else:
+		model.block(Vector3(0.24, 0.42, -0.30), Vector3(0.26, 0.20, 0.40), armor, 0.13)
+		if role == "medium":
+			model.block(Vector3(-0.32, 0.52, -0.25), Vector3(0.28, 0.51, 0.30), visor, 0.19, 0.83)
+	return model.mesh()
+
+
+func make_batch(shape: Mesh, capacity := Rules.LIVING_LIMIT) -> MultiMeshInstance3D:
 	var mesh := MultiMesh.new()
 	mesh.transform_format = MultiMesh.TRANSFORM_3D
 	mesh.use_colors = true
 	mesh.mesh = shape
-	mesh.instance_count = Rules.LIVING_LIMIT
+	mesh.instance_count = capacity
 	mesh.visible_instance_count = 0
 	var group := MultiMeshInstance3D.new()
 	group.name = "CombatBatch"
@@ -153,15 +210,21 @@ func make_batch(shape: Mesh) -> MultiMeshInstance3D:
 	return group
 
 
-func prepare_effects() -> void:
+func prepare_effects(scene_markers: Array[MeshInstance3D] = []) -> void:
 	# The first volley can require several tracers and damage labels in the
 	# same frame. Reuse their actual meshes, font and material paths on entry.
-	for index: int in 12:
+	for index: int in MAX_FX:
 		var node := new_effect()
 		node.hide()
 		effect_pool.append(node)
+	for index: int in range(MAX_TEXT - 1):
+		var label := new_damage_label()
+		add_child(label)
+		label.hide()
+		label_pool.append(label)
+	prepare_structure_meshes()
 	var preview := SubViewport.new()
-	preview.size = Vector2i(208, 64)
+	preview.size = Vector2i(256, 128)
 	preview.own_world_3d = true
 	preview.render_target_update_mode = SubViewport.UPDATE_ONCE
 	add_child(preview)
@@ -170,25 +233,110 @@ func prepare_effects() -> void:
 	camera.size = 2.4
 	camera.position.z = 3.0
 	preview.add_child(camera)
+	camera.current = true
 	var glyphs := new_damage_label()
 	glyphs.font_size = game.float_font()
 	glyphs.text = "0123456789.-"
+	glyphs.position.y = 0.27
 	preview.add_child(glyphs)
-	var marker := MeshInstance3D.new()
-	marker.mesh = ring
-	marker.scale = Vector3.ONE * .4
-	marker.rotation.x = PI * .5
-	marker.position.x = 1.05
-	marker.material_override = material(Rules.IMPACT_TINT)
-	preview.add_child(marker)
+	prewarm_effect(preview, ring, material(Rules.IMPACT_TINT), Vector3(1.05, 0.58, 0))
+	prewarm_effect(preview, box, material(Color("ffe2a4")), Vector3(1.54, 0.58, 0))
+	prewarm_effect(preview, rubble, material(Color.WHITE, true), Vector3(-1.05, 0.58, 0))
+	prewarm_effect(preview, flash, material(Color.WHITE, true), Vector3(-1.54, 0.58, 0))
+	# A regular mesh does not exercise the Compatibility instancing variant.
+	prewarm_batch(preview, bolt_batch, material(BOLT_TINT), Vector3(-1.48, -0.56, 0))
+	prewarm_batch(preview, blast_batch, material(BLAST_TINT), Vector3(-0.78, -0.56, 0))
+	prewarm_batch(preview, fall_marks, material(Color.WHITE, true), Vector3(0.68, -0.56, 0))
+	prewarm_batch(preview, state_mesh.multimesh, material(Color.WHITE, true), Vector3(1.40, -0.56, 0))
+	var stand := Node3D.new()
+	preview.add_child(stand)
+	stand.scale = Vector3.ONE * 0.34
+	stand.position = Vector3(0, -0.76, 0)
+	Art.mesh_model(stand, structure_mesh("tower", "form.basic", "ground"))
+	for index in scene_markers.size():
+		var marker := scene_markers[index]
+		if not is_instance_valid(marker) or marker.mesh == null:
+			continue
+		var center_x := -2.0 + 4.0 * (float(index) + 0.5) / scene_markers.size()
+		prewarm_scene_marker(preview, marker, Vector3(center_x, -0.035, 0))
 	RenderingServer.frame_post_draw.connect(finish_effect_preparation.bind(preview, glyphs), CONNECT_ONE_SHOT)
 
 
 func finish_effect_preparation(preview: SubViewport, glyphs: Label3D) -> void:
+	if game.profile_timing:
+		var draws := preview.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME)
+		game.record_metric("prewarmed_variant_draw_calls", float(draws))
 	glyphs.hide()
 	glyphs.reparent(self, false)
 	label_pool.append(glyphs)
 	preview.queue_free()
+
+
+func prewarm_effect(preview: SubViewport, mesh: Mesh, coating: Material, position: Vector3) -> void:
+	var proxy := MeshInstance3D.new()
+	proxy.mesh = mesh
+	proxy.material_override = coating
+	proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	proxy.scale = Vector3.ONE * 0.36
+	proxy.rotation.x = PI / 5.0
+	proxy.position = position
+	preview.add_child(proxy)
+
+
+func prewarm_batch(preview: SubViewport, source: MultiMesh, coating: Material, position: Vector3) -> void:
+	var mesh := MultiMesh.new()
+	mesh.transform_format = source.transform_format
+	mesh.use_colors = source.use_colors
+	mesh.use_custom_data = source.use_custom_data
+	mesh.mesh = source.mesh
+	mesh.instance_count = 1
+	mesh.visible_instance_count = 1
+	mesh.set_instance_transform(0, Transform3D(Basis(Vector3.RIGHT, PI / 5.0).scaled(Vector3.ONE * 0.36), Vector3.ZERO))
+	if mesh.use_colors:
+		mesh.set_instance_color(0, Color.WHITE)
+	var proxy := MultiMeshInstance3D.new()
+	proxy.multimesh = mesh
+	proxy.material_override = coating
+	proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	proxy.position = position
+	preview.add_child(proxy)
+
+
+func prewarm_scene_marker(preview: SubViewport, source: MeshInstance3D, position: Vector3) -> void:
+	var proxy := MeshInstance3D.new()
+	proxy.mesh = source.mesh
+	proxy.material_override = source.material_override
+	proxy.material_overlay = source.material_overlay
+	proxy.cast_shadow = source.cast_shadow
+	proxy.transparency = source.transparency
+	for surface in source.get_surface_override_material_count():
+		proxy.set_surface_override_material(surface, source.get_surface_override_material(surface))
+	var bounds := source.mesh.get_aabb()
+	var extent := maxf(bounds.size.x, maxf(bounds.size.y, bounds.size.z))
+	proxy.rotation.x = PI / 3.0
+	proxy.scale = Vector3.ONE * (0.40 / maxf(0.05, extent))
+	proxy.position = position - proxy.basis * bounds.get_center()
+	preview.add_child(proxy)
+
+
+func record_first_render(key: String) -> void:
+	if game.profile_timing and not game.metrics.has(key):
+		game.record_metric(key, float(game.tick))
+
+
+func prepare_structure_meshes() -> void:
+	for form: String in Rules.FORMS:
+		for support: String in ["soil", "ground"]:
+			structure_mesh("tower", form, support)
+		if form not in ["form.lookout", "form.extractor"]:
+			turret_mesh(form)
+	for door: String in ["open", "closing", "closed"]:
+		structure_mesh("wall", door, "ground")
+	structure_mesh("base", "closed", "ground")
+	structure_mesh("camp", "camp", "")
+	for element: String in ELEMENT_COLORS:
+		for status: String in ["pending", "active"]:
+			structure_mesh("module", element, status)
 
 
 func new_effect() -> MeshInstance3D:
@@ -244,6 +392,7 @@ func _process(_delta: float) -> void:
 	var visibility := world.visibility_revision
 	if last_tick == game.tick and last_visibility == visibility and restore_marks.is_empty():
 		return
+	var changed_visibility := last_visibility != visibility
 	last_tick = game.tick
 	last_visibility = visibility
 	recover_marks()
@@ -252,7 +401,8 @@ func _process(_delta: float) -> void:
 	mark = game.record_phase("actors_visual_us", mark)
 	render_structures()
 	render_projectiles()
-	advance_effects()
+	advance_effects(changed_visibility)
+	render_falls()
 	game.record_phase("fx_visual_us", mark)
 
 
@@ -371,7 +521,10 @@ func refresh_structure_views() -> void:
 				nodes[id]["node"].visible = false
 			continue
 		var location := world.surface_center(cell) if world.cell_kind(cell) == "soil" else world.center(cell)
-		update_structure(id, "module", String(module["element"]), location, 1.0, false)
+		var host: Dictionary = structures.by_id.get(module["host"], {})
+		var element: String = module["element"]
+		var status := "active" if host.get("groups", {}).has(element) else "pending"
+		update_structure(id, "module", element, location, 1.0, false, status)
 	for id: String in nodes.keys():
 		if not shown.has(id):
 			nodes[id]["node"].queue_free()
@@ -387,23 +540,28 @@ func render_building(structure: Dictionary, location: Vector3) -> void:
 	var kind: String = structure["kind"]
 	var type: String = structure["form"] if kind == "tower" else structure["door"]
 	var health := float(structure["hp"]) / float(structure["max_hp"])
-	update_structure(structure["id"], kind, type, location, health, bool(structure["highland"]) and float(structure["high_hp"]) > 0.0)
+	update_structure(structure["id"], kind, type, location, health,
+		bool(structure["highland"]) and float(structure["high_hp"]) > 0.0, structure["support"], structure["muzzles"])
 
 
-func update_structure(id: String, kind: String, type: String, location: Vector3, health: float, highlight: bool) -> void:
+func update_structure(id: String, kind: String, type: String, location: Vector3, health: float, highlight: bool,
+		support: String = "", muzzles := PackedVector3Array()) -> void:
 	var result: Variant = nodes.get(id)
-	if result != null and (result["kind"] != kind or result["type"] != type):
+	if result != null and (result["kind"] != kind or result["type"] != type or result["support"] != support):
 		result["node"].queue_free()
 		nodes.erase(id)
 		result = null
 	if result == null:
-		result = make_structure(kind, type)
+		result = make_structure(kind, type, support)
 		nodes[id] = result
 	var node: Node3D = result["node"]
 	if node.position != location:
 		node.position = location
 	if not node.visible:
 		node.visible = true
+	if kind == "tower" and support == "soil" and result["muzzles"] != muzzles:
+		result["muzzles"] = muzzles
+		sync_ports(result["ports"], location, muzzles, type)
 	if result.get("displayed_health", -1.0) == health and result.get("displayed_highlight") == highlight:
 		return
 	result["displayed_health"] = health
@@ -414,44 +572,303 @@ func update_structure(id: String, kind: String, type: String, location: Vector3,
 	bar.material_override = material(HIGHLAND_TINT if highlight else HEALTH_TINT)
 
 
-func make_structure(kind: String, type: String) -> Dictionary:
+func make_structure(kind: String, type: String, support: String) -> Dictionary:
 	var owner := Node3D.new()
 	add_child(owner)
+	Art.mesh_model(owner, structure_mesh(kind, type, support))
+	var turret: Node3D
+	var ports: Node3D
 	var height := 0.74
+	if kind == "tower":
+		height = 0.91
+		if support == "soil":
+			ports = Node3D.new()
+			owner.add_child(ports)
+		elif type not in ["form.lookout", "form.extractor"]:
+			turret = Node3D.new()
+			owner.add_child(turret)
+			turret.position.y = 0.66
+			Art.mesh_model(turret, turret_mesh(type))
+	elif kind == "wall":
+		height = 0.76 if type == "closed" else 0.49
+	elif kind == "base":
+		height = 1.04
+	elif kind == "camp":
+		height = Rules.CAMP_FLAG_OFFSET.y + Rules.CAMP_FLAG_SIZE.y * 0.5 + 0.105
+	var bar := display_box(owner, HEALTH_TINT, Vector3(0, height, 0), Vector3(0.55, 0.043, 0.075))
+	return {"node": owner, "bar": bar, "kind": kind, "type": type, "support": support, "turret": turret,
+		"ports": ports, "muzzles": PackedVector3Array()}
+
+
+func structure_mesh(kind: String, type: String, support: String) -> Mesh:
+	var key := kind + "/" + type + "/" + support
+	if not structure_models.has(key):
+		structure_models[key] = structure_model(kind, type, support)
+	return structure_models[key]
+
+
+func turret_mesh(type: String) -> Mesh:
+	var key := "turret/" + type
+	if not structure_models.has(key):
+		structure_models[key] = turret_model(type)
+	return structure_models[key]
+
+
+func structure_model(kind: String, type: String, support: String) -> ArrayMesh:
+	var model := Art.Geometry.new()
 	match kind:
 		"tower":
 			var color: Color = TOWER_COLORS.get(type, TOWER_COLORS["form.basic"])
-			display_box(owner, Color("385257"), Vector3(0, 0.095, 0), Vector3(0.56, 0.18, 0.56), PI / 4.0)
-			display_box(owner, color, Vector3(0, 0.36, 0), Vector3(0.37, 0.43, 0.37), PI / 4.0)
-			var length := 0.52 if type == "form.sniper" else (0.45 if type == "form.gatling" else 0.34)
-			display_box(owner, color.lightened(0.23), Vector3(0, 0.54, -0.17), Vector3(0.13, 0.13, length))
-			if type in ["form.gatling", "form.shotgun"]:
-				display_box(owner, color, Vector3(0.17, 0.51, -0.16), Vector3(0.11, 0.11, length))
-			if type in ["form.lookout", "form.extractor"]:
-				display_box(owner, color.lightened(0.3), Vector3(0, 0.67, 0), Vector3(0.17, 0.17, 0.17), PI / 4.0)
+			if support == "soil":
+				model.block(Vector3(0, 0.057, 0.0), Vector3(0.76, 0.12, 0.76), Art.INK, 0.22, 0.93)
+				model.block(Vector3(0, 0.115, 0.0), Vector3(0.62, 0.055, 0.62), Art.AMBER, 0.19)
+			else:
+				for side: float in [-1.0, 1.0]:
+					model.tube(Vector3(side * 0.28, 0.04, 0.16), Vector3(side * 0.09, 0.43, 0.05), 0.044, Art.STEEL)
+					model.block(Vector3(side * 0.26, 0.036, 0.15), Vector3(0.15, 0.07, 0.18), Art.INK, 0.12)
+				model.tube(Vector3(0, 0.04, -0.24), Vector3(0, 0.43, -0.05), 0.045, Art.STEEL)
+				model.block(Vector3(0, 0.036, -0.24), Vector3(0.15, 0.07, 0.17), Art.INK, 0.12)
+			model.tube(Vector3(0, 0.32, 0), Vector3(0, 0.49, 0), 0.21, Art.INK, 8, 0.85)
+			model.block(Vector3(0, 0.52, 0), Vector3(0.40, 0.13, 0.38), color, 0.20, 0.90)
+			if type == "form.lookout":
+				model.tube(Vector3(0, 0.54, 0), Vector3(0, 0.78, 0), 0.077, Art.CREAM)
+				model.tube(Vector3(0, 0.77, 0.075), Vector3(0, 0.78, -0.085), 0.16, color, 7, 0.86)
+				model.tube(Vector3(0.17, 0.60, 0.09), Vector3(0.17, 0.92, 0.09), 0.016, Art.CREAM)
+			elif type == "form.extractor":
+				model.tube(Vector3(0.11, 0.50, 0.12), Vector3(0.11, 0.83, 0.12), 0.11, color)
+				model.tube(Vector3(-0.12, 0.75, -0.09), Vector3(-0.12, 0.50, -0.09), 0.11, Art.CREAM, 5, 0.39)
+			elif support == "soil":
+				model.block(Vector3(0, 0.66, 0), Vector3(0.32, 0.20, 0.32), color, 0.19, 0.79)
+				match type:
+					"form.shotgun":
+						model.block(Vector3(0, 0.78, 0), Vector3(0.36, 0.07, 0.19), color.lightened(0.23), 0.16)
+					"form.gatling":
+						for rail: int in [-1, 0, 1]:
+							model.block(Vector3(rail * 0.095, 0.78, 0), Vector3(0.045, 0.08, 0.33), Art.CREAM)
+					"form.sniper":
+						model.block(Vector3(0, 0.79, 0), Vector3(0.082, 0.08, 0.48), Art.STEEL, 0.14)
+					_:
+						model.block(Vector3(0, 0.77, 0), Vector3(0.12, 0.035, 0.1), Art.AMBER, 0.15)
 		"wall":
-			var color := Color("98a5aa") if type == "closed" else (Color("b7ad83") if type == "closing" else Color("6b948e"))
-			var wall_height := 0.64 if type == "closed" else 0.10
-			display_box(owner, color, Vector3.UP * wall_height * 0.5, Vector3(0.95, wall_height, 0.95))
-			display_box(owner, color.lightened(0.15), Vector3.UP * wall_height, Vector3(0.88, 0.09, 0.88))
-			height = wall_height + 0.13
+			var closed := type == "closed"
+			var stripe := Color("acb99e") if type == "open" else Art.AMBER
+			model.block(Vector3(0, 0.057, 0), Vector3(0.95, 0.115, 0.92), Art.INK, 0.12)
+			for side: float in [-1.0, 1.0]:
+				model.block(Vector3(side * 0.378, 0.32 if closed else 0.179, 0), Vector3(0.18, 0.64 if closed else 0.35, 0.82), Art.STEEL, 0.11)
+				model.block(Vector3(side * 0.378, 0.65 if closed else 0.36, 0), Vector3(0.16, 0.04, 0.62), stripe, 0.11)
+			if closed:
+				model.block(Vector3(0, 0.35, 0), Vector3(0.63, 0.50, 0.84), Color("778789"), 0.12, 0.90)
+				model.block(Vector3(0, 0.54, 0), Vector3(0.53, 0.09, 0.86), Art.INK, 0.11)
+				model.block(Vector3(0, 0.60, 0.04), Vector3(0.23, 0.053, 0.105), stripe)
 		"base":
-			display_box(owner, Color("45585d"), Vector3(0, 0.28, 0), Vector3(0.82, 0.56, 0.76))
-			display_box(owner, Color("94a781"), Vector3(0, 0.56, 0), Vector3(0.88, 0.09, 0.81))
-			display_box(owner, Color("cfb56e"), Vector3(0.24, 0.72, -0.19), Vector3(0.055, 0.42, 0.055))
-			height = 0.99
+			model.block(Vector3(0, 0.071, 0), Vector3(0.91, 0.14, 0.86), Art.INK, 0.14)
+			model.block(Vector3(0, 0.34, 0), Vector3(0.75, 0.49, 0.68), Art.CANVAS, 0.17)
+			model.block(Vector3(0, 0.61, 0), Vector3(0.80, 0.15, 0.74), Art.CREAM, 0.17, 0.75)
+			model.block(Vector3(-0.135, 0.33, 0.36), Vector3(0.24, 0.30, 0.045), Art.INK, 0.13)
+			model.block(Vector3(0.17, 0.48, 0.36), Vector3(0.21, 0.12, 0.052), Art.AMBER, 0.13)
+			model.block(Vector3(0.18, 0.50, 0.391), Vector3(0.12, 0.036, 0.022), Art.CREAM, 0.11)
+			model.tube(Vector3(0.25, 0.58, -0.22), Vector3(0.25, 0.99, -0.22), 0.025, Art.INK)
+			model.block(Vector3(0.25, 0.99, -0.22), Vector3(0.053, 0.053, 0.053), Art.AMBER, 0.13)
 		"camp":
-			display_box(owner, Color("8b4644"), Vector3(0, 0.31, 0), Vector3(0.91, 0.62, 0.89))
-			display_box(owner, Color("cf674e"), Vector3(0, 0.67, 0), Vector3(0.81, 0.22, 0.80), PI / 4.0)
-			display_box(owner, Color("f3ad69"), Vector3(-0.255, 1.47, 0.0), Vector3(0.06, 1.67, 0.065))
-			display_box(owner, Color("f38b62"), Rules.CAMP_FLAG_OFFSET, Rules.CAMP_FLAG_SIZE)
-			height = Rules.CAMP_FLAG_OFFSET.y + Rules.CAMP_FLAG_SIZE.y * 0.5 + 0.105
+			model.block(Vector3(0, 0.065, 0), Vector3(0.94, 0.13, 0.92), Art.INK, 0.16)
+			model.block(Vector3(0, 0.373, 0), Vector3(0.83, 0.53, 0.85), Color("85534d"), 0.16, 0.88)
+			model.block(Vector3(0, 0.688, 0), Vector3(0.85, 0.25, 0.84), Color("b86550"), 0.15, 0.64)
+			model.block(Vector3(0, 0.33, 0.43), Vector3(0.33, 0.36, 0.061), Art.INK, 0.14)
+			model.block(Vector3(-0.255, 1.47, 0), Vector3(0.06, 1.67, 0.065), Art.CREAM)
+			model.block(Rules.CAMP_FLAG_OFFSET, Rules.CAMP_FLAG_SIZE, Color("d37e60"))
 		"module":
 			var color: Color = ELEMENT_COLORS.get(type, Color.WHITE)
-			display_box(owner, color.darkened(0.38), Vector3(0, 0.05, 0), Vector3(0.55, 0.09, 0.55), PI / 4.0)
-			display_box(owner, color, Vector3(0, 0.12, 0), Vector3(0.26, 0.16, 0.26), PI / 4.0)
-	var bar := display_box(owner, HEALTH_TINT, Vector3(0, height, 0), Vector3(0.55, 0.043, 0.075))
-	return {"node": owner, "bar": bar, "kind": kind, "type": type}
+			model.block(Vector3(0, 0.055, 0), Vector3(0.49, 0.11, 0.49), Art.INK, 0.22)
+			var live_plate := Art.CREAM if support == "active" else Art.STEEL
+			model.block(Vector3(0, 0.113, 0.192), Vector3(0.20, 0.038, 0.052), live_plate, 0.13)
+			match type:
+				"gold":
+					model.block(Vector3(0, 0.143, 0), Vector3(0.34, 0.13, 0.19), color, 0.16, 0.7)
+					model.block(Vector3(0, 0.217, -0.024), Vector3(0.19, 0.036, 0.045), color.lightened(0.31))
+				"wood":
+					model.tube(Vector3(0, 0.09, 0.05), Vector3(0, 0.30, -0.06), 0.052, color, 5, 0.64)
+					for side: float in [-1.0, 1.0]:
+						model.tube(Vector3(0, 0.18, 0.01), Vector3(side * 0.15, 0.26, -0.06), 0.071, color, 4, 0.27)
+				"water":
+					model.tube(Vector3(0, 0.10, 0.024), Vector3(0, 0.21, 0), 0.137, color, 7)
+					model.tube(Vector3(0, 0.19, 0), Vector3(0, 0.31, -0.065), 0.137, color.lightened(0.13), 7, 0.11)
+				"fire":
+					model.tube(Vector3(0, 0.086, 0.026), Vector3(0.02, 0.34, -0.057), 0.15, color, 3, 0.05)
+					model.tube(Vector3(0.11, 0.11, 0.06), Vector3(0.15, 0.23, 0.04), 0.065, color, 3, 0.08)
+				"earth":
+					model.block(Vector3(0, 0.135, 0.015), Vector3(0.31, 0.13, 0.28), color, 0.18, 0.88)
+					model.block(Vector3(-0.068, 0.216, -0.015), Vector3(0.17, 0.11, 0.19), color.lightened(0.19), 0.16, 0.78)
+	return model.mesh()
+
+
+func turret_model(type: String) -> ArrayMesh:
+	var model := Art.Geometry.new()
+	var color: Color = TOWER_COLORS.get(type, TOWER_COLORS["form.basic"])
+	var length := 0.49 if type == "form.sniper" else (0.38 if type != "form.shotgun" else 0.26)
+	var width := 0.105 if type == "form.shotgun" else 0.058
+	model.block(Vector3(0, 0.008, length * 0.61), Vector3(0.27, 0.20, length * 0.58), color, 0.17, 0.86)
+	model.tube(Vector3(0, 0, length), Vector3.ZERO, width, Art.STEEL, 6, 0.75)
+	if type in ["form.shotgun", "form.gatling"]:
+		for side: float in [-1.0, 1.0]:
+			model.tube(Vector3(side * 0.063, -0.032, length * 0.81), Vector3(side * 0.063, -0.032, 0.012), 0.041, Art.INK)
+	elif type == "form.sniper":
+		model.tube(Vector3(0, 0.071, length * 0.70), Vector3(0, 0.071, length * 0.35), 0.035, Art.AMBER)
+	return model.mesh()
+
+
+func sync_ports(ports: Node3D, location: Vector3, muzzles: PackedVector3Array, type: String) -> void:
+	for child in ports.get_children():
+		child.queue_free()
+	var key := "side_port/" + type
+	if not structure_models.has(key):
+		var model := Art.Geometry.new()
+		var width := 0.079 if type == "form.shotgun" else 0.060
+		model.tube(Vector3(0, 0, 0.055), Vector3(0, 0, -0.009), width, Art.AMBER)
+		model.tube(Vector3(0, 0, 0.005), Vector3(0, 0, -0.012), width * 0.65, Art.INK)
+		if type in ["form.shotgun", "form.gatling"]:
+			for side: float in [-1.0, 1.0]:
+				model.tube(Vector3(side * 0.072, 0, 0.039), Vector3(side * 0.072, 0, -0.006), 0.026, Art.STEEL)
+		structure_models[key] = model.mesh()
+	for at in muzzles:
+		var port := Art.mesh_model(ports, structure_models[key])
+		port.position = at - location
+		port.rotation.y = atan2(-port.position.x, -port.position.z)
+
+
+func rubble_model() -> ArrayMesh:
+	var model := Art.Geometry.new()
+	model.block(Vector3(-0.22, 0.21, -0.12), Vector3(0.21, 0.19, 0.17), Color("d0b587"), 0.19, 0.55)
+	model.block(Vector3(0.22, 0.13, 0.05), Vector3(0.23, 0.24, 0.20), Color("a88961"), 0.19, 0.74)
+	model.block(Vector3(0.15, 0.26, -0.23), Vector3(0.15, 0.17, 0.15), Color("f1d2a0"), 0.18, 0.82)
+	model.block(Vector3(-0.05, 0.08, 0.26), Vector3(0.22, 0.16, 0.18), Color("8b735c"), 0.16, 0.64)
+	model.block(Vector3(-0.31, 0.14, 0.21), Vector3(0.13, 0.15, 0.14), Color("dbc198"), 0.16, 0.72)
+	return model.mesh()
+
+
+func flash_model() -> ArrayMesh:
+	var model := Art.Geometry.new()
+	model.tube(Vector3.ZERO, Vector3(0, 0, -0.15), 0.063, Color("ffe3a7"), 4, 0.09)
+	model.tube(Vector3(0, 0, 0.014), Vector3(0, 0, -0.029), 0.036, Color("f0a74d"), 4)
+	return model.mesh()
+
+
+func fall_model() -> ArrayMesh:
+	var model := Art.Geometry.new()
+	model.block(Vector3(0, 0, -0.32), Vector3(0.49, 0.031, 0.087), Color("f1c590"), 0.18)
+	model.block(Vector3(0, 0, 0.32), Vector3(0.49, 0.031, 0.087), Color("f1c590"), 0.18)
+	model.block(Vector3(-0.33, 0, 0), Vector3(0.084, 0.031, 0.33), Color("c8865e"), 0.18)
+	model.block(Vector3(0.33, 0, 0), Vector3(0.084, 0.031, 0.33), Color("c8865e"), 0.18)
+	return model.mesh()
+
+
+func shot(from: Vector3, to: Vector3, tick: int) -> void:
+	muzzle_flash(from, to, tick, 0.15)
+	tracer(from, to, Color("ffe2a4"), tick, 6)
+
+
+func tower_shot(id: String, from: Vector3, to: Vector3, tick: int) -> void:
+	if nodes.has(id) and field_visible(from):
+		var turret: Node3D = nodes[id]["turret"]
+		if turret != null and turret.global_position.distance_squared_to(to) > 0.001:
+			var direction := turret.global_position.direction_to(to)
+			turret.look_at(to, Vector3.BACK if absf(direction.y) > 0.94 else Vector3.UP)
+	muzzle_flash(from, to, tick)
+	tracer(from, to, Color(1.0, 0.67, 0.22), tick, 9)
+
+
+func muzzle_flash(from: Vector3, to: Vector3, tick: int, depth := 0.0) -> void:
+	var heading := to - from
+	if effects.size() >= SCUFF_LIMIT or game.reduce_flash() or heading.length_squared() < 0.001 or not field_visible(from):
+		return
+	var direction := heading.normalized()
+	var point := from + direction * minf(depth, heading.length() * 0.6)
+	var up := Vector3.BACK if absf(direction.y) > 0.94 else Vector3.UP
+	var node := take_effect(flash, Color.WHITE, true)
+	node.transform = Transform3D(Basis.looking_at(direction, up), point)
+	effects.append({"node": node, "until": tick + 6})
+	record_first_render("first_visible_flash_tick")
+
+
+func soil_feedback(cell: Vector2i, point: Vector3, tick: int, destroyed: bool) -> void:
+	if not world.is_cell_visible(cell):
+		return
+	sound_requested.emit("soil_break" if destroyed else "soil")
+	scuff(point, tick, 0.74 if destroyed else 0.28, 23 if destroyed else 12, Color.WHITE)
+
+
+func structure_feedback(point: Vector3, tick: int, destroyed: bool) -> void:
+	if not field_visible(point):
+		return
+	sound_requested.emit("breach" if destroyed else "wall")
+	scuff(point, tick, 0.72 if destroyed else 0.24, 22 if destroyed else 10, Color("b6c1c5"))
+
+
+func enemy_hit(point: Vector3, tick: int) -> void:
+	if effects.size() < SCUFF_LIMIT and not game.reduce_flash():
+		pulse(point, 0.10, Color("b78163"), tick, 8)
+
+
+func scuff(point: Vector3, tick: int, size: float, duration: int, tint: Color) -> void:
+	if effects.size() >= SCUFF_LIMIT or not field_visible(point):
+		return
+	var node := take_effect(rubble, tint, true)
+	node.position = point
+	node.rotation = Vector3(0, float(tick % 29) * TAU / 29.0, 0)
+	node.scale = Vector3.ONE * size * 0.54
+	effects.append({"node": node, "origin": point, "start": tick, "size": size, "until": tick + duration})
+	record_first_render("first_visible_debris_tick")
+
+
+func enemy_fall(point: Vector3, radius: float, tick: int, ordinal: int) -> void:
+	if not field_visible(point):
+		return
+	if fall_count >= FALL_LIMIT:
+		if game.profile_timing: game.record_metric("visible_fall_overflow")
+		return
+	fall_positions[fall_count] = point
+	fall_radii[fall_count] = radius
+	fall_expiry[fall_count] = tick + 24
+	fall_angles[fall_count] = float(ordinal % 13) * PI / 26.0
+	fall_count += 1
+	if game.profile_timing: game.record_metric("visible_fall_marks")
+	if tick - last_kill_tone >= 12:
+		last_kill_tone = tick
+		sound_requested.emit("kill")
+
+
+func render_falls() -> void:
+	if fall_count == 0:
+		if fall_marks.visible_instance_count != 0:
+			fall_marks.visible_instance_count = 0
+		return
+	var count := 0
+	var tick := int(game.tick)
+	var color := Color("e0b891") if game.reduce_flash() else Color.WHITE
+	var previous_count := fall_marks.visible_instance_count
+	for index in fall_count:
+		var at := fall_positions[index]
+		var expiry := fall_expiry[index]
+		var remaining := expiry - tick
+		if remaining <= 0 or not field_visible(at):
+			continue
+		var radius := fall_radii[index]
+		var spread := radius * 2.0 * (1.15 - float(remaining) * 0.018)
+		var angle := fall_angles[index]
+		var pose := Transform3D(Basis(Vector3.UP, angle).scaled(Vector3(spread, 0.6, spread)), at + Vector3.UP * 0.066)
+		fall_marks.set_instance_transform(count, pose)
+		if count >= previous_count or color != fall_tint:
+			fall_marks.set_instance_color(count, color)
+		if count != index:
+			fall_positions[count] = at
+			fall_radii[count] = radius
+			fall_expiry[count] = expiry
+			fall_angles[count] = angle
+		count += 1
+	fall_count = count
+	fall_tint = color
+	fall_marks.visible_instance_count = count
+	if count > 0:
+		record_first_render("first_visible_fall_tick")
 
 
 func tracer(from: Vector3, to: Vector3, color: Color, tick: int, duration: int, width: float = 0.026) -> void:
@@ -460,31 +877,54 @@ func tracer(from: Vector3, to: Vector3, color: Color, tick: int, duration: int, 
 	var visible := visible_span(from, to)
 	if visible.size() < 2:
 		return
-	from = visible[0]
-	to = visible[1]
-	var span := to - from
-	if span.length_squared() < 0.00001:
+	if visible[0].distance_squared_to(visible[1]) < 0.00001:
 		return
 	var node := take_effect(box, color)
+	place_tracer(node, visible[0], visible[1], width)
+	effects.append({"node": node, "until": tick + duration, "line_from": from, "line_to": to, "width": width})
+	record_first_render("first_visible_tracer_tick")
+
+
+func place_tracer(node: MeshInstance3D, from: Vector3, to: Vector3, width: float) -> void:
+	var span := to - from
 	node.transform = Transform3D(Basis(Quaternion(Vector3.BACK, span.normalized())) * Basis.from_scale(Vector3(width, width, span.length())), (from + to) * 0.5)
-	effects.append({"node": node, "until": tick + duration})
 
 
 func visible_span(from: Vector3, to: Vector3) -> PackedVector3Array:
-	if field_visible(from) and field_visible(to):
-		return PackedVector3Array([from, to])
-	var steps := maxi(2, ceili(from.distance_to(to) * 4.0))
-	var first := Vector3.INF
-	var last := Vector3.INF
-	for index: int in range(steps + 1):
-		var sample := from.lerp(to, float(index) / float(steps))
-		if field_visible(sample):
-			if first == Vector3.INF:
-				first = sample
-			last = sample
-		elif first != Vector3.INF:
+	if not from.is_finite() or not to.is_finite():
+		return PackedVector3Array()
+	var cell := world.cell_at(from)
+	var delta := to - from
+	var step_x := int(signf(delta.x))
+	var step_z := int(signf(delta.z))
+	var edge_x := (cell.x + int(step_x > 0) - from.x) / delta.x if step_x != 0 else INF
+	var edge_z := (cell.y + int(step_z > 0) - from.z) / delta.z if step_z != 0 else INF
+	var stride_x := absf(1.0 / delta.x) if step_x != 0 else INF
+	var stride_z := absf(1.0 / delta.z) if step_z != 0 else INF
+	var enter := 0.0
+	var first := -1.0
+	var last := -1.0
+	while enter < 1.0:
+		var exit := minf(1.0, minf(edge_x, edge_z))
+		if exit > enter:
+			if world.is_cell_visible(cell):
+				if first < 0.0:
+					first = enter
+				last = exit
+			elif first >= 0.0:
+				break
+		if exit >= 1.0:
 			break
-	return PackedVector3Array() if first == Vector3.INF else PackedVector3Array([first, last])
+		if edge_x <= exit:
+			cell.x += step_x
+			edge_x += stride_x
+		if edge_z <= exit:
+			cell.y += step_z
+			edge_z += stride_z
+		enter = exit
+	if first < 0.0:
+		return PackedVector3Array()
+	return PackedVector3Array([from.lerp(to, first), from.lerp(to, last)])
 
 
 func pulse(position: Vector3, radius: float, color: Color, tick: int, duration: int) -> void:
@@ -494,9 +934,10 @@ func pulse(position: Vector3, radius: float, color: Color, tick: int, duration: 
 	var size := Vector3(radius * 2.0, minf(MAX_FX_SIZE, radius * 0.45), radius * 2.0)
 	node.transform = Transform3D(Basis.from_scale(size), position + Vector3.UP * 0.055)
 	effects.append({"node": node, "until": tick + duration})
+	record_first_render("first_visible_pulse_tick")
 
 
-func take_effect(shape: Mesh, color: Color) -> MeshInstance3D:
+func take_effect(shape: Mesh, color: Color, vertex := false) -> MeshInstance3D:
 	var node: MeshInstance3D
 	if effect_pool.is_empty():
 		node = new_effect()
@@ -504,7 +945,7 @@ func take_effect(shape: Mesh, color: Color) -> MeshInstance3D:
 		node = effect_pool.pop_back()
 		game.record_metric("transient_meshes_reused")
 	node.mesh = shape
-	node.material_override = material(color)
+	node.material_override = material(color, vertex)
 	node.show()
 	return node
 
@@ -541,6 +982,7 @@ func damage_text(position: Vector3, amount: float, tick: int, color: Color) -> v
 	label.position = position + Vector3.UP * 0.22
 	label.show()
 	floaters[cell] = {"node": label, "amount": amount, "from": position, "start": tick, "until": tick + 36}
+	record_first_render("first_visible_damage_text_tick")
 
 
 func formatted_damage(amount: float) -> String:
@@ -581,32 +1023,51 @@ func recover_marks() -> void:
 
 
 func render_projectiles() -> void:
-	var seen: Dictionary = {}
+	var bolts := 0
+	var blasts := 0
 	for projectile: Dictionary in game.jobs:
-		var id: String = projectile["id"]
 		var p: Vector3 = game.projectile_position(projectile, game.tick)
 		if not field_visible(p):
 			continue
-		if not projectiles.has(id):
-			var tint := Color("f4ba66") if projectile["kind"] == "blast" else Color("fb7772")
-			var size := 0.15 if projectile["kind"] == "blast" else 0.085
-			var node := take_effect(box, tint)
-			node.transform = Transform3D(Basis(Vector3.UP, PI / 4.0).scaled(Vector3.ONE * size), p)
-			projectiles[id] = node
-		projectiles[id].position = p
-		seen[id] = true
-	for id: String in projectiles.keys():
-		if not seen.has(id):
-			recycle_effect(projectiles[id])
-			projectiles.erase(id)
+		if projectile["kind"] == "blast":
+			if blasts < PROJECTILE_LIMIT:
+				blast_batch.set_instance_transform(blasts, Transform3D(blast_basis, p))
+				blasts += 1
+		elif bolts < PROJECTILE_LIMIT:
+			bolt_batch.set_instance_transform(bolts, Transform3D(bolt_basis, p))
+			bolts += 1
+	if bolt_batch.visible_instance_count != bolts:
+		bolt_batch.visible_instance_count = bolts
+		if bolts > 0:
+			record_first_render("first_visible_bolt_tick")
+	if blast_batch.visible_instance_count != blasts:
+		blast_batch.visible_instance_count = blasts
+		if blasts > 0:
+			record_first_render("first_visible_blast_tick")
 
 
-func advance_effects() -> void:
+func advance_effects(changed_visibility: bool) -> void:
 	for index: int in range(effects.size() - 1, -1, -1):
 		var effect := effects[index]
-		if game.tick >= int(effect["until"]):
-			recycle_effect(effect["node"])
+		var node: MeshInstance3D = effect["node"]
+		var expired: bool = game.tick >= int(effect["until"])
+		if not expired and changed_visibility:
+			if effect.has("line_from"):
+				var clipped := visible_span(effect["line_from"], effect["line_to"])
+				expired = clipped.size() < 2 or clipped[0].distance_squared_to(clipped[1]) < 0.00001
+				if not expired:
+					place_tracer(node, clipped[0], clipped[1], effect["width"])
+			else:
+				expired = not field_visible(effect.get("origin", node.position))
+		if expired:
+			recycle_effect(node)
 			effects.remove_at(index)
+		elif effect.has("start"):
+			var progress := float(game.tick - int(effect["start"])) / float(int(effect["until"]) - int(effect["start"]))
+			var scale := float(effect["size"]) * lerpf(0.54, 1.12, progress)
+			var point: Vector3 = effect["origin"]
+			node.position = point + Vector3.UP * (0.55 * scale * progress * (1.0 - progress))
+			node.scale = Vector3(scale, scale * (1.0 - progress * 0.75), scale)
 	for cell: Vector2i in floaters.keys():
 		var effect: Dictionary = floaters[cell]
 		if game.tick >= int(effect["until"]) or not world.is_cell_visible(cell):

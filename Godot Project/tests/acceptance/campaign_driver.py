@@ -334,6 +334,20 @@ class Campaign(Play):
         while len(self.carried(self.field(), content)) < wanted:
             self.buy_supply(base, content, price)
 
+    def open_base_tab(self, name):
+        if not any(b["label"] == name and not b["disabled"] for b in self.field()["buttons"]):
+            self.button("基地服务", True)
+            self.wait(lambda s: any(b["label"] == name and not b["disabled"] for b in s["buttons"]),
+                      f"the normal base service exposed {name}")
+        self.button(name, True)
+
+    def select_recovery(self):
+        if not any(b["label"] == "回收" and not b["disabled"] for b in self.field()["buttons"]):
+            self.button("建造")
+            self.wait(lambda s: any(b["label"] == "回收" and not b["disabled"] for b in s["buttons"]),
+                      "the build menu exposed recovery")
+        self.button("回收", True)
+
     def buy_supply(self, base, content, price):
         state = self.field()
         if state["gold"] < price:
@@ -342,7 +356,7 @@ class Campaign(Play):
         if math.dist(current, base) > 2:
             self.return_to_spawn()
         known = set(self.field()["items"])
-        self.button("制造", True)
+        self.open_base_tab("制造")
         state = self.wait(lambda s: s.get("panel"), "opened normal workshop", 5)
         manufactures = [button for button in state["buttons"] if
                         button["label"] == f"制造 · {price} 金" and not button["disabled"]]
@@ -1138,7 +1152,7 @@ class Campaign(Play):
 
     def paid_research(self, pool, price, label, stat):
         before = self.field()
-        self.button("研究", True)
+        self.open_base_tab("研究")
         state = self.wait(lambda s: s.get("panel"), "opened ordinary defense, personal, and economy research", 5)
 
         def choice(buttons):
@@ -1300,7 +1314,7 @@ class Campaign(Play):
         self.take_site("form.extractor", 1)
 
         self.clear_read_blueprints()
-        self.button("制造", True)
+        self.open_base_tab("制造")
         self.wait(lambda s: s.get("panel"), "opened manufacturer with four real extractor sources and speed III", 5)
         self.panel_click(lambda buttons: next((b for b in buttons if b["label"] == "制造 · 10 金" and not b["disabled"]), None))
         state = self.wait(lambda s: any(i["content_id"] == "form.extractor" and i["kind"] == "form" and i["location"] == "bag"
@@ -1520,7 +1534,7 @@ class Campaign(Play):
         nearby = ((x, z - 1), (x + 1, z), (x - 1, z), (x, z + 1))
         cell = self.build("tower", nearby, ordered=True)[0]
         paid_id = self.cells(self.field())[cell]["building"]
-        self.button("回收", True)
+        self.select_recovery()
         state = self.wait(lambda s: s.get("mode") == "recover", "activated the actual recovery tool", 6)
         self.click(self.visible_target(cell, state)["screen"], state)
         self.wait(lambda s: s.get("items", {}).get(paid_id, {}).get("location") == "ground",

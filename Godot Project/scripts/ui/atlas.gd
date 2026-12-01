@@ -1,5 +1,7 @@
 extends Control
 
+const ExpeditionTheme := preload("res://scripts/ui/expedition_theme.gd")
+
 var host: Node
 var texture: ImageTexture
 var revision := -100
@@ -59,14 +61,18 @@ func _draw() -> void:
 	if capture: capture.minimap_view_us+=Time.get_ticks_usec()-started
 
 func draw_map() -> void:
-	draw_rect(Rect2(Vector2.ZERO,size),Color("#102028"))
+	draw_rect(Rect2(Vector2.ZERO,size),ExpeditionTheme.BACKGROUND)
 	if not texture or not is_instance_valid(host) or not host.run.has("player"):
 		return
 	var ratio := minf((size.x-12)/grid_size.x,(size.y-12)/grid_size.y)
 	map_rect=Rect2((size-grid_size*ratio)*0.5,grid_size*ratio)
 	draw_texture_rect(texture,map_rect,false)
 	for site in landmarks:
-		draw_circle(dot(Vector2(site.cell) + Vector2(0.5,0.5)),2,Color("#e7ba72"))
+		var at := dot(Vector2(site.cell) + Vector2(0.5, 0.5))
+		if site.kind == "north":
+			draw_rect(Rect2(at - Vector2(3, 3), Vector2(6, 6)), ExpeditionTheme.INFO, false, 1.5)
+		else:
+			draw_circle(at, 2, ExpeditionTheme.FOCUS)
 	for site in tactical.get("structures",[]):
 		var at:=dot(Vector2(site.cell)+Vector2(.5,.5))
 		draw_rect(Rect2(at-Vector2(1.7,1.7),Vector2(3.4,3.4)),Color("#adcfce") if site.kind!="camp" else Color("#ee876d"))
@@ -77,6 +83,8 @@ func draw_map() -> void:
 		var land: Array=event.landing
 		draw_arc(dot(Vector2(land[0]+0.5,land[1]+0.5)),5,0,TAU,12,Color("#fabb50"),2)
 	if event.get("demon","") in ["WARNING","LANDING"] and not event.warning_cell.is_empty():
-		draw_arc(dot(Vector2(event.warning_cell[0]+.5,event.warning_cell[1]+.5)),6,0,TAU,10,Color("#ed7c82"),2)
+		var warning := Vector2i(int(event.warning_cell[0]), int(event.warning_cell[1]))
+		if host.world.is_cell_visible(warning):
+			draw_arc(dot(Vector2(warning) + Vector2(0.5, 0.5)), 6, 0, TAU, 10, ExpeditionTheme.DANGER, 2)
 	var pp:Array=host.run.player
 	draw_circle(dot(Vector2(pp[0],pp[2])),4, Color("#d4fff1"))

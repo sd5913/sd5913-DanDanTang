@@ -12,6 +12,13 @@ const FrameCapture = preload("res://scripts/core/frame_capture.gd")
 const Content = preload("res://scripts/progression/progression_content.gd")
 const FieldFeedback = preload("res://scripts/core/field_feedback.gd")
 const Observer = preload("res://scripts/core/observation.gd")
+const Controls = preload("res://scripts/core/control_bindings.gd")
+const Guide = preload("res://scripts/core/field_guide.gd")
+const FIELD_AIM_TINT := Color("#e9bf78")
+const PLACE_OK_TINT := Color("#85e1b0")
+const PLACE_BLOCKED_TINT := Color("#e87562")
+const BASE_VISION := 3.5
+const VISION_PER_LEVEL := 1.0
 
 var world
 var combat
@@ -24,15 +31,22 @@ var run:Dictionary = {}
 var phase := "SHELTER"
 var paused_sim := false
 var firing := false
+var ui_owns_left := false
 var mode := "fire"
 var camera:Camera3D
 var actor:Node3D
 var cursor:MeshInstance3D
+var build_ghost: MeshInstance3D
+var ghost_meshes: Dictionary
 var landing_ring:MeshInstance3D
+var hold_boundary:MeshInstance3D
 var helicopter:Node3D
 var session:Node3D
 var aim := Vector3.ZERO
 var selected := Vector2i(-1,-1)
+var last_build_cell := Vector2i(-1,-1)
+var captured_field_cursor := false
+var captured_field_press := false
 var last_seen_cell := Vector2i(-1,-1)
 var reload_pressed := false
 var suppress_held := false
@@ -54,9 +68,12 @@ var marker_meshes:Dictionary = {}
 var offsets := Vector3(0,14,10)
 var capture
 var field_feedback
-var previous_gold := 0
 var previous_hp := 0.0
-var guide_queue:Array[String] = []
+var guide_moved := false
+var guide_aimed := false
+var guide_hint_id := ""
+var guide_hint_tick := 0
+var guide_threat_until := -1
 var lookout_source:=Vector2i(-1,-1)
 var alert_until := -1
 var alert_priority := 0
@@ -81,6 +98,7 @@ func coords(v:Vector3) -> Array:
 
 func _ready() -> void:
 	get_tree().auto_accept_quit=false
+	Controls.install()
 	var env:=Environment.new()
 	env.background_mode=Environment.BG_COLOR
 	env.background_color=Color("#162831")
@@ -125,6 +143,7 @@ func _ready() -> void:
 	if profile.is_empty():
 		profile={"profile_id":lock.get("profile_id","local")}
 	growth.setup_profile(profile)
+	apply_audio_options()
 	add_child(hud)
 	hud.setup(self,PanelScript)
 	for arg in OS.get_cmdline_user_args():
@@ -167,14 +186,24 @@ func clear_input() -> void:
 	firing=false
 	reload_pressed=false
 	suppress_held=true
+	if is_instance_valid(hud) and hud.is_node_ready() and hud.has_method("cancel_pointer_interaction"):
+		hud.cancel_pointer_interaction()
+
+func action_caption(action: StringName) -> String:
+	return Controls.caption(action)
+
+func help_topics() -> Array[Dictionary]:
+	return Guide.help_topics()
 
 func shelter_text() -> String:
+	if not pending.is_empty() or str(resume_data.get("phase","")).ends_with("_COMMIT_PENDING"):
+		return "结算等待写入。选择继续存档重试，或在档案中导出恢复副本。"
 	if not summary.is_empty(): return summary
 	if not resume_data.is_empty() and resume_data.get("phase","") not in ["SHELTER","RESULT"]:
 		return "发现前线存档。继续后将从上次保存的位置行动。"
 	if run.get("expedition_id","")!="" and phase!="RESULT":
 		return "已返回安全屋。整理补给后可继续第 %d 阶。" % int(run.get("tier",1))
-	return "从南部矿区出发。开采土层，构筑防线，寻找撤离航线。"
+	return "开路收集，搭建防线，把发现带回安全屋。\n毁营后可在北站继续深入，也可用电台呼叫直升机及时撤离。"
 
 func fresh_run(seed_value:int) -> void:
 	run={"expedition_id":uid("expedition"),"seed":seed_value,"tier":1,"map_serial":0,
@@ -198,12 +227,17 @@ func discard_scene(retire_gradually:bool=false) -> void:
 	actor=null
 	camera=null
 	cursor=null
+	build_ghost=null
+	ghost_meshes.clear()
+	last_build_cell=Vector2i(-1,-1)
+	captured_field_cursor=false
+	captured_field_press=false
 	landing_ring=null
+	hold_boundary=null
 	helicopter=null
 	marker_meshes.clear()
 	lookout_source=Vector2i(-1,-1)
 	field_feedback=null
-	guide_queue.clear()
 	warming_frames=0
 	aim_on_camp=false
 	aim_tick=-1
@@ -278,12 +312,14 @@ func enter_field(saved:Dictionary={}) -> bool:
 	actor=Art.explorer()
 	session.add_child(actor)
 	actor.position=point(run.player)
-	previous_gold=int(run.gold)
+	Art.set_weapon(actor,str(combat.weapon_data(run).id))
 	previous_hp=float(run.hp)
 	field_feedback=FieldFeedback.new()
 	session.add_child(field_feedback)
 	field_feedback.setup(self)
+	if field_feedback.has_method("apply_options"): field_feedback.apply_options()
 	if combat.has_signal("shot_fired"): combat.shot_fired.connect(field_feedback.shot)
+	if combat.has_signal("player_soil_hit"): combat.player_soil_hit.connect(guide_soil_hit)
 	camera=Camera3D.new()
 	camera.projection=Camera3D.PROJECTION_ORTHOGONAL
 	camera.keep_aspect=Camera3D.KEEP_WIDTH
@@ -294,32 +330,94 @@ func enter_field(saved:Dictionary={}) -> bool:
 	camera.current=true
 	camera.position=actor.position+offsets
 	camera.look_at(actor.position,Vector3.UP)
-	cursor=Art.marker(Color("#e9bf78"),0.75)
+	cursor=Art.marker(FIELD_AIM_TINT,0.75)
+	cursor.visible=false
 	session.add_child(cursor)
-	landing_ring=Art.marker(Color("#f9ce56"),2.6)
+	setup_build_views()
+	landing_ring=Art.marker(Color("#f2bc63"),EventScript.BOARD_RADIUS*2.0)
 	session.add_child(landing_ring)
-	helicopter=Node3D.new()
-	session.add_child(helicopter)
-	Art.box(helicopter,Vector3(.8,.48,1.6),Vector3(0,1.3,0),Art.material(Color("#e8b05b")))
-	Art.box(helicopter,Vector3(2.8,.065,.12),Vector3(0,1.7,0),Art.material(Color("#323933")))
-	Art.box(helicopter,Vector3(.15,.18,1.45),Vector3(0,1.36,1.1),Art.material(Color("#597c75")))
+	hold_boundary=Art.marker(Color("#7dd2ae"),EventScript.HOLD_RADIUS*2.0)
+	(hold_boundary.mesh as TorusMesh).inner_radius=EventScript.HOLD_RADIUS-.055
+	session.add_child(hold_boundary)
+	helicopter=Art.helicopter(session)
 	world.tick_visibility(actor.position,vision_radius(),run.tick)
 	if capture: world.profile_presentation(capture)
 	world.reserve_navigation_fields(ceili(float(combat.forces.units.size()) / 12.0))
 	combat.structures.prepare_target_footprints(run)
 	if DisplayServer.get_name()!="headless":
-		combat.visuals.prepare_effects()
+		var scene_markers: Array[MeshInstance3D] = [cursor, landing_ring, hold_boundary, build_ghost]
+		combat.visuals.prepare_effects(scene_markers)
 		warming_frames=2
 		hud.notify("正在准备矿区…")
 	hud.map.reset()
 	hud.sync()
-	guide("start","WASD 移动 · 瞄准身边的松土，按住左键打碎它")
+	guide_moved=Guide.done(profile,"move")
+	guide_aimed=Guide.done(profile,"aim")
+	guide_hint_id=""
+	guide_threat_until=-1
+	if int(run.get("ledger",{}).get("gain.mining",0))>0: Guide.record(profile,"ore")
+	if run.get("camp_destroyed",false): Guide.record(profile,"camp")
+	if not run.get("discovered",{}).is_empty(): Guide.record(profile,"blueprint")
+	for building:Dictionary in combat.structures.by_id.values():
+		if building.kind in ["tower","wall","base"]: Guide.record(profile,str(building.kind))
 	if capture: capture.mark("map built")
 	return true
 
 func vision_radius() -> float:
-	return 3.5+int(run.get("stats",{}).get("vision",0))
+	return BASE_VISION + VISION_PER_LEVEL * int(run.get("stats",{}).get("vision",0))
 
+func research_choice_value(stat: String, level: int) -> String:
+	match stat:
+		"vision": return "%.1f 格" % (BASE_VISION + VISION_PER_LEVEL * level)
+		"extraction": return "%d%%" % roundi(100.0 * (1.0 + Content.EXTRACTOR_YIELD_PER_LEVEL * level))
+	return ""
+
+func setup_build_views() -> void:
+	var visuals = combat.visuals
+	ghost_meshes = {
+		"ground": visuals.structure_mesh("tower", "form.basic", "ground"),
+		"soil": visuals.structure_mesh("tower", "form.basic", "soil"),
+		"wall": visuals.structure_mesh("wall", "closed", "ground"),
+		"base": visuals.structure_mesh("base", "", "ground"),
+	}
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.albedo_color = Color(PLACE_OK_TINT, 0.43)
+	build_ghost = MeshInstance3D.new()
+	build_ghost.mesh = ghost_meshes.ground
+	build_ghost.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	build_ghost.material_override = material
+	build_ghost.visible = false
+	session.add_child(build_ghost)
+
+func update_build_views() -> void:
+	var placing := is_previewing_build()
+	var usable: bool = not paused_sim and not hud.panels.visible and not hud.blocks_world_shortcuts()
+	if placing and usable:
+		usable = not hud.blocks_world_pointer(get_viewport().get_mouse_position())
+	cursor.visible = usable and world.is_cell_visible(selected)
+	if capture and cursor.visible and not captured_field_cursor:
+		captured_field_cursor = true
+		capture.mark("first visible field cursor")
+	build_ghost.visible = cursor.visible and placing
+	if build_ghost.visible:
+		var kind := mode.trim_prefix("build_")
+		var preview := build_preview(selected)
+		var tint := PLACE_OK_TINT if preview.ok else PLACE_BLOCKED_TINT
+		cursor.material_override.albedo_color = tint
+		var key := kind
+		if kind == "tower":
+			key = "soil" if world.floor_support(selected) == "soil" else "ground"
+		var mesh: Mesh = ghost_meshes[key]
+		if build_ghost.mesh != mesh: build_ghost.mesh = mesh
+		build_ghost.position = world.surface_center(selected) if key == "soil" else world.center(selected)
+		build_ghost.material_override.albedo_color = Color(tint, 0.43)
+	elif cursor.visible:
+		cursor.material_override.albedo_color = FIELD_AIM_TINT
+
+func is_previewing_build() -> bool:
+	return mode.begins_with("build_") and (last_build_cell.x < 0 or selected != last_build_cell)
 func state_dict(raw_combat:bool=false) -> Dictionary:
 	if not is_instance_valid(world) and phase=="SHELTER" and resume_data.get("phase","")=="FIELD":
 		return resume_data
@@ -476,9 +574,12 @@ func prepare_transition_outcome(target:String) -> Dictionary:
 	var new_profile:=profile.duplicate(true)
 	var next_phase:="SHELTER"
 	var outcome:Dictionary={}
+	var field_items: Array[Dictionary] = []
 	match target:
 		"EXTRACT_COMMIT_PENDING":
+			field_items=growth.settlement_preview(run,profile,combat.structures.by_id).left
 			outcome=growth.archive(new_run,new_profile,str(run.map_instance_id)+"/extract",combat.structures.by_id)
+			if outcome.get("ok",false): Guide.record(new_profile,"archive")
 			if int(run.tier)==3 and run.camp_destroyed: new_profile.completed_tier_three=true
 			var receipt:Dictionary=outcome.get("receipt",{})
 			var returned:Array=receipt.get("returned",[])
@@ -488,16 +589,16 @@ func prepare_transition_outcome(target:String) -> Dictionary:
 			new_run.tier+=1
 			next_phase="ARRIVAL"
 		"DEATH_COMMIT_PENDING":
-			var lost:int=growth.settlement_preview(new_run,new_profile).carried.size()
+			field_items=growth.settlement_preview(new_run,new_profile).carried
 			growth.end_expedition(new_run,new_profile,"")
 			next_phase="RESULT"
 			var causes:Dictionary={"soldier":"步兵","heavy":"重装兵","ranged":"远程兵","medic":"支援兵","boss":"攻城巨兽","demon":"天魔","pioneer":"破土先锋"}
 			var cause:String=causes.get(run.get("last_damage_source",""),"敌方单位")
-			new_run.summary="远征结束 · 第 %d 阶 · 种子 %d\n%s。随身物资遗失 %d 件，仓库保留 %d 件。" % [run.tier,run.seed,new_run.get("end_reason","遭"+cause+"击倒"),lost,new_profile.warehouse.size()]
+			new_run.summary="远征结束 · 第 %d 阶 · 种子 %d\n%s。随身物资遗失 %d 件，仓库保留 %d 件。" % [run.tier,run.seed,new_run.get("end_reason","遭"+cause+"击倒"),field_items.size(),new_profile.warehouse.size()]
 	if not outcome.get("ok",true):
 		return outcome
 	if next_phase in ["SHELTER","RESULT"]:
-		new_run.debrief=str(new_run.summary)+"\n\n"+make_debrief(run,outcome.get("receipt",{}))
+		new_run.debrief=str(new_run.summary)+"\n\n"+make_debrief(run,outcome.get("receipt",{}),field_items)
 	new_run.phase=next_phase
 	new_run.erase("pending_from")
 	var data:Dictionary={"profile":new_profile,"run":new_run,"world":{},"combat":{},"phase":next_phase,"events":{}}
@@ -506,38 +607,54 @@ func prepare_transition_outcome(target:String) -> Dictionary:
 func select_mode(next:String) -> void:
 	if phase!="FIELD" or paused_sim: return
 	mode=next
+	last_build_cell=Vector2i(-1,-1)
 	firing=false
 	hud.dismiss()
 	hud.refresh()
 
 func _input(event:InputEvent) -> void:
-	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and not event.pressed:
+	if event.is_action_released(&"fire"):
 		firing=false
+		ui_owns_left=false
+	if phase!="FIELD" or not is_instance_valid(hud) or not hud.is_node_ready(): return
+	if event.is_action_pressed(&"fire"):
+		ui_owns_left=paused_sim or hud.panels.visible or hud.blocks_world_shortcuts()
+		if not ui_owns_left and hud.has_method("blocks_world_pointer") and event is InputEventMouseButton:
+			ui_owns_left=hud.blocks_world_pointer(event.position)
+	elif event is InputEventMouseMotion and not guide_aimed and not paused_sim and not hud.blocks_world_pointer(event.position):
+		guide_aimed=true
+		Guide.record(profile,"aim")
 
 func _unhandled_input(event:InputEvent) -> void:
 	if phase!="FIELD" or warming_frames>0: return
+	var modal: bool = paused_sim or hud.panels.visible or hud.blocks_world_shortcuts()
 	if event is InputEventKey and event.pressed and not event.echo:
-		if (hud.panels.visible or paused_sim) and event.keycode!=KEY_ESCAPE:
+		if modal and not event.is_action_pressed(&"cancel_action"):
 			return
-		match event.keycode:
-			KEY_ESCAPE:
-				if hud.dismiss(): clear_input()
-				elif mode!="fire": select_mode("fire")
-				else: perform("pause")
-			KEY_B,KEY_TAB: hud.open_panel("backpack")
-			KEY_F5: request_field_save()
-			KEY_E: perform("interact")
-			KEY_R: reload_pressed=true
-			KEY_1,KEY_2: perform("weapon_slot",{"slot":1 if event.keycode==KEY_1 else 2})
-			KEY_T: select_mode("build_tower")
-			KEY_Y: select_mode("build_wall")
-			KEY_U: select_mode("build_base")
-			KEY_G: select_mode("explosive_target")
-			KEY_F: perform("signal")
-	if paused_sim or hud.panels.visible: return
+		if event.is_action_pressed(&"cancel_action"):
+			if hud.dismiss(): clear_input()
+			elif mode!="fire": select_mode("fire")
+			else: perform("pause")
+		elif event.is_action_pressed(&"backpack"):
+			hud.open_panel("backpack")
+			Guide.record(profile,"backpack")
+		elif event.is_action_pressed(&"quick_save"): request_field_save()
+		elif event.is_action_pressed(&"interact"): perform("interact")
+		elif event.is_action_pressed(&"reload"): reload_pressed=true
+		elif event.is_action_pressed(&"weapon_1"): perform("weapon_slot",{"slot":1})
+		elif event.is_action_pressed(&"weapon_2"): perform("weapon_slot",{"slot":2})
+		elif event.is_action_pressed(&"build_tower"): select_mode("build_tower")
+		elif event.is_action_pressed(&"build_wall"): select_mode("build_wall")
+		elif event.is_action_pressed(&"build_base"): select_mode("build_base")
+		elif event.is_action_pressed(&"throw_explosive"): select_mode("explosive_target")
+		elif event.is_action_pressed(&"signal"): perform("signal")
+	if modal: return
 	if event is InputEventMouseButton and event.pressed:
-		if event.button_index==MOUSE_BUTTON_RIGHT: select_mode("fire")
-		elif event.button_index==MOUSE_BUTTON_LEFT:
+		if event.is_action_pressed(&"cancel_target"): select_mode("fire")
+		elif event.is_action_pressed(&"fire") and not ui_owns_left:
+			if capture and not captured_field_press:
+				captured_field_press = true
+				capture.mark("first accepted field pointer press")
 			update_aim()
 			if mode=="fire": firing=true
 			else: perform(mode,{"cell":selected})
@@ -583,9 +700,11 @@ func update_aim() -> void:
 	aim_on_camp=false
 	if not hit.is_finite():
 		selected=Vector2i(-1,-1)
+		last_build_cell=selected
 		return
 	aim=hit
 	selected=world.cell_at(hit)
+	if selected!=last_build_cell: last_build_cell=Vector2i(-1,-1)
 	aim_on_camp=mode=="fire" and selected==world.cell_at(world.camp_position()) and not run.get("camp_destroyed",false) and world.is_cell_visible(selected)
 	cursor.position=aim+Vector3.UP*.04
 
@@ -606,28 +725,25 @@ func _process(_delta:float) -> void:
 			if capture: capture.mark("playable map")
 	var pos:=point(run.player)
 	actor.position=pos
-	camera.position=pos+offsets+field_feedback.camera_offset()
+	camera.position=pos+offsets
 	if not paused_sim:
 		update_aim()
 		var facing:=Vector3(aim.x-pos.x,0,aim.z-pos.z)
 		if facing.length_squared()>0.001: actor.rotation.y=atan2(-facing.x,-facing.z)
-	cursor.visible=not paused_sim and not hud.panels.visible and world.is_cell_visible(selected)
-	if cursor.visible and mode.begins_with("build_"):
-		var kind:=mode.trim_prefix("build_")
-		var allowed:bool=combat.structures.check_site(kind,selected,run).ok
-		cursor.material_override.albedo_color=Color("#85e1b0") if allowed else Color("#e87562")
+	update_build_views()
 	landing_ring.visible=false
+	hold_boundary.visible=false
 	helicopter.visible=false
 	if not events.s.landing.is_empty():
 		var l:Array=events.s.landing
 		var c:=Vector2i(int(l[0]),int(l[1]))
 		landing_ring.position=world.center(c)+Vector3.UP*.05
 		landing_ring.visible=world.is_cell_visible(c)
+		hold_boundary.visible=landing_ring.visible and events.s.flight=="DEFENDING"
+		if hold_boundary.visible: hold_boundary.position=landing_ring.position
 		helicopter.position=landing_ring.position
 		helicopter.visible=landing_ring.visible and events.s.flight=="BOARDING_WINDOW"
 		if helicopter.visible: helicopter.get_child(1).rotation.y=run.tick*0.16
-	if hud.notice_left<=0.0 and not guide_queue.is_empty() and not paused_sim:
-		hud.notify(guide_queue.pop_front())
 	if capture: capture.field_view_us+=Time.get_ticks_usec()-view_started
 
 func _physics_process(_delta:float) -> void:
@@ -638,20 +754,27 @@ func _physics_process(_delta:float) -> void:
 
 func physics_step() -> void:
 	run.tick=int(run.tick)+1
-	var dir:=Vector2(float(Input.is_key_pressed(KEY_D))-float(Input.is_key_pressed(KEY_A)),float(Input.is_key_pressed(KEY_S))-float(Input.is_key_pressed(KEY_W)))
+	var dir:=Vector2(Input.get_axis(&"move_left",&"move_right"),Input.get_axis(&"move_up",&"move_down"))
+	var modal: bool = hud.blocks_world_shortcuts()
 	if suppress_held:
-		if dir==Vector2.ZERO and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not Input.is_key_pressed(KEY_E):
+		if dir==Vector2.ZERO and not Input.is_action_pressed(&"fire") and not Input.is_action_pressed(&"interact"):
 			suppress_held=false
 		dir=Vector2.ZERO
+	if modal: dir=Vector2.ZERO
 	var pos:=point(run.player)
 	if not dir.is_zero_approx():
 		dir=dir.normalized()*(5.0+0.4*int(run.get("stats",{}).get("movement",0)))*.01
+		var moved := false
 		for change in [Vector3(dir.x,0,0),Vector3(0,0,dir.y)]:
 			var next:Vector3=pos+change
 			if world.can_move(pos,next,combat.Rules.PLAYER_RADIUS) and not combat.blocks_movement(pos,next):
 				next.y=world.height_at(next)
+				moved=moved or next!=pos
 				pos=next
 		run.player=coords(pos)
+		if moved and not guide_moved:
+			guide_moved=true
+			Guide.record(profile,"move")
 	run.aim=coords(aim)
 	var nav_start:int=Time.get_ticks_usec() if capture else 0
 	world.tick_navigation()
@@ -660,7 +783,7 @@ func physics_step() -> void:
 		last_seen_cell=world.cell_at(pos)
 	if capture: capture.last_nav+=Time.get_ticks_usec()-nav_start
 	var combat_start:int=Time.get_ticks_usec() if capture else 0
-	combat.step(run,{"fire":firing and not suppress_held and mode=="fire" and not hud.panels.visible,"reload":reload_pressed})
+	combat.step(run,{"fire":firing and not ui_owns_left and not suppress_held and mode=="fire" and not modal and not hud.panels.visible,"reload":reload_pressed})
 	if capture: capture.last_combat+=Time.get_ticks_usec()-combat_start
 	if events.s.demon=="LANDING": check_demon_entrance(pos)
 	if not run.get("combat_drops",[]).is_empty(): growth.receive_drops(run,profile)
@@ -671,26 +794,37 @@ func physics_step() -> void:
 	if not alert.is_empty():
 		alert_priority=int(alert.priority)
 		alert_until=run.tick+200
-		hud.alert_line.text=str(alert.text)+"  "+str(alert.direction)+(" ×%d"%int(alert.count) if int(alert.count)>1 else "")
-	if int(run.gold)>previous_gold:
-		guide("earned","金币已入账。塔耗 5 金，可建在视野内的土台或空地。")
+		var bearing := "" if str(alert.direction).is_empty() else "  ·  " + str(alert.direction)
+		hud.alert_line.text=str(alert.text)+bearing+(" ×%d"%int(alert.count) if int(alert.count)>1 else "")
+		if alert.kind in ["wall_under_attack", "tower_under_attack", "raid_departed", "raid_alerted", "ranged_windup"]:
+			guide_threat_until = run.tick + 800
 	if float(run.hp)<previous_hp:
 		field_feedback.hurt()
 		hud.hit_flash()
-	if run.tick%10==0: field_feedback.refresh_ground()
+	if run.tick%10==0:
+		field_feedback.refresh_ground()
+		if int(run.get("ledger",{}).get("gain.production",0))>0:
+			Guide.record(profile,"income")
 	previous_hp=float(run.hp)
-	previous_gold=int(run.gold)
 	reload_pressed=false
 	if run.get("camp_destroyed",false) and events.s.camp_tick==-1:
 		events.camp_fell(run.tick)
-		guide("station","敌营已毁。前两阶可去北站继续，随身新发现仍有丢失风险；想存入仓库就呼叫直升机。")
+		Guide.record(profile,"camp")
 	var dist:=landing_distance(pos)
-	var held:bool=Input.is_key_pressed(KEY_E) and not suppress_held and not hud.panels.visible
-	for effect in events.step(run.tick,dist,run.get("hit_tick",-1)==run.tick,run.hp>0,held):
+	var held:bool=Input.is_action_pressed(&"interact") and not suppress_held and not modal and not hud.panels.visible
+	var wounded:bool=run.get("hit_tick",-1)==run.tick
+	var previous_board:=int(events.s.board)
+	var effects:Array[String]=events.step(run.tick,dist,wounded,run.hp>0,held)
+	if previous_board>0 and int(events.s.board)==0 and events.s.flight=="BOARDING_WINDOW" and run.hp>0:
+		var reason:="受伤" if wounded else ("离开核心" if dist>EventScript.BOARD_RADIUS else "松开按键")
+		hud.notify("登机中断 · %s，重新长按 %s" % [reason,action_caption(&"interact")])
+	for effect in effects:
 		if capture: capture.mark("event "+effect)
 		match effect:
 			"death": transition("DEATH_COMMIT_PENDING")
-			"extract": transition("EXTRACT_COMMIT_PENDING")
+			"extract":
+				Guide.record(profile,"board")
+				transition("EXTRACT_COMMIT_PENDING")
 			"warning":
 				var sites:Array=world.demon_spawn_cells(world.cell_at(pos),pos)
 				if not sites.is_empty():
@@ -704,8 +838,8 @@ func physics_step() -> void:
 				else:
 					events.s.demon="WAIT"
 					events.s.due=int(run.tick)+100
-			"arrived": combat.alert(run,"evacuation_arrived",world.center(Vector2i(events.s.landing[0],events.s.landing[1])),"直升机已抵达 · 在核心按住 E 三秒登机")
-			"aborted": combat.alert(run,"evacuation_aborted",pos,"本次航班已中止 · 新信号弹可以重新呼叫")
+			"arrived": combat.alert(run,"evacuation_arrived",world.center(Vector2i(events.s.landing[0],events.s.landing[1])),"直升机已抵达 · 到落点长按 %s 登机" % action_caption(&"interact"))
+			"aborted": combat.alert(run,"evacuation_aborted",pos,"本次航班已中止 · 回到落点使用新信号弹")
 
 func check_demon_entrance(pos:Vector3) -> void:
 	var wave:Dictionary=combat.wave_status("demon")
@@ -729,7 +863,7 @@ func check_demon_entrance(pos:Vector3) -> void:
 func result(ok:bool,message:String) -> Dictionary:
 	return {"ok":ok,"message":message}
 
-func make_debrief(state:Dictionary,receipt:Dictionary) -> String:
+func make_debrief(state:Dictionary,receipt:Dictionary,field_items:Array[Dictionary]) -> String:
 	var incoming:=0
 	var outgoing:=0
 	for key:String in state.get("ledger",{}):
@@ -743,18 +877,41 @@ func make_debrief(state:Dictionary,receipt:Dictionary) -> String:
 	for key:String in state.get("structure_losses",{}):
 		lost.append("%s ×%d" % [Content.label("building."+key),int(state.structure_losses[key])])
 	var breach:int=int(state.get("first_breach_tick",-1))
-	var names:Array=receipt.get("returned",[])
 	var lines:=PackedStringArray()
-	lines.append("地形种子 %d   ·   第 %d 阶   ·   原生内容 1" % [int(state.get("map_seed",state.seed)),int(state.tier)])
+	lines.append("地形种子 %d   ·   第 %d 阶" % [int(state.get("map_seed",state.seed)),int(state.tier)])
 	lines.append("远征用时 %d 分 %02d 秒   ·   结余 %d 金" % [int(state.tick)/6000,(int(state.tick)/100)%60,int(state.gold)])
 	lines.append("总收入 %d 金   ·   总支出 %d 金" % [incoming,outgoing])
 	lines.append("首次破墙 %s" % ("%d 分 %02d 秒" % [breach/6000,(breach/100)%60] if breach>=0 else "未发生"))
 	lines.append("阵地损失   "+("、".join(lost) if not lost.is_empty() else "无"))
 	lines.append("实战塔型   "+("、".join(built) if not built.is_empty() else "无"))
-	lines.append("本次带回   "+("、".join(names) if not names.is_empty() else "无"))
+	var fields := {}
+	for item: Dictionary in field_items:
+		var id := str(item.get("content_id",""))
+		if id == "building.tower": id = str(item.get("state",{}).get("form","form.basic"))
+		fields[id]=int(fields.get(id,0))+1
+	if receipt.is_empty():
+		lines.append("遗失的随身物资   "+debrief_counts(fields))
+		lines.append("此前归档的知识与留在安全屋的库存可在整备时使用。")
+	else:
+		var names:Array=receipt.get("returned",[])
+		lines.append("本次带回   "+("、".join(names) if not names.is_empty() else "无"))
+		lines.append("新归档知识   "+debrief_counts(receipt.get("new_knowledge",{})))
+		lines.append("留在前线   "+debrief_counts(fields))
+		var staged:Array=receipt.get("staged",[])
+		if not staged.is_empty():
+			lines.append("仓库空间不足 · %d 件待整理" % staged.size())
 	return "\n".join(lines)
 
+func debrief_counts(items:Dictionary) -> String:
+	var labels := PackedStringArray()
+	for id: String in items:
+		var count := int(items[id])
+		labels.append("%s ×%d" % [Content.label(id),count] if count>1 else Content.label(id))
+	return "、".join(labels) if not labels.is_empty() else "无"
+
 func perform(action:String,payload:Dictionary={}) -> Dictionary:
+	var placing: bool = action in ["build_tower","build_base","build_wall"]
+	if placing: last_build_cell=Vector2i(-1,-1)
 	var item_kind:String=run.get("items",{}).get(payload.get("id",payload.get("item_id","")),{}).get("kind","") if action=="item_use" else ""
 	var reply:Dictionary=dispatch(action,payload.duplicate())
 	if capture and reply.get("ok",false): capture.mark(action)
@@ -762,22 +919,29 @@ func perform(action:String,payload:Dictionary={}) -> Dictionary:
 	if not message.is_empty(): hud.notify(message)
 	if reply.get("boarding",false): return reply
 	if phase=="FIELD" and reply.get("ok",false):
-		if action in ["build_tower","build_base","build_wall","item_use"]: field_feedback.sound("build")
-		elif action in ["collect_nearby","interact"] and is_instance_valid(field_feedback): field_feedback.sound("pickup")
+		if placing: last_build_cell=payload.get("cell",selected)
+		var delivery_items: Array = reply.get("delivery_items", [])
+		if not delivery_items.is_empty() and hud.has_method("show_delivery"):
+			hud.show_delivery(String(delivery_items[0]))
+		if action in ["weapon_slot","item_equip","item_unequip","item_drop","item_discard"] and is_instance_valid(actor):
+			Art.set_weapon(actor,str(combat.weapon_data(run).id))
+		if placing or action=="item_use": field_feedback.sound("build")
 		match action:
-			"build_tower","build_wall": guide("built","按 U 在可见空地建基地，靠近后可研究、制造或使用电台。")
-			"build_base": guide("base","走到基地旁按 E。三个研究池分别计价；可以先看候选。")
-			"research_choose": guide("research","在矿区找图纸。读到同形态四个不同来源，再满足本局科技可制造改造卡。")
-			"radio": guide("radio","金圈只标出无线电坐标。在基地造信号弹，再到核心按 F。")
-			"recover": guide("recover","回收会留下保留损伤的实体卡；按 E 拾取，B 查看格位。")
+			"build_tower": Guide.record(profile,"tower")
+			"build_wall": Guide.record(profile,"wall")
+			"build_base": Guide.record(profile,"base")
+			"radio": Guide.record(profile,"radio")
+			"recover": Guide.record(profile,"recovered")
+			"research_choose":
+				Guide.record(profile,"research")
+				field_feedback.sound("research")
 			"item_use":
 				if item_kind=="module":
-					guide("element","同元素的四个模块在塔旁排成直线或 2×2 方阵后生效。可先拆下再调整；一塔最多两组。")
-				elif item_kind in ["form","tower","wall","base"]:
-					guide("card","建筑保留损伤和冷却。回收有模块的塔前，请先拆下模块。")
-			"interact","collect_nearby":
-				if not run.get("trial_receipts",{}).is_empty() and not profile.get("unlimited",{}).get("weapon.smg",false):
-					guide("trial","刚取得的冲锋枪使用有限弹药。按 2 切换，按 R 换弹；三种组件真正带回后可在安全屋研究无限备弹。")
+					for structure:Dictionary in combat.structures.by_id.values():
+						if not structure.get("groups",{}).is_empty():
+							Guide.record(profile,"element")
+							break
+				elif item_kind=="form": Guide.record(profile,"refit")
 	if is_instance_valid(hud.panels) and hud.panels.visible: hud.panels.refresh()
 	return reply
 
@@ -790,14 +954,23 @@ func dispatch(action:String,payload:Dictionary) -> Dictionary:
 		return result(false,"有一笔转场正在提交，请先继续并完成结算")
 	if action=="option":
 		var key:String=payload.get("key","")
-		if key not in ["low_flash","low_shake","sparse_text","large_text","skip_guide"]: return result(false,"未知设置")
 		if not profile.has("options"): profile.options={}
-		profile.options[key]=bool(payload.get("value",false))
+		var value:Variant=payload.get("value",false)
+		if key=="ui_scale":
+			if not value is float and not value is int: return result(false,"界面缩放只支持 100%、125% 或 150%")
+			if float(value) not in [1.0,1.25,1.5]: return result(false,"界面缩放只支持 100%、125% 或 150%")
+			profile.options[key]=float(value)
+		elif key in ["master_volume","sfx_volume"]:
+			if not value is float and not value is int: return result(false,"音量值无效")
+			profile.options[key]=clampi(int(value),0,100)
+		elif key in ["low_flash","low_shake","sparse_text","large_text","skip_guide"]:
+			profile.options[key]=bool(value)
+		else: return result(false,"未知设置")
 		if key=="skip_guide":
 			profile.skip_guide=profile.options[key]
-			guide_queue.clear()
 		hud.apply_options()
 		sync_combat_options()
+		apply_audio_options()
 		if phase!="FIELD" and resume_data.get("phase","")!="FIELD": save_now()
 		return result(true,"")
 	if action in ["resume","deploy"] and pending!="":
@@ -858,7 +1031,8 @@ func dispatch(action:String,payload:Dictionary) -> Dictionary:
 	if paused_sim: return result(false,"暂停中")
 	if action=="skip_guide":
 		profile.skip_guide=true
-		guide_queue.clear()
+		if not profile.has("options"): profile.options={}
+		profile.options.skip_guide=true
 		return result(true,"已跳过新手引导")
 	if action=="legacy_select" and phase=="RESULT":
 		var before:Dictionary=profile.duplicate(true)
@@ -929,7 +1103,7 @@ func dispatch(action:String,payload:Dictionary) -> Dictionary:
 			if not events.can_signal(): return result(false,"先到基地呼叫，或等待本次航班")
 			var l:Array=events.s.landing
 			var centre:Vector3=world.center(Vector2i(int(l[0]),int(l[1])))
-			if pos.distance_to(centre)>1.5: return result(false,"到落点核心使用信号弹")
+			if pos.distance_to(centre)>EventScript.SIGNAL_RADIUS: return result(false,"到落点核心使用信号弹")
 			var flare_id := ""
 			for item in run.get("items",{}).values():
 				if item.content_id=="item.signal" and growth.item_available(run,item.id):
@@ -939,6 +1113,7 @@ func dispatch(action:String,payload:Dictionary) -> Dictionary:
 			var first:bool=events.s.first_signal < 0
 			if not growth.consume(run,flare_id): return result(false,"信号弹已不可用")
 			events.signal_flare(run.tick)
+			Guide.record(profile,"defend")
 			if first:
 				combat.release_garrison(centre)
 				combat.spawn_wave("main",events.MAIN_WAVE,centre)
@@ -1001,6 +1176,14 @@ func sync_combat_options() -> void:
 	opts.float_density=3 if opts.get("sparse_text",false) else 12
 	opts.float_font=32 if opts.get("large_text",false) else 27
 	combat.options=opts
+	if is_instance_valid(field_feedback) and field_feedback.has_method("apply_options"):
+		field_feedback.apply_options()
+
+func apply_audio_options() -> void:
+	var opts: Dictionary=profile.get("options",{})
+	var volume:=clampf(float(opts.get("master_volume",100))/100.0,0.0,1.0)
+	AudioServer.set_bus_mute(0,volume==0.0)
+	AudioServer.set_bus_volume_db(0,linear_to_db(maxf(volume,0.0001)))
 
 func landing_distance(pos:Vector3) -> float:
 	var landing:Array=events.s.landing
@@ -1009,14 +1192,15 @@ func landing_distance(pos:Vector3) -> float:
 
 func interact(pos:Vector3,cell:Vector2i) -> Dictionary:
 	if events.s.flight=="BOARDING_WINDOW" and landing_distance(pos)<=EventScript.BOARD_RADIUS:
-		return {"ok":true,"boarding":true,"message":"登机核心 · 长按 E 三秒"}
+		return {"ok":true,"boarding":true,"message":"登机核心 · 长按 %s %d 秒" % [
+			action_caption(&"interact"),EventScript.BOARD_TICKS/Engine.physics_ticks_per_second]}
 	if pos.distance_to(world.north_position())<=1.6:
 		if not run.get("camp_destroyed",false): return result(false,"北站关闭 · 先摧毁本图敌营")
 		if int(run.tier)>=3: return result(false,"第三阶已是终点 · 请呼叫直升机带回物资")
 		transition("TRANSIT_COMMIT_PENDING")
-		return result(true,"经北站进入下一阶")
+		return result(true,"准备前往下一阶 · 新发现随身保留，本次未归档")
 	if events.can_signal():
-		if landing_distance(pos)<=1.5:
+		if landing_distance(pos)<=EventScript.SIGNAL_RADIUS:
 			return dispatch("signal",{})
 	var loot:Dictionary=collect_visible(pos)
 	if loot.get("ok",false): return loot
@@ -1056,14 +1240,17 @@ func collect_visible(pos:Vector3) -> Dictionary:
 	var ids:Array[String]=[]
 	for it in run.items.values():
 		if it.location in ["ground","container_ground"] and accessible_point(pos,point(it.position),1.8): ids.append(it.id)
-	return growth.command("collect_nearby",{"item_ids":ids},run,profile)
+	var reply: Dictionary = growth.command("collect_nearby",{"item_ids":ids},run,profile)
+	if reply.get("ok", false):
+		if is_instance_valid(field_feedback): field_feedback.sound("pickup")
+		if is_instance_valid(actor): Art.set_weapon(actor, str(combat.weapon_data(run).id))
+		if capture: capture.mark("item pickup committed")
+		if not run.get("discovered", {}).is_empty(): Guide.record(profile, "blueprint")
+	return reply
 
-func guide(key:String,words:String) -> void:
-	if profile.get("skip_guide",false): return
-	if not profile.has("guide"): profile.guide={}
-	if profile.guide.has(key): return
-	profile.guide[key]=true
-	guide_queue.append(words)
+func guide_soil_hit(_cell: Vector2i, destroyed: bool) -> void:
+	Guide.record(profile,"mine_hit")
+	if destroyed: Guide.record(profile,"ore")
 
 func use_card(action:String,payload:Dictionary,cell:Vector2i) -> Dictionary:
 	if payload.has("screen_position"):
@@ -1079,28 +1266,130 @@ func use_card(action:String,payload:Dictionary,cell:Vector2i) -> Dictionary:
 	if combat.has_method("use_item"): return combat.use_item(action,payload,run,profile)
 	return result(false,"此物品不能在这里使用")
 
-func objective_text() -> String:
-	var s:Dictionary=events.s
-	var clock: int=int(run.tick)
-	var flight:=str(s.flight)
-	var text:=""
-	match flight:
-		"DEFENDING": text="守点 %d / 120 秒" % int(s.hold/100)
-		"BOARDING_WINDOW": text="登机窗口 %d 秒 · 长按 E" % maxi(0,ceili((float(s.window_end)-clock)/100))
-		"CALLED","ABORTED": text="落点 %d, %d · 备好信号弹" % [s.landing[0],s.landing[1]]
+func seconds_left(ticks: int) -> int:
+	return maxi(0,ceili(float(ticks)/Engine.physics_ticks_per_second))
+
+func objective_view() -> Dictionary:
+	if phase!="FIELD" or events.s.is_empty() or not is_instance_valid(world):
+		return Guide.hint("", "")
+	var s: Dictionary=events.s
+	var clock:=int(run.tick)
+	var position:=point(run.player)
+	var distance:=landing_distance(position)
+	var objective: Dictionary
+	match str(s.flight):
+		"DEFENDING":
+			var hold:=float(s.hold)/EventScript.HOLD_TICKS
+			if int(s.outside)>0:
+				objective=Guide.hint("返回守点区","守点暂停 · 还可在 %d 秒内返回" % seconds_left(EventScript.RETURN_TICKS-int(s.outside)),hold)
+			else:
+				objective=Guide.hint("守住撤离区","直升机抵达前还需守 %d 秒" % seconds_left(EventScript.HOLD_TICKS-int(s.hold)),hold)
+		"BOARDING_WINDOW":
+			var key:=action_caption(&"interact")
+			var remaining:=seconds_left(int(s.window_end)-clock)
+			var required:=seconds_left(EventScript.BOARD_TICKS)
+			if int(s.board)>0:
+				objective=Guide.hint("正在登机","继续按住 %s · 窗口剩 %d 秒，受伤或离开核心会中断" % [key,remaining],float(s.board)/EventScript.BOARD_TICKS)
+			elif distance<=EventScript.BOARD_RADIUS:
+				objective=Guide.hint("直升机已抵达","长按 %s %d 秒登机 · 窗口剩 %d 秒" % [key,required,remaining],0.0)
+			else:
+				objective=Guide.hint("到落点登机","前往核心并长按 %s · 窗口剩 %d 秒" % [key,remaining])
+		"CALLED","ABORTED":
+			var title:="撤离位置已标记" if s.flight=="CALLED" else "航班已中止"
+			var has_flare: bool = run.items.values().any(func(item:Dictionary) -> bool:
+				return item.content_id == "item.signal" and growth.item_available(run,item.id))
+			if not has_flare:
+				objective=Guide.hint(title,"先从基地制造并拾取%s信号弹，再到标记的核心。" % ("新" if s.flight=="ABORTED" else ""))
+			elif distance<=EventScript.SIGNAL_RADIUS:
+				objective=Guide.hint(title,"信号弹已备好 · 在核心按 %s 点火" % action_caption(&"signal"))
+			else:
+				objective=Guide.hint(title,"信号弹已备好 · 前往标记核心，距此 %d 格" % roundi(distance))
 		_:
-			if not run.get("camp_destroyed",false): text="开辟路线 · 北站待解锁"
-			elif int(run.tier)>=3: text="第三阶敌营已毁 · 呼叫直升机带回物资"
-			else: text="敌营已毁 · 北站开放"
-	if s.camp_tick>=0 and s.demon=="WAIT": text+="   天魔 %d 秒" % maxi(0,ceili((float(s.due)-clock)/100))
-	if s.demon=="WARNING": text+="   天魔降临预警"
-	if s.demon=="LANDING": text+="   天魔正在进入战场"
-	if s.demon=="LANDED": text+="   天魔已降临"
-	if s.outside>0 and flight=="DEFENDING": text+="   返回 %d 秒" % ceili((1000.0-s.outside)/100)
-	return text
+			if run.get("camp_destroyed",false):
+				if int(run.tier)>=3:
+					objective=Guide.hint("第三阶敌营已清除","北站已到尽头 · 乘直升机带回发现，完成远征")
+				else:
+					objective=Guide.hint("北站已开放","晋阶保留当次成长与随身物资 · 搭乘直升机才会归档")
+			else:
+				var costs:Dictionary=CombatScript.Rules.BUILDINGS
+				if not profile.get("skip_guide",false):
+					if clock < guide_threat_until and Guide.done(profile,"tower") and not Guide.done(profile,"wall"):
+						objective=Guide.hint("稳住阵地","按 %s 试摆近身围墙。己方塔可以隔墙开火。" % action_caption(&"build_wall"),-1.0,"wall")
+					else:
+						objective=Guide.view(profile,int(run.gold),int(costs.tower.cost),int(costs.base.cost))
+						if objective.is_empty(): objective=guide_field_detail()
+				if objective.is_empty():
+					objective=Guide.hint("开辟路线","毁营解锁北站 · 也可用基地电台提前撤离")
+	var hint_id := str(objective.get("id",""))
+	if hint_id != guide_hint_id:
+		guide_hint_id = hint_id
+		guide_hint_tick = clock
+	if not hint_id.is_empty() and clock - guide_hint_tick >= Guide.NUDGE_SECONDS * Engine.physics_ticks_per_second:
+		var detail := Guide.nudge(hint_id)
+		if not detail.is_empty(): objective.detail=detail
+	if s.camp_tick>=0 and s.demon=="WAIT":
+		objective.detail+="  ·  天魔 %d 秒后预警" % seconds_left(int(s.due)-clock)
+	elif s.demon in ["WARNING","LANDING"]:
+		objective.detail+="  ·  天魔降临预警"
+	return objective
+
+func guide_field_detail() -> Dictionary:
+	var at_base := near_base()
+	if at_base and not Guide.done(profile, "income"):
+		return Guide.hint("基地开始生产", "守住基地，第一笔产出会自动入账。靠近后按 %s 可查看工坊。" % action_caption(&"interact"))
+	if not Guide.done(profile,"research") and at_base:
+		for pool_name:String in Content.POOLS:
+			var pool:Dictionary=run.research.pools[pool_name]
+			if not pool.pending.is_empty():
+				return Guide.hint("选择研究结果","这次候选已经付费，可回到研究选择。",-1.0,"research")
+			if Guide.done(profile,"income") and int(run.gold)>=growth.research_price(run,pool_name):
+				return Guide.hint("研究强化","靠近基地打开研究。付费后选择一项，本次候选会保留。",-1.0,"research")
+	var modules:Dictionary={}
+	var need_refit:=not Guide.done(profile,"refit")
+	var need_element:=not Guide.done(profile,"element")
+	if need_refit or need_element:
+		for item:Dictionary in run.items.values():
+			if item.location!="bag": continue
+			if need_refit and item.kind=="form" and growth.form_eligible(item.content_id,run,profile):
+				return Guide.hint("改造现有炮塔","按 %s 打开背包，将改造卡拖到可见的普通塔。" % action_caption(&"backpack"),-1.0,"refit")
+			if need_element and item.kind=="module":
+				var amount:=int(modules.get(item.content_id,0))+1
+				if amount>=combat.structures.MODULES_PER_GROUP:
+					return Guide.hint("连接同类元素","把同类模块接在兼容炮塔旁。观察连接预览与生效提示。",-1.0,"element")
+				modules[item.content_id]=amount
+	if not Guide.done(profile,"blueprint"):
+		return Guide.hint("寻找蓝图","靠近可见的图纸按 %s 拾取。归档前，它只属于这场远征。" % action_caption(&"interact"))
+	if not Guide.done(profile,"backpack"):
+		return Guide.hint("查看随身物品","按 %s 整理背包，战场仍在继续。" % action_caption(&"backpack"))
+	if not Guide.done(profile,"recovered") and world.is_cell_visible(selected) and world.can_reach_near(point(run.player), selected):
+		var building: Dictionary = combat.structures.by_cell.get(selected, {})
+		if building.get("kind", "") in ["wall","tower","base"]:
+			return Guide.hint("回收附近设施","在建造中选择回收，然后拾取原设施。已有损伤会保留。")
+	return {}
+
+func objective_text() -> String:
+	var objective:=objective_view()
+	return "%s · %s" % [objective.title,objective.detail] if not objective.title.is_empty() else ""
+
+func build_preview(cell: Vector2i) -> Dictionary:
+	var kind:=mode.trim_prefix("build_")
+	var buildings:Dictionary=CombatScript.Rules.BUILDINGS
+	if not mode.begins_with("build_") or not buildings.has(kind) or not is_instance_valid(combat):
+		return {"ok":false,"message":"","cost":0}
+	var cost:=int(buildings[kind].cost)
+	if not world.is_cell_visible(cell):
+		return {"ok":false,"message":"位置不在当前视野内","cost":cost}
+	var site:Dictionary=combat.structures.check_site(kind,cell,run)
+	if not site.ok: return {"ok":false,"message":site.get("message","此处无法布置"),"cost":cost}
+	var missing:=cost-int(run.gold)
+	if missing>0: return {"ok":false,"message":"金币还差 %d" % missing,"cost":cost}
+	var label:=Content.label("building."+kind)
+	return {"ok":true,"message":"%s确认建造 · %s · %d 金" % [action_caption(&"fire"),label,cost],"cost":cost}
 
 func context_text(selected_structure:Dictionary) -> String:
 	if not world: return ""
+	if is_previewing_build():
+		return str(build_preview(selected).message)
 	if mode=="explosive_target": return "瞄准炸药落点 · 左键投掷 · 右键取消"
 	if aim_on_camp: return "敌营   生命 %s / %s  ·  左键射击" % [run.get("camp_hp",0),run.get("camp_max_hp",0)]
 	if mode=="lookout_target": return "选择照明落点   ·   左键施放   右键取消"
@@ -1109,13 +1398,20 @@ func context_text(selected_structure:Dictionary) -> String:
 		var names:Array[String]=[]
 		for item in preview.carried:
 			names.append(Content.label(item.content_id))
-		return "登机 %d%%  ·  带回 %s  ·  留在地图 %d 件物资及已部署设施" % [int(events.s.board)/3,"、".join(names) if not names.is_empty() else "无",preview.left.size()]
-	if not world.is_cell_visible(selected): return "WASD 移动  ·  E 交互  ·  R 换弹  ·  1 / 2 换枪"
+		return "登机 %d%%  ·  将带回 %s  ·  留在地图 %d 件物资及已部署设施" % [
+			int(100.0*events.s.board/EventScript.BOARD_TICKS),"、".join(names) if not names.is_empty() else "无",preview.left.size()]
+	if not world.is_cell_visible(selected): return ""
 	if selected==world.cell_at(world.north_position()):
 		if int(run.tier)>=3: return "第三阶北站 · 最终带回需乘直升机"
-		return "北站 · 按 E 晋阶，随身新发现仍有丢失风险" if run.get("camp_destroyed",false) else "北站尚未开放 · 摧毁本图敌营后可以晋阶"
+		return ("北站 · 按 %s 继续深入，本次不归档" % action_caption(&"interact")) if run.get("camp_destroyed",false) else "北站尚未开放 · 请先摧毁本图敌营"
 	if not selected_structure.is_empty():
 		var name_:String=Content.label(selected_structure.get("display_id",selected_structure.get("form","building."+str(selected_structure.get("kind","")))))
+		if selected_structure.get("kind")=="module":
+			var shape:=str(selected_structure.get("shape",""))
+			if shape.is_empty():
+				return "%s · 尚未生效 · %s" % [name_,selected_structure.get("reason","等待与炮塔连接")]
+			var shape_name:=str({"square":"方阵","line":"直线","connected":"连通"}.get(shape,shape))
+			return "%s · %s已生效" % [name_,shape_name]
 		if selected_structure.has("stats"):
 			return "%s   生命 %s/%s   冷却剩余 %.2f 秒   %s" % [name_,str(selected_structure.hp),str(selected_structure.max_hp),float(selected_structure.cooldown_remaining)*.01,selected_structure.get("reason","")]
 		return "%s   生命 %s/%s   有效高地层 %s   %s" % [name_,str(selected_structure.get("hp",0)),str(selected_structure.get("max_hp",0)),str(selected_structure.get("active_high_hp",0)),selected_structure.get("reason","")]
@@ -1126,5 +1422,5 @@ func context_text(selected_structure:Dictionary) -> String:
 	if kind=="soil":
 		var estimate:Dictionary=combat.soil_shot_preview(selected,run)
 		return "%d 级土层   耐久 %s   单发 %s   预计 %d 发    ·   左键开采  /  T 建塔" % [world.soil_grade(selected),str(estimate.hp),str(estimate.damage),int(estimate.shots)]
-	if mode!="fire": return "建造与回收   ·   左键确认   右键取消   |   T 塔   Y 墙   U 基地"
-	return "左键射击  ·  E 拾取或交互  ·  B 背包  ·  G 投掷炸药  ·  F 信号"
+	if mode!="fire": return "选择目标 · %s确认 · %s取消" % [action_caption(&"fire"),action_caption(&"cancel_target")]
+	return ""

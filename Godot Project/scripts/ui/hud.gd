@@ -1,380 +1,946 @@
 extends CanvasLayer
 
-const Atlas=preload("res://scripts/ui/atlas.gd")
-const Relief=preload("res://scripts/ui/relief.gd")
-const TowerRange=preload("res://scripts/ui/tower_range.gd")
-const TowerInspection=preload("res://scripts/ui/tower_inspection.gd")
-const INK=Color("#e6efe6")
-const DIM=Color("#a4bfbc")
-const AMBER=Color("#f1ba63")
-const TEAL=Color("#82d6bc")
-var host:Node
-var root:Control
-var home:Control
-var field:Control
-var pause_box:Control
-var home_box:VBoxContainer
-var seed_edit:LineEdit
-var home_status:Label
-var hud_stats:Label
-var objective:Label
-var contextual:Label
-var inspection_box:PanelContainer
-var inspection:TowerInspection
-var feedback:Label
-var alert_line:Label
-var map:Control
-var panels
-var notice_left:=0.0
-var refresh_clock:=0.0
-var confirm_box:ConfirmationDialog
-var legacy_row:HBoxContainer
-var retry_button:Button
-var prepare_button:Button
-var report_button:Button
-var report_box:PanelContainer
-var report_text:Label
-var abort_button:Button
-var settings_box:PanelContainer
-var toggles:Dictionary={}
-var labels:Array[Label]=[]
-var danger:ColorRect
-var commit_overlay:ColorRect
-var commit_label:Label
+const Atlas := preload("res://scripts/ui/atlas.gd")
+const Relief := preload("res://scripts/ui/relief.gd")
+const TowerRange := preload("res://scripts/ui/tower_range.gd")
+const TowerInspection := preload("res://scripts/ui/tower_inspection.gd")
+const Rules := preload("res://scripts/combat/combat_rules.gd")
+const Alerts := preload("res://scripts/combat/alerts.gd")
+const Content := preload("res://scripts/progression/progression_content.gd")
+const Evacuation := preload("res://scripts/core/evacuation.gd")
+const ExpeditionTheme := preload("res://scripts/ui/expedition_theme.gd")
+const ExpeditionOptions := preload("res://scripts/ui/expedition_options.gd")
+const INK := ExpeditionTheme.TEXT
+const DIM := ExpeditionTheme.MUTED
+const AMBER := ExpeditionTheme.FOCUS
+const TEAL := ExpeditionTheme.CONFIRM
 
-func style(bg:Color,border:Color=Color.TRANSPARENT) -> StyleBoxFlat:
-	var box:=StyleBoxFlat.new()
-	box.bg_color=bg
-	box.border_color=border
-	box.set_border_width_all(1)
-	box.set_corner_radius_all(5)
-	box.content_margin_left=16
-	box.content_margin_right=16
-	box.content_margin_top=10
-	box.content_margin_bottom=10
-	return box
+var host: Node
+var root: Control
+var home: Control
+var field: Control
+var pause_box: Control
+var home_box: VBoxContainer
+var seed_edit: LineEdit
+var home_status: Label
+var objective: Label
+var contextual: Label
+var inspection_box: PanelContainer
+var inspection: TowerInspection
+var feedback: Label
+var alert_line: Label
+var map: Control
+var panels: Control
+var notice_left := 0.0
+var refresh_clock := 0.0
+var confirm_box: ConfirmationDialog
+var legacy_row: HFlowContainer
+var retry_button: Button
+var prepare_button: Button
+var report_button: Button
+var report_box: PanelContainer
+var report_text: Label
+var _resume_button: Button
+var _deploy_button: Button
+var _end_button: Button
+var _shelter_title: Label
+var settings_box: PanelContainer
+var _preferences: ExpeditionOptions
+var _help_box: PanelContainer
+var _help_current: Label
+var _topic_labels: Array[Label] = []
+var _license_box: PanelContainer
+var _license_text: Label
+var _modal_backdrop: ColorRect
+var danger: Panel
+var _shake_left := 0.0
+var commit_overlay: ColorRect
+var commit_label: Label
+var ui_scale := 1.0
+var _applied_scale := 0.0
 
-func label(parent:Control,words:String,font_size:int,tint:=INK) -> Label:
-	var l:=Label.new()
-	l.text=words
-	l.add_theme_font_size_override("font_size",font_size)
-	l.add_theme_color_override("font_color",tint)
-	l.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	parent.add_child(l)
-	l.set_meta("standard_size",font_size)
-	labels.append(l)
-	return l
+var _objective_box: PanelContainer
+var _objective_stage: Label
+var _objective_route: TextureRect
+var _objective_detail: Label
+var _objective_progress: ProgressBar
+var _map_box: PanelContainer
+var _map_tracking: Label
+var _life_box: PanelContainer
+var _life: Label
+var _life_progress: ProgressBar
+var _equip_box: PanelContainer
+var _ammo: Label
+var _weapons: Array[Button] = []
+var _build_box: PanelContainer
+var _build_button: Button
+var _build_picker: PanelContainer
+var _build_items: VBoxContainer
+var _build_signature := 0
+var _build_subtitle: Label
+var _build_scroll: ScrollContainer
+var _build_choices: VBoxContainer
+var _gold: Label
+var _field_actions: HFlowContainer
+var _service_button: Button
+var _radio_button: Button
+var _signal_button: Button
+var _abort_button: Button
+var _context_box: PanelContainer
+var _feedback_box: PanelContainer
+var _alert_box: PanelContainer
+var _alert_icon: TextureRect
+var _pointer_surfaces: Array[Control] = []
+var _range_preview: TowerRange
 
-func button(parent:Control,words:String,action:Callable,strong:=false) -> Button:
-	var b:=Button.new()
-	b.text=words
-	b.add_theme_font_size_override("font_size",22)
-	b.add_theme_stylebox_override("normal",style(Color("#b5debc") if strong else Color("#263c42"),Color("#547071")))
-	b.add_theme_stylebox_override("hover",style(Color("#385b5b"),TEAL))
-	b.add_theme_stylebox_override("pressed",style(Color("#456a65"),AMBER))
-	b.add_theme_color_override("font_color",Color("#102b28") if strong else INK)
-	b.custom_minimum_size.y=55
-	b.focus_mode=Control.FOCUS_NONE
-	parent.add_child(b)
-	b.pressed.connect(action)
-	return b
 
-func group(parent:Control,vertical:bool,spacing:int) -> BoxContainer:
-	var box:BoxContainer=VBoxContainer.new() if vertical else HBoxContainer.new()
-	box.add_theme_constant_override("separation",spacing)
-	box.mouse_filter=Control.MOUSE_FILTER_IGNORE
+func label(parent: Control, words: String, font_size: int, tint := INK) -> Label:
+	var result := Label.new()
+	result.text = words
+	ExpeditionTheme.size_text(result, font_size, ui_scale)
+	result.add_theme_color_override("font_color", tint)
+	result.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(result)
+	return result
+
+
+func button(parent: Control, words: String, action: Callable, strong := false, icon_id := "") -> Button:
+	var result := Button.new()
+	result.text = words
+	if strong:
+		result.theme_type_variation = &"PrimaryButton"
+	result.icon = ExpeditionTheme.icon(icon_id)
+	result.expand_icon = true
+	ExpeditionTheme.size_text(result, 22, ui_scale)
+	result.custom_minimum_size.y = ExpeditionTheme.BUTTON_HEIGHT
+	# Click focus gives feedback without allowing the backpack shortcut to
+	# tab through the entire field HUD.
+	result.focus_mode = Control.FOCUS_CLICK
+	parent.add_child(result)
+	result.pressed.connect(action)
+	return result
+
+
+func group(parent: Control, vertical: bool, spacing: int) -> BoxContainer:
+	var box: BoxContainer = VBoxContainer.new() if vertical else HBoxContainer.new()
+	box.add_theme_constant_override("separation", spacing)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(box)
 	return box
 
-func area(parent:Control,bg:Color,anchors:Vector4,offsets:Vector4) -> PanelContainer:
-	var panel:=PanelContainer.new()
-	panel.add_theme_stylebox_override("panel",style(bg,Color("#385257")))
+
+func flow(parent: Control) -> HFlowContainer:
+	var box := HFlowContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(box)
+	return box
+
+
+func area(parent: Control, variant: StringName, anchors: Vector4, offsets: Vector4) -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.theme_type_variation = variant
 	parent.add_child(panel)
-	panel.anchor_left=anchors.x
-	panel.anchor_top=anchors.y
-	panel.anchor_right=anchors.z
-	panel.anchor_bottom=anchors.w
-	panel.offset_left=offsets.x
-	panel.offset_top=offsets.y
-	panel.offset_right=offsets.z
-	panel.offset_bottom=offsets.w
+	panel.anchor_left = anchors.x
+	panel.anchor_top = anchors.y
+	panel.anchor_right = anchors.z
+	panel.anchor_bottom = anchors.w
+	_place(panel, offsets)
 	return panel
 
-func fill(parent:Node) -> Control:
-	var control:=Control.new()
+
+func fill(parent: Node) -> Control:
+	var control := Control.new()
 	parent.add_child(control)
 	control.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	control.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	control.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return control
 
-func setup(h:Node,panel_script:Script) -> void:
-	host=h
-	root=fill(self)
-	var typeface:=SystemFont.new()
-	typeface.font_names=PackedStringArray(["Microsoft YaHei UI","Microsoft YaHei","Segoe UI"])
-	var theme:=Theme.new()
-	theme.default_font=typeface
-	theme.default_font_size=21
-	root.theme=theme
-	home=fill(root)
-	var back:=ColorRect.new()
-	back.color=Color("#0c1a21")
-	home.add_child(back)
-	back.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var art=Relief.new()
-	home.add_child(art)
-	art.setup(host)
-	art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	art.anchor_left=0.49
-	var banner:=area(home,Color("#10222af9"),Vector4(.065,.16,.50,.85),Vector4.ZERO)
-	home_box=group(banner,true,15)
-	home_box.alignment=BoxContainer.ALIGNMENT_CENTER
-	label(home_box,"掘进式生存塔防",27,TEAL)
-	label(home_box,"深层远征",78)
-	home_status=label(home_box,"",24,DIM)
-	home_status.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
-	var seed_row:=group(home_box,false,14)
-	label(seed_row,"地形种子",20,DIM)
-	seed_edit=LineEdit.new()
-	seed_edit.placeholder_text="随机"
-	seed_edit.custom_minimum_size=Vector2(190,44)
-	seed_row.add_child(seed_edit)
-	button(home_box,"出击   →",func():host.perform("deploy",{"seed":seed_edit.text}),true)
-	var services:=group(home_box,false,10)
-	for pair in [["仓库","warehouse"],["收藏","collection"],["档案","archive"]]:
-		button(services,pair[0],open_panel.bind(pair[1]))
-	var options:=group(home_box,false,10)
-	report_button=button(options,"远征复盘",func():report_text.text=host.run.get("debrief",""); report_box.show())
-	button(options,"继续存档",func():host.perform("resume",{}))
-	button(options,"结束远征",ask_abandon)
-	button(options,"设置",show_settings)
-	retry_button=button(home_box,"同种子再出击",func():host.perform("deploy",{"seed":str(host.run.get("seed",0))}))
-	prepare_button=button(home_box,"整备新远征",func():host.perform("prepare_next",{"seed":seed_edit.text}))
-	legacy_row=HBoxContainer.new()
-	home_box.add_child(legacy_row)
-	field=fill(root)
-	var range_preview:=TowerRange.new()
-	range_preview.game=host
-	range_preview.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	field.add_child(range_preview)
-	range_preview.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	danger=ColorRect.new()
-	field.add_child(danger)
-	danger.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	danger.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	danger.color=Color(.62,.09,.04,0.0)
-	var left:=area(field,Color("#11232bea"),Vector4(0,0,0,0),Vector4(25,22,600,120))
-	var column:=group(left,true,2)
-	hud_stats=label(column,"",24)
-	objective=label(column,"",19,TEAL)
-	var mini:=area(field,Color("#11232bdc"),Vector4(1,0,1,0),Vector4(-215,22,-24,303))
-	map=Atlas.new()
-	map.host=host
-	map.texture_filter=CanvasItem.TEXTURE_FILTER_NEAREST
-	map.custom_minimum_size=Vector2(120,235)
-	mini.add_child(map)
-	inspection_box=area(field,Color("#10222bf4"),Vector4(1,1,1,1),Vector4(-452,-440,-24,-145))
-	inspection_box.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	inspection=TowerInspection.new()
-	inspection_box.add_child(inspection)
-	inspection.setup(self)
-	inspection_box.hide()
-	var bottom:=area(field,Color("#10222bef"),Vector4(0,1,1,1),Vector4(24,-120,-24,-20))
-	var tools_col:=group(bottom,true,4)
-	contextual=label(tools_col,"",18,DIM)
-	var bar:=group(tools_col,false,7)
-	for info in [["射击","fire"],["塔  5","build_tower"],["墙  5","build_wall"],["基地  20","build_base"],["回收","recover"]]:
-		button(bar,info[0],host.select_mode.bind(info[1]))
-	for info in [["背包 B","backpack"],["研究","research"],["制造","workshop"]]:
-		button(bar,info[0],open_panel.bind(info[1]))
-	button(bar,"交互 E",func():host.perform("interact",{}))
-	button(bar,"电台",func():host.perform("radio",{}))
-	button(bar,"信号",func():host.perform("signal",{}))
-	abort_button=button(bar,"中止航班",func():host.perform("abort_flight",{}))
-	button(bar,"暂停",func():host.perform("pause",{}))
-	alert_line=label(field,"",23,Color("#ffb28d"))
-	alert_line.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-	alert_line.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	alert_line.offset_left=-470
-	alert_line.offset_right=470
-	alert_line.offset_top=93
-	alert_line.offset_bottom=141
-	feedback=label(root,"",23,AMBER)
-	feedback.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-	feedback.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	feedback.offset_left=-470
-	feedback.offset_right=470
-	feedback.offset_top=150
-	feedback.offset_bottom=200
-	panels=panel_script.new()
+
+func setup(game: Node, panel_script: Script) -> void:
+	host = game
+	root = fill(self)
+	root.theme = ExpeditionTheme.build(ui_scale)
+	_setup_home()
+	_setup_field()
+	panels = panel_script.new()
 	root.add_child(panels)
 	panels.setup(host)
 	panels.hide()
-	pause_box=area(root,Color("#102229fa"),Vector4(.35,.20,.65,.80),Vector4.ZERO)
-	var actions:=group(pause_box,true,15)
-	actions.alignment=BoxContainer.ALIGNMENT_CENTER
-	label(actions,"远征暂停",40)
-	button(actions,"继续",func():host.perform("pause",{}),true)
-	button(actions,"保存并返回准备页",func():host.perform("save_exit",{}))
-	button(actions,"显示与引导",show_settings)
-	button(actions,"放弃本次远征",ask_abandon)
-	pause_box.hide()
-	confirm_box=ConfirmationDialog.new()
-	root.add_child(confirm_box)
-	confirm_box.dialog_text="结束本次远征？未带回的物品与本次研究将丢失。"
-	confirm_box.confirmed.connect(func():host.perform("abandon",{}))
-	settings_box=area(root,Color("#13282ffb"),Vector4(.33,.20,.67,.80),Vector4.ZERO)
-	var settings:=group(settings_box,true,13)
-	settings.alignment=BoxContainer.ALIGNMENT_CENTER
-	label(settings,"显示与引导",35,TEAL)
-	for option in [["low_flash","减少闪烁"],["low_shake","减少屏幕震动"],["sparse_text","简化战斗提示"],["large_text","放大状态文字"],["skip_guide","跳过新手引导"]]:
-		var check:=CheckButton.new()
-		check.text=option[1]
-		settings.add_child(check)
-		toggles[option[0]]=check
-		check.toggled.connect(change_option.bind(option[0]))
-	button(settings,"返回",func():settings_box.hide())
-	settings_box.hide()
-	report_box=area(root,Color("#13282ffc"),Vector4(.25,.16,.75,.83),Vector4.ZERO)
-	var report:=group(report_box,true,18)
-	report.alignment=BoxContainer.ALIGNMENT_CENTER
-	label(report,"远征复盘",38,TEAL)
-	report_text=label(report,"",25)
-	report_text.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
-	button(report,"返回",func():report_box.hide())
-	report_box.hide()
-	commit_overlay=ColorRect.new()
-	commit_overlay.color=Color("#0c1a21a8")
-	root.add_child(commit_overlay)
-	commit_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	commit_overlay.mouse_filter=Control.MOUSE_FILTER_STOP
-	var commit_panel:=area(commit_overlay,Color("#13282ffc"),Vector4(.5,.5,.5,.5),Vector4(-220,-42,220,42))
-	commit_label=label(commit_panel,"",26,INK)
-	commit_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	commit_label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
-	commit_overlay.hide()
+	_setup_overlays()
+	root.resized.connect(_layout_field)
+	_objective_box.resized.connect(_layout_inventory)
+	_map_box.resized.connect(_layout_inventory)
+	_map_box.resized.connect(_layout_field_notes)
+	_map_box.resized.connect(_layout_build_picker)
+	_build_choices.minimum_size_changed.connect(_layout_build_picker)
+	inspection_box.visibility_changed.connect(_layout_field_notes)
 	apply_options()
 
-func change_option(enabled:bool,key:String) -> void:
-	host.perform("option",{"key":key,"value":enabled})
+
+func _setup_home() -> void:
+	home = fill(root)
+	var back := ColorRect.new()
+	back.color = ExpeditionTheme.BACKGROUND
+	home.add_child(back)
+	back.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var art := Relief.new()
+	home.add_child(art)
+	art.setup(host)
+	art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	art.anchor_left = 0.49
+	var banner := area(home, &"HudSurface", Vector4(.065, .12, .50, .88), Vector4.ZERO)
+	home_box = _scroll_contents(banner, 14)
+	_shelter_title = label(home_box, "深层远征", 54)
+	home_status = label(home_box, "", 24, DIM)
+	home_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var seed_row := group(home_box, false, 14)
+	label(seed_row, "地形种子", 20, DIM)
+	seed_edit = LineEdit.new()
+	seed_edit.placeholder_text = "随机"
+	seed_edit.custom_minimum_size = Vector2(190, 44)
+	seed_row.add_child(seed_edit)
+	_deploy_button = button(home_box, "出击   →", func(): host.perform("deploy", {"seed": seed_edit.text}), true)
+	_resume_button = button(home_box, "继续存档", func(): host.perform("resume", {}), true, "save")
+	var services := flow(home_box)
+	for pair in [["仓库", "warehouse", "backpack"], ["整修", "maintenance", "repair"], ["研究", "shelter_research", "research"],
+			["收藏", "collection", "blueprint"], ["档案", "archive", "save"]]:
+		button(services, pair[0], open_panel.bind(pair[1]), false, pair[2])
+	var options := flow(home_box)
+	report_button = button(options, "远征复盘", _show_report)
+	_end_button = button(options, "结束远征", ask_abandon)
+	button(options, "行动指南", _show_help)
+	button(options, "设置", show_settings)
+	retry_button = button(home_box, "同种子再出击", func(): host.perform("deploy", {"seed": str(host.run.get("seed", 0))}))
+	prepare_button = button(home_box, "整备新远征", func(): host.perform("prepare_next", {"seed": seed_edit.text}))
+	legacy_row = flow(home_box)
+
+
+func _setup_field() -> void:
+	field = fill(root)
+	_range_preview = TowerRange.new()
+	_range_preview.game = host
+	_range_preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	field.add_child(_range_preview)
+	_range_preview.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	danger = Panel.new()
+	var edge := ExpeditionTheme.flat(Color.TRANSPARENT, Color(ExpeditionTheme.DANGER, 0.65), 0, 0, 0)
+	edge.set_border_width_all(9)
+	edge.draw_center = false
+	danger.add_theme_stylebox_override("panel", edge)
+	danger.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	field.add_child(danger)
+	danger.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	danger.hide()
+
+	_objective_box = _field_surface(&"HudSurface", Vector4.ZERO)
+	var objective_group := group(_objective_box, true, 5)
+	var objective_meta := group(objective_group, false, 7)
+	_objective_route = _icon(objective_meta, "")
+	_objective_route.hide()
+	_objective_stage = label(objective_meta, "", ExpeditionTheme.SMALL, AMBER)
+	_objective_stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var help := button(objective_meta, "帮助", _show_help)
+	help.custom_minimum_size.y = 41
+	objective = label(objective_group, "", 26)
+	objective.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_objective_detail = label(objective_group, "", 22, DIM)
+	_objective_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_objective_progress = _progress(objective_group, &"ObjectiveProgress")
+	_field_actions = flow(objective_group)
+	_service_button = button(_field_actions, "基地服务", open_panel.bind("workshop"), false, "research")
+	_radio_button = button(_field_actions, "电台", func(): host.perform("radio", {}), false, "radio")
+	_signal_button = button(_field_actions, "信号", func(): host.perform("signal", {}), true)
+	_abort_button = button(_field_actions, "中止航班", func(): host.perform("abort_flight", {}))
+
+	_map_box = _field_surface(&"HudSurface", Vector4(1, 0, 1, 0))
+	var map_group := group(_map_box, true, 4)
+	var compass := _icon_label(map_group, "map", "↑ 北", DIM)
+	compass.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	map = Atlas.new()
+	map.host = host
+	map.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	map.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	map_group.add_child(map)
+	_map_tracking = label(map_group, "", ExpeditionTheme.SMALL, AMBER)
+	_map_tracking.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+	_life_box = _field_surface(&"HudSurface", Vector4(0, 1, 0, 1))
+	var life_group := group(_life_box, true, 6)
+	_life = _icon_label(life_group, "health", "", TEAL)
+	_life_progress = _progress(life_group, &"")
+
+	_equip_box = _field_surface(&"HudSurface", Vector4(.5, 1, .5, 1))
+	var gear := group(_equip_box, true, 6)
+	_ammo = label(gear, "", ExpeditionTheme.BODY, INK)
+	_ammo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var slots := group(gear, false, 8)
+	for slot: int in [1, 2]:
+		var weapon := button(slots, "", _switch_weapon.bind(slot))
+		weapon.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_weapons.append(weapon)
+	var bag := button(slots, "背包", open_panel.bind("backpack"), false, "backpack")
+	bag.tooltip_text = "打开背包 · " + host.action_caption(&"backpack")
+
+	_build_box = _field_surface(&"HudSurface", Vector4(1, 1, 1, 1))
+	var building := group(_build_box, true, 6)
+	_gold = _icon_label(building, "coin", "", AMBER)
+	var access := group(building, false, 8)
+	_build_button = button(access, "建造", _toggle_build_picker, false, "tower")
+	_build_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button(access, "暂停", func(): host.perform("pause", {}))
+
+	_build_picker = _field_surface(&"HudSurface", Vector4(1, 1, 1, 1))
+	_build_choices = _scroll_contents(_build_picker, 8)
+	_build_scroll = _build_choices.get_parent() as ScrollContainer
+	for entry: Array in [["tower", "基础塔"], ["wall", "围墙"], ["base", "基地"]]:
+		var kind := String(entry[0])
+		var mode := "build_" + kind
+		var choice := button(_build_choices, "%s  %d 金" % [entry[1], Rules.BUILDINGS[kind].cost], _choose_build.bind(mode), false, kind)
+		choice.tooltip_text = host.action_caption(StringName(mode))
+	button(_build_choices, "回收", _choose_build.bind("recover"), false, "reclaim")
+	_build_subtitle = label(_build_choices, "可部署实物", ExpeditionTheme.SMALL, DIM)
+	_build_subtitle.hide()
+	_build_items = group(_build_choices, true, 5)
+	_build_items.hide()
+	_build_picker.hide()
+
+	_inspection_setup()
+	_context_box = _field_surface(&"QuietSurface", Vector4(.5, 1, .5, 1))
+	contextual = label(_context_box, "", ExpeditionTheme.SMALL, DIM)
+	contextual.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	contextual.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_context_box.hide()
+
+	_alert_box = _field_surface(&"AlertSurface", Vector4(.5, 0, .5, 0))
+	alert_line = _icon_label(_alert_box, "warning", "", INK)
+	_alert_icon = alert_line.get_parent().get_child(0)
+	alert_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_alert_box.hide()
+	_feedback_box = area(root, &"ToastSurface", Vector4(.5, 0, .5, 0), Vector4.ZERO)
+	_feedback_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	feedback = label(_feedback_box, "", 22, AMBER)
+	feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	feedback.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_feedback_box.hide()
+
+
+func _inspection_setup() -> void:
+	inspection_box = _field_surface(&"HudSurface", Vector4(1, 0, 1, 0))
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	inspection_box.add_child(scroll)
+	inspection = TowerInspection.new()
+	inspection.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(inspection)
+	inspection.setup(self)
+	inspection.terrain.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	inspection.final_values.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	inspection_box.hide()
+
+
+func _setup_overlays() -> void:
+	pause_box = area(root, &"HudSurface", Vector4(.35, .20, .65, .80), Vector4.ZERO)
+	var actions := group(pause_box, true, 15)
+	actions.alignment = BoxContainer.ALIGNMENT_CENTER
+	label(actions, "远征暂停", 40)
+	button(actions, "继续", func(): host.perform("pause", {}), true)
+	button(actions, "保存并返回准备页", func(): host.perform("save_exit", {}), false, "save")
+	button(actions, "显示与引导", show_settings)
+	button(actions, "放弃本次远征", ask_abandon)
+	pause_box.hide()
+	confirm_box = ConfirmationDialog.new()
+	root.add_child(confirm_box)
+	confirm_box.dialog_text = "结束本次远征？未带回的物品与本次研究将丢失。"
+	confirm_box.confirmed.connect(func(): host.perform("abandon", {}))
+	_modal_backdrop = ColorRect.new()
+	_modal_backdrop.color = Color(ExpeditionTheme.BACKGROUND, .62)
+	_modal_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	root.add_child(_modal_backdrop)
+	_modal_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_modal_backdrop.hide()
+	settings_box = area(root, &"", Vector4(.28, .11, .72, .89), Vector4.ZERO)
+	var settings := _overlay_contents(settings_box, "设置", "settings")
+	_preferences = ExpeditionOptions.new()
+	settings.add_child(_preferences)
+	_preferences.setup(self, host)
+	report_box = area(root, &"HudSurface", Vector4(.22, .12, .78, .88), Vector4.ZERO)
+	var report := _overlay_contents(report_box, "远征复盘", "report")
+	report_text = label(report, "", 25)
+	report_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_setup_help()
+	commit_overlay = ColorRect.new()
+	commit_overlay.color = Color(ExpeditionTheme.BACKGROUND, 0.67)
+	root.add_child(commit_overlay)
+	commit_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	commit_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	var commit_panel := area(commit_overlay, &"HudSurface", Vector4(.5, .5, .5, .5), Vector4(-260, -48, 260, 48))
+	commit_label = label(commit_panel, "", 26)
+	commit_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	commit_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	commit_overlay.hide()
+
+
+func _scroll_contents(parent: Control, spacing: int) -> VBoxContainer:
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	parent.add_child(scroll)
+	var contents := group(scroll, true, spacing) as VBoxContainer
+	contents.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return contents
+
+
+func _overlay_contents(panel: PanelContainer, title: String, id: String) -> VBoxContainer:
+	var layout := group(panel, true, 12)
+	var header := group(layout, false, 10)
+	var heading := label(header, title, 35)
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button(header, "返回", _hide_overlay.bind(panel, id))
+	panel.hide()
+	return _scroll_contents(layout, 14)
+
+
+func _setup_help() -> void:
+	_help_box = area(root, &"HudSurface", Vector4(.22, .09, .78, .91), Vector4.ZERO)
+	var contents := _overlay_contents(_help_box, "行动指南", "help")
+	_help_current = label(contents, "", 23, AMBER)
+	_help_current.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	for topic: Dictionary in host.help_topics():
+		var card := PanelContainer.new()
+		card.theme_type_variation = &"QuietSurface"
+		contents.add_child(card)
+		var entry := group(card, true, 7)
+		label(entry, topic.title, 24, TEAL)
+		var detail := label(entry, topic.detail, 22, DIM)
+		detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_topic_labels.append(detail)
+	button(contents, "字体许可", _show_license)
+	_license_box = area(root, &"HudSurface", Vector4(.18, .09, .82, .91), Vector4.ZERO)
+	var license_contents := _overlay_contents(_license_box, "Noto Sans SC 字体许可", "license")
+	_license_text = label(license_contents, "", 19)
+	_license_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+
+func _field_surface(variant: StringName, anchors: Vector4) -> PanelContainer:
+	var panel := area(field, variant, anchors, Vector4.ZERO)
+	_pointer_surfaces.append(panel)
+	return panel
+
+
+func _icon_label(parent: Control, icon_id: String, words: String, tint: Color) -> Label:
+	var row := group(parent, false, 8)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_icon(row, icon_id)
+	var result := label(row, words, 22, tint)
+	result.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return result
+
+
+func _icon(parent: Control, icon_id: String) -> TextureRect:
+	var image := TextureRect.new()
+	image.texture = ExpeditionTheme.icon(icon_id)
+	image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	image.custom_minimum_size = Vector2(27, 27)
+	image.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(image)
+	return image
+
+
+func _progress(parent: Control, variant: StringName) -> ProgressBar:
+	var result := ProgressBar.new()
+	result.theme_type_variation = variant
+	result.max_value = 1.0
+	result.step = 0.0
+	result.show_percentage = false
+	result.custom_minimum_size.y = 7.0
+	result.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(result)
+	return result
+
+
+func _layout_field() -> void:
+	if not is_instance_valid(_feedback_box):
+		return
+	var screen := root.size
+	var margin := ExpeditionTheme.SCREEN_MARGIN * ui_scale
+	var objective_width := minf(446.0 * ui_scale, screen.x * .38)
+	var side_width := minf(218.0 * ui_scale, screen.x * .19)
+	var equip_width := minf(514.0 * ui_scale, screen.x * .48)
+	var map_width := minf(182.0 * ui_scale, screen.x * .19)
+	var toast_width := minf(490.0 * ui_scale, maxf(180.0, screen.x - 2.0 * (objective_width + margin + 20.0)))
+	var bottom_height := 105.0 * ui_scale
+	_place(_objective_box, Vector4(margin, margin, margin + objective_width, margin))
+	_place(_map_box, Vector4(-margin - map_width, margin, -margin, margin))
+	map.custom_minimum_size.y = minf(226.0 * ui_scale, screen.y * .27)
+	_place(_life_box, Vector4(margin, -margin - 82.0 * ui_scale, margin + side_width, -margin))
+	_place(_equip_box, Vector4(-equip_width * .5, -margin - bottom_height, equip_width * .5, -margin))
+	_place(_build_box, Vector4(-margin - side_width, -margin - bottom_height, -margin, -margin))
+	_place(_alert_box, Vector4(-toast_width * .5, margin, toast_width * .5, margin))
+	_place(_feedback_box, Vector4(-toast_width * .5, margin + 61.0 * ui_scale, toast_width * .5, margin + 61.0 * ui_scale))
+	_layout_field_notes()
+	_layout_build_picker()
+	_layout_inventory()
+
+
+func _layout_field_notes() -> void:
+	if not is_instance_valid(_context_box):
+		return
+	var screen := root.size
+	var margin := ExpeditionTheme.SCREEN_MARGIN * ui_scale
+	var gap := 12.0 * ui_scale
+	var dock := 105.0 * ui_scale
+	var width := minf(452.0 * ui_scale, screen.x * .39)
+	var inspect_left := screen.x - margin - width
+	var inspect_top := _map_box.get_rect().end.y + gap
+	var inspect_bottom := minf(inspect_top + 315.0 * ui_scale, screen.y - margin - dock - gap)
+	_place(inspection_box, Vector4(-margin - width, inspect_top, -margin, maxf(inspect_top, inspect_bottom)))
+	var half_context := minf(650.0 * ui_scale, screen.x * .47) * .5
+	var context_right := half_context
+	if inspection_box.is_visible_in_tree():
+		context_right = minf(context_right, inspect_left - screen.x * .5 - gap)
+	_place(_context_box, Vector4(-half_context, -margin - dock - 98.0 * ui_scale, context_right, -margin - dock - 10.0))
+
+
+func _layout_inventory() -> void:
+	if is_instance_valid(panels):
+		var gap := 12.0 * ui_scale
+		panels.set_window_limits(_objective_box.get_rect().end.y + gap, _map_box.get_rect().end.y + gap)
+
+
+func _layout_build_picker() -> void:
+	if not _build_picker.visible:
+		return
+	var margin := ExpeditionTheme.SCREEN_MARGIN * ui_scale
+	var gap := 12.0 * ui_scale
+	var bottom := _build_box.get_rect().position.y - gap
+	var available := maxf(0.0, bottom - _map_box.get_rect().end.y - gap)
+	var margins := _build_picker.get_theme_stylebox("panel").get_minimum_size().y
+	var height := minf(_build_choices.get_combined_minimum_size().y + margins, available)
+	var width := minf(290.0 * ui_scale, root.size.x * .28)
+	var bottom_offset := bottom - root.size.y
+	_place(_build_picker, Vector4(-margin - width, bottom_offset - height, -margin, bottom_offset))
+
+
+func _place(control: Control, offsets: Vector4) -> void:
+	control.offset_left = offsets.x
+	control.offset_top = offsets.y
+	control.offset_right = offsets.z
+	control.offset_bottom = offsets.w
+
+
+func _switch_weapon(slot: int) -> void:
+	host.perform("weapon_slot", {"slot": slot})
+	refresh()
+
+
+func _toggle_build_picker() -> void:
+	host.clear_input()
+	if panels.visible:
+		panels.hide()
+	_build_picker.visible = not _build_picker.visible
+	if _build_picker.visible:
+		inspection_box.hide()
+		_refresh_build_items()
+		_layout_build_picker()
+		_build_scroll.scroll_vertical = 0
+
+
+func _choose_build(mode: String) -> void:
+	_build_picker.hide()
+	host.select_mode(mode)
+
+
+func _refresh_build_items() -> void:
+	var cards: Array[Dictionary] = []
+	for item: Dictionary in host.run.get("items", {}).values():
+		if item.location == "bag" and item.kind in ["base", "tower", "wall"]:
+			cards.append({"id": item.id, "content_id": item.content_id, "kind": item.kind})
+	var signature := cards.hash()
+	if signature == _build_signature:
+		return
+	_build_signature = signature
+	for child: Node in _build_items.get_children():
+		_build_items.remove_child(child)
+		child.queue_free()
+	for card: Dictionary in cards:
+		button(_build_items, Content.label(card.content_id), _place_card.bind(card.id), false, String(card.kind))
+	_build_subtitle.visible = not cards.is_empty()
+	_build_items.visible = not cards.is_empty()
+	_layout_build_picker()
+
+
+func _place_card(id: String) -> void:
+	open_panel("backpack")
+	panels.focus_item(id)
+
+
+func _show_report() -> void:
+	report_text.text = host.run.get("debrief", "")
+	_show_overlay(report_box, "report")
+
+
+func _show_help() -> void:
+	var topics: Array[Dictionary] = host.help_topics()
+	for index: int in mini(topics.size(), _topic_labels.size()):
+		ExpeditionTheme.update_text(_topic_labels[index], String(topics[index].detail))
+	_help_current.visible = host.phase == "FIELD"
+	if _help_current.visible:
+		var mission: Dictionary = host.objective_view()
+		ExpeditionTheme.update_text(_help_current, "%s\n%s" % [mission.title, mission.detail])
+	_show_overlay(_help_box, "help")
+
+
+func _show_license() -> void:
+	var path := "res://assets/ui/fonts/OFL.txt"
+	if _license_text.text.is_empty():
+		_license_text.text = FileAccess.get_file_as_string(path) if FileAccess.file_exists(path) else "字体许可文件尚未加载。"
+	_show_overlay(_license_box, "license")
+
+
+func _show_overlay(panel: PanelContainer, id: String) -> void:
+	host.clear_input()
+	panel.show()
+	_modal_backdrop.show()
+	if host.capture:
+		host.capture.mark("ui open " + id)
+
+
+func _hide_overlay(panel: PanelContainer, id: String) -> void:
+	if panel == settings_box:
+		_preferences.flush_changes()
+	panel.hide()
+	_modal_backdrop.visible = _help_box.visible or _license_box.visible or settings_box.visible or report_box.visible
+	host.clear_input()
+	if host.capture:
+		host.capture.mark("ui close " + id)
+
 
 func hit_flash() -> void:
-	if not host.profile.get("options",{}).get("low_flash",false): danger.color.a=.12
+	var options: Dictionary = host.profile.get("options", {})
+	if not options.get("low_flash", false):
+		danger.modulate.a = 1.0
+		_shake_left = 0.0 if options.get("low_shake", false) else .13
+		danger.show()
+
 
 func apply_options() -> void:
-	var prefs:Dictionary=host.profile.get("options",{})
-	for key in toggles: toggles[key].set_pressed_no_signal(prefs.get(key,false))
-	for item in labels:
-		var base:int=item.get_meta("standard_size")
-		item.add_theme_font_size_override("font_size",base+4 if prefs.get("large_text",false) and base<=27 else base)
+	var prefs: Dictionary = host.profile.get("options", {})
+	ui_scale = ExpeditionTheme.scale_for(prefs)
+	if ui_scale != _applied_scale:
+		_applied_scale = ui_scale
+		root.theme = ExpeditionTheme.build(ui_scale)
+		ExpeditionTheme.resize_text_tree(root, ui_scale)
+		panels.apply_scale(ui_scale)
+		_layout_field()
+	_preferences.sync_options(prefs)
+	if prefs.get("low_flash", false):
+		danger.hide()
+	if prefs.get("low_shake", false):
+		_shake_left = 0.0
+		danger.position = Vector2.ZERO
+
 
 func show_settings() -> void:
 	apply_options()
-	settings_box.show()
+	_show_overlay(settings_box, "settings")
+
 
 func ask_abandon() -> void:
+	host.clear_input()
 	confirm_box.popup_centered()
 
-func open_panel(id:String) -> void:
+
+func open_panel(id: String) -> void:
 	if host.paused_sim:
 		return
-	host.firing=false
-	panels.show()
+	host.clear_input()
+	_build_picker.hide()
 	panels.show_panel(id)
+	if host.capture:
+		host.capture.mark("ui open " + id)
+	refresh()
+
 
 func dismiss() -> bool:
-	if report_box.visible:
-		report_box.hide()
-		return true
-	if settings_box.visible:
-		settings_box.hide()
-		return true
-	if panels.visible:
-		panels.hide()
-		return true
+	var overlays := {"license": _license_box, "help": _help_box, "report": report_box, "settings": settings_box}
+	for id: String in overlays:
+		var overlay: PanelContainer = overlays[id]
+		if overlay.visible:
+			_hide_overlay(overlay, id)
+			return true
+	var surfaces: Dictionary = {panels.active_panel(): panels, "build": _build_picker}
+	for id: String in surfaces:
+		var surface: Control = surfaces[id]
+		if surface.visible:
+			surface.hide()
+			if host.capture:
+				host.capture.mark("ui close " + id)
+			return true
 	return false
 
-func notify(message:String) -> void:
-	feedback.text=message
-	notice_left=4.0
+
+func blocks_world_pointer(pos: Vector2) -> bool:
+	if blocks_world_shortcuts():
+		return true
+	if panels.blocks_world_pointer(pos):
+		return true
+	for surface: Control in _pointer_surfaces:
+		if _hits(surface, pos):
+			return true
+	return _hits(pause_box, pos)
+
+
+func blocks_world_shortcuts() -> bool:
+	return confirm_box.visible or commit_overlay.visible or _modal_backdrop.visible
+
+
+func cancel_pointer_interaction() -> bool:
+	return is_instance_valid(panels) and panels.cancel_targeting()
+
+
+func _hits(control: Control, pos: Vector2) -> bool:
+	if not control.is_visible_in_tree():
+		return false
+	var local := control.get_global_transform_with_canvas().affine_inverse() * pos
+	return Rect2(Vector2.ZERO, control.size).has_point(local)
+
+
+func notify(message: String) -> void:
+	ExpeditionTheme.update_text(feedback, message)
+	_feedback_box.visible = not message.is_empty()
+	notice_left = 4.0
+
+
+func show_delivery(item_id: String) -> void:
+	var item: Dictionary = host.run.get("items", {}).get(item_id, {})
+	if item.get("location", "") != "ground":
+		return
+	_range_preview.show_delivery(item_id)
+	notify("%s已交付到地面 · 靠近按 %s 拾取" % [Content.label(item.content_id), host.action_caption(&"interact")])
+
 
 func clear_notice() -> void:
-	feedback.text=""
-	notice_left=0.0
+	ExpeditionTheme.update_text(feedback, "")
+	_feedback_box.hide()
+	notice_left = 0.0
 
-func show_commit_progress(target:String) -> void:
+
+func show_commit_progress(target: String) -> void:
 	home.hide()
 	field.hide()
 	pause_box.hide()
 	panels.hide()
+	_build_picker.hide()
 	settings_box.hide()
 	report_box.hide()
+	_help_box.hide()
+	_license_box.hide()
+	_modal_backdrop.hide()
 	clear_notice()
 	match target:
-		"EXTRACT_COMMIT_PENDING": commit_label.text="正在归档撤离物资…"
-		"TRANSIT_COMMIT_PENDING": commit_label.text="正在保存北站进度…"
-		"ARRIVAL": commit_label.text="正在进入下一片矿区…"
-		_: commit_label.text="正在保存远征结算…"
+		"EXTRACT_COMMIT_PENDING": commit_label.text = "正在归档撤离物资…"
+		"TRANSIT_COMMIT_PENDING": commit_label.text = "正在保存北站进度…"
+		"ARRIVAL": commit_label.text = "正在进入下一片矿区…"
+		_: commit_label.text = "正在保存远征结算…"
 	commit_overlay.show()
+
 
 func sync() -> void:
 	if host.transition_active:
 		show_commit_progress(host.pending)
 		return
 	commit_overlay.hide()
-	var in_field:bool=host.phase=="FIELD"
-	home.visible=not in_field
-	field.visible=in_field
-	pause_box.visible=host.paused_sim and in_field
+	var in_field: bool = host.phase == "FIELD"
+	home.visible = not in_field
+	field.visible = in_field
+	pause_box.visible = host.paused_sim and in_field
 	if not in_field:
-		home_status.text=host.shelter_text()
-		retry_button.visible=host.phase=="RESULT" and host.run.has("seed")
-		report_button.visible=not host.run.get("debrief","").is_empty()
-		prepare_button.visible=host.phase=="RESULT" or (host.phase=="SHELTER" and host.run.is_empty() and host.profile.get("warehouse",{}).size()>0)
-		for child in legacy_row.get_children():
+		ExpeditionTheme.update_text(home_status, host.shelter_text())
+		var saved: String = String(host.resume_data.get("phase", ""))
+		var retrying: bool = not String(host.pending).is_empty() or saved.ends_with("_COMMIT_PENDING")
+		var has_checkpoint := retrying or saved in ["FIELD", "ARRIVAL"]
+		_resume_button.visible = has_checkpoint
+		_deploy_button.visible = not has_checkpoint
+		_end_button.visible = not retrying and host.phase != "RESULT" and (has_checkpoint or not host.run.is_empty())
+		if not retrying:
+			_resume_button.tooltip_text = "回到最近一次保存的前线"
+		else:
+			_resume_button.tooltip_text = "重试上一次结算写入"
+		var title := "深层远征"
+		if retrying:
+			title = "等待保存"
+		elif host.phase == "RESULT":
+			title = "远征结束"
+		elif has_checkpoint:
+			title = "前线存档"
+		elif host.run.get("debrief", "") != "":
+			title = "返回安全屋"
+		ExpeditionTheme.update_text(_shelter_title, title)
+		retry_button.visible = host.phase == "RESULT" and host.run.has("seed")
+		report_button.visible = not host.run.get("debrief", "").is_empty()
+		prepare_button.visible = host.phase == "RESULT" or (host.phase == "SHELTER" and host.run.is_empty() and host.profile.get("warehouse", {}).size() > 0)
+		for child: Node in legacy_row.get_children():
 			legacy_row.remove_child(child)
 			child.queue_free()
-		if host.phase=="RESULT":
-			for key in host.profile.get("pending_legacy_choices",[]):
-				button(legacy_row,"传承 "+str(host.Content.STAT_NAMES.get(key,key)),func():host.perform("legacy_select",{"stat":key}))
+		if host.phase == "RESULT":
+			for key: String in host.profile.get("pending_legacy_choices", []):
+				button(legacy_row, "传承 " + str(Content.STAT_NAMES.get(key, key)), func(): host.perform("legacy_select", {"stat": key}))
 	apply_options()
+	panels.prepare_backpack()
 	if not in_field or host.paused_sim:
 		panels.hide()
+		_build_picker.hide()
 	refresh()
+
 
 func refresh() -> void:
 	if not field.visible or host.run.is_empty():
 		return
-	var started:int=Time.get_ticks_usec() if host.capture else 0
-	var r:Dictionary=host.run
-	abort_button.visible=host.events.s.get("flight","") in ["DEFENDING","BOARDING_WINDOW"]
-	var slot:String=str(r.get("weapon_slot",1))
-	var equipped:Dictionary=r.get("items",{}).get(r.get("equipped",{}).get(slot,""),{})
-	var state:Dictionary=equipped.get("state",{})
-	var reserve:int=int(state.get("reserve",-1))
-	var ammo:String="%d/%s" % [int(state.get("ammo",0)),"∞" if reserve==-1 else str(reserve)]
-	if int(state.get("reload_until",0))>int(r.tick): ammo="装填中"
-	hud_stats.text="第 %d 阶   生命 %s/%s   金币 %d   %s %s" % [int(r.tier),str(r.hp),str(r.max_hp),int(r.gold),host.Content.label(equipped.get("content_id","weapon.pistol")),ammo]
-	objective.text=host.objective_text()
-	var selected_structure:Dictionary={}
-	if is_instance_valid(host.world) and host.world.is_cell_visible(host.selected):
-		selected_structure=host.combat.building_summary(host.selected)
-	contextual.text=host.context_text(selected_structure)
-	inspection_box.visible=selected_structure.has("stats") and not panels.visible and not host.paused_sim
-	if inspection_box.visible: inspection.show_tower(selected_structure)
+	var started := Time.get_ticks_usec() if host.capture else 0
+	var run: Dictionary = host.run
+	_refresh_objective(run)
+	_refresh_gear(run)
+	_refresh_context(run)
 	map.pull()
+	_alert_box.visible = not alert_line.text.is_empty()
+	if _alert_box.visible:
+		var urgent: bool = host.alert_priority >= Alerts.PRIORITY.raid_departed
+		var kind: StringName = &"AlertSurface" if urgent else &"QuietSurface"
+		if _alert_box.theme_type_variation != kind:
+			_alert_box.theme_type_variation = kind
+		_alert_icon.visible = urgent
 	if panels.visible:
 		panels.refresh()
-	if started: host.capture.last_hud+=Time.get_ticks_usec()-started
+	if _build_picker.visible:
+		_refresh_build_items()
+	if started:
+		host.capture.last_hud += Time.get_ticks_usec() - started
 
-func _process(delta:float) -> void:
+
+func _refresh_objective(run: Dictionary) -> void:
+	var view: Dictionary = host.objective_view()
+	ExpeditionTheme.update_text(_objective_stage, "第 %d 阶" % int(run.get("tier", 1)))
+	ExpeditionTheme.update_text(objective, String(view.get("title", "")))
+	var detail := String(view.get("detail", "")).replace(" 移动。", "\u00a0移动。\n")
+	ExpeditionTheme.update_text(_objective_detail, detail)
+	_objective_detail.visible = not detail.is_empty()
+	var progress := float(view.get("progress", -1.0))
+	_objective_progress.visible = progress >= 0.0
+	if progress >= 0.0:
+		_objective_progress.value = clampf(progress, 0.0, 1.0)
+	var state: Dictionary = host.events.s
+	var flight := String(state.get("flight", "IDLE"))
+	var route_icon := "helicopter" if flight != "IDLE" else ("north_station" if run.get("camp_destroyed", false) and int(run.get("tier", 1)) < 3 else "")
+	_objective_route.visible = not route_icon.is_empty()
+	if _objective_route.visible:
+		_objective_route.texture = ExpeditionTheme.icon(route_icon)
+	var near_base: bool = not host.paused_sim and host.near_base()
+	_service_button.visible = near_base and not panels.visible
+	_radio_button.visible = near_base and flight == "IDLE"
+	_signal_button.visible = not host.paused_sim and host.events.can_signal() and host.landing_distance(host.point(run.player)) <= Evacuation.SIGNAL_RADIUS
+	_abort_button.visible = not host.paused_sim and flight in ["DEFENDING", "BOARDING_WINDOW"]
+	_field_actions.visible = _service_button.visible or _radio_button.visible or _signal_button.visible or _abort_button.visible
+	var landing: Array = state.get("landing", [])
+	_map_tracking.visible = not landing.is_empty()
+	if _map_tracking.visible:
+		ExpeditionTheme.update_text(_map_tracking, "落点 · %d 格" % ceili(host.landing_distance(host.point(run.player))))
+
+
+func _refresh_gear(run: Dictionary) -> void:
+	var current := int(run.get("weapon_slot", 1))
+	var equipped: Dictionary = run.get("equipped", {})
+	var inventory: Dictionary = run.get("items", {})
+	for index: int in _weapons.size():
+		var slot := index + 1
+		var item: Dictionary = inventory.get(equipped.get(str(slot), ""), {})
+		var control := _weapons[index]
+		var key: String = host.action_caption(&"weapon_1" if slot == 1 else &"weapon_2")
+		var weapon_name := Content.label(String(item.content_id)) if not item.is_empty() else "空槽"
+		var title := "%s  %s" % [key, weapon_name] if not key.is_empty() else weapon_name
+		if control.text != title:
+			control.text = title
+			control.icon = ExpeditionTheme.icon(ExpeditionTheme.item_icon(item))
+			control.tooltip_text = weapon_name
+		control.disabled = item.is_empty() or host.paused_sim
+		var style: StringName = &"SelectedButton" if slot == current else &"Button"
+		if control.theme_type_variation != style:
+			control.theme_type_variation = style
+		if slot == current:
+			ExpeditionTheme.update_text(_ammo, "%s   %s" % [weapon_name, ExpeditionTheme.weapon_ammo(item, int(run.tick))])
+	ExpeditionTheme.update_text(_life, "生命 %s / %s" % [String.num(float(run.hp), 1), String.num(float(run.max_hp), 1)])
+	_life_progress.value = float(run.hp) / maxf(1.0, float(run.max_hp))
+	ExpeditionTheme.update_text(_gold, "金币   %d" % int(run.gold))
+	var mode := String(host.mode)
+	var build_word := "建造"
+	if mode.begins_with("build_"):
+		build_word = {"build_tower": "建造 · 塔", "build_wall": "建造 · 墙", "build_base": "建造 · 基地"}.get(mode, "建造")
+	elif mode == "recover":
+		build_word = "建造 · 回收"
+	if _build_button.text != build_word:
+		_build_button.text = build_word
+	var build_style: StringName = &"SelectedButton" if mode.begins_with("build_") or mode == "recover" else &"Button"
+	if _build_button.theme_type_variation != build_style:
+		_build_button.theme_type_variation = build_style
+
+
+func _refresh_context(run: Dictionary) -> void:
+	var structure: Dictionary = {}
+	var visible_cell: bool = is_instance_valid(host.world) and host.world.is_cell_visible(host.selected)
+	if visible_cell:
+		structure = host.combat.building_summary(host.selected)
+	inspection_box.visible = structure.has("stats") and not panels.visible and not _build_picker.visible and not host.paused_sim
+	if inspection_box.visible:
+		inspection.show_tower(structure)
+	var words := ""
+	if not host.paused_sim and (not panels.visible or not panels.targeting_id().is_empty()):
+		var target: Dictionary = run.get("items", {}).get(panels.targeting_id(), {})
+		var blast_target: bool = host.mode == "explosive_target" or target.get("kind", "") == "explosive"
+		if blast_target and not visible_cell:
+			words = "已探索，可尝试投掷 · 落点不可见" if host.world.is_explored(host.selected) else "先探索，再选择投掷点"
+		elif not target.is_empty() and not visible_cell:
+			words = "请选择当前可见的目标"
+		elif String(host.mode).begins_with("build_") and not panels.visible:
+			var preview: Dictionary = host.build_preview(host.selected)
+			words = String(preview.get("message", ""))
+		elif host.mode != "fire" or not structure.is_empty() or host.aim_on_camp or host.events.s.get("flight", "") == "BOARDING_WINDOW":
+			words = host.context_text(structure)
+		elif visible_cell and host.world.cell_kind(host.selected) == "soil":
+			var estimate: Dictionary = host.combat.soil_shot_preview(host.selected, run)
+			words = "%d 级土层 · 耐久 %s · 预计 %d 发" % [host.world.soil_grade(host.selected), estimate.hp, estimate.shots]
+		elif visible_cell:
+			var cell: Vector2i = host.selected
+			if cell == host.world.cell_at(host.world.north_position()):
+				words = host.context_text(structure)
+			else:
+				for item: Dictionary in run.get("items", {}).values():
+					if item.location in ["ground", "container_ground"] and host.world.cell_at(host.point(item.position)) == cell:
+						words = "%s · 靠近后按 %s 拾取" % [host.growth.ground_item_info(item, run, host.profile), host.action_caption(&"interact")]
+						break
+	ExpeditionTheme.update_text(contextual, words)
+	_context_box.visible = not words.is_empty()
+
+
+func _process(delta: float) -> void:
 	if not host:
 		return
-	if danger.color.a>0: danger.color.a=maxf(0,danger.color.a-delta*.9)
-	notice_left-=delta
-	if notice_left<=0:
-		feedback.text=""
-	refresh_clock+=delta
-	if refresh_clock>=0.15:
-		refresh_clock=0
+	if danger.visible:
+		danger.modulate.a = maxf(0.0, danger.modulate.a - delta * 4.6)
+		_shake_left = maxf(0.0, _shake_left - delta)
+		danger.position = Vector2(roundf(sin(_shake_left * 97.0) * 2.0 * _shake_left / .13), 0)
+		if danger.modulate.a <= 0.0:
+			danger.hide()
+	if notice_left > 0.0:
+		notice_left -= delta
+		if notice_left <= 0.0:
+			clear_notice()
+	refresh_clock += delta
+	if refresh_clock >= 0.15:
+		refresh_clock = 0.0
 		refresh()
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if host.phase != "FIELD" and event.is_action_pressed(&"cancel_action") and dismiss():
+		host.clear_input()
+		get_viewport().set_input_as_handled()
