@@ -8,8 +8,36 @@ func run_scenarios() -> void:
 	test_directional_reactions()
 	test_body_impact_pool_and_visibility()
 	test_readable_silhouette()
+	test_enemy_damage_label_clearance()
 	print("IMPACT_VISUALS ", {"checks": checks, "failures": failures})
 	quit(0 if failures == 0 else 1)
+
+
+func test_enemy_damage_label_clearance() -> void:
+	var session := make_session()
+	var field: World = session.world
+	var combat: Combat = session.combat
+	var visuals: Visuals = combat.visuals
+	var center := field.spawn_position()
+	field.tick_visibility(center, 5.0, combat.tick)
+	var at: Vector3 = combat.forces.open_position(field.cell_at(center), "soldier", 3)
+	var unit: Dictionary = combat.forces.spawn_enemy("soldier", "impact_test", "patrol", at, "impact.label")
+	var contact: Vector3 = combat.forces.aim_position(unit)
+	var cell := field.cell_at(contact)
+	combat.forces.damage_enemy(unit.id, 1, "player", center, session.run)
+	var floater: Dictionary = visuals.floaters[cell]
+	var label: Label3D = floater.node
+	var radius := float(Rules.ENEMIES.soldier.radius)
+	check((label.offset.y - label.font_size * 0.5) * label.pixel_size > radius and floater.from == contact,
+		"The enemy's number clears its silhouette while fog still uses the original contact.")
+	combat.forces.damage_enemy(unit.id, 1, "player", center, session.run)
+	check(visuals.floaters.size() == 1 and label.text == "2", "Repeated hits share the existing damage number.")
+	combat.tick += 40
+	visuals.advance_effects(false)
+	visuals.damage_text(contact, 1, combat.tick, Color.WHITE)
+	check(visuals.floaters[cell].node == label and label.offset == Vector2.ZERO,
+		"Reusing an enemy label for a different type of hit resets the billboard offset.")
+	dispose(session)
 
 
 func test_readable_silhouette() -> void:

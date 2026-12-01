@@ -1972,7 +1972,7 @@ func damage_enemy(id: String, amount: float, source: String, origin: Vector3, ru
 			unit["last_strike"] = game.tick
 		if _world.clear_hostile_ray(point, origin):
 			remember(unit, origin, game.tick, "combat")
-	game.visuals.damage_text(point, damage, game.tick, Color(1.0, 0.61, 0.32))
+	game.visuals.damage_text(point, damage, game.tick, Color(1.0, 0.61, 0.32), Rules.ENEMIES[unit["kind"]]["radius"])
 	if float(unit["hp"]) > 0.0:
 		if source != "player":
 			game.visuals.enemy_hit(point, game.tick)

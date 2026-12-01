@@ -1217,7 +1217,7 @@ func recycle_effect(node: MeshInstance3D) -> void:
 		node.queue_free()
 
 
-func damage_text(position: Vector3, amount: float, tick: int, color: Color) -> void:
+func damage_text(position: Vector3, amount: float, tick: int, color: Color, body_radius := 0.0) -> void:
 	if game.float_density() <= 0 or not field_visible(position):
 		return
 	var cell := world.cell_at(position)
@@ -1238,6 +1238,8 @@ func damage_text(position: Vector3, amount: float, tick: int, color: Color) -> v
 	label.font_size = game.float_font()
 	label.modulate = color
 	label.text = formatted_damage(amount)
+	# Billboard offsets are in glyph pixels. Clear the body and half the glyph, even from above.
+	label.offset.y = (body_radius + 0.12) / label.pixel_size + label.font_size * 0.5 if body_radius > 0.0 else 0.0
 	label.position = position + Vector3.UP * 0.22
 	label.show()
 	floaters[cell] = {"node": label, "amount": amount, "from": position, "start": tick, "until": tick + 36}
