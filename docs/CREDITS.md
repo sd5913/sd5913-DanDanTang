@@ -45,3 +45,5 @@ I used Codex to implement the native Godot world, combat, progression, save syst
 For the native art and interface revision, I used Codex to build procedural scenery, unit and structure models, feedback and audio cues. Codex also implemented the interface, accessibility settings and event-driven field guide, captured Windows replays and compared the behavior of the original and revised builds.
 
 For the native scene and control revision, I used Codex to reproduce foreground occlusion, tune the camera and terrain presentation, implement continuous aiming and weapon feedback, and run separate Windows input and frame-time checks. The public reference was used to study framing and visible feedback. The game still uses its own models, interface and combat rules.
+
+For the scouting and excavation revision, I used Codex to update the visibility and terrain rules, review save compatibility, compare generated maps and enemy routes, and replay Windows input. Separate agents implemented and reviewed the map, scouting, and test work. No external asset or code was added for this revision.
