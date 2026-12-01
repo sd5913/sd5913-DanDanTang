@@ -1079,8 +1079,11 @@ func replay() -> void:
 		check(game.profile.knowledge.get(blueprint.content_id, {}).has(blueprint.source_id), "blueprint archive records its real source")
 	reopen_game()
 	check(game.phase == "SHELTER" and game.profile.receipts.size() == 1, "committed archive reopens once")
+	game.hud.open_panel("shelter_research")
+	check(game.hud.panels.visible, "a preparation service panel is open before the next sortie")
 	if not check(game.perform("deploy").ok and game.phase == "FIELD" and game.run.expedition_id == expedition and game.run.tier == 1, "shelter continues the same expedition and stage"):
 		return
+	check(not game.hud.panels.visible, "the next sortie closes the obsolete shelter panel")
 	check(game.run.map_instance_id != first_map and game.run.map_seed != first_seed and not game.run.camp_destroyed and game.events.s.event_id.is_empty(), "new map has a live camp and no historical local wave")
 	if not check(destroy_camp_by_shooting(), "pistol combat destroys the replacement first-tier camp"):
 		return

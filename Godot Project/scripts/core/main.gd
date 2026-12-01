@@ -274,6 +274,7 @@ func enter_field(saved:Dictionary={}) -> bool:
 	alert_until=-1
 	alert_priority=0
 	hud.alert_line.text=""
+	hud.panels.hide()
 	phase="FIELD"
 	run.phase=phase
 	paused_sim=false
