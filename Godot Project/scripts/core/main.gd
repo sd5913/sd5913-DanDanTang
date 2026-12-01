@@ -17,6 +17,12 @@ const Guide = preload("res://scripts/core/field_guide.gd")
 const FIELD_AIM_TINT := Color("#e9bf78")
 const PLACE_OK_TINT := Color("#85e1b0")
 const PLACE_BLOCKED_TINT := Color("#e87562")
+const FIELD_VIEW_WIDTH := 16.2
+const FIELD_VIEW_OFFSET := Vector3(0.0, 18.0, 6.5)
+const FIELD_VIEW_LOOK_NORTH := Vector3(0.0, 0.0, -0.45)
+const FIELD_LOOK_AHEAD := 1.15
+const FIELD_LOOK_RESPONSE := 12.0
+const FIELD_LOOK_RETURN := 16.0
 const BASE_VISION := 3.5
 const VISION_PER_LEVEL := 1.0
 
@@ -65,8 +71,9 @@ var transition_active: bool:
 	get: return commit_stage != CommitStage.IDLE
 var rng := RandomNumberGenerator.new()
 var marker_meshes:Dictionary = {}
-var offsets := Vector3(0,14,10)
+var offsets := FIELD_VIEW_OFFSET
 var capture
+var observer: Node
 var field_feedback
 var previous_hp := 0.0
 var guide_moved := false
@@ -85,7 +92,18 @@ var aim_tick := -1
 var aim_mouse := Vector2.INF
 var aim_camera := Vector3.INF
 var aim_mode := ""
-var aim_panel := false
+var aim_available := false
+var aim_mining := false
+var previous_player_position := Vector3.ZERO
+var camera_lead := Vector3.ZERO
+var shot_preview: Dictionary = {}
+var preview_origin := Vector3.INF
+var preview_target := Vector3.INF
+var preview_revision := -1
+var preview_slot := 0
+var preview_mining := false
+var firing_press_us := 0
+var pending_shot: Dictionary = {}
 
 func uid(prefix:String) -> String:
 	return prefix + "." + Crypto.new().generate_random_bytes(12).hex_encode()
@@ -152,9 +170,9 @@ func _ready() -> void:
 			add_child(capture)
 			capture.setup(self,arg.trim_prefix("--frame-capture="))
 		if arg.begins_with("--observation=") and qa_profile:
-			var viewer:=Observer.new()
-			add_child(viewer)
-			viewer.setup(self,arg.trim_prefix("--observation="))
+			observer = Observer.new()
+			add_child(observer)
+			observer.setup(self, arg.trim_prefix("--observation="))
 	hud.sync()
 
 func _exit_tree() -> void:
@@ -162,6 +180,7 @@ func _exit_tree() -> void:
 
 func _notification(what:int) -> void:
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and phase=="FIELD":
+		if observer: observer.record_feel("focus_lost")
 		paused_sim=true
 		clear_input()
 		if is_instance_valid(hud) and hud.is_node_ready(): hud.sync()
@@ -184,6 +203,9 @@ func _notification(what:int) -> void:
 
 func clear_input() -> void:
 	firing=false
+	firing_press_us=0
+	pending_shot.clear()
+	preview_origin=Vector3.INF
 	reload_pressed=false
 	suppress_held=true
 	if is_instance_valid(hud) and hud.is_node_ready() and hud.has_method("cancel_pointer_interaction"):
@@ -241,6 +263,11 @@ func discard_scene(retire_gradually:bool=false) -> void:
 	warming_frames=0
 	aim_on_camp=false
 	aim_tick=-1
+	aim_available=false
+	camera_lead=Vector3.ZERO
+	shot_preview.clear()
+	preview_origin=Vector3.INF
+	preview_revision=-1
 	last_seen_cell=Vector2i(-1,-1)
 
 func release_retired_nodes(finish:bool=false) -> void:
@@ -313,24 +340,29 @@ func enter_field(saved:Dictionary={}) -> bool:
 	actor=Art.explorer()
 	session.add_child(actor)
 	actor.position=point(run.player)
+	previous_player_position=actor.position
+	var saved_aim: Array = run.get("aim", run.player)
+	aim=point(saved_aim)
 	Art.set_weapon(actor,str(combat.weapon_data(run).id))
 	previous_hp=float(run.hp)
 	field_feedback=FieldFeedback.new()
 	session.add_child(field_feedback)
 	field_feedback.setup(self)
 	if field_feedback.has_method("apply_options"): field_feedback.apply_options()
-	if combat.has_signal("shot_fired"): combat.shot_fired.connect(field_feedback.shot)
+	if observer and observer.feel_enabled:
+		combat.player_shot_resolved.connect(observer.record_shot)
 	if combat.has_signal("player_soil_hit"): combat.player_soil_hit.connect(guide_soil_hit)
 	camera=Camera3D.new()
 	camera.projection=Camera3D.PROJECTION_ORTHOGONAL
 	camera.keep_aspect=Camera3D.KEEP_WIDTH
-	camera.size=10.8
+	camera.size=FIELD_VIEW_WIDTH
 	camera.near=0.05
 	camera.far=150
 	session.add_child(camera)
 	camera.current=true
-	camera.position=actor.position+offsets
-	camera.look_at(actor.position,Vector3.UP)
+	var initial_camera_focus := actor.position + FIELD_VIEW_LOOK_NORTH
+	camera.position = initial_camera_focus + offsets
+	camera.look_at(initial_camera_focus, Vector3.UP)
 	cursor=Art.marker(FIELD_AIM_TINT,0.75)
 	cursor.visible=false
 	session.add_child(cursor)
@@ -392,12 +424,9 @@ func setup_build_views() -> void:
 	build_ghost.visible = false
 	session.add_child(build_ghost)
 
-func update_build_views() -> void:
+func update_build_views(pointer_in_field: bool) -> void:
 	var placing := is_previewing_build()
-	var usable: bool = not paused_sim and not hud.panels.visible and not hud.blocks_world_shortcuts()
-	if placing and usable:
-		usable = not hud.blocks_world_pointer(get_viewport().get_mouse_position())
-	cursor.visible = usable and world.is_cell_visible(selected)
+	cursor.visible = pointer_in_field and aim_available and world.is_cell_visible(selected)
 	if capture and cursor.visible and not captured_field_cursor:
 		captured_field_cursor = true
 		capture.mark("first visible field cursor")
@@ -415,7 +444,14 @@ func update_build_views() -> void:
 		build_ghost.position = world.surface_center(selected) if key == "soil" else world.center(selected)
 		build_ghost.material_override.albedo_color = Color(tint, 0.43)
 	elif cursor.visible:
-		cursor.material_override.albedo_color = FIELD_AIM_TINT
+		cursor.position = aim + Vector3.UP * 0.04
+		var obstructed := false
+		if mode == "fire" and shot_preview.get("blocked", false):
+			var impact: Vector3 = shot_preview.impact
+			if world.is_cell_visible(world.cell_at(impact)):
+				obstructed = true
+				cursor.position = impact + Vector3.UP * 0.045
+		cursor.material_override.albedo_color = PLACE_BLOCKED_TINT if obstructed else FIELD_AIM_TINT
 
 func is_previewing_build() -> bool:
 	return mode.begins_with("build_") and (last_build_cell.x < 0 or selected != last_build_cell)
@@ -610,21 +646,36 @@ func select_mode(next:String) -> void:
 	mode=next
 	last_build_cell=Vector2i(-1,-1)
 	firing=false
+	pending_shot.clear()
 	hud.dismiss()
 	hud.refresh()
 
 func _input(event:InputEvent) -> void:
 	if event.is_action_released(&"fire"):
+		if observer and observer.feel_enabled and firing: observer.record_feel("fire_release")
 		firing=false
+		firing_press_us=0
 		ui_owns_left=false
 	if phase!="FIELD" or not is_instance_valid(hud) or not hud.is_node_ready(): return
-	if event.is_action_pressed(&"fire"):
-		ui_owns_left=paused_sim or hud.panels.visible or hud.blocks_world_shortcuts()
-		if not ui_owns_left and hud.has_method("blocks_world_pointer") and event is InputEventMouseButton:
-			ui_owns_left=hud.blocks_world_pointer(event.position)
-	elif event is InputEventMouseMotion and not guide_aimed and not paused_sim and not hud.blocks_world_pointer(event.position):
-		guide_aimed=true
-		Guide.record(profile,"aim")
+	if event is InputEventMouseButton and event.is_action_pressed(&"fire"):
+		ui_owns_left=not field_pointer_available(event.position)
+		if ui_owns_left:
+			firing=false
+			pending_shot.clear()
+		if observer and observer.feel_enabled:
+			firing_press_us=Time.get_ticks_usec()
+			observer.record_feel("fire_press", {"ui_consumed":ui_owns_left, "screen":[event.position.x, event.position.y]})
+	elif event is InputEventMouseMotion and (firing or not pending_shot.is_empty() or not guide_aimed):
+		if not field_pointer_available(event.position):
+			firing=false
+			pending_shot.clear()
+		elif not guide_aimed:
+			guide_aimed=true
+			Guide.record(profile,"aim")
+	elif observer and observer.feel_enabled and event is InputEventKey and not event.echo:
+		for action in [&"move_left", &"move_right", &"move_up", &"move_down", &"reload", &"backpack", &"cancel_action", &"weapon_1", &"weapon_2"]:
+			if event.is_action(action):
+				observer.record_feel("key", {"action":str(action), "pressed":event.pressed})
 
 func _unhandled_input(event:InputEvent) -> void:
 	if phase!="FIELD" or warming_frames>0: return
@@ -656,17 +707,27 @@ func _unhandled_input(event:InputEvent) -> void:
 			if capture and not captured_field_press:
 				captured_field_press = true
 				capture.mark("first accepted field pointer press")
-			update_aim()
-			if mode=="fire": firing=true
-			else: perform(mode,{"cell":selected})
+			update_aim(event.position)
+			if aim_available:
+				if mode=="fire":
+					firing=true
+					pending_shot=shot_input()
+					if observer and observer.feel_enabled:
+						observer.record_feel("field_accept", {"target":coords(shot_target()), "mining":aim_mining})
+				else:
+					perform(mode,{"cell":selected})
 		get_viewport().set_input_as_handled()
 
 func resolve_aim(mouse:Vector2) -> Vector3:
+	return sample_aim(mouse).target
+
+func sample_aim(mouse: Vector2) -> Dictionary:
 	var origin:=camera.project_ray_origin(mouse)
 	var dir:=camera.project_ray_normal(mouse)
-	var hit:Vector3=world.pick_surface(origin,dir)
+	var hit:Vector3=world.pick_visible_surface(origin,dir)
 	var closest:=origin.distance_to(hit) if hit.is_finite() else 256.0
-	var target:=hit
+	var camp_target := false
+	var target := hit
 	if mode in ["fire","explosive_target"] and not hud.panels.visible and not run.get("camp_destroyed",false):
 		var camp:Vector3=world.camp_position()
 		if world.is_cell_visible(world.cell_at(camp)):
@@ -676,40 +737,85 @@ func resolve_aim(mouse:Vector2) -> Vector3:
 			if contact is Vector3 and origin.distance_to(contact)<=closest:
 				closest=origin.distance_to(contact)
 				target=camp
+				camp_target=true
 	if mode=="fire" and not hud.panels.visible and hit.is_finite() and world.is_cell_visible(world.cell_at(hit)):
-		for unit:Dictionary in combat.forces.nearby(hit,2.25):
-			if not combat.forces.targetable(unit) or not world.is_cell_visible(unit.cell): continue
-			var rule:Dictionary=CombatScript.Rules.ENEMIES[unit.kind]
-			var radius:float=rule.radius
-			var body:=AABB(unit.position-Vector3(radius,0,radius),Vector3(radius*2.0,rule.height,radius*2.0))
-			var impact:Variant=body.intersects_segment(origin,origin+dir*closest)
-			if impact is Vector3:
-				closest=origin.distance_to(impact)
-				target=combat.forces.aim_position(unit)-Vector3.UP*.46
-	return target
+		var enemy: Vector3 = combat.pick_fire_target(origin, dir, closest, hit)
+		if enemy.is_finite():
+			return {"target":enemy, "camp":false, "mining":false}
+	return {"target":target, "camp":camp_target, "mining":mode=="fire" and not camp_target and hit.is_finite()
+		and world.cell_kind(world.cell_at(hit))=="soil"}
 
-func update_aim() -> void:
-	var mouse:=get_viewport().get_mouse_position()
-	if aim_tick==int(run.tick) and aim_mouse==mouse and aim_camera==camera.position and aim_mode==mode and aim_panel==hud.panels.visible:
+func field_pointer_available(mouse: Vector2) -> bool:
+	return not paused_sim and not hud.panels.visible and not get_viewport().gui_is_dragging() \
+		and get_viewport().get_visible_rect().has_point(mouse) and not hud.blocks_world_pointer(mouse)
+
+func update_aim(mouse: Vector2) -> void:
+	if aim_tick==int(run.tick) and aim_mouse==mouse and aim_camera==camera.position and aim_mode==mode:
 		return
 	aim_tick=run.tick
 	aim_mouse=mouse
 	aim_camera=camera.position
 	aim_mode=mode
-	aim_panel=hud.panels.visible
-	var hit:=resolve_aim(mouse)
-	aim_on_camp=false
-	if not hit.is_finite():
+	var resolved := sample_aim(mouse)
+	var hit: Vector3 = resolved.target
+	aim_on_camp=resolved.camp
+	aim_mining=resolved.mining
+	aim_available=hit.is_finite()
+	if not aim_available:
+		firing=false
 		selected=Vector2i(-1,-1)
 		last_build_cell=selected
 		return
 	aim=hit
 	selected=world.cell_at(hit)
 	if selected!=last_build_cell: last_build_cell=Vector2i(-1,-1)
-	aim_on_camp=mode=="fire" and selected==world.cell_at(world.camp_position()) and not run.get("camp_destroyed",false) and world.is_cell_visible(selected)
 	cursor.position=aim+Vector3.UP*.04
 
-func _process(_delta:float) -> void:
+func shot_target() -> Vector3:
+	return aim + Vector3.UP * 0.46 if aim_on_camp else aim
+
+func shot_input() -> Dictionary:
+	return {"aim_world":shot_target(), "aim_mining":aim_mining,
+		"aim_yaw":actor.rotation.y, "input_usec":firing_press_us}
+
+func update_field_camera(delta: float, mouse: Vector2, pointer_in_field: bool) -> void:
+	var desired := Vector3.ZERO
+	if pointer_in_field:
+		var frame := get_viewport().get_visible_rect()
+		var neutral := frame.get_center()
+		neutral.y += -FIELD_VIEW_LOOK_NORTH.z * frame.size.x / camera.size * camera.basis.z.y
+		var displacement := (mouse - neutral) / maxf(frame.size.x * 0.5, 1.0)
+		var distance := displacement.length()
+		if distance > 0.12:
+			var strength := smoothstep(0.12, 0.72, distance) * FIELD_LOOK_AHEAD
+			desired = Vector3(displacement.x, 0.0, displacement.y) * (strength / distance)
+	var response := FIELD_LOOK_RESPONSE if pointer_in_field else FIELD_LOOK_RETURN
+	camera_lead = camera_lead.lerp(desired, 1.0 - exp(-response * delta))
+	if camera_lead.distance_squared_to(desired) < 0.000004:
+		camera_lead = desired
+	camera.position = actor.position + FIELD_VIEW_LOOK_NORTH + camera_lead + offsets
+
+func update_actor_aim(pos: Vector3) -> void:
+	var target := shot_target()
+	var revision: int = world.terrain_revision
+	if mode == "fire":
+		var slot: int = run.get("weapon_slot", 1)
+		if preview_origin != pos or preview_target != target or preview_revision != revision or preview_slot != slot or preview_mining != aim_mining:
+			shot_preview = combat.preview_player_shot(run, target, actor.rotation.y, aim_mining)
+			preview_origin = pos
+			preview_target = target
+			preview_revision = revision
+			preview_slot = slot
+			preview_mining = aim_mining
+		var direction: Vector3 = shot_preview.get("direction", Vector3.ZERO)
+		if Vector2(direction.x, direction.z).length_squared() > 0.0001:
+			actor.rotation.y = atan2(-direction.x,-direction.z)
+		Art.pose_weapon(actor, direction, shot_preview.get("travel", -1.0))
+	else:
+		var facing := Vector3(aim.x-pos.x,0,aim.z-pos.z)
+		if facing.length_squared()>0.001: actor.rotation.y=atan2(-facing.x,-facing.z)
+
+func _process(delta:float) -> void:
 	if arrival_frame>=0 and Engine.get_process_frames()>arrival_frame:
 		enter_field()
 	if not retiring_nodes.is_empty(): release_retired_nodes()
@@ -725,13 +831,22 @@ func _process(_delta:float) -> void:
 			hud.clear_notice()
 			if capture: capture.mark("playable map")
 	var pos:=point(run.player)
-	actor.position=pos
-	camera.position=pos+offsets
+	var velocity := (pos - previous_player_position) * 100.0 if not paused_sim else Vector3.ZERO
+	actor.position = pos if paused_sim else previous_player_position.lerp(pos, Engine.get_physics_interpolation_fraction())
+	var mouse := get_viewport().get_mouse_position()
+	var pointer_in_field := field_pointer_available(mouse)
+	update_field_camera(delta, mouse, pointer_in_field)
+	world.update_foreground_view(camera, pos, delta)
+	if pointer_in_field:
+		update_aim(mouse)
+		if aim_available: update_actor_aim(pos)
+	else:
+		firing=false
+		pending_shot.clear()
+		aim_tick=-1
 	if not paused_sim:
-		update_aim()
-		var facing:=Vector3(aim.x-pos.x,0,aim.z-pos.z)
-		if facing.length_squared()>0.001: actor.rotation.y=atan2(-facing.x,-facing.z)
-	update_build_views()
+		Art.pose_movement(actor, velocity, (float(run.tick) + Engine.get_physics_interpolation_fraction()) * 0.01)
+	update_build_views(pointer_in_field)
 	landing_ring.visible=false
 	hold_boundary.visible=false
 	helicopter.visible=false
@@ -763,6 +878,7 @@ func physics_step() -> void:
 		dir=Vector2.ZERO
 	if modal: dir=Vector2.ZERO
 	var pos:=point(run.player)
+	previous_player_position=pos
 	if not dir.is_zero_approx():
 		dir=dir.normalized()*(5.0+0.4*int(run.get("stats",{}).get("movement",0)))*.01
 		var moved := false
@@ -784,7 +900,18 @@ func physics_step() -> void:
 		last_seen_cell=world.cell_at(pos)
 	if capture: capture.last_nav+=Time.get_ticks_usec()-nav_start
 	var combat_start:int=Time.get_ticks_usec() if capture else 0
-	combat.step(run,{"fire":firing and not ui_owns_left and not suppress_held and mode=="fire" and not modal and not hud.panels.visible,"reload":reload_pressed})
+	var has_pressed_shot := not pending_shot.is_empty()
+	var fire: bool = (firing or has_pressed_shot) and not ui_owns_left and mode=="fire" \
+		and not modal and not hud.panels.visible and (aim_available or not suppress_held or has_pressed_shot)
+	var input := {"fire":fire, "reload":reload_pressed}
+	if fire:
+		# A press and release between two fixed steps still reaches the next step once.
+		if has_pressed_shot:
+			input.merge(pending_shot)
+		elif aim_available:
+			input.merge(shot_input())
+	pending_shot.clear()
+	combat.step(run, input)
 	if capture: capture.last_combat+=Time.get_ticks_usec()-combat_start
 	if events.s.demon=="LANDING": check_demon_entrance(pos)
 	if not run.get("combat_drops",[]).is_empty(): growth.receive_drops(run,profile)
@@ -1132,7 +1259,7 @@ func dispatch(action:String,payload:Dictionary) -> Dictionary:
 		"container_place":
 			if payload.has("screen_position"):
 				var screen:Vector2=payload.screen_position
-				var hit:Vector3=world.pick_surface(camera.project_ray_origin(screen),camera.project_ray_normal(screen))
+				var hit:Vector3=world.pick_visible_surface(camera.project_ray_origin(screen),camera.project_ray_normal(screen))
 				if not hit.is_finite(): return result(false,"请选择附近可见空地")
 				cell=world.cell_at(hit)
 			if not world.inside(cell) or not world.is_walkable(cell) or not world.building_at(cell).is_empty() or not accessible_point(pos,world.center(cell),1.8):
@@ -1256,7 +1383,7 @@ func guide_soil_hit(_cell: Vector2i, destroyed: bool) -> void:
 func use_card(action:String,payload:Dictionary,cell:Vector2i) -> Dictionary:
 	if payload.has("screen_position"):
 		var screen:Vector2=payload.screen_position
-		var target:Vector3=world.pick_surface(camera.project_ray_origin(screen),camera.project_ray_normal(screen))
+		var target:Vector3=world.pick_visible_surface(camera.project_ray_origin(screen),camera.project_ray_normal(screen))
 		if not target.is_finite(): return result(false,"请选择可见地面")
 		cell=world.cell_at(target)
 	var item:Dictionary=run.get("items",{}).get(payload.get("id",payload.get("item_id","")),{})

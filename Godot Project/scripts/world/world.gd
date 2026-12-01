@@ -136,6 +136,20 @@ func _build_presentation() -> void:
 		_presentation.set_poi_consumed(id, true)
 
 
+func update_foreground_view(camera: Camera3D, player_position: Vector3, delta: float) -> void:
+	if is_instance_valid(_presentation):
+		_presentation.update_foreground_view(camera, player_position, delta)
+
+
+func pick_visible_surface(ray_origin: Vector3, ray_dir: Vector3) -> Vector3:
+	var physical := pick_surface(ray_origin, ray_dir)
+	if is_instance_valid(_presentation):
+		var revealed := _presentation.pick_relieved_floor(physical, ray_dir)
+		if revealed.is_finite():
+			return revealed
+	return physical
+
+
 func spawn_position() -> Vector3:
 	return center(Layout.START)
 

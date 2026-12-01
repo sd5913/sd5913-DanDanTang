@@ -4,6 +4,15 @@ render_mode unshaded, shadows_disabled;
 uniform sampler2D fog_map : filter_nearest, repeat_disable;
 uniform sampler2D damage_map : filter_nearest, repeat_disable;
 uniform vec2 grid_dimensions;
+uniform float level_height;
+uniform vec4 relief_focus;
+uniform float relief_pitch_min;
+uniform vec2 relief_wall_height;
+uniform vec2 relief_distance_squared;
+uniform vec2 relief_depth_feather;
+uniform float relief_depth_limit;
+uniform float relief_source_radius_squared;
+uniform float relief_max_coverage;
 
 varying vec3 terrain_point;
 varying vec3 face_normal;
@@ -13,10 +22,80 @@ void vertex() {
 	terrain_point = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz - face_normal * 0.003;
 }
 
+// The encoded plane has a base at the tile's origin and a signed rise per world unit.
+vec3 support_plane(float encoded) {
+	float code = floor(encoded * 255.0 + 0.5);
+	float slope = mod(code, 8.0);
+	float dx = slope == 2.0 ? 1.0 : (slope == 4.0 ? -1.0 : 0.0);
+	float dz = slope == 3.0 ? 1.0 : (slope == 1.0 ? -1.0 : 0.0);
+	float base = floor(code / 8.0) + ((slope == 1.0 || slope == 4.0) ? 1.0 : 0.0);
+	return vec3(dx, dz, base) * level_height;
+}
+
+float foreground_coverage(vec3 point, vec3 camera_back, float support_code) {
+	vec2 from_focus = point.xz - relief_focus.xz;
+	if (dot(from_focus, from_focus) >= relief_source_radius_squared || camera_back.y < relief_pitch_min) {
+		return 0.0;
+	}
+	vec3 support = support_plane(support_code);
+	float above_support = point.y - support.z - dot(support.xy, fract(point.xz));
+	float upper = smoothstep(relief_wall_height.x, relief_wall_height.y, above_support);
+	if (upper <= 0.0) {
+		return 0.0;
+	}
+
+	// Follow this orthographic pixel to nearby authorized ground, beyond the obstacle.
+	// Use vertical drop as the ray parameter. Its planar gradient changes on a ramp.
+	vec2 ray = -camera_back.xz / camera_back.y;
+	vec2 cell = floor(point.xz);
+	vec2 step_cell = sign(ray);
+	vec2 advance = 1.0 / max(abs(ray), vec2(0.00001));
+	vec2 next = mix(fract(point.xz), 1.0 - fract(point.xz), step(vec2(0.0), ray)) * advance;
+	if (abs(ray.x) < 0.00001) {
+		next.x = 100000.0;
+	}
+	if (abs(ray.y) < 0.00001) {
+		next.y = 100000.0;
+	}
+	for (int i = 0; i < 7; i++) {
+		float entry = min(next.x, next.y);
+		if (entry >= relief_depth_limit) {
+			break;
+		}
+		vec2 cross_edge = step(next, vec2(entry + 0.00001));
+		cell += step_cell * cross_edge;
+		next += advance * cross_edge;
+		if (any(lessThan(cell, vec2(0.0))) || any(greaterThanEqual(cell, grid_dimensions))) {
+			break;
+		}
+		vec4 target = texture(fog_map, (cell + vec2(0.5)) / grid_dimensions);
+		if (target.b < 0.5) {
+			continue;
+		}
+		vec3 plane = support_plane(target.g);
+		float drop = (point.y - plane.z - dot(plane.xy, point.xz - cell)) / (1.0 + dot(plane.xy, ray));
+		if (drop > 0.0 && drop >= entry && drop <= min(relief_depth_limit, min(next.x, next.y))) {
+			vec2 landing = point.xz + ray * drop - relief_focus.xz;
+			float local = 1.0 - smoothstep(relief_distance_squared.x, relief_distance_squared.y, dot(landing, landing));
+			return upper * local * smoothstep(relief_depth_feather.x, relief_depth_feather.y, drop) * relief_max_coverage;
+		}
+	}
+	return 0.0;
+}
+
+float ordered_threshold(vec2 pixel) {
+	vec2 low = mod(floor(pixel), 2.0);
+	vec2 high = mod(floor(pixel * 0.5), 2.0);
+	float first = mod(2.0 * low.x + 3.0 * low.y, 4.0);
+	float second = mod(2.0 * high.x + 3.0 * high.y, 4.0);
+	return (first * 4.0 + second + 0.5) / 16.0;
+}
+
 void fragment() {
 	vec2 square = fract(terrain_point.xz);
 	vec2 sample_at = (floor(terrain_point.xz) + vec2(0.5)) / grid_dimensions;
-	float fog_level = texture(fog_map, sample_at).r;
+	vec4 terrain_view = texture(fog_map, sample_at);
+	float fog_level = terrain_view.r;
 	float material_id = floor(COLOR.a * 32.0 + 0.5);
 	float surface = mod(material_id, 8.0);
 	bool terrace = material_id >= 16.0;
@@ -26,6 +105,13 @@ void fragment() {
 	// The HP texture hides a removed face immediately while dirty chunks rebuild.
 	if (damage > 0.998) {
 		discard;
+	}
+	if (relief_focus.w > 0.5 && (is_soil || surface == 6.0)) {
+		float coverage = foreground_coverage(terrain_point, INV_VIEW_MATRIX[2].xyz, terrain_view.g);
+		// Keep the lower wall opaque, with stipple only at the edge of the cut.
+		if (coverage > 0.0 && coverage > ordered_threshold(FRAGCOORD.xy)) {
+			discard;
+		}
 	}
 	vec3 fog_color = vec3(0.026, 0.043, 0.055);
 	vec3 shaded = fog_color;
@@ -40,7 +126,7 @@ void fragment() {
 		float side_x = abs(normal.x) > 0.5 ? square.y : square.x;
 		float layer = fract(terrain_point.y * 3.25 + (side_x - 0.5) * 0.13);
 		if (is_soil) {
-			float base = top ? 0.98 : 0.73 + 0.22 * smoothstep(0.09, 0.57, layer);
+			float base = top ? 0.98 : 0.82 + 0.08 * smoothstep(0.09, 0.57, layer);
 			float lip = top ? smoothstep(0.015, 0.05, edge) : 1.0;
 			vec2 cut = top ? square : vec2(side_x, fract(terrain_point.y * 0.77));
 			float fracture = abs(cut.x + cut.y * 0.25 - 0.62 + sin(cut.y * 23.0) * 0.058);
@@ -69,7 +155,7 @@ void fragment() {
 			float cut_facet = smoothstep(0.12, 0.16, cut_line) * (1.0 - smoothstep(0.48, 0.52, cut_line));
 			float vein = abs(fract(rock.y * 2.4 - rock.x * 0.82) - 0.5);
 			float mineral = (1.0 - smoothstep(0.015, 0.066, vein)) * cut_facet;
-			finish *= top ? 0.82 + 0.28 * cut_facet + 0.17 * mineral : 0.77 + 0.19 * layer + 0.18 * mineral;
+			finish *= top ? 0.82 + 0.28 * cut_facet + 0.17 * mineral : 0.82 + 0.08 * layer + 0.09 * mineral;
 		} else if (surface == 1.0 && top) {
 			vec2 downhill = normalize(normal.xz);
 			vec2 around = square - 0.5;
@@ -82,7 +168,7 @@ void fragment() {
 			float crest = 1.0 - smoothstep(0.016, 0.062, ripples);
 			tint = mix(tint * 0.94, tint * vec3(1.05, 1.16, 1.18), crest);
 		} else if (!top) {
-			finish *= 0.69 + 0.21 * smoothstep(0.14, 0.50, layer);
+			finish *= 0.75 + 0.10 * smoothstep(0.14, 0.50, layer);
 		} else {
 			// Broad moss patches continue across excavated and natural ground.
 			float sweep = 1.0 - abs(fract(dot(terrain_point.xz, vec2(0.19, 0.27))) * 2.0 - 1.0);
@@ -104,5 +190,5 @@ void fragment() {
 		}
 		shaded = tint * light * finish;
 	}
-	ALBEDO = mix(fog_color, shaded, fog_level * (0.35 + 0.65 * fog_level));
+	ALBEDO = mix(fog_color, shaded, fog_level * (0.51 + 0.49 * fog_level));
 }

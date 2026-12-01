@@ -1,6 +1,7 @@
 extends Node3D
 
 signal shot_fired(origin: Vector3, impact: Vector3)
+signal player_shot_resolved(shot: Dictionary)
 signal player_soil_hit(cell: Vector2i, destroyed: bool)
 
 const Rules := preload("res://scripts/combat/combat_rules.gd")
@@ -11,6 +12,10 @@ const Growth := preload("res://scripts/progression/progression.gd")
 const Content := preload("res://scripts/progression/progression_content.gd")
 const SaveState := preload("res://scripts/combat/combat_snapshot.gd")
 const AlertQueue := preload("res://scripts/combat/alerts.gd")
+const Art := preload("res://scripts/core/art.gd")
+const MUZZLE_CLEARANCE := 0.012
+const AIM_INSET := 0.008
+const PLAYER_HIT_PADDING := 0.075
 
 var world
 var run_ref: Dictionary
@@ -26,6 +31,7 @@ var jobs: Array[Dictionary] = []
 var fallback_weapons: Dictionary = {}
 var options: Dictionary = {}
 var profile_timing: bool = false
+var largest_player_hit_radius := PLAYER_HIT_PADDING
 var metrics: Dictionary = {"demon_vs_enemy_hits": 0, "enemy_vs_demon_hits": 0, "demon_hit_player_or_building": 0}
 
 
@@ -38,6 +44,8 @@ func setup(field: Node3D, run: Dictionary) -> void:
 		run["combat_drops"] = []
 	if not run.has("gold"):
 		run["gold"] = 0
+	for definition: Dictionary in Rules.ENEMIES.values():
+		largest_player_hit_radius = maxf(largest_player_hit_radius, float(definition["radius"]) + PLAYER_HIT_PADDING)
 	visuals = Visuals.new()
 	visuals.name = "CombatVisuals"
 	add_child(visuals)
@@ -163,7 +171,7 @@ func step(run: Dictionary, input: Dictionary) -> void:
 	step_jobs(run)
 	if float(run.get("hp", 0.0)) <= 0.0:
 		return
-	step_weapon(run, bool(input.get("fire", false)), bool(input.get("reload", false)))
+	step_weapon(run, input)
 	mark = record_phase("weapons_us", mark)
 	structures.step(run)
 	mark = record_phase("structures_us", mark)
@@ -316,14 +324,21 @@ func body_touches_cell(point: Vector3, radius: float, center: Vector3) -> bool:
 	return direction.length_squared() < radius * radius
 
 
-func weapon_data(run: Dictionary) -> Dictionary:
+func weapon_record(run: Dictionary) -> Dictionary:
 	var number := String.num_int64(int(run.get("weapon_slot", 1)))
-	var record: Dictionary = run.get("items", {}).get(run.get("equipped", {}).get(number, ""), {})
+	return run.get("items", {}).get(run.get("equipped", {}).get(number, ""), {})
+
+
+func equipped_weapon_id(run: Dictionary, record: Dictionary) -> String:
 	var id := String(record.get("content_id", run.get("weapon", "weapon.pistol")))
 	if id == "pistol" or id == "smg":
 		id = "weapon." + id
-	if not Rules.WEAPONS.has(id):
-		id = "weapon.pistol"
+	return id if Rules.WEAPONS.has(id) else "weapon.pistol"
+
+
+func weapon_data(run: Dictionary) -> Dictionary:
+	var record := weapon_record(run)
+	var id := equipped_weapon_id(run, record)
 	if not record.is_empty():
 		return {"id": id, "state": record["state"]}
 	if not fallback_weapons.has(id):
@@ -332,13 +347,15 @@ func weapon_data(run: Dictionary) -> Dictionary:
 	return {"id": id, "state": fallback_weapons[id]}
 
 
-func step_weapon(run: Dictionary, fire: bool, reload: bool) -> void:
+func step_weapon(run: Dictionary, input: Dictionary) -> void:
 	var equipped := weapon_data(run)
 	var id: String = equipped["id"]
 	var state: Dictionary = equipped["state"]
 	var rule: Dictionary = Rules.WEAPONS[id]
 	var magazine := int(rule["magazine"])
 	var is_pistol := id == "weapon.pistol"
+	var fire := bool(input.get("fire", false))
+	var reload := bool(input.get("reload", false))
 	run["weapon"] = id
 	if not is_pistol:
 		var due := int(state.get("reload_until", 0))
@@ -355,34 +372,114 @@ func step_weapon(run: Dictionary, fire: bool, reload: bool) -> void:
 			state["reload_until"] = tick + roundi(float(rule["reload_ticks"]) * multiplier)
 	if not fire or tick < int(state.get("shot_until", 0)) or int(state.get("reload_until", 0)) > 0 or (not is_pistol and int(state["ammo"]) <= 0):
 		return
-	var from := player_point(run) + Vector3.UP * 0.46
-	var aim := aim_point(run)
-	var cell: Vector2i = world.cell_at(aim)
-	if not world.inside(cell):
+	var legacy := not input.has("aim_world")
+	var target := aim_point(run) if legacy else Rules.read_position(input["aim_world"], Vector3.INF)
+	var mining := bool(input.get("aim_mining", false))
+	if legacy:
+		if not target.is_finite() or not world.inside(world.cell_at(target)):
+			return
+		mining = world.cell_kind(world.cell_at(target)) == "soil"
+		if not mining:
+			target.y += Art.PLAYER_BORE_HEIGHT
+	var shot := player_shot_path(run, target, id, float(input.get("aim_yaw", 0.0)), mining, legacy)
+	if shot.is_empty() or (legacy and shot["near_pivot"]):
 		return
-	if world.cell_kind(cell) == "soil":
-		var floor: Vector3 = world.center(cell)
-		aim.y = clampf(aim.y, floor.y + 0.21, floor.y + 0.49)
-	else:
-		aim.y += 0.46
-	var direction := aim - from
-	if direction.length_squared() < 0.0001:
-		return
-	var to := from + direction.normalized() * float(rule["range"])
+	shot["tick"] = tick
+	shot["input_usec"] = int(input.get("input_usec", 0))
+	shot["accepted_usec"] = Time.get_ticks_usec()
+	shot["physics_frame"] = Engine.get_physics_frames()
+	shot["process_frame"] = Engine.get_process_frames()
 	state["shot_until"] = tick + int(rule["cooldown_ticks"])
 	if not is_pistol:
 		state["ammo"] = int(state["ammo"]) - 1
-	fire_ray(from, to, rule, run)
+	fire_ray(shot, rule, run)
 
 
-func fire_ray(from: Vector3, to: Vector3, rule: Dictionary, run: Dictionary) -> void:
-	var terrain: Dictionary = world.trace_ray(from, to)
+func pick_fire_target(ray_origin: Vector3, ray_direction: Vector3, max_distance: float, terrain_hit: Vector3) -> Vector3:
+	var direction := ray_direction.normalized()
+	var distance := max_distance
+	if terrain_hit.is_finite():
+		distance = minf(distance, (terrain_hit - ray_origin).dot(direction))
+	if distance <= 0.0 or direction.is_zero_approx():
+		return Vector3.INF
+	var end := ray_origin + direction * distance
+	var candidates: Array
+	if terrain_hit.is_finite():
+		# Every sphere intersecting the ray is within its horizontal half-span plus the largest radius.
+		var extent := Rules.planar_distance(ray_origin, end) * 0.5 + largest_player_hit_radius + AIM_INSET
+		candidates = forces.nearby(ray_origin.lerp(end, 0.5), extent)
+	else:
+		candidates = forces.units.values()
+	var nearest := 1.0
+	var target := Vector3.INF
+	for unit: Dictionary in candidates:
+		if not world.is_cell_visible(unit["cell"]) or not forces.targetable(unit):
+			continue
+		var center: Vector3 = forces.aim_position(unit)
+		var radius := float(Rules.ENEMIES[unit["kind"]]["radius"]) + PLAYER_HIT_PADDING
+		var entry := Rules.body_contact(ray_origin, end, center, radius)
+		if entry < nearest:
+			nearest = entry
+			# Inset within the same screen ray to avoid a rounding miss on the sphere surface.
+			var inner := Rules.closest_segment_parameter(ray_origin, end, center)
+			target = ray_origin.lerp(end, entry + minf(AIM_INSET / distance, maxf(0.0, inner - entry)))
+	return target
+
+
+func preview_player_shot(run: Dictionary, target: Vector3, yaw: float = 0.0, mining: bool = false) -> Dictionary:
+	return player_shot_path(run, target, equipped_weapon_id(run, weapon_record(run)), yaw, mining)
+
+
+func player_shot_path(run: Dictionary, picked: Vector3, weapon: String, yaw: float, mining: bool, legacy: bool = false) -> Dictionary:
+	if not picked.is_finite():
+		return {}
+	var target := picked
+	var cell: Vector2i = world.cell_at(target)
+	var soil_pick: bool = mining and world.cell_kind(cell) == "soil"
+	if soil_pick:
+		var floor: float = world.center(cell).y if legacy else world.height_at(target)
+		target.y = clampf(target.y, floor + 0.21, floor + 0.49)
+	var pivot := player_point(run) + Vector3.UP * Art.PLAYER_BORE_HEIGHT
+	var aim := target - pivot
+	var distance := aim.length()
+	var near_pivot := distance < 0.01
+	var direction := Vector3(-sin(yaw), 0.0, -cos(yaw)) if near_pivot else aim / distance
+	var travel := minf(Art.weapon_muzzle_length(weapon), maxf(0.0, distance - MUZZLE_CLEARANCE))
+	# Floor-space aim commands from existing replays retain their original starting point.
+	if legacy:
+		travel = 0.0
+	# Resolve solids between the player and the authored barrel tip before tracing from the muzzle.
+	var guard: Dictionary = world.trace_ray(pivot, pivot + direction * travel) if travel > 0.0 else {}
+	var muzzle_blocked := not guard.is_empty()
+	if muzzle_blocked:
+		travel = maxf(0.0, travel * float(guard["fraction"]) - MUZZLE_CLEARANCE)
+	var origin := pivot + direction * travel
+	# Measure the maximum reach from the original pivot to retain the configured firing boundary.
+	var end := pivot + direction * float(Rules.WEAPONS[weapon]["range"])
+	var terrain: Dictionary = guard if muzzle_blocked else world.trace_ray(origin, end)
+	var impact: Vector3 = terrain.get("position", end)
+	if muzzle_blocked:
+		terrain["fraction"] = origin.distance_to(impact) / origin.distance_to(end)
+	var aligned_soil: bool = soil_pick and terrain.get("cell") == cell
+	var blocked := muzzle_blocked or (not terrain.is_empty() and not aligned_soil and direction.dot(target - impact) > MUZZLE_CLEARANCE)
+	return {
+		"weapon": weapon, "target": target, "pivot": pivot, "origin": origin, "direction": direction,
+		"end": end, "impact": impact, "travel": travel, "near_pivot": near_pivot, "terrain": terrain,
+		"kind": terrain.get("kind", "miss"), "blocked": blocked, "muzzle_blocked": muzzle_blocked,
+	}
+
+
+func fire_ray(shot: Dictionary, rule: Dictionary, run: Dictionary) -> void:
+	var from: Vector3 = shot["origin"]
+	var to: Vector3 = shot["end"]
+	var pivot: Vector3 = shot["pivot"]
+	var terrain: Dictionary = shot["terrain"]
 	var fraction := float(terrain.get("fraction", 1.0))
 	var target := ""
-	for unit: Dictionary in forces.nearby(from, float(rule["range"]) + 0.55):
+	for unit: Dictionary in forces.nearby(pivot, float(rule["range"]) + 0.55):
 		if bool(unit["sleeping"]):
 			continue
-		var radius := float(Rules.ENEMIES[unit["kind"]]["radius"]) + 0.075
+		var radius := float(Rules.ENEMIES[unit["kind"]]["radius"]) + PLAYER_HIT_PADDING
 		var touch := Rules.body_contact(from, to, forces.aim_position(unit), radius)
 		if touch < fraction:
 			fraction = touch
@@ -394,16 +491,27 @@ func fire_ray(from: Vector3, to: Vector3, rule: Dictionary, run: Dictionary) -> 
 			target = "camp"
 	var impact := from.lerp(to, fraction)
 	if target == "camp":
-		forces.damage_camp(float(rule["damage"]), from, run)
+		forces.damage_camp(float(rule["damage"]), pivot, run)
+		shot["kind"] = "camp"
 	elif not target.is_empty():
-		forces.damage_enemy(target, float(rule["damage"]), "player", from, run)
+		var unit: Dictionary = forces.units[target]
+		shot["hit_visible"] = world.is_cell_visible(unit["cell"])
+		forces.damage_enemy(target, float(rule["damage"]), "player", pivot, run)
+		shot["kind"] = "enemy"
+		shot["killed"] = not forces.units.has(target)
 	elif terrain.get("kind") == "soil":
 		var cell: Vector2i = terrain["cell"]
-		var soil := float(rule["soil"]) + level(run, "mining") + structures.mining_support(cell, from)
-		damage_soil(cell, soil, "player", run, impact.lerp(from, 0.006))
-	elif not terrain.is_empty():
-		visuals.pulse(impact, 0.12, Color("c1a082"), tick, 9)
-	visuals.shot(from, impact, tick)
+		var soil := float(rule["soil"]) + level(run, "mining") + structures.mining_support(cell, pivot)
+		var result := damage_soil(cell, soil, "player", run, impact.lerp(from, 0.006))
+		shot["soil_damaged"] = result.get("ok", false)
+		shot["soil_destroyed"] = result.get("destroyed", false)
+	shot["impact"] = impact
+	shot["hit_id"] = target
+	shot["blocked"] = shot["blocked"] and target.is_empty()
+	shot["impact_usec"] = Time.get_ticks_usec()
+	visuals.shot(shot)
+	shot["visuals_usec"] = Time.get_ticks_usec()
+	player_shot_resolved.emit(shot)
 	shot_fired.emit(from, impact)
 
 
@@ -412,7 +520,7 @@ func soil_shot_preview(cell: Vector2i, run: Dictionary) -> Dictionary:
 		return {}
 	var weapon := weapon_data(run)
 	var hp: float = world.soil_hp(cell)
-	var damage := float(Rules.WEAPONS[weapon["id"]]["soil"]) + level(run, "mining") + structures.mining_support(cell, player_point(run) + Vector3.UP * 0.46)
+	var damage := float(Rules.WEAPONS[weapon["id"]]["soil"]) + level(run, "mining") + structures.mining_support(cell, player_point(run) + Vector3.UP * Art.PLAYER_BORE_HEIGHT)
 	return {"hp": hp, "damage": damage, "shots": ceili(hp / damage)}
 
 

@@ -16,11 +16,21 @@ var surveyed_revision:=-1
 var surveyed_visibility:=-1
 var surveyed_cell:=Vector2i(-1,-1)
 var surveyed_basis:=Basis()
+var feel_enabled := false
+var feel_output: FileAccess
+var feel_elapsed := 0.0
+var shot_draw_pending: Array[int] = []
 
 func setup(game:Node,path:String) -> void:
 	host=game
 	destination=path
 	compact="--measure-load" in OS.get_cmdline_user_args()
+	if not compact and host.qa_profile and destination.is_absolute_path() and "--feel-observation" in OS.get_cmdline_user_args():
+		feel_output = FileAccess.open(destination + ".feel.jsonl", FileAccess.WRITE)
+		feel_enabled = feel_output != null
+		if feel_enabled:
+			RenderingServer.frame_post_draw.connect(record_shot_draw)
+			record_feel("observation_started", {"display_refresh":DisplayServer.screen_get_refresh_rate(), "fps_cap":Engine.max_fps})
 	if not compact and host.qa_profile and destination.is_absolute_path():
 		var expected:=destination+".compact"
 		if ("--observation-compact-flag="+expected) in OS.get_cmdline_user_args():
@@ -29,6 +39,20 @@ func setup(game:Node,path:String) -> void:
 
 func _process(delta:float) -> void:
 	if not host: return
+	if feel_enabled:
+		feel_elapsed += delta
+		if feel_elapsed >= 1.0 / 30.0 and host.phase == "FIELD" and is_instance_valid(host.actor):
+			feel_elapsed = 0.0
+			var point: Vector3 = host.aim
+			record_feel("trajectory", {
+				"player":host.run.player, "rendered":host.coords(host.actor.position),
+				"camera":host.coords(host.camera.position), "lead":host.coords(host.camera_lead),
+				"mouse":[host.aim_mouse.x, host.aim_mouse.y] if host.aim_mouse.is_finite() else [],
+				"aim":host.coords(point), "aim_available":host.aim_available,
+				"cursor":host.coords(host.cursor.position) if host.cursor.visible else [],
+				"obstructed":host.shot_preview.get("blocked", false),
+				"backpack":host.hud.panels.visible, "paused":host.paused_sim
+			})
 	elapsed+=delta
 	if elapsed>=.25 and not compact_flag.is_empty():
 		compact=FileAccess.file_exists(compact_flag)
@@ -111,8 +135,34 @@ func _process(delta:float) -> void:
 			"combat":r.get("combat_status",{}),"equipped":r.equipped,"items":r.items,
 			"stats":r.stats,"guide":host.profile.get(host.Guide.PROFILE_KEY,{}),"objective":host.objective_text(),
 			"selected":[host.selected.x,host.selected.y],"panel":host.hud.panels.visible})
+		if feel_enabled:
+			state.feel={"camera":host.coords(host.camera.position), "camera_lead":host.coords(host.camera_lead),
+				"aim":host.coords(host.aim), "rendered_player":host.coords(host.actor.position),
+				"cursor":host.coords(host.cursor.position) if host.cursor.visible else [],
+				"aim_available":host.aim_available, "obstructed":host.shot_preview.get("blocked", false)}
 	writer=WorkerThreadPool.add_task(write_sample.bind(destination,JSON.stringify(state)),false,"Write isolated QA observation")
 	if host.capture: host.capture.last_observer+=Time.get_ticks_usec()-started
+
+func record_feel(event: String, data: Dictionary = {}) -> void:
+	if not feel_enabled:
+		return
+	feel_output.store_line(JSON.stringify({"event":event, "us":Time.get_ticks_usec(),
+		"tick":host.run.get("tick", 0), "rule_frame":Engine.get_physics_frames(),
+		"render_frame":Engine.get_process_frames(), "data":data}))
+
+func record_shot(shot: Dictionary) -> void:
+	var event := shot.duplicate()
+	for key in event:
+		if event[key] is Vector3:
+			event[key] = host.coords(event[key])
+	record_feel("shot", event)
+	shot_draw_pending.append(int(shot.get("accepted_usec", 0)))
+
+func record_shot_draw() -> void:
+	if shot_draw_pending.is_empty():
+		return
+	record_feel("post_draw", {"accepted_usec":shot_draw_pending})
+	shot_draw_pending.clear()
 
 # Parallel camera rays through a fixed world point cross the same terrain column as the
 # orthographic camera follows the player. Dynamic occupancy is still queried at publication.

@@ -4,9 +4,11 @@ const Art := preload("res://scripts/core/art.gd")
 const VOICE_COUNT := 4
 const PICKUP_WARM_COUNT := 12
 const PICKUP_POOL_SIZE := 48
-const SOUND_SPACING := {"hurt": 9, "shot": 5, "soil": 10, "soil_break": 10, "wall": 16, "breach": 10, "kill": 15}
-const SOUND_LEVEL := {"hurt": -11.0, "shot": -16.0, "soil": -20.0, "soil_break": -14.0,
-	"wall": -17.0, "breach": -13.0, "kill": -16.0, "pickup": -16.0, "build": -17.0}
+const SOUND_SPACING := {"hurt": 9, "pistol_shot": 1, "smg_shot": 1, "soil": 10, "soil_break": 10,
+	"wall": 16, "breach": 10, "rock": 12, "ground": 12, "body_hit": 8, "kill": 15}
+const SOUND_LEVEL := {"hurt": -11.0, "pistol_shot": -14.0, "smg_shot": -16.0, "soil": -20.0, "soil_break": -14.0,
+	"wall": -17.0, "breach": -13.0, "rock": -20.0, "ground": -23.0, "body_hit": -20.0,
+	"kill": -16.0, "pickup": -16.0, "build": -17.0}
 
 var host: Node
 var markers: Dictionary = {}
@@ -14,10 +16,14 @@ var marker_pool: Array[MeshInstance3D] = []
 var marker_meshes: Dictionary = {}
 var sounds: Dictionary = {}
 var voices: Array[AudioStreamPlayer] = []
+var weapon_voice: AudioStreamPlayer
 var sound_ready_at: Dictionary = {}
 var next_voice := 0
 var sfx_gain := 1.0
 var marker_visibility := -1
+var recoil_weapon := ""
+var recoil_remaining := 0.0
+var recoil_duration := 0.0
 
 
 static func make_tone(hz: float, length: float, fall: float, grain: float) -> AudioStreamWAV:
@@ -48,11 +54,15 @@ static func sound_bank() -> Dictionary:
 	var confirm := make_tone(560.0, 0.077, -0.19, 0.14)
 	return {
 		"hurt": make_tone(178.0, 0.12, 0.47, 0.32),
-		"shot": make_tone(240.0, 0.078, 0.76, 0.74),
+		"pistol_shot": make_tone(188.0, 0.111, 0.73, 0.67),
+		"smg_shot": make_tone(360.0, 0.066, 0.51, 0.82),
 		"soil": make_tone(322.0, 0.091, 0.53, 0.74),
 		"soil_break": make_tone(152.0, 0.21, 0.32, 0.83),
 		"wall": make_tone(440.0, 0.097, 0.43, 0.31),
 		"breach": make_tone(105.0, 0.20, 0.28, 0.83),
+		"rock": make_tone(653.0, 0.084, 0.56, 0.44),
+		"ground": make_tone(204.0, 0.065, 0.63, 0.88),
+		"body_hit": make_tone(273.0, 0.070, 0.69, 0.55),
 		"kill": make_tone(410.0, 0.115, 0.17, 0.42),
 		"pickup": make_tone(710.0, 0.14, -0.46, 0.047),
 		"build": make_tone(292.0, 0.135, -0.51, 0.25),
@@ -78,8 +88,11 @@ func setup(game: Node) -> void:
 		var voice := AudioStreamPlayer.new()
 		add_child(voice)
 		voices.append(voice)
+	weapon_voice = AudioStreamPlayer.new()
+	add_child(weapon_voice)
 	sounds = game.tones
 	game.combat.visuals.sound_requested.connect(sound)
+	game.combat.player_shot_resolved.connect(shot)
 	apply_options()
 
 
@@ -88,18 +101,22 @@ func apply_options() -> void:
 	if sfx_gain <= 0.0:
 		for voice in voices:
 			voice.stop()
+		weapon_voice.stop()
 
 
-func sound(id: String) -> void:
+func sound(id: String) -> bool:
 	var tick := int(host.run.tick)
 	if sfx_gain <= 0.0 or not sounds.has(id) or tick < int(sound_ready_at.get(id, -1)):
-		return
+		return false
 	sound_ready_at[id] = tick + int(SOUND_SPACING.get(id, 9))
-	var voice := voices[next_voice]
-	next_voice = (next_voice + 1) % VOICE_COUNT
+	var voice := weapon_voice
+	if id != "pistol_shot" and id != "smg_shot":
+		voice = voices[next_voice]
+		next_voice = (next_voice + 1) % VOICE_COUNT
 	voice.stream = sounds[id]
 	voice.volume_db = float(SOUND_LEVEL.get(id, -24.0)) + linear_to_db(sfx_gain)
 	voice.play()
+	return true
 
 
 func _exit_tree() -> void:
@@ -107,6 +124,9 @@ func _exit_tree() -> void:
 		if is_instance_valid(voice):
 			voice.stop()
 			voice.stream = null
+	if is_instance_valid(weapon_voice):
+		weapon_voice.stop()
+		weapon_voice.stream = null
 
 
 func hurt() -> void:
@@ -117,13 +137,28 @@ func camera_offset() -> Vector3:
 	return Vector3.ZERO
 
 
-func shot(origin: Vector3, end: Vector3) -> void:
-	Art.pitch_weapon(host.actor, end - origin)
-	sound("shot")
+func shot(event: Dictionary) -> void:
+	var id: String = event["weapon"]
+	var smg := id == "weapon.smg"
+	if not recoil_weapon.is_empty() and recoil_weapon != id:
+		Art.recoil_weapon(host.actor, recoil_weapon, 0.0)
+	recoil_weapon = id
+	recoil_duration = 0.075 if smg else 0.120
+	recoil_remaining = recoil_duration
+	Art.pose_weapon(host.actor, event["direction"], event["travel"])
+	Art.recoil_weapon(host.actor, id, 1.0)
+	event["recoil_usec"] = Time.get_ticks_usec()
+	event["audio_usec"] = Time.get_ticks_usec() if sound("smg_shot" if smg else "pistol_shot") else 0
 
 
-func _process(_delta: float) -> void:
-	if not is_instance_valid(host) or host.phase != "FIELD" or host.world.visibility_revision == marker_visibility:
+func _process(delta: float) -> void:
+	if not is_instance_valid(host) or host.phase != "FIELD":
+		return
+	if recoil_remaining > 0.0:
+		recoil_remaining = maxf(0.0, recoil_remaining - delta)
+		var return_fraction := recoil_remaining / recoil_duration
+		Art.recoil_weapon(host.actor, recoil_weapon, return_fraction * return_fraction)
+	if host.world.visibility_revision == marker_visibility:
 		return
 	marker_visibility = host.world.visibility_revision
 	for marker: MeshInstance3D in markers.values():

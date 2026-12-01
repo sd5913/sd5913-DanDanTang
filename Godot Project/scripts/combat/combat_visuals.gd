@@ -18,6 +18,8 @@ const MAX_TEXT := 18
 const MAX_FX_SIZE := 0.38
 const PROJECTILE_LIMIT := Rules.LIVING_LIMIT * 4
 const FALL_LIMIT := Rules.LIVING_LIMIT * 2
+const PLAYER_REACTION_TICKS := 8
+const FLASH_LENGTH := 0.15
 const BOLT_TINT := Color("fb7772")
 const BLAST_TINT := Color("f4ba66")
 const SLEEP_TINT := Color("aa9f8a")
@@ -44,6 +46,7 @@ class EnemyAppearance:
 	var raised_windup: bool
 	var origins := PackedVector3Array()
 	var colors := PackedColorArray()
+	var reactions := PackedFloat32Array()
 	var count := 0
 	var previous_count := 0
 
@@ -97,6 +100,7 @@ var fall_angles := PackedFloat32Array()
 var fall_count := 0
 var fall_tint := Color.WHITE
 var last_kill_tone := -100
+var player_reactions: Dictionary = {}
 var state_mesh: MultiMeshInstance3D
 var last_tick := -1
 var last_visibility := -1
@@ -135,6 +139,7 @@ func setup(owner) -> void:
 		appearance.raised_windup = role not in ["boss", "demon"]
 		appearance.colors.resize(Rules.LIVING_LIMIT)
 		appearance.origins.resize(Rules.LIVING_LIMIT)
+		appearance.reactions.resize(Rules.LIVING_LIMIT)
 		enemy_appearances[role] = appearance
 		appearance_list.append(appearance)
 	state_mesh = make_batch(ring)
@@ -419,6 +424,9 @@ func render_living() -> void:
 	for appearance: EnemyAppearance in appearance_list:
 		appearance.count = 0
 	var tick: int = game.tick
+	for id: String in player_reactions.keys():
+		if int(player_reactions[id]) <= tick:
+			player_reactions.erase(id)
 	var low_flash: bool = game.reduce_flash()
 	var lookout_active := not structures.lookout_fields.is_empty()
 	var world_width := world.width
@@ -440,9 +448,16 @@ func render_living() -> void:
 				tint = sleeping_windup_tint if unit["sleeping"] else appearance.windup_tint
 		var index := appearance.count
 		var origin := point + offset
-		if index >= appearance.previous_count or appearance.origins[index] != origin:
-			appearance.mesh.set_instance_transform(index, Transform3D(appearance.basis, origin))
+		var reaction := 0.0
+		if not player_reactions.is_empty():
+			reaction = maxf(0.0, float(int(player_reactions.get(unit["id"], tick)) - tick) / PLAYER_REACTION_TICKS)
+		if index >= appearance.previous_count or appearance.origins[index] != origin or appearance.reactions[index] != reaction:
+			var basis := appearance.basis
+			if reaction > 0.0:
+				basis = basis.scaled(Vector3(1.0 + reaction * 0.10, 1.0 - reaction * 0.14, 1.0 + reaction * 0.10))
+			appearance.mesh.set_instance_transform(index, Transform3D(basis, origin))
 			appearance.origins[index] = origin
+			appearance.reactions[index] = reaction
 		if index >= appearance.previous_count or appearance.colors[index] != tint:
 			appearance.mesh.set_instance_color(index, tint)
 			appearance.colors[index] = tint
@@ -747,7 +762,7 @@ func rubble_model() -> ArrayMesh:
 
 func flash_model() -> ArrayMesh:
 	var model := Art.Geometry.new()
-	model.tube(Vector3.ZERO, Vector3(0, 0, -0.15), 0.063, Color("ffe3a7"), 4, 0.09)
+	model.tube(Vector3.ZERO, Vector3(0, 0, -FLASH_LENGTH), 0.063, Color("ffe3a7"), 4, 0.09)
 	model.tube(Vector3(0, 0, 0.014), Vector3(0, 0, -0.029), 0.036, Color("f0a74d"), 4)
 	return model.mesh()
 
@@ -761,9 +776,35 @@ func fall_model() -> ArrayMesh:
 	return model.mesh()
 
 
-func shot(from: Vector3, to: Vector3, tick: int) -> void:
-	muzzle_flash(from, to, tick, 0.15)
-	tracer(from, to, Color("ffe2a4"), tick, 6)
+func shot(event: Dictionary) -> void:
+	var from: Vector3 = event["origin"]
+	var impact: Vector3 = event["impact"]
+	var tick: int = event["tick"]
+	var smg: bool = event["weapon"] == "weapon.smg"
+	event["flash_queued"] = muzzle_flash(from, impact, tick, 0.66 if smg else 1.0, 4 if smg else 6)
+	event["tracer_queued"] = tracer(from, impact, Color("fff4c9") if smg else Color("ffc97b"), tick, 5 if smg else 7, 0.019 if smg else 0.031)
+	if event["kind"] == "enemy":
+		if event.get("hit_visible", false) and not event.get("killed", false):
+			player_reactions[event["hit_id"]] = tick + PLAYER_REACTION_TICKS
+			sound_requested.emit("body_hit")
+		return
+	var contact := impact.move_toward(from, 0.006)
+	if not field_visible(contact):
+		return
+	match event["kind"]:
+		"soil":
+			if not event.get("soil_damaged", false):
+				sound_requested.emit("soil")
+				scuff(contact, tick, 0.23, 9, Color.WHITE)
+		"rock":
+			sound_requested.emit("rock")
+			scuff(contact, tick, 0.20, 10, Color("c0c8cd"))
+		"building", "camp":
+			sound_requested.emit("wall")
+			scuff(contact, tick, 0.22, 10, Color("c9c7b3"))
+		"ground", "water":
+			sound_requested.emit("ground")
+			pulse(contact, 0.11, Color("c1a082"), tick, 8)
 
 
 func tower_shot(id: String, from: Vector3, to: Vector3, tick: int) -> void:
@@ -776,17 +817,20 @@ func tower_shot(id: String, from: Vector3, to: Vector3, tick: int) -> void:
 	tracer(from, to, Color(1.0, 0.67, 0.22), tick, 9)
 
 
-func muzzle_flash(from: Vector3, to: Vector3, tick: int, depth := 0.0) -> void:
+func muzzle_flash(from: Vector3, to: Vector3, tick: int, size := 1.0, duration := 6) -> bool:
 	var heading := to - from
-	if effects.size() >= SCUFF_LIMIT or game.reduce_flash() or heading.length_squared() < 0.001 or not field_visible(from):
-		return
-	var direction := heading.normalized()
-	var point := from + direction * minf(depth, heading.length() * 0.6)
+	var distance := heading.length()
+	if effects.size() >= SCUFF_LIMIT or game.reduce_flash() or distance < 0.004 or not field_visible(from):
+		return false
+	var direction := heading / distance
 	var up := Vector3.BACK if absf(direction.y) > 0.94 else Vector3.UP
+	var depth := minf(size, distance / FLASH_LENGTH)
+	var width := minf(size, maxf(0.25, depth))
 	var node := take_effect(flash, Color.WHITE, true)
-	node.transform = Transform3D(Basis.looking_at(direction, up), point)
-	effects.append({"node": node, "until": tick + 6})
+	node.transform = Transform3D(Basis.looking_at(direction, up).scaled_local(Vector3(width, width, depth)), from)
+	effects.append({"node": node, "until": tick + duration})
 	record_first_render("first_visible_flash_tick")
+	return true
 
 
 func soil_feedback(cell: Vector2i, point: Vector3, tick: int, destroyed: bool) -> void:
@@ -871,18 +915,19 @@ func render_falls() -> void:
 		record_first_render("first_visible_fall_tick")
 
 
-func tracer(from: Vector3, to: Vector3, color: Color, tick: int, duration: int, width: float = 0.026) -> void:
+func tracer(from: Vector3, to: Vector3, color: Color, tick: int, duration: int, width: float = 0.026) -> bool:
 	if from.distance_squared_to(to) < 0.00001 or effects.size() >= MAX_FX or (game.reduce_flash() and duration <= 10):
-		return
+		return false
 	var visible := visible_span(from, to)
 	if visible.size() < 2:
-		return
+		return false
 	if visible[0].distance_squared_to(visible[1]) < 0.00001:
-		return
+		return false
 	var node := take_effect(box, color)
 	place_tracer(node, visible[0], visible[1], width)
 	effects.append({"node": node, "until": tick + duration, "line_from": from, "line_to": to, "width": width})
 	record_first_render("first_visible_tracer_tick")
+	return true
 
 
 func place_tracer(node: MeshInstance3D, from: Vector3, to: Vector3, width: float) -> void:

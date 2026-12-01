@@ -6,6 +6,9 @@ const CANVAS := Color("#548b82")
 const CREAM := Color("#d8d1ad")
 const AMBER := Color("#e7ad53")
 const LEATHER := Color("#80604a")
+const PLAYER_BORE_HEIGHT := 0.46
+const PISTOL_BORE_LENGTH := 0.181
+const SMG_BORE_LENGTH := 0.238
 
 static var baked_material: StandardMaterial3D
 
@@ -128,22 +131,20 @@ static func explorer() -> Node3D:
 	suit.block(Vector3(0, 0.314, 0.145), Vector3(0.23, 0.28, 0.175), LEATHER, 0.17, 0.94)
 	suit.block(Vector3(0, 0.274, 0.238), Vector3(0.18, 0.145, 0.025), AMBER, 0.13)
 	for side: float in [-1.0, 1.0]:
-		suit.block(Vector3(side * 0.083, 0.12, 0), Vector3(0.097, 0.16, 0.13), INK)
-		suit.block(Vector3(side * 0.09, 0.039, -0.026), Vector3(0.112, 0.078, 0.185), STEEL, 0.12)
+		var leg := Geometry.new()
+		leg.block(Vector3(side * 0.083, 0.12, 0), Vector3(0.097, 0.16, 0.13), INK)
+		leg.block(Vector3(side * 0.09, 0.039, -0.026), Vector3(0.112, 0.078, 0.185), STEEL, 0.12)
+		var foot := mesh_model(actor, leg.mesh())
+		foot.name = "LeftFoot" if side < 0.0 else "RightFoot"
 		suit.block(Vector3(side * 0.149, 0.39, -0.044), Vector3(0.080, 0.142, 0.13), CANVAS, 0.12)
 		suit.block(Vector3(side * 0.093, 0.412, -0.151), Vector3(0.076, 0.075, 0.12), CREAM)
 	mesh_model(actor, suit.mesh())
 	var mount := Node3D.new()
 	mount.name = "WeaponMount"
-	mount.position.y = 0.46
+	mount.position.y = PLAYER_BORE_HEIGHT
 	actor.add_child(mount)
-	var pistol := mesh_model(mount, explorer_weapon(false))
-	pistol.name = "Pistol"
-	pistol.position.y = -mount.position.y
-	var smg := mesh_model(mount, explorer_weapon(true))
-	smg.name = "SMG"
-	smg.position.y = -mount.position.y
-	smg.hide()
+	add_explorer_weapon(mount, "weapon.pistol")
+	add_explorer_weapon(mount, "weapon.smg").hide()
 	explorer_shadow(actor)
 	var locator := marker(Color("#95cfb9"), 0.37)
 	var loop := locator.mesh as TorusMesh
@@ -190,29 +191,72 @@ static func explorer_beacon(actor: Node3D) -> void:
 	sign.material_override = coating
 
 
-static func explorer_weapon(smg: bool) -> ArrayMesh:
+static func weapon_muzzle_length(id: String) -> float:
+	return SMG_BORE_LENGTH if id == "weapon.smg" else PISTOL_BORE_LENGTH
+
+
+static func add_explorer_weapon(mount: Node3D, id: String) -> Node3D:
+	var smg := id == "weapon.smg"
+	var weapon := Node3D.new()
+	weapon.name = "SMG" if smg else "Pistol"
+	mount.add_child(weapon)
+	var muzzle := Marker3D.new()
+	muzzle.name = "Muzzle"
+	muzzle.position.z = -weapon_muzzle_length(id)
+	weapon.add_child(muzzle)
 	var frame := Geometry.new()
 	var receiver_length := 0.21 if smg else 0.14
-	frame.block(Vector3(0, 0.445, -0.045), Vector3(0.095, 0.09, receiver_length), INK, 0.12)
-	frame.block(Vector3(0, 0.468, -0.064), Vector3(0.087, 0.04, receiver_length), STEEL)
-	frame.block(Vector3(0, 0.373, -0.078), Vector3(0.068, 0.105 if smg else 0.071, 0.063), LEATHER)
-	frame.tube(Vector3(0, 0.46, -0.05), Vector3(0, 0.46, -0.238 if smg else -0.181), 0.031, STEEL)
-	return frame.mesh()
+	frame.block(Vector3(0, -0.015, -0.045), Vector3(0.095, 0.09, receiver_length), INK, 0.12)
+	frame.block(Vector3(0, -0.087, -0.078), Vector3(0.068, 0.105 if smg else 0.071, 0.063), LEATHER)
+	var crown := muzzle.position + Vector3.BACK * 0.018
+	frame.tube(Vector3(0, 0, -0.05), crown, 0.031, STEEL)
+	frame.tube(crown, muzzle.position, 0.036, INK)
+	mesh_model(weapon, frame.mesh())
+	var action := Geometry.new()
+	action.block(Vector3(0, 0.008, -0.064), Vector3(0.087, 0.04, receiver_length), STEEL)
+	action.block(Vector3(0, 0.031, -receiver_length * 0.51), Vector3(0.034, 0.012, 0.033), CREAM if smg else AMBER)
+	mesh_model(weapon, action.mesh()).name = "Slide"
+	return weapon
 
 
 static func set_weapon(actor: Node3D, id: String) -> void:
-	var pistol := actor.get_node("WeaponMount/Pistol") as MeshInstance3D
-	var smg := actor.get_node("WeaponMount/SMG") as MeshInstance3D
+	var pistol := actor.get_node("WeaponMount/Pistol") as Node3D
+	var smg := actor.get_node("WeaponMount/SMG") as Node3D
 	var use_smg := id == "weapon.smg"
 	pistol.visible = not use_smg
 	smg.visible = use_smg
 
 
-static func pitch_weapon(actor: Node3D, shot: Vector3) -> void:
-	if shot.length_squared() <= 0.0001:
+static func pose_weapon(actor: Node3D, direction: Vector3, travel: float = -1.0) -> void:
+	if direction.length_squared() <= 0.0001:
 		return
 	var mount := actor.get_node("WeaponMount") as Node3D
-	mount.rotation.x = atan2(shot.y, Vector2(shot.x, shot.z).length())
+	var planar := Vector2(direction.x, direction.z)
+	mount.rotation.x = atan2(direction.y, planar.length())
+	if planar.length_squared() > 0.000001:
+		mount.rotation.y = angle_difference(actor.rotation.y, atan2(-direction.x, -direction.z))
+	var smg := mount.get_node("SMG") as Node3D
+	var weapon := smg if smg.visible else mount.get_node("Pistol") as Node3D
+	var length := SMG_BORE_LENGTH if smg.visible else PISTOL_BORE_LENGTH
+	weapon.position.z = length - clampf(travel, 0.0, length) if travel >= 0.0 else 0.0
+
+
+static func recoil_weapon(actor: Node3D, id: String, amount: float) -> void:
+	var smg := id == "weapon.smg"
+	var slide := actor.get_node("WeaponMount/SMG/Slide" if smg else "WeaponMount/Pistol/Slide") as MeshInstance3D
+	slide.position.z = amount * (0.040 if smg else 0.064)
+
+
+static func pose_movement(actor: Node3D, planar_velocity: Vector3, elapsed: float) -> void:
+	var local := Basis(Vector3.UP, -actor.rotation.y) * planar_velocity
+	var speed := Vector2(local.x, local.z).length()
+	var effort := minf(1.0, speed / 5.0)
+	var stride := sin(elapsed * TAU * 2.4)
+	var step := Vector3(local.x, 0, local.z) / maxf(5.0, speed) * (stride * 0.064)
+	var left := actor.get_node("LeftFoot") as MeshInstance3D
+	var right := actor.get_node("RightFoot") as MeshInstance3D
+	left.position = step + Vector3.UP * (maxf(0.0, stride) * effort * 0.042)
+	right.position = -step + Vector3.UP * (maxf(0.0, -stride) * effort * 0.042)
 
 
 static func helicopter(parent: Node3D) -> Node3D:

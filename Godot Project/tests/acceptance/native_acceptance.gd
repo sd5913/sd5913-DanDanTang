@@ -689,11 +689,27 @@ func screen_targeting() -> void:
 	check(charge_target.is_finite() and game.world.cell_at(charge_target) == game.world.cell_at(camp), "explosive targeting resolves the same visible banner through the natural camera")
 	game.select_mode("fire")
 	var before: float = game.run.camp_hp
-	game.aim = target
+	game.update_aim(screen)
 	game.firing = true
 	advance(30)
 	game.firing = false
 	check(game.run.camp_hp < before, "projected target drives real pistol damage through the open lane")
+	var shot_until: int = game.combat.weapon_data(game.run).state.shot_until
+	advance(maxi(1, shot_until - int(game.run.tick)))
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.position = screen
+	press.pressed = true
+	var release := press.duplicate() as InputEventMouseButton
+	release.pressed = false
+	game._input(press)
+	game._unhandled_input(press)
+	game._input(release)
+	advance(1)
+	var first_due: int = game.combat.weapon_data(game.run).state.shot_until
+	advance(maxi(1, first_due - int(game.run.tick) + 1))
+	check(first_due > shot_until and game.combat.weapon_data(game.run).state.shot_until == first_due and game.pending_shot.is_empty(),
+		"a world click released before the next fixed step fires exactly once")
 	var observer := preload("res://scripts/core/observation.gd").new()
 	observer.setup(game, "")
 	var comparisons := 0

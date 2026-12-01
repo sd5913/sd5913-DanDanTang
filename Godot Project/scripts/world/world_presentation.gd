@@ -27,6 +27,14 @@ const TERRACE := 16
 const DESTROYED_DAMAGE_VALUE := 255
 const REBUILD_ACTUAL := 1
 const REBUILD_MEMORY := 2
+const RELIEF_VIEW_PITCH_MIN := 0.75
+const RELIEF_WALL_HEIGHT := Vector2(0.32, 0.68)
+const RELIEF_DISTANCE_SQUARED := Vector2(9.9225, 16.0)
+const RELIEF_DEPTH_FEATHER := Vector2(0.18, 0.44)
+const RELIEF_DEPTH_LIMIT := 4.6
+const RELIEF_SOURCE_RADIUS_SQUARED := 36.0
+const RELIEF_MAX_COVERAGE := 1.0
+const RELIEF_PICK_COVERAGE := 0.75
 
 class ChunkGeometry:
 	var vertices := PackedVector3Array()
@@ -70,7 +78,7 @@ class ChunkGeometry:
 var _layout: Layout
 var _kind := PackedByteArray()
 var _memory_kind := PackedByteArray()
-var _fog := PackedByteArray()
+var _view_pixels := PackedByteArray()
 var _damage := PackedByteArray()
 var _actual_damage := PackedByteArray()
 var _material := ShaderMaterial.new()
@@ -85,6 +93,7 @@ var _obstacle_fragments: Array[ChunkGeometry] = []
 var _quad_indices := PackedInt32Array()
 var _damage_dirty := false
 var _fog_dirty := false
+var _relief_focus := Vector3.INF
 var _marker_nodes: Dictionary = {}
 var _marker_cells: Dictionary = {}
 var _consumed: Dictionary = {}
@@ -101,11 +110,12 @@ func setup(layout: Layout, terrain: PackedByteArray, hp: PackedFloat64Array, exp
 		var first := quad * 4
 		for corner: int in [0, 1, 2, 0, 2, 3]:
 			_quad_indices.append(first + corner)
-	_fog.resize(Layout.SIZE)
+	_view_pixels.resize(Layout.SIZE * 4)
 	_damage.resize(Layout.SIZE)
 	_actual_damage.resize(Layout.SIZE)
 	var observed: PackedByteArray = get_parent().minimap_snapshot()["kind"]
 	for id in Layout.SIZE:
+		_view_pixels[id * 4 + 1] = (_layout.level[id] << 3) | _layout.slopes[id]
 		if explored[id] != 0 and visible_now[id] == 0 and _layout.kind[id] == Layout.Terrain.SOIL and observed[id] != _kind[id]:
 			_memory_kind[id] = observed[id]
 			_adjust_difference(Vector2i(id % Layout.WIDTH, id / Layout.WIDTH), 1)
@@ -117,12 +127,20 @@ func setup(layout: Layout, terrain: PackedByteArray, hp: PackedFloat64Array, exp
 		# Older saves persist the observed shape, while a prior crack amount is session memory.
 		if visible_now[id] != 0:
 			_damage[id] = _actual_damage[id]
-	_fog_texture = ImageTexture.create_from_image(_to_image(_fog))
+	_fog_texture = ImageTexture.create_from_image(_view_image())
 	_damage_texture = ImageTexture.create_from_image(_to_image(_damage))
 	_material.shader = TERRAIN_SHADER
 	_material.set_shader_parameter("fog_map", _fog_texture)
 	_material.set_shader_parameter("damage_map", _damage_texture)
 	_material.set_shader_parameter("grid_dimensions", Vector2(Layout.WIDTH, Layout.HEIGHT))
+	_material.set_shader_parameter("level_height", Layout.LEVEL_HEIGHT)
+	_material.set_shader_parameter("relief_pitch_min", RELIEF_VIEW_PITCH_MIN)
+	_material.set_shader_parameter("relief_wall_height", RELIEF_WALL_HEIGHT)
+	_material.set_shader_parameter("relief_distance_squared", RELIEF_DISTANCE_SQUARED)
+	_material.set_shader_parameter("relief_depth_feather", RELIEF_DEPTH_FEATHER)
+	_material.set_shader_parameter("relief_depth_limit", RELIEF_DEPTH_LIMIT)
+	_material.set_shader_parameter("relief_source_radius_squared", RELIEF_SOURCE_RADIUS_SQUARED)
+	_material.set_shader_parameter("relief_max_coverage", RELIEF_MAX_COVERAGE)
 	for row in range(0, Layout.HEIGHT, SUPPORT_CHUNK):
 		for col in range(0, Layout.WIDTH, SUPPORT_CHUNK):
 			var at := Vector2i(col, row)
@@ -141,13 +159,15 @@ func setup(layout: Layout, terrain: PackedByteArray, hp: PackedFloat64Array, exp
 
 func soil_changed(cell: Vector2i, kind: int, hp: float) -> void:
 	var id := Layout.index(cell)
-	var visible := _fog[id] == 255
+	var visible := _view_pixels[id * 4] == 255
 	var removed := _kind[id] == Layout.Terrain.SOIL and kind == Layout.Terrain.GROUND
 	if _kind[id] != kind:
 		var differed := _memory_kind[id] != _kind[id]
 		_kind[id] = kind
 		if visible:
 			_memory_kind[id] = kind
+			_set_view_cell(id, 255)
+			_fog_dirty = true
 		var differs := _memory_kind[id] != kind
 		if differs != differed:
 			_adjust_difference(cell, 1 if differs else -1)
@@ -218,22 +238,96 @@ func _mark_chunk(cell: Vector2i, flags: int) -> void:
 
 func update_fog(explored: PackedByteArray, visible_now: PackedByteArray) -> void:
 	for id in Layout.SIZE:
-		_fog[id] = 255 if visible_now[id] else (75 if explored[id] else 0)
+		_set_view_cell(id, 255 if visible_now[id] else (75 if explored[id] else 0))
 	_fog_dirty = true
 	refresh_landmarks(visible_now)
 
 
 func update_visible_cells(previous:PackedInt32Array,current:PackedInt32Array,explored:PackedByteArray,visible_now:PackedByteArray) -> void:
 	for id:int in previous:
-		if visible_now[id]==0 and _fog[id]==255:
-			_fog[id]=75 if explored[id] else 0
+		if visible_now[id] == 0 and _view_pixels[id * 4] == 255:
+			_set_view_cell(id, 75 if explored[id] else 0)
 			_fog_dirty=true
 	for id:int in current:
-		if _fog[id]!=255:
-			_fog[id]=255
+		if _view_pixels[id * 4] != 255:
+			_set_view_cell(id, 255)
 			_fog_dirty=true
 			_remember_cell(id)
 	refresh_landmarks(visible_now)
+
+
+func _set_view_cell(id: int, visibility: int) -> void:
+	var pixel := id * 4
+	_view_pixels[pixel] = visibility
+	# Red is fog, green encodes the support plane, and blue admits currently visible ground.
+	_view_pixels[pixel + 2] = 255 if visibility == 255 and _kind[id] == Layout.Terrain.GROUND else 0
+
+
+func update_foreground_view(camera: Camera3D, player_position: Vector3, delta: float) -> void:
+	if camera.projection != Camera3D.PROJECTION_ORTHOGONAL:
+		if _relief_focus.is_finite():
+			_relief_focus = Vector3.INF
+			_material.set_shader_parameter("relief_focus", Vector4.ZERO)
+		return
+	var focus := player_position
+	if _relief_focus.is_finite():
+		focus = _relief_focus.lerp(player_position, 1.0 - exp(-14.0 * delta))
+		if focus.distance_squared_to(_relief_focus) < 0.000001:
+			return
+	_relief_focus = focus
+	_material.set_shader_parameter("relief_focus", Vector4(focus.x, focus.y, focus.z, 1.0))
+
+
+func pick_relieved_floor(hit: Vector3, ray_dir: Vector3) -> Vector3:
+	if not _relief_focus.is_finite() or not hit.is_finite() or ray_dir.y > -RELIEF_VIEW_PITCH_MIN:
+		return Vector3.INF
+	var source := Vector2i(floori(hit.x), floori(hit.z))
+	if not Layout.inside(source):
+		return Vector3.INF
+	var id := Layout.index(source)
+	if _view_pixels[id * 4] == 0:
+		return Vector3.INF
+	var kind := _memory_kind[id]
+	var shape := Layout.obstacle_height(kind, _layout.grade[id])
+	var xz := Vector2(hit.x, hit.z)
+	var focus := Vector2(_relief_focus.x, _relief_focus.z)
+	if xz.distance_squared_to(focus) >= RELIEF_SOURCE_RADIUS_SQUARED:
+		return Vector3.INF
+	var offset := xz - Vector2(source)
+	var height := hit.y - _height_at(id, offset)
+	if height <= RELIEF_WALL_HEIGHT.x or height > shape + 0.005:
+		return Vector3.INF
+
+	# Only redirect into the next cell when its floor is currently known.
+	# This keeps the visual cursor from skipping other walls or occupied tiles.
+	var ray := Vector2(ray_dir.x, ray_dir.z) / -ray_dir.y
+	var exit: float = minf(_relief_exit(offset.x, ray.x), _relief_exit(offset.y, ray.y))
+	if exit >= RELIEF_DEPTH_LIMIT:
+		return Vector3.INF
+	var next := xz + ray * (exit + 0.0001)
+	var cell := Vector2i(floori(next.x), floori(next.y))
+	if not Layout.inside(cell):
+		return Vector3.INF
+	var destination := Layout.index(cell)
+	if _view_pixels[destination * 4 + 2] == 0 or get_parent().building_at(cell) != "":
+		return Vector3.INF
+	var base := _height_at(destination, Vector2.ZERO)
+	var gradient := Vector2(_height_at(destination, Vector2.RIGHT) - base, _height_at(destination, Vector2.DOWN) - base)
+	var drop := (hit.y - base - gradient.dot(xz - Vector2(cell))) / (1.0 + gradient.dot(ray))
+	var floor_at := xz + ray * drop
+	if drop < exit or drop > RELIEF_DEPTH_LIMIT or Vector2i(floori(floor_at.x), floori(floor_at.y)) != cell:
+		return Vector3.INF
+	var distance := floor_at.distance_squared_to(focus)
+	var coverage: float = RELIEF_MAX_COVERAGE * smoothstep(RELIEF_WALL_HEIGHT.x, RELIEF_WALL_HEIGHT.y, height) \
+		* (1.0 - smoothstep(RELIEF_DISTANCE_SQUARED.x, RELIEF_DISTANCE_SQUARED.y, distance)) \
+		* smoothstep(RELIEF_DEPTH_FEATHER.x, RELIEF_DEPTH_FEATHER.y, drop)
+	return Vector3(floor_at.x, hit.y - drop, floor_at.y) if coverage >= RELIEF_PICK_COVERAGE else Vector3.INF
+
+
+func _relief_exit(in_cell: float, ray: float) -> float:
+	if absf(ray) < 0.00001:
+		return INF
+	return ((1.0 - in_cell) if ray > 0.0 else in_cell) / absf(ray)
 
 
 func refresh_landmarks(visible_now:PackedByteArray) -> void:
@@ -250,7 +344,7 @@ func set_poi_consumed(id: String, consumed: bool) -> void:
 		_consumed.erase(id)
 	if _marker_nodes.has(id):
 		var node: Node3D = _marker_nodes[id]
-		node.visible = not consumed and _fog[Layout.index(_marker_cells[id])] == 255
+		node.visible = not consumed and _view_pixels[Layout.index(_marker_cells[id]) * 4] == 255
 
 
 func _process(_delta: float) -> void:
@@ -272,7 +366,7 @@ func _process(_delta: float) -> void:
 
 func _flush_textures() -> void:
 	if _fog_dirty:
-		_fog_texture.update(_to_image(_fog))
+		_fog_texture.update(_view_image())
 		_fog_dirty = false
 	if _damage_dirty:
 		_damage_texture.update(_to_image(_damage))
@@ -281,6 +375,10 @@ func _flush_textures() -> void:
 
 func _to_image(buffer: PackedByteArray) -> Image:
 	return Image.create_from_data(Layout.WIDTH, Layout.HEIGHT, false, Image.FORMAT_R8, buffer)
+
+
+func _view_image() -> Image:
+	return Image.create_from_data(Layout.WIDTH, Layout.HEIGHT, false, Image.FORMAT_RGBA8, _view_pixels)
 
 
 func _create_chunk(chunk_name: String) -> MeshInstance3D:
