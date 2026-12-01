@@ -79,7 +79,7 @@ func draw_delivery() -> void:
 		return
 	var at: Vector3 = game.point(item.position)
 	var cell: Vector2i = game.world.cell_at(at)
-	if not game.world.is_cell_visible(cell):
+	if not game.world.is_position_visible(at):
 		return
 	var p: Vector2 = game.camera.unproject_position(at + Vector3.UP * .28)
 	draw_colored_polygon(PackedVector2Array([p - Vector2(0, 8), p + Vector2(6, 0), p + Vector2(0, 8), p - Vector2(6, 0)]), ACTIVE)

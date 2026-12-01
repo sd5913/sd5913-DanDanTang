@@ -881,7 +881,6 @@ func fixture_position(cell: Vector2i) -> bool:
 	var point: Vector3 = game.world.center(cell)
 	game.run.player = game.coords(point)
 	game.world.tick_visibility(point, game.vision_radius(), game.run.tick)
-	game.last_seen_cell = cell
 	return true
 
 

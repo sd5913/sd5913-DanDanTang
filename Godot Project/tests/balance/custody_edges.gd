@@ -256,7 +256,7 @@ func test_wall_storage_and_highland() -> void:
 		dispose(existing)
 		return
 	var plateau := plateau_cell(existing)
-	stand_at(existing, plateau + Vector2i.RIGHT)
+	stand_at(existing, plateau + Vector2i.LEFT)
 	var high := deploy_owned_wall(existing, id, plateau)
 	if high.is_empty():
 		dispose(existing)
@@ -303,7 +303,7 @@ func test_wall_storage_and_highland() -> void:
 		[item.state.high_hp, item.state.high_max])
 	next.run.phase = "FIELD"
 	plateau = plateau_cell(next)
-	stand_at(next, plateau + Vector2i.RIGHT)
+	stand_at(next, plateau + Vector2i.LEFT)
 	high = deploy_owned_wall(next, id, plateau)
 	if high.is_empty():
 		dispose(next)

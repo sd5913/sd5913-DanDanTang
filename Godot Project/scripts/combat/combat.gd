@@ -495,6 +495,7 @@ func fire_ray(shot: Dictionary, rule: Dictionary, run: Dictionary) -> void:
 			target = "camp"
 	var impact := from.lerp(to, fraction)
 	if target == "camp":
+		shot["hit_visible"] = world.is_cell_visible(forces.camp["cell"])
 		forces.damage_camp(float(rule["damage"]), pivot, run)
 		shot["kind"] = "camp"
 	elif not target.is_empty():

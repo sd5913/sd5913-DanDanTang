@@ -798,15 +798,22 @@ func shot(event: Dictionary) -> void:
 	var impact: Vector3 = event["impact"]
 	var tick: int = event["tick"]
 	var smg: bool = event["weapon"] == "weapon.smg"
-	event["flash_queued"] = muzzle_flash(from, impact, tick, 0.66 if smg else 1.0, 4 if smg else 6)
-	event["tracer_queued"] = tracer(from, impact, Color("fff4c9") if smg else Color("ffc97b"), tick, 5 if smg else 7, 0.019 if smg else 0.031)
+	var terrain: Dictionary = event["terrain"]
+	var terrain_visible := not terrain.is_empty() and world.is_cell_visible(terrain["cell"])
+	var body_hit := not String(event["hit_id"]).is_empty()
+	var contact_visible := bool(event.get("hit_visible", false)) if body_hit else terrain_visible
+	var shown_impact: Vector3 = impact if contact_visible else event["end"]
+	if body_hit and not contact_visible and terrain_visible:
+		shown_impact = terrain["position"]
+	event["flash_queued"] = muzzle_flash(from, shown_impact, tick, 0.66 if smg else 1.0, 4 if smg else 6)
+	event["tracer_queued"] = tracer(from, shown_impact, Color("fff4c9") if smg else Color("ffc97b"), tick, 5 if smg else 7, 0.019 if smg else 0.031)
 	if event["kind"] == "enemy":
 		if event.get("hit_visible", false) and not event.get("killed", false):
 			player_reactions[event["hit_id"]] = tick + PLAYER_REACTION_TICKS
 			sound_requested.emit("body_hit")
 		return
 	var contact := impact.move_toward(from, 0.006)
-	if not field_visible(contact):
+	if not contact_visible or not field_visible(contact):
 		return
 	match event["kind"]:
 		"soil":

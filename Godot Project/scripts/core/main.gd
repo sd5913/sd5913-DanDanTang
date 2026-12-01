@@ -762,7 +762,7 @@ func field_pointer_available(mouse: Vector2) -> bool:
 		and get_viewport().get_visible_rect().has_point(mouse) and not hud.blocks_world_pointer(mouse)
 
 func update_aim(mouse: Vector2) -> void:
-	var sight_revision: int = world.visibility_revision
+	var sight_revision: int = world.scouting_revision
 	if aim_tick==int(run.tick) and aim_mouse==mouse and aim_camera==camera.position and aim_mode==mode and aim_sight_revision==sight_revision:
 		return
 	aim_tick=run.tick
@@ -1557,8 +1557,10 @@ func context_text(selected_structure:Dictionary) -> String:
 			return "%s   生命 %s/%s   冷却剩余 %.2f 秒   %s" % [name_,str(selected_structure.hp),str(selected_structure.max_hp),float(selected_structure.cooldown_remaining)*.01,selected_structure.get("reason","")]
 		return "%s   生命 %s/%s   有效高地层 %s   %s" % [name_,str(selected_structure.get("hp",0)),str(selected_structure.get("max_hp",0)),str(selected_structure.get("active_high_hp",0)),selected_structure.get("reason","")]
 	for item in run.items.values():
-		if item.location in ["ground","container_ground"] and world.cell_at(point(item.position))==selected:
-			return "%s  ·  靠近后按 E 拾取" % growth.ground_item_info(item,run,profile)
+		if item.location in ["ground","container_ground"]:
+			var item_point := point(item.position)
+			if world.cell_at(item_point)==selected and world.is_position_visible(item_point):
+				return "%s  ·  靠近后按 E 拾取" % growth.ground_item_info(item,run,profile)
 	var kind:String=world.cell_kind(selected)
 	if kind=="soil":
 		var estimate:Dictionary=combat.soil_shot_preview(selected,run)
