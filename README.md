@@ -6,11 +6,13 @@ I want excavating a route to change how both sides can move and fight. I chose t
 
 ## Play on Windows
 
-The current playtest is the native Godot edition for 64-bit Windows, build `ESTD-art-ux-DE733D9243C7`. In a Git LFS-enabled checkout, double-click [ESTD.exe](ESTD.exe) at the top of the repository. If the checkout contains only the small LFS pointer, run `git lfs install` and `git lfs pull` from the repository folder to fetch the executable. The game embeds its resources and runs without the Godot editor. [Third-party notices](THIRD-PARTY-NOTICES.txt)
+The current playtest is the native Godot edition for 64-bit Windows, build `ESTD-view-feel01-191875A9EB9A`. In a Git LFS-enabled checkout, double-click [ESTD.exe](ESTD.exe) at the top of the repository. If the checkout contains only the small LFS pointer, run `git lfs install` and `git lfs pull` from the repository folder to fetch the executable. The game embeds its resources and runs without the Godot editor. [Third-party notices](THIRD-PARTY-NOTICES.txt)
 
 To run from source, open [the native project](Godot%20Project/project.godot) in Godot 4.7.2 Standard and run the main scene, or export `Godot Project/build/ESTD.exe` using the command below.
 
 Choose **出击** in the safehouse. Move with WASD and hold the left mouse button to fire at terrain or enemies. Press T, Y or U to choose a tower, wall or base, then left-click a valid tile. Use B for the backpack, E to interact, R to reload the SMG and F to light a signal at the landing site. Drag an item from the backpack to a visible target. With an explosive in the backpack, press G and click its target. The northern station advances the expedition after the camp falls. Use the radio and signal flare, defend the landing site, then hold E for three uninterrupted seconds to board. After destroying the third-tier camp, take the helicopter to complete the expedition. Esc cancels the current operation or pauses the field. Press F5 to save while playing. The game confirms when the checkpoint has been written.
+
+The camera reveals nearby visible paths behind high foreground banks and leaves their solid bases visible. The aim marker shows a visible obstruction where the shot would stop. The camera recenters while you work in the interface. After focus returns, use the pause menu to resume, then press the movement or fire controls again.
 
 The field guide follows what you actually do. Use the controls help to look up actions again, and Settings to choose interface scale, sound levels and reduced effects. The field keeps running while the backpack or research is open. Heading north carries your current expedition onward. A successful helicopter extraction archives eligible discoveries and stores the equipment you carry back.
 
