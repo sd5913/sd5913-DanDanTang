@@ -6,7 +6,9 @@ I want excavating a route to change how both sides can move and fight. I chose t
 
 ## Play on Windows
 
-The current playtest is the native Godot edition. Open `ESTD.exe` from the unpacked Windows release. To play from a repository checkout, open [the native project](Godot%20Project/project.godot) in Godot 4.7.2 Standard and run the main scene, or export `Godot Project/build/ESTD.exe` using the command below. The Windows export embeds the game's resources.
+The current playtest is the native Godot edition for 64-bit Windows. In a Git LFS-enabled checkout, double-click [ESTD.exe](ESTD.exe) at the top of the repository. If the checkout contains only the small LFS pointer, run `git lfs install` and `git lfs pull` from the repository folder to fetch the executable. The game embeds its resources and runs without the Godot editor. [Third-party notices](THIRD-PARTY-NOTICES.txt)
+
+To run from source, open [the native project](Godot%20Project/project.godot) in Godot 4.7.2 Standard and run the main scene, or export `Godot Project/build/ESTD.exe` using the command below.
 
 Choose **出击** in the safehouse. Move with WASD and hold the left mouse button to fire at terrain or enemies. Press T, Y or U to choose a tower, wall or base, then left-click a valid tile. Use B for the backpack, E to interact, R to reload the SMG and F to light a signal at the landing site. Drag an item from the backpack to a visible target. With an explosive in the backpack, press G and click its target. The northern station advances the expedition after the camp falls. Use the radio and signal flare, defend the landing site, then hold E for three uninterrupted seconds to board. After destroying the third-tier camp, take the helicopter to complete the expedition. Esc cancels the current operation or pauses the field. Press F5 to save while playing. The game confirms when the checkpoint has been written.
 
