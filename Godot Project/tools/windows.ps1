@@ -62,7 +62,7 @@ switch ($Action) {
         Run-Godot @('--headless','--path',$projectRoot,'--export-release','Windows Desktop',$dest)
         if (-not (Test-Path -LiteralPath $dest -PathType Leaf)) { throw 'Executable missing after export.' }
         $notices=Join-Path ([IO.Path]::GetDirectoryName($dest)) 'THIRD-PARTY-NOTICES.txt'
-        Run-Godot @('--headless','--path',$projectRoot,'--script','res://tools/export_notices.gd','--',$notices)
+        Run-Godot @('--headless','--path',$projectRoot,'--script','res://tools/export_notices.gd','--',$notices,$dest)
         Get-FileHash -Algorithm SHA256 -LiteralPath $dest
     }
     'play' { & $Engine --path $projectRoot }

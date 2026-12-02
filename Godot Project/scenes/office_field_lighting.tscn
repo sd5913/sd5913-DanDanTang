@@ -1,0 +1,21 @@
+[gd_scene load_steps=2 format=3]
+
+[sub_resource type="Environment" id="Environment_office"]
+background_mode = 1
+background_color = Color(0.30, 0.26, 0.22, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.92, 0.95, 1, 1)
+ambient_light_energy = 0.47
+reflected_light_source = 2
+
+[node name="OfficePackLighting" type="Node3D"]
+
+[node name="ReferenceEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_office")
+
+[node name="KeyLight" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-45, -57, 0)
+light_color = Color(1, 0.944, 0.851, 1)
+light_energy = 1.02
+shadow_enabled = true
+directional_shadow_max_distance = 18.0
