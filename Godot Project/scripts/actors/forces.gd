@@ -29,6 +29,8 @@ var _world: WorldScript
 var units: Dictionary = {}
 # Keys inside each cell are unit IDs in movement order. The values are the live unit records.
 var buckets: Dictionary = {}
+# Each row lists only occupied columns in the original left-to-right search order.
+var _occupied_columns: Array[Array] = []
 var camp: Dictionary = {}
 var waves: Dictionary = {}
 var reports: Dictionary = {}
@@ -69,6 +71,7 @@ var _sidestep_right: Array[Basis] = [Basis(Vector3.UP, -0.75), Basis(Vector3.UP,
 func setup(owner, run: Dictionary) -> void:
 	game = owner
 	_world = owner.world
+	_reset_occupied_columns()
 	for traits: Dictionary in Rules.ENEMIES.values():
 		_largest_body = maxf(_largest_body, float(traits["radius"]))
 	_unboosted_moves_on_even_ticks = Rules.WATER_MULTIPLIER <= 1.0
@@ -294,11 +297,20 @@ func free_point(cell: Vector2i, kind: String, source: String = "", duty: String 
 	return Rules.DEFAULT_POSE
 
 
+func _reset_occupied_columns() -> void:
+	_occupied_columns = []
+	_occupied_columns.resize(_world.height)
+	for row: int in _world.height:
+		_occupied_columns[row] = []
+
+
 func index(unit: Dictionary) -> void:
 	var cell: Vector2i = unit["cell"]
 	var occupants: Variant = buckets.get(cell)
 	if occupants == null:
 		buckets[cell] = {unit["id"]: unit}
+		var columns := _occupied_columns[cell.y]
+		columns.insert(columns.bsearch(cell.x), cell.x)
 	else:
 		occupants[unit["id"]] = unit
 
@@ -311,6 +323,8 @@ func unindex(unit: Dictionary) -> void:
 	occupants.erase(unit["id"])
 	if occupants.is_empty():
 		buckets.erase(cell)
+		var columns := _occupied_columns[cell.y]
+		columns.remove_at(columns.bsearch(cell.x))
 
 
 func space_left(cell: Vector2i) -> int:
@@ -327,9 +341,15 @@ func nearby(point: Vector3, distance: float) -> Array[Dictionary]:
 	var radius := ceili(distance)
 	var limit := distance * distance
 	var result: Array[Dictionary] = []
-	for z: int in range(-radius, radius + 1):
-		for x: int in range(-radius, radius + 1):
-			var occupants: Dictionary = buckets.get(cell + Vector2i(x, z), EMPTY_BUCKET)
+	var left := cell.x - radius
+	var right := cell.x + radius
+	for z: int in range(maxi(0, cell.y - radius), mini(_occupied_columns.size(), cell.y + radius + 1)):
+		var columns := _occupied_columns[z]
+		for column_index: int in range(columns.bsearch(left), columns.size()):
+			var x: int = columns[column_index]
+			if x > right:
+				break
+			var occupants: Dictionary = buckets[Vector2i(x, z)]
 			for id: String in occupants:
 				var unit: Dictionary = occupants[id]
 				if Rules.planar_distance_squared(point, unit["position"]) <= limit:
@@ -2049,9 +2069,11 @@ func restore(data: Dictionary) -> bool:
 	var previous_camp := camp
 	var previous_units := units
 	var previous_buckets := buckets
+	var previous_columns := _occupied_columns
 	_world.clear_building(camp["cell"], "camp")
 	units = data["units"].duplicate(true)
 	buckets = {}
+	_reset_occupied_columns()
 	camp = data.get("camp", {})
 	camp["alarm"] = camp.get("alarm", {})
 	camp["queue"] = camp.get("queue", [])
@@ -2065,6 +2087,7 @@ func restore(data: Dictionary) -> bool:
 		camp = previous_camp
 		units = previous_units
 		buckets = previous_buckets
+		_occupied_columns = previous_columns
 		register_camp()
 		return false
 	spawn_migrations = migrations

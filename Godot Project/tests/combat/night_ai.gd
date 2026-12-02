@@ -302,6 +302,7 @@ func moving_snapshot() -> void:
 			free_session(ctx)
 			return
 		var co_located: Vector3 = second.position
+		check(queries_match_grid(forces, co_located), "live movement keeps nearby units in grid order")
 		move_fixture(ctx, co_located + Vector3.BACK * 0.07)
 		check(not forces.spawn_reason("soldier", "patrol", "patrol", first.position).is_empty(),
 			"the same in-motion pose would still fail strict entry validation")
@@ -319,6 +320,7 @@ func moving_snapshot() -> void:
 			return
 		first = forces.units[id_a]
 		second = forces.units[id_b]
+		check(queries_match_grid(forces, co_located), "restoring a shared cell preserves query order and radius")
 		position_player(ctx, Vector2i(31, 121))
 	var old: Vector3 = second.position
 	check(forces.try_move(second, Vector3.RIGHT * 0.04, ctx.run) and second.position.distance_squared_to(old) > 0.0,
@@ -363,8 +365,26 @@ func legacy_pose_boundaries() -> void:
 	var island_rejected: bool = not ctx.combat.restore(Combat.pack(isolated)) and forces.units[second.id].position == old_point \
 		and forces.failed_restore.get("repair_block") == "no_legal_same_source_point"
 	check(island_rejected, "an illegal Y on an isolated highland cannot move the actor to a new component")
+	check(queries_match_grid(forces, old_point), "a rejected restore retains the last good occupancy index")
 	evidence["legacy_same_source_restore"] = {"duplicates_repaired": duplicate_repaired, "isolated_wrong_y_rejected": island_rejected}
 	free_session(ctx)
+
+
+func queries_match_grid(forces, point: Vector3) -> bool:
+	for probe: Vector3 in [point, point + Vector3(0.97, 0.0, -0.45), Vector3(-0.5, 0.0, 0.5)]:
+		var center := Vector2i(floori(probe.x), floori(probe.z))
+		for distance: float in [0.0, 0.6, 4.75]:
+			var expected: Array = []
+			var radius := ceili(distance)
+			for y: int in range(center.y - radius, center.y + radius + 1):
+				for x: int in range(center.x - radius, center.x + radius + 1):
+					for body: Dictionary in forces.buckets.get(Vector2i(x, y), {}).values():
+						if Rules.planar_distance_squared(probe, body.position) <= distance * distance:
+							expected.append(body.id)
+			var actual: Array = forces.nearby(probe, distance).map(func(body: Dictionary): return body.id)
+			if actual != expected:
+				return false
+	return true
 
 
 func hidden_position() -> void:

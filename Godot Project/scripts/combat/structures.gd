@@ -20,7 +20,6 @@ var retired_cells: Dictionary = {}
 var excavated_value: Dictionary = {}
 var lookout_fields: Array = []
 var last_revision: int = -1
-var target_footprints: Dictionary = {}
 
 
 func setup(owner) -> void:
@@ -564,7 +563,6 @@ func damage(id: String, amount: float, run: Dictionary, cause: String = "") -> v
 
 
 func remove_building(structure: Dictionary) -> void:
-	target_footprints.erase(structure["cell"])
 	world.clear_building(structure["cell"], structure["id"])
 	by_cell.erase(structure["cell"])
 	by_id.erase(structure["id"])
@@ -641,7 +639,7 @@ func best_target(tower: Dictionary, attack_range: float) -> Dictionary:
 	var sniper: bool = tower["form"] == "form.sniper"
 	if not sniper and tower["muzzles"].size() == 1:
 		var muzzle: Vector3 = tower["muzzles"][0]
-		var chosen := nearest_visible_target(tower["cell"], origin, muzzle, attack_range)
+		var chosen := nearest_visible_target(origin, muzzle, attack_range)
 		if not chosen.is_empty():
 			return chosen
 		return exposed_camp(tower, attack_range)
@@ -680,88 +678,35 @@ func exposed_camp(tower: Dictionary, attack_range: float) -> Dictionary:
 	return {}
 
 
-func prepare_target_footprints(run: Dictionary) -> void:
-	refresh_terrain()
-	for tower: Dictionary in by_id.values():
-		if tower["kind"] != "tower" or tower["form"] in ["form.sniper", "form.lookout", "form.extractor"]:
-			continue
-		var muzzles: PackedVector3Array = tower["muzzles"]
-		if muzzles.size() == 1:
-			var cell: Vector2i = tower["cell"]
-			var stats := tower_stats(tower, run)
-			target_footprint(cell, world.center(cell), muzzles[0], stats["range"])
-
-
-func target_footprint(cell: Vector2i, origin: Vector3, muzzle: Vector3, attack_range: float) -> Dictionary:
-	var cached: Dictionary = target_footprints.get(cell, {})
-	if cached.get("muzzle") == muzzle and cached.get("range") == attack_range:
-		return cached
-	var range_limit := attack_range + 0.75
-	var radius := ceili(range_limit)
-	var cells: Array[Vector2i] = []
-	var bounds := PackedFloat64Array()
-	# The original grid order also decides exact target ties. Cache only geometry,
-	# then read each live bucket in that same order after every movement or kill.
-	for z: int in range(maxi(0, cell.y - radius), mini(world.height, cell.y + radius + 1)):
-		for x: int in range(maxi(0, cell.x - radius), mini(world.width, cell.x + radius + 1)):
-			var dx := maxf(0.0, maxf(origin.x - (x + 1.0), x - origin.x))
-			var dz := maxf(0.0, maxf(origin.z - (z + 1.0), z - origin.z))
-			if dx * dx + dz * dz > range_limit * range_limit + 0.00001:
-				continue
-			dx = maxf(0.0, maxf(muzzle.x - (x + 1.0), x - muzzle.x))
-			dz = maxf(0.0, maxf(muzzle.z - (z + 1.0), z - muzzle.z))
-			cells.append(Vector2i(x, z))
-			bounds.append(dx * dx + dz * dz - 0.00001)
-	cached = {"muzzle": muzzle, "range": attack_range, "cells": cells, "bounds": bounds}
-	target_footprints[cell] = cached
-	return cached
-
-
-func nearest_visible_target(cell: Vector2i, origin: Vector3, muzzle: Vector3, attack_range: float) -> Dictionary:
+func nearest_visible_target(origin: Vector3, muzzle: Vector3, attack_range: float) -> Dictionary:
 	var reach := attack_range + 0.10
 	var maximum := reach * reach
-	var planar_limit := (attack_range + 0.75) * (attack_range + 0.75)
 	var best_distance := INF
 	var winner: Dictionary = {}
 	var winner_point: Vector3
 	var winner_id := ""
-	var footprint := target_footprint(cell, origin, muzzle, attack_range)
-	var cells: Array[Vector2i] = footprint["cells"]
-	var bounds: PackedFloat64Array = footprint["bounds"]
-	for i: int in cells.size():
-		if bounds[i] > maximum:
+	for body: Dictionary in forces.nearby(origin, attack_range + 0.75):
+		if not forces.targetable(body):
 			continue
-		var occupants: Variant = forces.buckets.get(cells[i])
-		if occupants == null:
+		var target := forces.aim_position(body)
+		if muzzle.distance_squared_to(target) > maximum:
 			continue
-		for id: String in occupants:
-			var body: Variant = forces.units.get(id)
-			if body == null:
-				continue
-			if not forces.targetable(body):
-				continue
-			var pos: Vector3 = body["position"]
-			if Rules.planar_distance_squared(origin, pos) > planar_limit:
-				continue
-			var target := forces.aim_position(body)
-			var distance_squared := muzzle.distance_squared_to(target)
-			if distance_squared > maximum:
-				continue
-			var distance := muzzle.distance_to(target)
-			if not winner.is_empty():
-				if is_equal_approx(distance, best_distance):
-					if id >= winner_id:
-						continue
-				elif distance > best_distance:
+		var id: String = body["id"]
+		var distance := muzzle.distance_to(target)
+		if not winner.is_empty():
+			if is_equal_approx(distance, best_distance):
+				if id >= winner_id:
 					continue
-			if not world.clear_ray(muzzle, target):
+			elif distance > best_distance:
 				continue
-			winner = body
-			winner_point = target
-			winner_id = id
-			best_distance = distance
-			var allowed := minf(reach, best_distance + 0.0002)
-			maximum = allowed * allowed
+		if not world.clear_ray(muzzle, target):
+			continue
+		winner = body
+		winner_point = target
+		winner_id = id
+		best_distance = distance
+		var allowed := minf(reach, best_distance + 0.0002)
+		maximum = allowed * allowed
 	if winner.is_empty():
 		return {}
 	return {"id": winner_id, "point": winner_point, "from": muzzle, "distance": best_distance,
@@ -964,7 +909,6 @@ func state() -> Dictionary:
 
 
 func restore(data: Dictionary) -> void:
-	target_footprints.clear()
 	for item: Dictionary in by_id.values():
 		world.clear_building(item["cell"], item["id"])
 	for item: Dictionary in modules.values():

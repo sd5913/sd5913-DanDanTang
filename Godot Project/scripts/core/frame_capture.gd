@@ -29,7 +29,20 @@ var last_sample_tick:=-1
 var cached_memory:=0.0
 var cached_nodes:=0
 const COMBAT_PHASES := ["forces_us","structures_us","weapons_us","recoveries_us","actors_visual_us","fx_visual_us"]
+# The first four phases run inside Main's physics step. The visual phases run separately.
+const RULE_PHASE_COUNT := 4
+const RULE_STEP_LIMIT := 128
+enum RuleStep {
+	TICK, ENGINE_STEP, START_US, END_US, NAV_US, COMBAT_US,
+	FORCES_US, STRUCTURES_US, WEAPONS_US, RECOVERIES_US, SIZE,
+}
 var last_totals:=PackedInt64Array()
+var rule_samples := PackedInt64Array()
+var rule_sample_count := 0
+var rule_combat_id := 0
+var rule_phase_totals := PackedInt64Array()
+var rule_nav_total := 0
+var rule_combat_total := 0
 var tracked_combat:int=0
 var first_physics_at:=0
 var idle_at:=0
@@ -47,6 +60,8 @@ func setup(owner_node:Node,destination:String) -> void:
 	host=owner_node
 	target=destination
 	last_totals.resize(COMBAT_PHASES.size())
+	rule_phase_totals.resize(RULE_PHASE_COUNT)
+	rule_samples.resize(RULE_STEP_LIMIT * RuleStep.SIZE)
 	grow_buffers(1500000)
 	RenderingServer.viewport_set_measure_render_time(host.get_viewport().get_viewport_rid(),true)
 	get_tree().physics_frame.connect(begin_physics)
@@ -57,6 +72,60 @@ func setup(owner_node:Node,destination:String) -> void:
 func begin_physics() -> void:
 	if frame_steps==0: first_physics_at=Time.get_ticks_usec()
 	frame_steps+=1
+
+func begin_rule_step() -> int:
+	var combat_id: int = host.combat.get_instance_id()
+	if rule_combat_id != combat_id:
+		rule_combat_id = combat_id
+		for phase in RULE_PHASE_COUNT:
+			rule_phase_totals[phase] = int(host.combat.metrics.get(COMBAT_PHASES[phase], 0))
+	return Time.get_ticks_usec()
+
+func record_rule_step(tick: int, started_us: int, finished_us: int) -> void:
+	var offset := (rule_sample_count % RULE_STEP_LIMIT) * RuleStep.SIZE
+	rule_samples[offset + RuleStep.TICK] = tick
+	rule_samples[offset + RuleStep.ENGINE_STEP] = frame_steps
+	rule_samples[offset + RuleStep.START_US] = started_us
+	rule_samples[offset + RuleStep.END_US] = finished_us
+	rule_samples[offset + RuleStep.NAV_US] = last_nav - rule_nav_total
+	rule_samples[offset + RuleStep.COMBAT_US] = last_combat - rule_combat_total
+	for phase in RULE_PHASE_COUNT:
+		var total: int = int(host.combat.metrics.get(COMBAT_PHASES[phase], 0))
+		rule_samples[offset + RuleStep.FORCES_US + phase] = total - rule_phase_totals[phase]
+		rule_phase_totals[phase] = total
+	rule_sample_count += 1
+	rule_nav_total = last_nav
+	rule_combat_total = last_combat
+	last_logic += finished_us - started_us
+
+func rule_steps_for_frame(previous_tick: int, last_tick: int) -> Dictionary:
+	var expected := last_tick - previous_tick
+	var overwritten := maxi(0, rule_sample_count - RULE_STEP_LIMIT)
+	var complete := overwritten == 0 and rule_sample_count == expected
+	var steps: Array[Dictionary] = []
+	for index in range(overwritten, rule_sample_count):
+		var offset := (index % RULE_STEP_LIMIT) * RuleStep.SIZE
+		var tick := rule_samples[offset + RuleStep.TICK]
+		var started := rule_samples[offset + RuleStep.START_US]
+		var finished := rule_samples[offset + RuleStep.END_US]
+		var inclusive := finished - started
+		var nav := rule_samples[offset + RuleStep.NAV_US]
+		var combat := rule_samples[offset + RuleStep.COMBAT_US]
+		var forces := rule_samples[offset + RuleStep.FORCES_US]
+		var structures := rule_samples[offset + RuleStep.STRUCTURES_US]
+		var weapons := rule_samples[offset + RuleStep.WEAPONS_US]
+		var recoveries := rule_samples[offset + RuleStep.RECOVERIES_US]
+		complete = complete and tick == previous_tick + index + 1
+		steps.append({
+			"tick": tick, "engine_step": rule_samples[offset + RuleStep.ENGINE_STEP],
+			"start_us": started, "end_us": finished, "main_physics_inclusive_us": inclusive,
+			"navigation_and_visibility_us": nav, "combat_section_inclusive_us": combat,
+			"main_minus_timed_children_us": inclusive - nav - combat,
+			"forces_inclusive_us": forces, "structures_inclusive_us": structures,
+			"weapons_inclusive_us": weapons, "recoveries_inclusive_us": recoveries,
+			"combat_minus_timed_phases_us": combat - forces - structures - weapons - recoveries,
+		})
+	return {"complete": complete, "expected": expected, "overwritten": overwritten, "steps": steps}
 
 func begin_idle() -> void:
 	idle_at=Time.get_ticks_usec()
@@ -137,6 +206,7 @@ func record_drawn_frame() -> void:
 		if slow:
 			annotations.append({"time_us":stamps[count],"tick":simulated_ticks[count],"duration_us":stamps[count]-stamps[count-1],
 				"work":phase_delta,"engine":engine_intervals(stamps[count-1],stamps[count]),
+				"rule_steps":rule_steps_for_frame(simulated_ticks[count-1],simulated_ticks[count]),
 				"scene_work_us":{"field":field_view_us,"terrain":terrain_view_us,"range_overlay":range_view_us,"minimap":minimap_view_us}})
 		tracked_combat=combat_id
 	if segments[count]==1 and simulated_ticks[count]>=last_sample_tick+100 and is_instance_valid(host.combat):
@@ -150,6 +220,9 @@ func record_drawn_frame() -> void:
 			"submitted_actor_bodies":submitted_bodies})
 	count+=1
 	frame_steps=0
+	rule_sample_count=0
+	rule_nav_total=0
+	rule_combat_total=0
 	field_view_us=0
 	terrain_view_us=0
 	range_view_us=0

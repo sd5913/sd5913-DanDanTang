@@ -376,7 +376,7 @@ func enter_field(saved:Dictionary={}) -> bool:
 	world.tick_visibility(actor.position,vision_radius(),run.tick)
 	if capture: world.profile_presentation(capture)
 	world.reserve_navigation_fields(ceili(float(combat.forces.units.size()) / 12.0))
-	combat.structures.prepare_target_footprints(run)
+	combat.structures.refresh_terrain()
 	if DisplayServer.get_name()!="headless":
 		var scene_markers: Array[MeshInstance3D] = [cursor, landing_ring, hold_boundary, build_ghost]
 		combat.visuals.prepare_effects(scene_markers)
@@ -879,9 +879,9 @@ func _process(delta:float) -> void:
 
 func _physics_process(_delta:float) -> void:
 	if phase!="FIELD" or paused_sim or warming_frames>0: return
-	var start_us:int=Time.get_ticks_usec() if capture else 0
+	var start_us:int=capture.begin_rule_step() if capture else 0
 	physics_step()
-	if capture: capture.last_logic+=Time.get_ticks_usec()-start_us
+	if capture: capture.record_rule_step(int(run.tick), start_us, Time.get_ticks_usec())
 
 func physics_step() -> void:
 	run.tick=int(run.tick)+1
