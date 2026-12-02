@@ -42,6 +42,7 @@ switch ($Action) {
         foreach ($file in $ruleTests) {
             Run-Godot @('--headless','--path',$projectRoot,'--script',("res://tests/"+$file))
         }
+        Run-Godot @('--headless','--path',$projectRoot,'--script','res://tests/combat/player_targeting.gd','--',("--test-profile="+$Profile+'_aim'))
         $suite = 'res://tests/acceptance/native_acceptance.gd'
         Run-Godot @('--headless','--path',$projectRoot,'--script',$suite,'--',("--test-profile="+$Profile+'_run'))
         Run-Godot @('--headless','--path',$projectRoot,'--script',$suite,'--',("--test-profile="+$Profile+'_faults'),'--fault-tests')

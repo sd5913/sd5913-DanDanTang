@@ -401,6 +401,11 @@ func step_weapon(run: Dictionary, input: Dictionary) -> void:
 	fire_ray(shot, rule, run)
 
 
+static func player_can_hit_body(unit: Dictionary) -> bool:
+	# A waiting reserve is still a physical target for the player's gun.
+	return float(unit["hp"]) > 0.0 and not bool(unit["sleeping"])
+
+
 func pick_fire_target(ray_origin: Vector3, ray_direction: Vector3, max_distance: float, terrain_hit: Vector3) -> Vector3:
 	var direction := ray_direction.normalized()
 	var distance := max_distance
@@ -419,7 +424,7 @@ func pick_fire_target(ray_origin: Vector3, ray_direction: Vector3, max_distance:
 	var nearest := 1.0
 	var target := Vector3.INF
 	for unit: Dictionary in candidates:
-		if not world.is_position_visible(unit["position"]) or not forces.targetable(unit):
+		if not world.is_position_visible(unit["position"]) or not player_can_hit_body(unit):
 			continue
 		var center: Vector3 = forces.aim_position(unit)
 		var radius := float(Rules.ENEMIES[unit["kind"]]["radius"]) + PLAYER_HIT_PADDING
@@ -484,7 +489,7 @@ func fire_ray(shot: Dictionary, rule: Dictionary, run: Dictionary) -> void:
 	var fraction := float(terrain.get("fraction", 1.0))
 	var target := ""
 	for unit: Dictionary in forces.nearby(pivot, float(rule["range"]) + 0.55):
-		if bool(unit["sleeping"]):
+		if not player_can_hit_body(unit):
 			continue
 		var radius := float(Rules.ENEMIES[unit["kind"]]["radius"]) + PLAYER_HIT_PADDING
 		var touch := Rules.body_contact(from, to, forces.aim_position(unit), radius)
