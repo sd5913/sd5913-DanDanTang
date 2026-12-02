@@ -1,0 +1,43 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/isometric_office/props/meeting_table.tscn" id="ext_1"]
+[ext_resource type="Shader" path="res://assets/office_60s/stylized/four_band_toon.gdshader" id="ext_2"]
+[ext_resource type="Material" path="res://assets/isometric_office/stylized/materials/wood_3b84303a.tres" id="ext_3"]
+[ext_resource type="Material" path="res://assets/isometric_office/stylized/materials/black_furniture_hardware.tres" id="ext_4"]
+
+[sub_resource type="ShaderMaterial" id="material_0"]
+resource_name = "wood 4"
+shader = ExtResource("ext_2")
+shader_parameter/albedo_color = Color(0.43332091, 0.29119274, 0.200417936, 1)
+shader_parameter/shadow_tint = Color(1.1, 1.12, 1.13, 1)
+shader_parameter/shadow_saturation = 0.38
+shader_parameter/transition_tint = Color(0.74, 0.68, 0.61, 1)
+shader_parameter/transition_saturation = 1.14
+shader_parameter/lit_tint = Color(0.9, 0.88, 0.83, 1)
+shader_parameter/lit_saturation = 0.77
+shader_parameter/highlight_tint = Color(1, 0.98, 0.95, 1)
+shader_parameter/highlight_saturation = 0.4
+shader_parameter/transition_start = 0.46
+shader_parameter/lit_start = 0.59
+shader_parameter/highlight_start = 0.94
+shader_parameter/planar_band_strength = 0.31
+shader_parameter/planar_band_curvature = 0.18
+shader_parameter/use_face_normals = true
+
+[node name="MeetingTable" instance=ExtResource("ext_1")]
+
+[node name="Mesh" parent="." index="0"]
+instance_shader_parameters/allow_face_normals = true
+instance_shader_parameters/planar_band_center = Vector3(0, 0.555954903, 0)
+instance_shader_parameters/planar_band_half_size = Vector3(1.42952335, 0.0399999917, 0.783715963)
+surface_material_override/0 = SubResource("material_0")
+surface_material_override/1 = ExtResource("ext_3")
+surface_material_override/2 = ExtResource("ext_3")
+surface_material_override/3 = ExtResource("ext_3")
+surface_material_override/4 = ExtResource("ext_3")
+surface_material_override/5 = ExtResource("ext_3")
+surface_material_override/6 = ExtResource("ext_3")
+surface_material_override/7 = ExtResource("ext_4")
+surface_material_override/8 = ExtResource("ext_4")
+surface_material_override/9 = ExtResource("ext_4")
+surface_material_override/10 = ExtResource("ext_4")

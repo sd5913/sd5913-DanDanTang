@@ -1,0 +1,39 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/isometric_office/props/mug.tscn" id="ext_1"]
+[ext_resource type="Shader" path="res://assets/office_60s/stylized/four_band_toon.gdshader" id="ext_2"]
+[ext_resource type="Shader" path="res://assets/office_60s/stylized/four_band_toon_alpha.gdshader" id="ext_3"]
+[ext_resource type="Texture2D" path="res://assets/isometric_office/isometric_office_Coffee.png" id="ext_4"]
+
+[sub_resource type="ShaderMaterial" id="material_0"]
+resource_name = "Pam desk"
+shader = ExtResource("ext_2")
+shader_parameter/albedo_color = Color(0.191620946, 0.539993703, 0.435133934, 1)
+shader_parameter/shadow_tint = Color(1.035, 1.065, 1.09, 1)
+shader_parameter/shadow_saturation = 0.43
+shader_parameter/transition_tint = Color(0.72, 0.695, 0.67, 1)
+shader_parameter/transition_saturation = 1.1
+shader_parameter/lit_tint = Color(0.87, 0.875, 0.86, 1)
+shader_parameter/lit_saturation = 0.82
+shader_parameter/highlight_tint = Color(0.99, 0.985, 0.96, 1)
+shader_parameter/highlight_saturation = 0.55
+
+[sub_resource type="ShaderMaterial" id="material_1"]
+resource_name = "Coffee"
+shader = ExtResource("ext_3")
+shader_parameter/albedo_color = Color(1, 1, 1, 1)
+shader_parameter/albedo_texture = ExtResource("ext_4")
+shader_parameter/shadow_tint = Color(1.035, 1.065, 1.09, 1)
+shader_parameter/shadow_saturation = 0.43
+shader_parameter/transition_tint = Color(0.72, 0.695, 0.67, 1)
+shader_parameter/transition_saturation = 1.1
+shader_parameter/lit_tint = Color(0.87, 0.875, 0.86, 1)
+shader_parameter/lit_saturation = 0.82
+shader_parameter/highlight_tint = Color(0.99, 0.985, 0.96, 1)
+shader_parameter/highlight_saturation = 0.55
+
+[node name="Mug" instance=ExtResource("ext_1")]
+
+[node name="Mesh" parent="." index="0"]
+surface_material_override/0 = SubResource("material_0")
+surface_material_override/1 = SubResource("material_1")

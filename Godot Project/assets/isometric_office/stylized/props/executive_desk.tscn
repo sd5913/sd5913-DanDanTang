@@ -1,0 +1,33 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/isometric_office/props/executive_desk.tscn" id="ext_1"]
+[ext_resource type="Shader" path="res://assets/office_60s/stylized/four_band_toon.gdshader" id="ext_2"]
+[ext_resource type="Texture2D" path="res://assets/isometric_office/isometric_office_simple_desk_Mat_Base_Color.png" id="ext_3"]
+
+[sub_resource type="ShaderMaterial" id="material_0"]
+resource_name = "wood.005"
+shader = ExtResource("ext_2")
+shader_parameter/albedo_color = Color(1, 1, 1, 1)
+shader_parameter/albedo_texture = ExtResource("ext_3")
+shader_parameter/shadow_tint = Color(1.22, 1.2, 1.19, 1)
+shader_parameter/shadow_saturation = 0.38
+shader_parameter/transition_tint = Color(0.74, 0.68, 0.61, 1)
+shader_parameter/transition_saturation = 1.14
+shader_parameter/lit_tint = Color(0.9, 0.88, 0.83, 1)
+shader_parameter/lit_saturation = 0.77
+shader_parameter/highlight_tint = Color(1, 0.98, 0.95, 1)
+shader_parameter/highlight_saturation = 0.4
+shader_parameter/transition_start = 0.41
+shader_parameter/lit_start = 0.56
+shader_parameter/highlight_start = 0.92
+shader_parameter/planar_band_strength = 0.27
+shader_parameter/planar_band_curvature = 0.16
+shader_parameter/use_face_normals = true
+
+[node name="ExecutiveDesk" instance=ExtResource("ext_1")]
+
+[node name="Mesh" parent="." index="0"]
+instance_shader_parameters/allow_face_normals = true
+instance_shader_parameters/planar_band_center = Vector3(0, 0.400146156, -5.9604645e-08)
+instance_shader_parameters/planar_band_half_size = Vector3(1.05833137, 0.400146157, 0.447896481)
+surface_material_override/0 = SubResource("material_0")

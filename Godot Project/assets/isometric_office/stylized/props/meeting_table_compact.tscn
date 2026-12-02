@@ -1,0 +1,8 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/isometric_office/stylized/props/meeting_table.tscn" id="1_table"]
+
+[node name="CompactMeetingTable" type="Node3D"]
+
+[node name="MeetingTable" parent="." instance=ExtResource("1_table")]
+scale = Vector3(0.548236, 1, 1)

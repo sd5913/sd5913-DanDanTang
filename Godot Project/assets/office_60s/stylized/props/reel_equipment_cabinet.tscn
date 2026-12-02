@@ -1,0 +1,198 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/office_60s/props/reel_equipment_cabinet.tscn" id="1_source"]
+[ext_resource type="Shader" path="res://assets/office_60s/stylized/four_band_toon.gdshader" id="2_shader"]
+[ext_resource type="Material" path="res://assets/office_60s/stylized/materials/dark_metal_4e4e4eff.tres" id="material_1"]
+[ext_resource type="Material" path="res://assets/office_60s/stylized/materials/dark_metal_0c0c0cff.tres" id="material_4"]
+[ext_resource type="Material" path="res://assets/office_60s/stylized/materials/painted_metal_ada27bff.tres" id="material_5"]
+
+[sub_resource type="ShaderMaterial" id="material_2"]
+resource_name = "Dark Metal"
+shader = ExtResource("2_shader")
+shader_parameter/albedo_color = Color(0.17184411, 0.168018296, 0.155948862, 1)
+shader_parameter/shadow_tint = Color(1.07, 1.095, 1.12, 1)
+shader_parameter/transition_tint = Color(0.71, 0.73, 0.75, 1)
+shader_parameter/lit_tint = Color(0.86, 0.88, 0.9, 1)
+shader_parameter/highlight_tint = Color(1, 0.99, 0.97, 1)
+shader_parameter/transition_start = 0.15
+shader_parameter/lit_start = 0.39
+shader_parameter/highlight_start = 0.78
+shader_parameter/shadow_saturation = 0.54
+shader_parameter/transition_saturation = 1.08
+shader_parameter/lit_saturation = 0.85
+shader_parameter/highlight_saturation = 0.67
+
+[sub_resource type="ShaderMaterial" id="material_3"]
+resource_name = "Painted Metal"
+shader = ExtResource("2_shader")
+shader_parameter/albedo_color = Color(0.328224778, 0.297485292, 0.269419909, 1)
+shader_parameter/shadow_tint = Color(1.03, 1.055, 1.08, 1)
+shader_parameter/transition_tint = Color(0.69, 0.7, 0.71, 1)
+shader_parameter/lit_tint = Color(0.84, 0.86, 0.86, 1)
+shader_parameter/highlight_tint = Color(0.97, 0.97, 0.95, 1)
+shader_parameter/transition_start = 0.19
+shader_parameter/lit_start = 0.46
+shader_parameter/highlight_start = 0.82
+shader_parameter/shadow_saturation = 0.49
+shader_parameter/transition_saturation = 1.08
+shader_parameter/lit_saturation = 0.82
+shader_parameter/highlight_saturation = 0.6
+
+[sub_resource type="ShaderMaterial" id="material_6"]
+resource_name = "Painted Metal"
+shader = ExtResource("2_shader")
+shader_parameter/albedo_color = Color(0.906331778, 0.884969234, 0.820882022, 1)
+shader_parameter/shadow_tint = Color(1.03, 1.055, 1.08, 1)
+shader_parameter/transition_tint = Color(0.69, 0.7, 0.71, 1)
+shader_parameter/lit_tint = Color(0.84, 0.86, 0.86, 1)
+shader_parameter/highlight_tint = Color(0.97, 0.97, 0.95, 1)
+shader_parameter/transition_start = 0.19
+shader_parameter/lit_start = 0.46
+shader_parameter/highlight_start = 0.82
+shader_parameter/shadow_saturation = 0.49
+shader_parameter/transition_saturation = 1.08
+shader_parameter/lit_saturation = 0.82
+shader_parameter/highlight_saturation = 0.6
+
+[sub_resource type="ShaderMaterial" id="material_7"]
+resource_name = "Blue"
+shader = ExtResource("2_shader")
+shader_parameter/albedo_color = Color(0.19641912, 0.337151349, 0.511667728, 1)
+shader_parameter/shadow_tint = Color(1.04, 1.08, 1.1, 1)
+shader_parameter/transition_tint = Color(0.7, 0.73, 0.77, 1)
+shader_parameter/lit_tint = Color(0.85, 0.89, 0.92, 1)
+shader_parameter/highlight_tint = Color(0.97, 0.99, 1, 1)
+shader_parameter/transition_start = 0.15
+shader_parameter/lit_start = 0.44
+shader_parameter/highlight_start = 0.8
+shader_parameter/shadow_saturation = 0.5
+shader_parameter/transition_saturation = 1.13
+shader_parameter/lit_saturation = 0.82
+shader_parameter/highlight_saturation = 0.58
+shader_parameter/planar_band_strength = 0.21
+shader_parameter/planar_band_curvature = 0.14
+shader_parameter/use_face_normals = true
+
+[sub_resource type="ShaderMaterial" id="material_8"]
+resource_name = "Painted Metal"
+shader = ExtResource("2_shader")
+shader_parameter/albedo_color = Color(0.606661499, 0.606661499, 0.606661499, 1)
+shader_parameter/shadow_tint = Color(1.03, 1.055, 1.08, 1)
+shader_parameter/transition_tint = Color(0.69, 0.7, 0.71, 1)
+shader_parameter/lit_tint = Color(0.84, 0.86, 0.86, 1)
+shader_parameter/highlight_tint = Color(0.97, 0.97, 0.95, 1)
+shader_parameter/transition_start = 0.19
+shader_parameter/lit_start = 0.46
+shader_parameter/highlight_start = 0.82
+shader_parameter/shadow_saturation = 0.49
+shader_parameter/transition_saturation = 1.08
+shader_parameter/lit_saturation = 0.82
+shader_parameter/highlight_saturation = 0.6
+
+[sub_resource type="ShaderMaterial" id="material_9"]
+resource_name = "Painted Metal"
+shader = ExtResource("2_shader")
+shader_parameter/albedo_color = Color(0.246659592, 0.246659592, 0.246659592, 1)
+shader_parameter/shadow_tint = Color(1.03, 1.055, 1.08, 1)
+shader_parameter/transition_tint = Color(0.69, 0.7, 0.71, 1)
+shader_parameter/lit_tint = Color(0.84, 0.86, 0.86, 1)
+shader_parameter/highlight_tint = Color(0.97, 0.97, 0.95, 1)
+shader_parameter/transition_start = 0.19
+shader_parameter/lit_start = 0.46
+shader_parameter/highlight_start = 0.82
+shader_parameter/shadow_saturation = 0.49
+shader_parameter/transition_saturation = 1.08
+shader_parameter/lit_saturation = 0.82
+shader_parameter/highlight_saturation = 0.6
+
+[sub_resource type="ShaderMaterial" id="material_10"]
+resource_name = "Painted Metal"
+shader = ExtResource("2_shader")
+shader_parameter/albedo_color = Color(0.473318607, 0.473318607, 0.473318607, 1)
+shader_parameter/shadow_tint = Color(1.03, 1.055, 1.08, 1)
+shader_parameter/transition_tint = Color(0.69, 0.7, 0.71, 1)
+shader_parameter/lit_tint = Color(0.84, 0.86, 0.86, 1)
+shader_parameter/highlight_tint = Color(0.97, 0.97, 0.95, 1)
+shader_parameter/transition_start = 0.19
+shader_parameter/lit_start = 0.46
+shader_parameter/highlight_start = 0.82
+shader_parameter/shadow_saturation = 0.49
+shader_parameter/transition_saturation = 1.08
+shader_parameter/lit_saturation = 0.82
+shader_parameter/highlight_saturation = 0.6
+
+[sub_resource type="ShaderMaterial" id="material_11"]
+resource_name = "Dark Metal"
+shader = ExtResource("2_shader")
+shader_parameter/albedo_color = Color(0.0866508558, 0.0866508558, 0.0866508558, 1)
+shader_parameter/shadow_tint = Color(1.07, 1.095, 1.12, 1)
+shader_parameter/transition_tint = Color(0.71, 0.73, 0.75, 1)
+shader_parameter/lit_tint = Color(0.86, 0.88, 0.9, 1)
+shader_parameter/highlight_tint = Color(1, 0.99, 0.97, 1)
+shader_parameter/transition_start = 0.15
+shader_parameter/lit_start = 0.39
+shader_parameter/highlight_start = 0.78
+shader_parameter/shadow_saturation = 0.54
+shader_parameter/transition_saturation = 1.08
+shader_parameter/lit_saturation = 0.85
+shader_parameter/highlight_saturation = 0.67
+
+[sub_resource type="ShaderMaterial" id="material_12"]
+resource_name = "Blue"
+shader = ExtResource("2_shader")
+shader_parameter/albedo_color = Color(0.219711304, 0.360993743, 0.533317029, 1)
+shader_parameter/shadow_tint = Color(1.04, 1.08, 1.1, 1)
+shader_parameter/transition_tint = Color(0.7, 0.73, 0.77, 1)
+shader_parameter/lit_tint = Color(0.85, 0.89, 0.92, 1)
+shader_parameter/highlight_tint = Color(0.97, 0.99, 1, 1)
+shader_parameter/transition_start = 0.18
+shader_parameter/lit_start = 0.47
+shader_parameter/highlight_start = 0.85
+shader_parameter/shadow_saturation = 0.5
+shader_parameter/transition_saturation = 1.13
+shader_parameter/lit_saturation = 0.82
+shader_parameter/highlight_saturation = 0.58
+
+[sub_resource type="ShaderMaterial" id="planar_0"]
+resource_name = "Painted Metal"
+shader = ExtResource("2_shader")
+shader_parameter/albedo_color = Color(0.694360971, 0.690801084, 0.676317275, 1)
+shader_parameter/shadow_tint = Color(1.03, 1.055, 1.08, 1)
+shader_parameter/transition_tint = Color(0.69, 0.7, 0.71, 1)
+shader_parameter/lit_tint = Color(0.84, 0.86, 0.86, 1)
+shader_parameter/highlight_tint = Color(0.97, 0.97, 0.95, 1)
+shader_parameter/transition_start = 0.17
+shader_parameter/lit_start = 0.54
+shader_parameter/highlight_start = 0.88
+shader_parameter/shadow_saturation = 0.49
+shader_parameter/transition_saturation = 1.08
+shader_parameter/lit_saturation = 0.82
+shader_parameter/highlight_saturation = 0.6
+shader_parameter/planar_band_strength = 0.22
+shader_parameter/planar_band_curvature = 0.15
+shader_parameter/use_face_normals = true
+
+[node name="ReelEquipmentCabinet" instance=ExtResource("1_source")]
+
+[node name="Mesh" parent="." index="0"]
+surface_material_override/0 = SubResource("planar_0")
+surface_material_override/1 = ExtResource("material_1")
+surface_material_override/2 = SubResource("material_2")
+surface_material_override/3 = SubResource("material_3")
+surface_material_override/4 = ExtResource("material_4")
+surface_material_override/5 = ExtResource("material_5")
+surface_material_override/6 = SubResource("material_6")
+surface_material_override/7 = SubResource("material_7")
+surface_material_override/8 = SubResource("material_8")
+surface_material_override/9 = SubResource("material_9")
+surface_material_override/10 = SubResource("material_10")
+surface_material_override/11 = SubResource("material_11")
+surface_material_override/12 = SubResource("material_8")
+surface_material_override/13 = SubResource("material_9")
+surface_material_override/14 = SubResource("material_10")
+surface_material_override/15 = SubResource("material_11")
+surface_material_override/16 = SubResource("material_12")
+instance_shader_parameters/allow_face_normals = true
+instance_shader_parameters/planar_band_center = Vector3(5.96046448e-08, 1.16816998, 0.0179518461)
+instance_shader_parameters/planar_band_half_size = Vector3(0.404462278, 1.02661169, 0.296830237)
+

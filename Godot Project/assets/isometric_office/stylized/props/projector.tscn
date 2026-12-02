@@ -1,0 +1,24 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/isometric_office/props/projector.tscn" id="ext_1"]
+[ext_resource type="Shader" path="res://assets/office_60s/stylized/four_band_toon.gdshader" id="ext_2"]
+[ext_resource type="Texture2D" path="res://assets/isometric_office/isometric_office_projector_19.png" id="ext_3"]
+
+[sub_resource type="ShaderMaterial" id="material_0"]
+resource_name = "Projector"
+shader = ExtResource("ext_2")
+shader_parameter/albedo_color = Color(1, 1, 1, 1)
+shader_parameter/albedo_texture = ExtResource("ext_3")
+shader_parameter/shadow_tint = Color(1.03, 1.055, 1.08, 1)
+shader_parameter/shadow_saturation = 0.49
+shader_parameter/transition_tint = Color(0.69, 0.7, 0.71, 1)
+shader_parameter/transition_saturation = 1.08
+shader_parameter/lit_tint = Color(0.84, 0.86, 0.86, 1)
+shader_parameter/lit_saturation = 0.82
+shader_parameter/highlight_tint = Color(0.97, 0.97, 0.95, 1)
+shader_parameter/highlight_saturation = 0.6
+
+[node name="Projector" instance=ExtResource("ext_1")]
+
+[node name="Mesh" parent="." index="0"]
+surface_material_override/0 = SubResource("material_0")

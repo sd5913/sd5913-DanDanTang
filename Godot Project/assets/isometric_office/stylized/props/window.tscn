@@ -1,0 +1,24 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/isometric_office/props/window.tscn" id="ext_1"]
+[ext_resource type="Material" path="res://assets/isometric_office/stylized/materials/dark_metal_6e477e49.tres" id="ext_2"]
+[ext_resource type="Shader" path="res://assets/office_60s/stylized/four_band_toon.gdshader" id="ext_3"]
+
+[sub_resource type="ShaderMaterial" id="material_0"]
+resource_name = "Plastic"
+shader = ExtResource("ext_3")
+shader_parameter/albedo_color = Color(0, 0, 0, 1)
+shader_parameter/shadow_tint = Color(1.07, 1.095, 1.12, 1)
+shader_parameter/shadow_saturation = 0.54
+shader_parameter/transition_tint = Color(0.71, 0.73, 0.75, 1)
+shader_parameter/transition_saturation = 1.08
+shader_parameter/lit_tint = Color(0.86, 0.88, 0.9, 1)
+shader_parameter/lit_saturation = 0.85
+shader_parameter/highlight_tint = Color(1, 0.99, 0.97, 1)
+shader_parameter/highlight_saturation = 0.67
+
+[node name="Window" instance=ExtResource("ext_1")]
+
+[node name="Mesh" parent="." index="0"]
+surface_material_override/0 = ExtResource("ext_2")
+surface_material_override/1 = SubResource("material_0")

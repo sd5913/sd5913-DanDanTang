@@ -1,0 +1,77 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/office_60s/props/wood_office_desk.tscn" id="1_source"]
+[ext_resource type="Shader" path="res://assets/office_60s/stylized/four_band_toon.gdshader" id="2_shader"]
+[ext_resource type="Texture2D" path="res://assets/office_60s/office_60s_props_Wood_desk.jpg" id="3_wood"]
+
+[sub_resource type="ShaderMaterial" id="material_0"]
+resource_name = "Wood Tabletop"
+shader = ExtResource("2_shader")
+shader_parameter/albedo_texture = ExtResource("3_wood")
+shader_parameter/albedo_color = Color(0.74837905, 0.7152409, 0.672633, 1)
+shader_parameter/shadow_tint = Color(1.10, 1.12, 1.13, 1)
+shader_parameter/transition_tint = Color(0.74, 0.68, 0.61, 1)
+shader_parameter/lit_tint = Color(0.90, 0.88, 0.83, 1)
+shader_parameter/highlight_tint = Color(1, 0.98, 0.95, 1)
+shader_parameter/shadow_saturation = 0.38
+shader_parameter/transition_saturation = 1.14
+shader_parameter/lit_saturation = 0.77
+shader_parameter/highlight_saturation = 0.40
+shader_parameter/transition_start = 0.46
+shader_parameter/lit_start = 0.59
+shader_parameter/highlight_start = 0.94
+shader_parameter/planar_band_strength = 0.31
+shader_parameter/planar_band_curvature = 0.18
+shader_parameter/use_face_normals = true
+
+[sub_resource type="ShaderMaterial" id="material_1"]
+resource_name = "Painted Metal"
+shader = ExtResource("2_shader")
+shader_parameter/albedo_color = Color(0.43662706, 0.423582882, 0.395881265, 1)
+shader_parameter/use_vertex_color = true
+shader_parameter/use_face_normals = true
+shader_parameter/shadow_tint = Color(0.870588235, 0.894117647, 0.941176471, 1)
+shader_parameter/transition_tint = Color(0.57254902, 0.607843137, 0.658823529, 1)
+shader_parameter/lit_tint = Color(0.850980392, 0.858823529, 0.850980392, 1)
+shader_parameter/highlight_tint = Color(1, 0.952941176, 0.862745098, 1)
+shader_parameter/transition_start = 0.19
+shader_parameter/lit_start = 0.46
+shader_parameter/highlight_start = 0.82
+
+[sub_resource type="ShaderMaterial" id="material_2"]
+resource_name = "Painted Metal"
+shader = ExtResource("2_shader")
+shader_parameter/albedo_color = Color(0.439985305, 0.439985305, 0.439985305, 1)
+shader_parameter/use_vertex_color = true
+shader_parameter/use_face_normals = true
+shader_parameter/shadow_tint = Color(0.870588235, 0.894117647, 0.941176471, 1)
+shader_parameter/transition_tint = Color(0.57254902, 0.607843137, 0.658823529, 1)
+shader_parameter/lit_tint = Color(0.850980392, 0.858823529, 0.850980392, 1)
+shader_parameter/highlight_tint = Color(1, 0.952941176, 0.862745098, 1)
+shader_parameter/transition_start = 0.19
+shader_parameter/lit_start = 0.46
+shader_parameter/highlight_start = 0.82
+
+[sub_resource type="ShaderMaterial" id="material_3"]
+resource_name = "Dark Metal"
+shader = ExtResource("2_shader")
+shader_parameter/albedo_color = Color(0.267117351, 0.242693707, 0.20598416, 1)
+shader_parameter/use_vertex_color = true
+shader_parameter/shadow_tint = Color(0.839215686, 0.878431373, 0.933333333, 1)
+shader_parameter/transition_tint = Color(0.62745098, 0.666666667, 0.741176471, 1)
+shader_parameter/lit_tint = Color(0.796078431, 0.823529412, 0.862745098, 1)
+shader_parameter/highlight_tint = Color(1, 0.952941176, 0.890196078, 1)
+shader_parameter/transition_start = 0.15
+shader_parameter/lit_start = 0.39
+shader_parameter/highlight_start = 0.78
+
+[node name="WoodOfficeDesk" instance=ExtResource("1_source")]
+
+[node name="Mesh" parent="." index="0"]
+instance_shader_parameters/allow_face_normals = true
+instance_shader_parameters/planar_band_center = Vector3(0, 1.031278, 0)
+instance_shader_parameters/planar_band_half_size = Vector3(1.269516, 0.025889, 0.582654)
+surface_material_override/0 = SubResource("material_0")
+surface_material_override/1 = SubResource("material_1")
+surface_material_override/2 = SubResource("material_2")
+surface_material_override/3 = SubResource("material_3")

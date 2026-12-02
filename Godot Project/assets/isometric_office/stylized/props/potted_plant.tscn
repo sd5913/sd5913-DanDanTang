@@ -1,0 +1,73 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/isometric_office/props/potted_plant.tscn" id="ext_1"]
+[ext_resource type="Shader" path="res://assets/office_60s/stylized/four_band_toon.gdshader" id="ext_2"]
+[ext_resource type="Texture2D" path="res://assets/isometric_office/isometric_office_PlantPotMap (Textured)_diffuse.png" id="ext_3"]
+[ext_resource type="Texture2D" path="res://assets/isometric_office/isometric_office_Map #4.png" id="ext_4"]
+[ext_resource type="Shader" path="res://assets/office_60s/stylized/four_band_toon_alpha.gdshader" id="ext_5"]
+[ext_resource type="Texture2D" path="res://assets/isometric_office/isometric_office_Map #2.png" id="ext_6"]
+
+[sub_resource type="ShaderMaterial" id="material_0"]
+resource_name = "02 - Default"
+shader = ExtResource("ext_2")
+shader_parameter/albedo_color = Color(1, 1, 1, 1)
+shader_parameter/albedo_texture = ExtResource("ext_3")
+shader_parameter/shadow_tint = Color(1.035, 1.065, 1.09, 1)
+shader_parameter/shadow_saturation = 0.43
+shader_parameter/transition_tint = Color(0.72, 0.695, 0.67, 1)
+shader_parameter/transition_saturation = 1.1
+shader_parameter/lit_tint = Color(0.87, 0.875, 0.86, 1)
+shader_parameter/lit_saturation = 0.82
+shader_parameter/highlight_tint = Color(0.99, 0.985, 0.96, 1)
+shader_parameter/highlight_saturation = 0.55
+
+[sub_resource type="ShaderMaterial" id="material_1"]
+resource_name = "Fronds"
+shader = ExtResource("ext_2")
+shader_parameter/albedo_color = Color(1, 1, 1, 1)
+shader_parameter/albedo_texture = ExtResource("ext_4")
+shader_parameter/shadow_tint = Color(1.04, 1.07, 1.09, 1)
+shader_parameter/shadow_saturation = 0.46
+shader_parameter/transition_tint = Color(0.76, 0.83, 0.7, 1)
+shader_parameter/transition_saturation = 1.18
+shader_parameter/lit_tint = Color(0.91, 0.97, 0.85, 1)
+shader_parameter/lit_saturation = 0.86
+shader_parameter/highlight_tint = Color(1.03, 1.05, 0.95, 1)
+shader_parameter/highlight_saturation = 0.61
+
+[sub_resource type="ShaderMaterial" id="material_2"]
+resource_name = "Stalks"
+shader = ExtResource("ext_2")
+shader_parameter/albedo_color = Color(0.615761936, 0.150005221, 0.693804085, 1)
+shader_parameter/shadow_tint = Color(1.04, 1.07, 1.09, 1)
+shader_parameter/shadow_saturation = 0.46
+shader_parameter/transition_tint = Color(0.76, 0.83, 0.7, 1)
+shader_parameter/transition_saturation = 1.18
+shader_parameter/lit_tint = Color(0.91, 0.97, 0.85, 1)
+shader_parameter/lit_saturation = 0.86
+shader_parameter/highlight_tint = Color(1.03, 1.05, 0.95, 1)
+shader_parameter/highlight_saturation = 0.61
+
+[sub_resource type="ShaderMaterial" id="material_3"]
+resource_name = "Flowers"
+shader = ExtResource("ext_5")
+shader_parameter/albedo_color = Color(0.959255517, 0.720968306, 0.957431674, 1)
+shader_parameter/albedo_texture = ExtResource("ext_6")
+shader_parameter/uv_scale = Vector2(1.10000002, 1.10000002)
+shader_parameter/uv_offset = Vector2(0.0550000146, -0.155000061)
+shader_parameter/shadow_tint = Color(1.04, 1.07, 1.09, 1)
+shader_parameter/shadow_saturation = 0.46
+shader_parameter/transition_tint = Color(0.76, 0.83, 0.7, 1)
+shader_parameter/transition_saturation = 1.18
+shader_parameter/lit_tint = Color(0.91, 0.97, 0.85, 1)
+shader_parameter/lit_saturation = 0.86
+shader_parameter/highlight_tint = Color(1.03, 1.05, 0.95, 1)
+shader_parameter/highlight_saturation = 0.61
+
+[node name="PottedPlant" instance=ExtResource("ext_1")]
+
+[node name="Mesh" parent="." index="0"]
+surface_material_override/0 = SubResource("material_0")
+surface_material_override/1 = SubResource("material_1")
+surface_material_override/2 = SubResource("material_2")
+surface_material_override/3 = SubResource("material_3")

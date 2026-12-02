@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/isometric_office/props/keyboard.tscn" id="ext_1"]
+[ext_resource type="Material" path="res://assets/isometric_office/stylized/materials/painted_metal_c9c33f3f.tres" id="ext_2"]
+[ext_resource type="Material" path="res://assets/isometric_office/stylized/materials/dark_metal_6e477e49.tres" id="ext_3"]
+
+[node name="Keyboard" instance=ExtResource("ext_1")]
+
+[node name="Mesh" parent="." index="0"]
+surface_material_override/0 = ExtResource("ext_2")
+surface_material_override/1 = ExtResource("ext_3")

@@ -1,0 +1,16 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://assets/office_60s/stylized/four_band_toon.gdshader" id="ext_1"]
+
+[resource]
+resource_name = "printer Button ON/OFF"
+shader = ExtResource("ext_1")
+shader_parameter/albedo_color = Color(1, 1, 1, 1)
+shader_parameter/shadow_tint = Color(1.03, 1.055, 1.08, 1)
+shader_parameter/shadow_saturation = 0.49
+shader_parameter/transition_tint = Color(0.69, 0.7, 0.71, 1)
+shader_parameter/transition_saturation = 1.08
+shader_parameter/lit_tint = Color(0.84, 0.86, 0.86, 1)
+shader_parameter/lit_saturation = 0.82
+shader_parameter/highlight_tint = Color(0.97, 0.97, 0.95, 1)
+shader_parameter/highlight_saturation = 0.6

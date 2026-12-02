@@ -1,0 +1,58 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/isometric_office/props/door_with_frame.tscn" id="ext_1"]
+[ext_resource type="Material" path="res://assets/isometric_office/stylized/materials/wood_3b84303a.tres" id="ext_2"]
+[ext_resource type="Shader" path="res://assets/office_60s/stylized/four_band_toon.gdshader" id="ext_3"]
+[ext_resource type="Material" path="res://assets/isometric_office/stylized/materials/dark_metal_0954fe64.tres" id="ext_4"]
+
+[sub_resource type="ShaderMaterial" id="material_0"]
+resource_name = "wood.002"
+shader = ExtResource("ext_3")
+shader_parameter/albedo_color = Color(0.779993653, 0.58561188, 0.431169897, 1)
+shader_parameter/shadow_tint = Color(1.1, 1.12, 1.13, 1)
+shader_parameter/shadow_saturation = 0.38
+shader_parameter/transition_tint = Color(0.74, 0.68, 0.61, 1)
+shader_parameter/transition_saturation = 1.14
+shader_parameter/lit_tint = Color(0.9, 0.88, 0.83, 1)
+shader_parameter/lit_saturation = 0.77
+shader_parameter/highlight_tint = Color(1, 0.98, 0.95, 1)
+shader_parameter/highlight_saturation = 0.4
+shader_parameter/transition_start = 0.15
+shader_parameter/lit_start = 0.45
+shader_parameter/highlight_start = 0.86
+shader_parameter/planar_band_strength = 0.14
+shader_parameter/planar_band_curvature = 0.12
+shader_parameter/use_face_normals = true
+
+[sub_resource type="ShaderMaterial" id="material_1"]
+resource_name = "wood"
+shader = ExtResource("ext_3")
+shader_parameter/albedo_color = Color(0.653326988, 0.430926353, 0.267575026, 1)
+shader_parameter/shadow_tint = Color(1.1, 1.12, 1.13, 1)
+shader_parameter/shadow_saturation = 0.38
+shader_parameter/transition_tint = Color(0.74, 0.68, 0.61, 1)
+shader_parameter/transition_saturation = 1.14
+shader_parameter/lit_tint = Color(0.9, 0.88, 0.83, 1)
+shader_parameter/lit_saturation = 0.77
+shader_parameter/highlight_tint = Color(1, 0.98, 0.95, 1)
+shader_parameter/highlight_saturation = 0.4
+shader_parameter/transition_start = 0.15
+shader_parameter/lit_start = 0.45
+shader_parameter/highlight_start = 0.86
+shader_parameter/planar_band_strength = 0.14
+shader_parameter/planar_band_curvature = 0.12
+shader_parameter/use_face_normals = true
+
+[node name="DoorWithFrame" instance=ExtResource("ext_1")]
+
+[node name="Frame" parent="." index="0"]
+surface_material_override/0 = ExtResource("ext_2")
+
+[node name="Door" parent="." index="1"]
+instance_shader_parameters/allow_face_normals = true
+instance_shader_parameters/planar_band_center = Vector3(-0.35800007, -0.0410550237, 0.0149998525)
+instance_shader_parameters/planar_band_half_size = Vector3(0.35800007, 0.85614723, 0.0150001469)
+surface_material_override/0 = SubResource("material_0")
+surface_material_override/1 = SubResource("material_1")
+surface_material_override/2 = ExtResource("ext_4")
+surface_material_override/3 = ExtResource("ext_4")

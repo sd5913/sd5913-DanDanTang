@@ -1,0 +1,20 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://assets/office_60s/stylized/four_band_toon.gdshader" id="1_shader"]
+
+[resource]
+resource_name = "Leather"
+shader = ExtResource("1_shader")
+shader_parameter/albedo_color = Color(0.193325758, 0.143488556, 0.115757428, 1)
+shader_parameter/shadow_tint = Color(1.06, 1.07, 1.08, 1)
+shader_parameter/transition_tint = Color(0.72, 0.66, 0.61, 1)
+shader_parameter/lit_tint = Color(0.89, 0.86, 0.82, 1)
+shader_parameter/highlight_tint = Color(1, 0.975, 0.945, 1)
+shader_parameter/transition_start = 0.17
+shader_parameter/lit_start = 0.42
+shader_parameter/highlight_start = 0.83
+shader_parameter/shadow_saturation = 0.47
+shader_parameter/transition_saturation = 1.13
+shader_parameter/lit_saturation = 0.79
+shader_parameter/highlight_saturation = 0.54
+

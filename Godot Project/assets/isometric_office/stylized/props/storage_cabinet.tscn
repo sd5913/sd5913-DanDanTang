@@ -1,0 +1,66 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/isometric_office/props/storage_cabinet.tscn" id="ext_1"]
+[ext_resource type="Shader" path="res://assets/office_60s/stylized/four_band_toon.gdshader" id="ext_2"]
+[ext_resource type="Material" path="res://assets/isometric_office/stylized/materials/dark_metal_0954fe64.tres" id="ext_3"]
+
+[sub_resource type="ShaderMaterial" id="material_0"]
+resource_name = "wood.004"
+shader = ExtResource("ext_2")
+shader_parameter/albedo_color = Color(0.513327062, 0.29026413, 0.197298363, 1)
+shader_parameter/shadow_tint = Color(1.1, 1.12, 1.13, 1)
+shader_parameter/shadow_saturation = 0.38
+shader_parameter/transition_tint = Color(0.74, 0.68, 0.61, 1)
+shader_parameter/transition_saturation = 1.14
+shader_parameter/lit_tint = Color(0.9, 0.88, 0.83, 1)
+shader_parameter/lit_saturation = 0.77
+shader_parameter/highlight_tint = Color(1, 0.98, 0.95, 1)
+shader_parameter/highlight_saturation = 0.4
+shader_parameter/transition_start = 0.16
+shader_parameter/lit_start = 0.45
+shader_parameter/highlight_start = 0.86
+shader_parameter/planar_band_strength = 0.22
+shader_parameter/planar_band_curvature = 0.14
+shader_parameter/use_face_normals = true
+
+[sub_resource type="ShaderMaterial" id="material_1"]
+resource_name = "Handle_material"
+shader = ExtResource("ext_2")
+shader_parameter/albedo_color = Color(1, 1, 1, 1)
+shader_parameter/use_vertex_color = true
+shader_parameter/shadow_tint = Color(1.07, 1.095, 1.12, 1)
+shader_parameter/shadow_saturation = 0.54
+shader_parameter/transition_tint = Color(0.71, 0.73, 0.75, 1)
+shader_parameter/transition_saturation = 1.08
+shader_parameter/lit_tint = Color(0.86, 0.88, 0.9, 1)
+shader_parameter/lit_saturation = 0.85
+shader_parameter/highlight_tint = Color(1, 0.99, 0.97, 1)
+shader_parameter/highlight_saturation = 0.67
+
+[sub_resource type="ShaderMaterial" id="material_2"]
+resource_name = "wood 4"
+shader = ExtResource("ext_2")
+shader_parameter/albedo_color = Color(0.43332091, 0.29119274, 0.200417936, 1)
+shader_parameter/use_vertex_color = true
+shader_parameter/shadow_tint = Color(1.1, 1.12, 1.13, 1)
+shader_parameter/shadow_saturation = 0.38
+shader_parameter/transition_tint = Color(0.74, 0.68, 0.61, 1)
+shader_parameter/transition_saturation = 1.14
+shader_parameter/lit_tint = Color(0.9, 0.88, 0.83, 1)
+shader_parameter/lit_saturation = 0.77
+shader_parameter/highlight_tint = Color(1, 0.98, 0.95, 1)
+shader_parameter/highlight_saturation = 0.4
+
+[node name="StorageCabinet" instance=ExtResource("ext_1")]
+
+[node name="Mesh" parent="." index="0"]
+instance_shader_parameters/allow_face_normals = true
+instance_shader_parameters/planar_band_center = Vector3(0.00445848703, 0.793353558, -0.00161877275)
+instance_shader_parameters/planar_band_half_size = Vector3(0.356194139, 0.793353558, 0.586731106)
+surface_material_override/0 = SubResource("material_0")
+surface_material_override/1 = SubResource("material_1")
+surface_material_override/2 = SubResource("material_2")
+surface_material_override/3 = SubResource("material_0")
+surface_material_override/4 = ExtResource("ext_3")
+surface_material_override/5 = SubResource("material_0")
+surface_material_override/6 = ExtResource("ext_3")

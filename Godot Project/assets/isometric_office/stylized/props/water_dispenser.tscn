@@ -1,0 +1,42 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/isometric_office/props/water_dispenser.tscn" id="ext_1"]
+[ext_resource type="Material" path="res://assets/isometric_office/stylized/materials/painted_metal_c9c33f3f.tres" id="ext_2"]
+[ext_resource type="Material" path="res://assets/isometric_office/stylized/materials/painted_metal_da5813ec.tres" id="ext_3"]
+[ext_resource type="Shader" path="res://assets/office_60s/stylized/four_band_toon.gdshader" id="ext_4"]
+[ext_resource type="Material" path="res://assets/isometric_office/stylized/materials/dark_metal_1a3608c3.tres" id="ext_5"]
+
+[sub_resource type="ShaderMaterial" id="material_0"]
+resource_name = "BOOKS 3"
+shader = ExtResource("ext_4")
+shader_parameter/albedo_color = Color(0.055800803, 0.220655307, 0.48665154, 1)
+shader_parameter/shadow_tint = Color(1.04, 1.08, 1.1, 1)
+shader_parameter/shadow_saturation = 0.5
+shader_parameter/transition_tint = Color(0.7, 0.73, 0.77, 1)
+shader_parameter/transition_saturation = 1.13
+shader_parameter/lit_tint = Color(0.85, 0.89, 0.92, 1)
+shader_parameter/lit_saturation = 0.82
+shader_parameter/highlight_tint = Color(0.97, 0.99, 1, 1)
+shader_parameter/highlight_saturation = 0.58
+
+[sub_resource type="ShaderMaterial" id="material_1"]
+resource_name = "Water bottle"
+shader = ExtResource("ext_4")
+shader_parameter/albedo_color = Color(0.466452092, 0.752927482, 0.906331778, 1)
+shader_parameter/shadow_tint = Color(1.04, 1.08, 1.1, 1)
+shader_parameter/shadow_saturation = 0.5
+shader_parameter/transition_tint = Color(0.7, 0.73, 0.77, 1)
+shader_parameter/transition_saturation = 1.13
+shader_parameter/lit_tint = Color(0.85, 0.89, 0.92, 1)
+shader_parameter/lit_saturation = 0.82
+shader_parameter/highlight_tint = Color(0.97, 0.99, 1, 1)
+shader_parameter/highlight_saturation = 0.58
+
+[node name="WaterDispenser" instance=ExtResource("ext_1")]
+
+[node name="Mesh" parent="." index="0"]
+surface_material_override/0 = ExtResource("ext_2")
+surface_material_override/1 = ExtResource("ext_3")
+surface_material_override/2 = SubResource("material_0")
+surface_material_override/3 = ExtResource("ext_5")
+surface_material_override/4 = SubResource("material_1")

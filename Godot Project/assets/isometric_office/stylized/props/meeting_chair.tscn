@@ -1,0 +1,27 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/isometric_office/props/meeting_chair.tscn" id="ext_1"]
+[ext_resource type="Material" path="res://assets/isometric_office/stylized/materials/leather_6ef99b9a.tres" id="ext_2"]
+[ext_resource type="Shader" path="res://assets/office_60s/stylized/four_band_toon.gdshader" id="ext_3"]
+[ext_resource type="Texture2D" path="res://assets/isometric_office/isometric_office_ChairMap (Textured)_diffuse.png" id="ext_4"]
+
+[sub_resource type="ShaderMaterial" id="material_0"]
+resource_name = "Black Chair Frame"
+shader = ExtResource("ext_3")
+shader_parameter/albedo_color = Color(1, 1, 1, 1)
+shader_parameter/albedo_texture = ExtResource("ext_4")
+shader_parameter/diffuse_gain = 0.085
+shader_parameter/shadow_tint = Color(1.06, 1.07, 1.08, 1)
+shader_parameter/shadow_saturation = 0.47
+shader_parameter/transition_tint = Color(0.72, 0.66, 0.61, 1)
+shader_parameter/transition_saturation = 1.13
+shader_parameter/lit_tint = Color(0.89, 0.86, 0.82, 1)
+shader_parameter/lit_saturation = 0.79
+shader_parameter/highlight_tint = Color(1, 0.975, 0.945, 1)
+shader_parameter/highlight_saturation = 0.54
+
+[node name="MeetingChair" instance=ExtResource("ext_1")]
+
+[node name="Mesh" parent="." index="0"]
+surface_material_override/0 = ExtResource("ext_2")
+surface_material_override/1 = SubResource("material_0")

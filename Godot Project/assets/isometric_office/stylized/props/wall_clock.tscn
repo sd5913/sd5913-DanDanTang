@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/isometric_office/props/wall_clock.tscn" id="ext_1"]
+[ext_resource type="Material" path="res://assets/isometric_office/stylized/materials/dark_metal_1a3608c3.tres" id="ext_2"]
+[ext_resource type="Material" path="res://assets/isometric_office/stylized/materials/dark_metal_4d57263c.tres" id="ext_3"]
+[ext_resource type="Material" path="res://assets/isometric_office/stylized/materials/painted_metal_c9c33f3f.tres" id="ext_4"]
+
+[node name="WallClock" instance=ExtResource("ext_1")]
+
+[node name="Mesh" parent="." index="0"]
+surface_material_override/0 = ExtResource("ext_2")
+surface_material_override/1 = ExtResource("ext_3")
+surface_material_override/2 = ExtResource("ext_4")
+surface_material_override/3 = ExtResource("ext_3")
+surface_material_override/4 = ExtResource("ext_3")

@@ -1,0 +1,21 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/office_60s/props/armless_swivel_chair.tscn" id="1_source"]
+[ext_resource type="Material" path="res://assets/office_60s/stylized/materials/painted_metal_c5c5c5ff.tres" id="material_0"]
+[ext_resource type="Material" path="res://assets/office_60s/stylized/materials/dark_metal_4e4e4eff.tres" id="material_1"]
+[ext_resource type="Material" path="res://assets/office_60s/stylized/materials/dark_metal_382d1eff.tres" id="material_2"]
+[ext_resource type="Material" path="res://assets/office_60s/stylized/materials/painted_metal_838383ff.tres" id="material_3"]
+[ext_resource type="Material" path="res://assets/office_60s/stylized/materials/leather_5a3f2aff.tres" id="material_4"]
+[ext_resource type="Material" path="res://assets/office_60s/stylized/materials/leather_31251eff.tres" id="material_5"]
+[ext_resource type="Material" path="res://assets/office_60s/stylized/materials/dark_metal_383838ff.tres" id="material_6"]
+
+[node name="ArmlessSwivelChair" instance=ExtResource("1_source")]
+
+[node name="Mesh" parent="." index="0"]
+surface_material_override/0 = ExtResource("material_0")
+surface_material_override/1 = ExtResource("material_1")
+surface_material_override/2 = ExtResource("material_2")
+surface_material_override/3 = ExtResource("material_3")
+surface_material_override/4 = ExtResource("material_4")
+surface_material_override/5 = ExtResource("material_5")
+surface_material_override/6 = ExtResource("material_6")

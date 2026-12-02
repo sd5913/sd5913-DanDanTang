@@ -1,0 +1,42 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/office_60s/props/mug.tscn" id="1_source"]
+[ext_resource type="Shader" path="res://assets/office_60s/stylized/four_band_toon.gdshader" id="2_shader"]
+
+[sub_resource type="ShaderMaterial" id="material_0"]
+resource_name = "Ceramic"
+shader = ExtResource("2_shader")
+shader_parameter/albedo_color = Color(0.906331778, 0.906331778, 0.906331778, 1)
+shader_parameter/shadow_tint = Color(1.035, 1.065, 1.09, 1)
+shader_parameter/transition_tint = Color(0.72, 0.695, 0.67, 1)
+shader_parameter/lit_tint = Color(0.87, 0.875, 0.86, 1)
+shader_parameter/highlight_tint = Color(0.99, 0.985, 0.96, 1)
+shader_parameter/transition_start = 0.17
+shader_parameter/lit_start = 0.44
+shader_parameter/highlight_start = 0.83
+shader_parameter/shadow_saturation = 0.43
+shader_parameter/transition_saturation = 1.1
+shader_parameter/lit_saturation = 0.82
+shader_parameter/highlight_saturation = 0.55
+
+[sub_resource type="ShaderMaterial" id="material_1"]
+resource_name = "Ceramic"
+shader = ExtResource("2_shader")
+shader_parameter/albedo_color = Color(0, 0, 0, 1)
+shader_parameter/shadow_tint = Color(1.035, 1.065, 1.09, 1)
+shader_parameter/transition_tint = Color(0.72, 0.695, 0.67, 1)
+shader_parameter/lit_tint = Color(0.87, 0.875, 0.86, 1)
+shader_parameter/highlight_tint = Color(0.99, 0.985, 0.96, 1)
+shader_parameter/transition_start = 0.17
+shader_parameter/lit_start = 0.44
+shader_parameter/highlight_start = 0.83
+shader_parameter/shadow_saturation = 0.43
+shader_parameter/transition_saturation = 1.1
+shader_parameter/lit_saturation = 0.82
+shader_parameter/highlight_saturation = 0.55
+
+[node name="Mug" instance=ExtResource("1_source")]
+
+[node name="Mesh" parent="." index="0"]
+surface_material_override/0 = SubResource("material_0")
+surface_material_override/1 = SubResource("material_1")

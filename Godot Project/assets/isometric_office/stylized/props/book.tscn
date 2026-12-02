@@ -1,0 +1,36 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/isometric_office/props/book.tscn" id="ext_1"]
+[ext_resource type="Shader" path="res://assets/office_60s/stylized/four_band_toon.gdshader" id="ext_2"]
+
+[sub_resource type="ShaderMaterial" id="material_0"]
+resource_name = "Monitor_01_Decals"
+shader = ExtResource("ext_2")
+shader_parameter/albedo_color = Color(0.172582477, 0.220330477, 0.266438842, 1)
+shader_parameter/shadow_tint = Color(0.99, 1.015, 1.04, 1)
+shader_parameter/shadow_saturation = 0.54
+shader_parameter/transition_tint = Color(0.73, 0.72, 0.7, 1)
+shader_parameter/transition_saturation = 1.04
+shader_parameter/lit_tint = Color(0.87, 0.88, 0.86, 1)
+shader_parameter/lit_saturation = 0.86
+shader_parameter/highlight_tint = Color(0.98, 0.98, 0.96, 1)
+shader_parameter/highlight_saturation = 0.71
+
+[sub_resource type="ShaderMaterial" id="material_1"]
+resource_name = "Monitor_01"
+shader = ExtResource("ext_2")
+shader_parameter/albedo_color = Color(0.803593934, 0.787194192, 0.819993794, 1)
+shader_parameter/shadow_tint = Color(0.99, 1.015, 1.04, 1)
+shader_parameter/shadow_saturation = 0.54
+shader_parameter/transition_tint = Color(0.73, 0.72, 0.7, 1)
+shader_parameter/transition_saturation = 1.04
+shader_parameter/lit_tint = Color(0.87, 0.88, 0.86, 1)
+shader_parameter/lit_saturation = 0.86
+shader_parameter/highlight_tint = Color(0.98, 0.98, 0.96, 1)
+shader_parameter/highlight_saturation = 0.71
+
+[node name="Book" instance=ExtResource("ext_1")]
+
+[node name="Mesh" parent="." index="0"]
+surface_material_override/0 = SubResource("material_0")
+surface_material_override/1 = SubResource("material_1")

@@ -1,0 +1,71 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/office_60s/props/filing_cabinet.tscn" id="1_source"]
+[ext_resource type="Shader" path="res://assets/office_60s/stylized/four_band_toon.gdshader" id="2_shader"]
+
+[sub_resource type="ShaderMaterial" id="material_0"]
+resource_name = "Dark Metal"
+shader = ExtResource("2_shader")
+shader_parameter/albedo_color = Color(0.212097511, 0.171844095, 0.117741041, 1)
+shader_parameter/shadow_tint = Color(1.07, 1.095, 1.12, 1)
+shader_parameter/transition_tint = Color(0.71, 0.73, 0.75, 1)
+shader_parameter/lit_tint = Color(0.86, 0.88, 0.9, 1)
+shader_parameter/highlight_tint = Color(1, 0.99, 0.97, 1)
+shader_parameter/transition_start = 0.15
+shader_parameter/lit_start = 0.39
+shader_parameter/highlight_start = 0.78
+shader_parameter/shadow_saturation = 0.54
+shader_parameter/transition_saturation = 1.08
+shader_parameter/lit_saturation = 0.85
+shader_parameter/highlight_saturation = 0.67
+
+[sub_resource type="ShaderMaterial" id="material_1"]
+resource_name = "Painted Metal"
+shader = ExtResource("2_shader")
+shader_parameter/albedo_color = Color(0.403027475, 0.39875865, 0.384105682, 1)
+shader_parameter/use_vertex_color = true
+shader_parameter/use_face_normals = true
+shader_parameter/shadow_tint = Color(1.03, 1.055, 1.08, 1)
+shader_parameter/transition_tint = Color(0.69, 0.7, 0.71, 1)
+shader_parameter/lit_tint = Color(0.84, 0.86, 0.86, 1)
+shader_parameter/highlight_tint = Color(0.97, 0.97, 0.95, 1)
+shader_parameter/transition_start = 0.16
+shader_parameter/lit_start = 0.43
+shader_parameter/highlight_start = 0.87
+shader_parameter/shadow_saturation = 0.49
+shader_parameter/transition_saturation = 1.08
+shader_parameter/lit_saturation = 0.82
+shader_parameter/highlight_saturation = 0.6
+shader_parameter/planar_band_strength = 0.22
+shader_parameter/planar_band_curvature = 0.14
+
+[sub_resource type="ShaderMaterial" id="material_2"]
+resource_name = "Painted Metal"
+shader = ExtResource("2_shader")
+shader_parameter/albedo_color = Color(0.333615124, 0.333615124, 0.326404214, 1)
+shader_parameter/use_vertex_color = true
+shader_parameter/use_face_normals = true
+shader_parameter/shadow_tint = Color(1.03, 1.055, 1.08, 1)
+shader_parameter/transition_tint = Color(0.69, 0.7, 0.71, 1)
+shader_parameter/lit_tint = Color(0.84, 0.86, 0.86, 1)
+shader_parameter/highlight_tint = Color(0.97, 0.97, 0.95, 1)
+shader_parameter/transition_start = 0.16
+shader_parameter/lit_start = 0.45
+shader_parameter/highlight_start = 0.86
+shader_parameter/shadow_saturation = 0.49
+shader_parameter/transition_saturation = 1.08
+shader_parameter/lit_saturation = 0.82
+shader_parameter/highlight_saturation = 0.6
+shader_parameter/planar_band_strength = 0.22
+shader_parameter/planar_band_curvature = 0.14
+
+[node name="FilingCabinet" instance=ExtResource("1_source")]
+
+[node name="Mesh" parent="." index="0"]
+instance_shader_parameters/allow_face_normals = true
+surface_material_override/0 = SubResource("material_0")
+surface_material_override/1 = SubResource("material_1")
+surface_material_override/2 = SubResource("material_2")
+instance_shader_parameters/planar_band_center = Vector3(0, 0.793118536, -0.0221371055)
+instance_shader_parameters/planar_band_half_size = Vector3(0.32420662, 0.793118536, 0.364975691)
+

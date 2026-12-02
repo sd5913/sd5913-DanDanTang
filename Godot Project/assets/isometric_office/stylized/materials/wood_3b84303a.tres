@@ -1,0 +1,16 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://assets/office_60s/stylized/four_band_toon.gdshader" id="ext_1"]
+
+[resource]
+resource_name = "wood 4"
+shader = ExtResource("ext_1")
+shader_parameter/albedo_color = Color(0.43332091, 0.29119274, 0.200417936, 1)
+shader_parameter/shadow_tint = Color(1.1, 1.12, 1.13, 1)
+shader_parameter/shadow_saturation = 0.38
+shader_parameter/transition_tint = Color(0.74, 0.68, 0.61, 1)
+shader_parameter/transition_saturation = 1.14
+shader_parameter/lit_tint = Color(0.9, 0.88, 0.83, 1)
+shader_parameter/lit_saturation = 0.77
+shader_parameter/highlight_tint = Color(1, 0.98, 0.95, 1)
+shader_parameter/highlight_saturation = 0.4

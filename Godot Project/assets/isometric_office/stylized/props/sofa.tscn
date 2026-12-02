@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/isometric_office/props/sofa.tscn" id="ext_1"]
+[ext_resource type="Material" path="res://assets/isometric_office/stylized/materials/leather_920b8ab1.tres" id="ext_2"]
+[ext_resource type="Material" path="res://assets/isometric_office/stylized/materials/wood_0f300468.tres" id="ext_3"]
+
+[node name="Sofa" instance=ExtResource("ext_1")]
+
+[node name="Mesh" parent="." index="0"]
+surface_material_override/0 = ExtResource("ext_2")
+surface_material_override/1 = ExtResource("ext_3")

@@ -1,0 +1,10 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/office_60s/props/paper_stack.tscn" id="1_source"]
+[ext_resource type="Material" path="res://assets/office_60s/stylized/materials/paper_e7ded5ff.tres" id="material_0"]
+
+[node name="PaperStack" instance=ExtResource("1_source")]
+
+[node name="Mesh" parent="." index="0"]
+instance_shader_parameters/allow_face_normals = true
+surface_material_override/0 = ExtResource("material_0")

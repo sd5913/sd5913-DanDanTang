@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/office_60s/props/file_binder.tscn" id="1_source"]
+[ext_resource type="Material" path="res://assets/office_60s/stylized/materials/painted_metal_8f8f8fff.tres" id="material_0"]
+[ext_resource type="Material" path="res://assets/office_60s/stylized/materials/dark_metal_0c0c0cff.tres" id="material_1"]
+[ext_resource type="Material" path="res://assets/office_60s/stylized/materials/paper_e7e7e7ff.tres" id="material_2"]
+[ext_resource type="Material" path="res://assets/office_60s/stylized/materials/leather_31251eff.tres" id="material_3"]
+
+[node name="FileBinder" instance=ExtResource("1_source")]
+
+[node name="Mesh" parent="." index="0"]
+surface_material_override/0 = ExtResource("material_0")
+surface_material_override/1 = ExtResource("material_1")
+surface_material_override/2 = ExtResource("material_2")
+surface_material_override/3 = ExtResource("material_3")

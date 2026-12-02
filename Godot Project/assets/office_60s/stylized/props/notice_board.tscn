@@ -1,0 +1,39 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/office_60s/props/notice_board.tscn" id="1_source"]
+[ext_resource type="Shader" path="res://assets/office_60s/stylized/four_band_toon.gdshader" id="2_shader"]
+[ext_resource type="Texture2D" path="res://assets/office_60s/office_60s_props_Wood_desk.jpg" id="texture_0"]
+[ext_resource type="Material" path="res://assets/office_60s/stylized/materials/paper_e7ded5ff.tres" id="material_0"]
+[ext_resource type="Material" path="res://assets/office_60s/stylized/materials/painted_metal_8b382cff.tres" id="material_2"]
+
+[sub_resource type="ShaderMaterial" id="material_1"]
+resource_name = "Wood"
+shader = ExtResource("2_shader")
+shader_parameter/albedo_color = Color(1, 1, 1, 1)
+shader_parameter/albedo_texture = ExtResource("texture_0")
+shader_parameter/shadow_tint = Color(1.1, 1.12, 1.13, 1)
+shader_parameter/transition_tint = Color(0.74, 0.68, 0.61, 1)
+shader_parameter/lit_tint = Color(0.9, 0.88, 0.83, 1)
+shader_parameter/highlight_tint = Color(1, 0.98, 0.95, 1)
+shader_parameter/transition_start = 0.16
+shader_parameter/lit_start = 0.44
+shader_parameter/highlight_start = 0.85
+shader_parameter/shadow_saturation = 0.38
+shader_parameter/transition_saturation = 1.14
+shader_parameter/lit_saturation = 0.77
+shader_parameter/highlight_saturation = 0.4
+shader_parameter/planar_band_strength = 0.22
+shader_parameter/planar_band_curvature = 0.15
+shader_parameter/use_face_normals = true
+
+[node name="NoticeBoard" instance=ExtResource("1_source")]
+
+[node name="Mesh" parent="." index="0"]
+instance_shader_parameters/allow_face_normals = true
+surface_material_override/0 = ExtResource("material_0")
+surface_material_override/1 = SubResource("material_1")
+surface_material_override/2 = SubResource("material_1")
+surface_material_override/3 = ExtResource("material_2")
+instance_shader_parameters/planar_band_center = Vector3(0.00706452131, 0.469226271, -0.0181648321)
+instance_shader_parameters/planar_band_half_size = Vector3(0.539362311, 0.403211564, 0.0464597531)
+

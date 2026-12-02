@@ -1,0 +1,28 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/isometric_office/props/office_chair.tscn" id="ext_1"]
+[ext_resource type="Material" path="res://assets/isometric_office/stylized/materials/leather_6ef99b9a.tres" id="ext_2"]
+[ext_resource type="Material" path="res://assets/isometric_office/stylized/materials/black_furniture_hardware.tres" id="ext_3"]
+[ext_resource type="Material" path="res://assets/isometric_office/stylized/materials/dark_metal_6e477e49.tres" id="ext_4"]
+[ext_resource type="Shader" path="res://assets/office_60s/stylized/four_band_toon.gdshader" id="ext_5"]
+
+[sub_resource type="ShaderMaterial" id="material_0"]
+resource_name = "Pam desk"
+shader = ExtResource("ext_5")
+shader_parameter/albedo_color = Color(0.191620946, 0.539993703, 0.435133934, 1)
+shader_parameter/shadow_tint = Color(1.03, 1.055, 1.08, 1)
+shader_parameter/shadow_saturation = 0.49
+shader_parameter/transition_tint = Color(0.69, 0.7, 0.71, 1)
+shader_parameter/transition_saturation = 1.08
+shader_parameter/lit_tint = Color(0.84, 0.86, 0.86, 1)
+shader_parameter/lit_saturation = 0.82
+shader_parameter/highlight_tint = Color(0.97, 0.97, 0.95, 1)
+shader_parameter/highlight_saturation = 0.6
+
+[node name="OfficeChair" instance=ExtResource("ext_1")]
+
+[node name="Mesh" parent="." index="0"]
+surface_material_override/0 = ExtResource("ext_2")
+surface_material_override/1 = ExtResource("ext_3")
+surface_material_override/2 = ExtResource("ext_4")
+surface_material_override/3 = SubResource("material_0")

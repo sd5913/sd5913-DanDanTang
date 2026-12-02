@@ -1,0 +1,8 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/office_60s/stylized/props/wood_office_desk.tscn" id="1_desk"]
+
+[node name="WoodOfficeDesk2x1" type="Node3D"]
+
+[node name="WoodOfficeDesk" parent="." instance=ExtResource("1_desk")]
+scale = Vector3(0.917915962, 1, 1)

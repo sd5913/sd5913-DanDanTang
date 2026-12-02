@@ -1,0 +1,61 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/office_60s/props/potted_plant.tscn" id="1_source"]
+[ext_resource type="Shader" path="res://assets/office_60s/stylized/four_band_toon.gdshader" id="2_shader"]
+[ext_resource type="Texture2D" path="res://assets/office_60s/office_60s_props_60's_office_textures_1-01.png" id="texture_0"]
+
+[sub_resource type="ShaderMaterial" id="material_0"]
+resource_name = "Ceramic"
+shader = ExtResource("2_shader")
+shader_parameter/albedo_color = Color(0.806661665, 0.789656878, 0.767882228, 1)
+shader_parameter/shadow_tint = Color(1.035, 1.065, 1.09, 1)
+shader_parameter/transition_tint = Color(0.72, 0.695, 0.67, 1)
+shader_parameter/lit_tint = Color(0.87, 0.875, 0.86, 1)
+shader_parameter/highlight_tint = Color(0.99, 0.985, 0.96, 1)
+shader_parameter/shadow_saturation = 0.43
+shader_parameter/transition_saturation = 1.1
+shader_parameter/lit_saturation = 0.82
+shader_parameter/highlight_saturation = 0.55
+shader_parameter/transition_start = 0.17
+shader_parameter/lit_start = 0.50
+shader_parameter/highlight_start = 0.90
+
+[sub_resource type="ShaderMaterial" id="material_1"]
+resource_name = "Wood"
+shader = ExtResource("2_shader")
+shader_parameter/albedo_color = Color(0.126658916, 0.099557586, 0.0897197947, 1)
+shader_parameter/shadow_tint = Color(1.1, 1.12, 1.13, 1)
+shader_parameter/transition_tint = Color(0.74, 0.68, 0.61, 1)
+shader_parameter/lit_tint = Color(0.9, 0.88, 0.83, 1)
+shader_parameter/highlight_tint = Color(1, 0.98, 0.95, 1)
+shader_parameter/transition_start = 0.15
+shader_parameter/lit_start = 0.43
+shader_parameter/highlight_start = 0.8
+shader_parameter/shadow_saturation = 0.38
+shader_parameter/transition_saturation = 1.14
+shader_parameter/lit_saturation = 0.77
+shader_parameter/highlight_saturation = 0.4
+
+[sub_resource type="ShaderMaterial" id="material_2"]
+resource_name = "Foliage"
+shader = ExtResource("2_shader")
+shader_parameter/albedo_color = Color(1, 1, 1, 1)
+shader_parameter/albedo_texture = ExtResource("texture_0")
+shader_parameter/shadow_tint = Color(1.04, 1.07, 1.09, 1)
+shader_parameter/transition_tint = Color(0.76, 0.83, 0.7, 1)
+shader_parameter/lit_tint = Color(0.91, 0.97, 0.85, 1)
+shader_parameter/highlight_tint = Color(1.03, 1.05, 0.95, 1)
+shader_parameter/shadow_saturation = 0.46
+shader_parameter/transition_saturation = 1.18
+shader_parameter/lit_saturation = 0.86
+shader_parameter/highlight_saturation = 0.61
+shader_parameter/transition_start = 0.20
+shader_parameter/lit_start = 0.43
+shader_parameter/highlight_start = 0.82
+
+[node name="PottedPlant" instance=ExtResource("1_source")]
+
+[node name="Mesh" parent="." index="0"]
+surface_material_override/0 = SubResource("material_0")
+surface_material_override/1 = SubResource("material_1")
+surface_material_override/2 = SubResource("material_2")

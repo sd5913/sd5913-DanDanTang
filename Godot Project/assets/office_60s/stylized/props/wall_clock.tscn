@@ -1,0 +1,31 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/office_60s/props/wall_clock.tscn" id="1_source"]
+[ext_resource type="Shader" path="res://assets/office_60s/stylized/four_band_toon.gdshader" id="2_shader"]
+[ext_resource type="Texture2D" path="res://assets/office_60s/office_60s_props_60's_office_textures_1-01.png" id="texture_0"]
+[ext_resource type="Material" path="res://assets/office_60s/stylized/materials/painted_metal_8f8f8fff.tres" id="material_0"]
+[ext_resource type="Material" path="res://assets/office_60s/stylized/materials/dark_metal_0c0c0cff.tres" id="material_1"]
+
+[sub_resource type="ShaderMaterial" id="material_2"]
+resource_name = "Paper"
+shader = ExtResource("2_shader")
+shader_parameter/albedo_color = Color(1, 1, 1, 1)
+shader_parameter/albedo_texture = ExtResource("texture_0")
+shader_parameter/shadow_tint = Color(0.99, 1.015, 1.04, 1)
+shader_parameter/transition_tint = Color(0.73, 0.72, 0.7, 1)
+shader_parameter/lit_tint = Color(0.87, 0.88, 0.86, 1)
+shader_parameter/highlight_tint = Color(0.98, 0.98, 0.96, 1)
+shader_parameter/transition_start = 0.18
+shader_parameter/lit_start = 0.44
+shader_parameter/highlight_start = 0.83
+shader_parameter/shadow_saturation = 0.54
+shader_parameter/transition_saturation = 1.04
+shader_parameter/lit_saturation = 0.86
+shader_parameter/highlight_saturation = 0.71
+
+[node name="WallClock" instance=ExtResource("1_source")]
+
+[node name="Mesh" parent="." index="0"]
+surface_material_override/0 = ExtResource("material_0")
+surface_material_override/1 = ExtResource("material_1")
+surface_material_override/2 = SubResource("material_2")
