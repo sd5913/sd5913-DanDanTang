@@ -6,6 +6,8 @@
 # Public course documents. All other files in the documentation folders are local.
 /AGENTS.md
 /.estd-private/
+/.agents/skills/estd-project-resume/
+/.agents/skills/multi-codex-pipeline/
 /Docs/
 !/docs/
 /docs/*

@@ -363,6 +363,33 @@ func ground_spawn_reason(position: Vector3, radius: float) -> String:
 	return ""
 
 
+# Reuse the ground movement graph and its terrain-revision invalidation.
+func reachable_district_floor(area: Rect2i, origin: Vector2i, radius: float) -> Array[Vector2i]:
+	var result: Array[Vector2i] = []
+	if not inside(origin) or not is_finite(radius) or radius < 0.0 or radius >= 0.5:
+		return result
+	var origin_id := Layout.index(origin)
+	var connected := _cached_ground_reachability(origin_id, 0)
+	var bounds := area.intersection(Rect2i(0, 0, width, height))
+	# Centers use the floor height even on ramps. A disk inside its tile
+	# only needs that tile's walk mask. Keep the edge checks near 0.5 m
+	# where vector rounding could place a sample on the next tile.
+	var check_clearance := radius >= 0.5 - EPSILON
+	for y: int in range(bounds.position.y, bounds.end.y):
+		for x: int in range(bounds.position.x, bounds.end.x):
+			var index := y * width + x
+			if index == origin_id or connected[index] == 0 or (_walk_masks[index] & WALK_SINGLE) == 0 \
+					or _building_ids.has(index):
+				continue
+			var cell := Vector2i(x, y)
+			if _layout.camp_area.has_point(cell):
+				continue
+			if check_clearance and not ground_spawn_reason(_floor_center[index], radius).is_empty():
+				continue
+			result.append(cell)
+	return result
+
+
 func ground_route_exists(from: Vector2i, to: Vector2i, radius: float, max_soil_grade: int = 0,
 		allow_structure_break: bool = false) -> bool:
 	if not inside(from) or not inside(to) or not is_finite(radius) or radius < 0.0 or radius >= 0.5:

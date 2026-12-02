@@ -148,14 +148,8 @@ func survey_route(region: int, origin: Vector2i) -> Array[Vector2i]:
 	var corner := region_origin(region)
 	# Only walkable, reachable ground is considered. Probe positions are fixed
 	# by the public grid, without consulting any structure or player location.
-	var candidates: Array[Vector2i] = []
-	for y: int in range(corner.y, corner.y + REGION_SIDE):
-		for x: int in range(corner.x, corner.x + REGION_SIDE):
-			var cell := Vector2i(x, y)
-			if cell != origin and not world.camp_contains(cell) and world.is_walkable(cell) \
-					and world.ground_route_exists(cell, origin, BODY_RADIUS) \
-					and world.ground_spawn_reason(world.center(cell), BODY_RADIUS).is_empty():
-				candidates.append(cell)
+	var bounds := Rect2i(corner, Vector2i(REGION_SIDE, REGION_SIDE))
+	var candidates := world.reachable_district_floor(bounds, origin, BODY_RADIUS)
 	for probe: Vector2i in PROBES:
 		var anchor := corner + probe
 		var best := Rules.NO_CELL
