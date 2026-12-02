@@ -6,7 +6,7 @@ I want excavating a route to change how both sides can move and fight. I chose t
 
 ## Play on Windows
 
-The current playtest is the native Godot edition for 64-bit Windows, build `ESTD-night01-3E3174E44728`. In a Git LFS-enabled checkout, double-click [ESTD.exe](ESTD.exe) at the top of the repository. If the checkout contains only the small LFS pointer, run `git lfs install` and `git lfs pull` from the repository folder to fetch the executable. The game embeds its resources and runs without the Godot editor. The playtest ZIP includes the build ID and the executable's SHA-256 in `build-info.json`. [Third-party notices](THIRD-PARTY-NOTICES.txt)
+The current playtest is the native Godot edition for 64-bit Windows, build `ESTD-night01-E6204F434351`. In a Git LFS-enabled checkout, double-click [ESTD.exe](ESTD.exe) at the top of the repository. If the checkout contains only the small LFS pointer, run `git lfs install` and `git lfs pull` from the repository folder to fetch the executable. The game embeds its resources and runs without the Godot editor. The playtest ZIP includes the build ID and the executable's SHA-256 in `build-info.json`. [Third-party notices](THIRD-PARTY-NOTICES.txt)
 
 To run from source, open [the native project](Godot%20Project/project.godot) in Godot 4.7.2 Standard and run the main scene, or export `Godot Project/build/ESTD.exe` using the command below.
 
