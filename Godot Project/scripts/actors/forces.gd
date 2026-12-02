@@ -277,13 +277,20 @@ func free_point(cell: Vector2i, kind: String, source: String = "", duty: String 
 	var offsets: Array[Vector2] = [Vector2.ZERO, Vector2(-0.29, -0.29), Vector2(0.28, 0.29), Vector2(0.29, -0.28),
 		Vector2(-0.28, 0.29), Vector2(-0.32, 0.0), Vector2(0.0, -0.32), Vector2(0.33, 0.0), Vector2(0.0, 0.32)]
 	var start := 0 if int(Rules.ENEMIES[kind]["cells"]) >= 8 else rng.randi_range(0, offsets.size() - 1)
-	for ordinal: int in offsets.size():
+	var ordinal := 0
+	var last := offsets.size() - 1
+	while ordinal <= last:
 		var offset := offsets[(ordinal + start) % offsets.size()]
 		var point := floor + Vector3(offset.x, 0.0, offset.y)
 		point.y = float(_world.height_at(point))
 		spawn_failure = spawn_reason(kind, source, duty, point, context)
 		if spawn_failure.is_empty():
 			return point
+		# Every offset is in this cell. Still evaluate the last one for its terrain or visibility reason.
+		if spawn_failure == "cell_capacity" and ordinal < last:
+			ordinal = last
+		else:
+			ordinal += 1
 	return Rules.DEFAULT_POSE
 
 
