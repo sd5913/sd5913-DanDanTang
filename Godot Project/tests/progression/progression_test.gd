@@ -171,7 +171,7 @@ func _rewards_and_ground_info() -> void:
 	_check(growth.ground_item_info(component, run, profile).contains("试用冲锋枪"), "new component shows immediate trial")
 	_collect(run, profile, component.id)
 	_cmd("item_drop", {"id": component.id}, run, profile)
-	_check(growth.ground_item_info(component, run, profile).contains("此来源试用已领"), "re-pick inspection does not promise repeat ammo")
+	_check(growth.ground_item_info(component, run, profile).contains(String(tr(" · 此来源试用已领"))), "re-pick inspection does not promise repeat ammo")
 
 
 func _discovery_and_archive() -> void:
@@ -455,7 +455,7 @@ func _import() -> void:
 	var import_file := sandbox.path_join("web-export.json")
 	_write(import_file, JSON.stringify(web))
 	var inspected: Dictionary = storage.inspect_import(import_file)
-	_check(inspected.ok and inspected.kind == "web" and String(inspected.message).contains("旧战局"), "legacy active world is explicitly preserved with its source")
+	_check(inspected.ok and inspected.kind == "web" and String(inspected.message).contains(String(tr("旧战局仍保存在导入原件，请用原网页版本继续。"))), "legacy active world is explicitly preserved with its source")
 	if not inspected.ok:
 		return
 	var installed := storage.install_import(inspected)

@@ -1,5 +1,7 @@
 extends RefCounted
 
+const OfficeText := preload("res://scripts/ui/office_text.gd")
+
 const CAPACITY := 8
 const RECENT_CAPACITY := 64
 const COALESCE_TICKS := 90
@@ -34,7 +36,7 @@ func post(kind: String, cell: Vector2i, tick: int, message: String, direction: S
 		if record["key"] == key:
 			record["count"] = mini(99, int(record["count"]) + 1)
 			if kind == "gain" and record["text"] != message:
-				record["text"] = "金币已入账"
+				record["text"] = OfficeText.line("金币已入账")
 			return
 	if tick - int(recent.get(key, -COALESCE_TICKS)) < COALESCE_TICKS:
 		return

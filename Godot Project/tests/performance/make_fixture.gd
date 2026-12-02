@@ -615,7 +615,7 @@ func run_probe() -> Dictionary:
 			elif wall.hp > previous_wall.hp: metrics.wall_heal_ticks += 1
 		previous_wall = wall
 		for tower: Dictionary in game.combat.structures.by_id.values():
-			if tower.kind == "tower" and tower.ready_at != ready.get(tower.id) and tower.reason == "射击":
+			if tower.kind == "tower" and tower.ready_at != ready.get(tower.id) and tower.reason == String(tr("射击")):
 				metrics.tower_shots[tower.id] = int(metrics.tower_shots.get(tower.id, 0)) + 1
 			ready[tower.id] = int(tower.ready_at)
 		if gate != Rules.NO_CELL:

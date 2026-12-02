@@ -298,7 +298,7 @@ func test_buried_host() -> void:
 		dispose(session)
 		return
 	advance(session, 1)
-	check(tower.muzzles.is_empty() and tower.reason == "没有暴露炮口" and int(unit.fire_next) == -1
+	check(tower.muzzles.is_empty() and tower.reason == String(tr("没有暴露炮口")) and int(unit.fire_next) == -1
 		and float(unit.hp) == 12.0 and combat.metrics_snapshot().get("tower_shots", 0.0) == 0.0,
 		"Fully buried host has a real fire square and a nearby target but neither strikes nor runs an aura.")
 	var opened := combat.damage_soil(east, field.soil_hp(east), "horde", session.run)

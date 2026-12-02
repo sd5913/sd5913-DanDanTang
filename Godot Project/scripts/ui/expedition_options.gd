@@ -1,5 +1,7 @@
 extends VBoxContainer
 
+const OfficeText := preload("res://scripts/ui/office_text.gd")
+
 const ExpeditionTheme := preload("res://scripts/ui/expedition_theme.gd")
 const SCALES := [1.0, 1.25, 1.5]
 
@@ -16,7 +18,7 @@ var _volume_timer: Timer
 func setup(hud: CanvasLayer, host: Node) -> void:
 	_host = host
 	var layout: BoxContainer = hud.group(self, false, 12)
-	var scale_title: Label = hud.label(layout, "界面缩放", 22)
+	var scale_title: Label = hud.label(layout, OfficeText.line("界面缩放"), 22)
 	scale_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var choices := ButtonGroup.new()
 	for scale: float in SCALES:
@@ -30,10 +32,10 @@ func setup(hud: CanvasLayer, host: Node) -> void:
 	_volume_timer.wait_time = .22
 	add_child(_volume_timer)
 	_volume_timer.timeout.connect(flush_changes)
-	for audio: Array in [["总音量", "master_volume"], ["音效音量", "sfx_volume"]]:
+	for audio: Array in [[OfficeText.line("总音量"), "master_volume"], [OfficeText.line("音效音量"), "sfx_volume"]]:
 		_add_volume(hud, audio[0], audio[1])
-	for option: Array in [["low_flash", "减少闪烁"], ["low_shake", "减少屏幕震动"],
-			["sparse_text", "降低浮字密度"], ["skip_guide", "跳过新手引导"]]:
+	for option: Array in [["low_flash", OfficeText.line("减少闪烁")], ["low_shake", OfficeText.line("减少屏幕震动")],
+			["sparse_text", OfficeText.line("降低浮字密度")], ["skip_guide", OfficeText.line("跳过新手引导")]]:
 		var check := CheckButton.new()
 		check.text = option[1]
 		check.custom_minimum_size.y = 47.0

@@ -1,5 +1,7 @@
 extends RefCounted
 
+const OfficeText := preload("res://scripts/ui/office_text.gd")
+
 const KEYS := {
 	&"move_up": [KEY_W],
 	&"move_down": [KEY_S],
@@ -44,7 +46,7 @@ static func caption(action: StringName) -> String:
 			return "Esc" if code == KEY_ESCAPE else OS.get_keycode_string(code)
 		if binding is InputEventMouseButton:
 			match binding.button_index:
-				MOUSE_BUTTON_LEFT: return "左键"
-				MOUSE_BUTTON_RIGHT: return "右键"
-	return "未绑定"
+				MOUSE_BUTTON_LEFT: return OfficeText.line("左键")
+				MOUSE_BUTTON_RIGHT: return OfficeText.line("右键")
+	return OfficeText.line("未绑定")
 

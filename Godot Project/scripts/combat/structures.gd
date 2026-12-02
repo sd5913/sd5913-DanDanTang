@@ -1,5 +1,7 @@
 extends RefCounted
 
+const OfficeText := preload("res://scripts/ui/office_text.gd")
+
 const MODULES_PER_GROUP := 4
 
 const Rules := preload("res://scripts/combat/combat_rules.gd")
@@ -47,7 +49,7 @@ func command(action: String, cell: Vector2i, run: Dictionary) -> Dictionary:
 				return {"ok": true, "kind": "base", "id": structure["id"]}
 			if structure.get("form") == "form.lookout":
 				return illuminate(cell, game.aim_point(run), run)
-	return Rules.result(false, "这里没有可使用的建筑")
+	return Rules.result(false, OfficeText.line("这里没有可使用的建筑"))
 
 
 func purchase(kind: String, cell: Vector2i, run: Dictionary) -> Dictionary:
@@ -56,7 +58,7 @@ func purchase(kind: String, cell: Vector2i, run: Dictionary) -> Dictionary:
 	if not validation["ok"]:
 		return validation
 	if float(run.get("gold", 0.0)) < int(definition["cost"]):
-		return Rules.result(false, "金币不足，需要 %s 金" % definition["cost"])
+		return Rules.result(false, OfficeText.line("金币不足，需要 %s 金") % definition["cost"])
 	var id: String = game.next_id("building")
 	var structure := create_building(kind, cell, id, id, {}, run)
 	game.spend(run, int(definition["cost"]), "building")
@@ -67,26 +69,26 @@ func purchase(kind: String, cell: Vector2i, run: Dictionary) -> Dictionary:
 
 func check_site(kind: String, cell: Vector2i, run: Dictionary, preview: bool = false) -> Dictionary:
 	if by_cell.has(cell) or modules.has(cell) or forces.campaign_cell(cell):
-		return Rules.result(false, "格子已被占用")
+		return Rules.result(false, OfficeText.line("格子已被占用"))
 	var placement := placement_check(cell, kind)
 	if not placement["ok"]:
 		return placement
 	if kind == "wall" and not world.can_reach_near(game.player_point(run), cell):
-		return Rules.result(false, "围墙必须建在可接近的八邻格")
+		return Rules.result(false, OfficeText.line("围墙必须建在可接近的八邻格"))
 	if int(retired_cells.get(cell, 0)) > game.tick:
-		return Rules.result(false, "该格仍在清理，稍后重试")
+		return Rules.result(false, OfficeText.line("该格仍在清理，稍后重试"))
 	if game.bodies_in_cell(cell, run, preview):
 		var body_known: bool = preview or game.bodies_in_cell(cell, run, true)
-		return Rules.result(false, "格子里有单位" if body_known else "此处暂无法布置")
+		return Rules.result(false, OfficeText.line("格子里有单位") if body_known else OfficeText.line("此处暂无法布置"))
 	return Rules.result(true)
 
 
 func placement_check(cell: Vector2i, kind: String) -> Dictionary:
 	match String(world.placement_reason(cell, kind)):
-		"outside", "not_visible": return Rules.result(false, "格子必须在当前视野内")
-		"reserved": return Rules.result(false, "这里是任务区域，需要留出空地")
-		"occupied": return Rules.result(false, "格子已被占用")
-		"terrain", "needs_ground": return Rules.result(false, "需要可承载的空地或土台" if kind in ["tower", "module"] else "这里需要可行走的空地")
+		"outside", "not_visible": return Rules.result(false, OfficeText.line("格子必须在当前视野内"))
+		"reserved": return Rules.result(false, OfficeText.line("这里是任务区域，需要留出空地"))
+		"occupied": return Rules.result(false, OfficeText.line("格子已被占用"))
+		"terrain", "needs_ground": return Rules.result(false, OfficeText.line("需要可承载的空地或土台") if kind in ["tower", "module"] else OfficeText.line("这里需要可行走的空地"))
 	return Rules.result(true)
 
 
@@ -104,10 +106,10 @@ func deployment_site(cell: Vector2i, card: Dictionary, run: Dictionary, preview:
 	var kind: String = String(card.get("kind", ""))
 	var id: String = String(card.get("id", ""))
 	if not Rules.BUILDINGS.has(kind) or id.is_empty() or by_id.has(id):
-		return Rules.result(false, "这张建筑卡无法部署")
+		return Rules.result(false, OfficeText.line("这张建筑卡无法部署"))
 	var form := String(card.get("state", {}).get("form", "form.basic"))
 	if kind == "tower" and not meets_requirements(form, run):
-		return Rules.result(false, "当前远征的塔型研究等级不足")
+		return Rules.result(false, OfficeText.line("当前远征的塔型研究等级不足"))
 	var validation := check_site(kind, cell, run, preview)
 	if not validation["ok"]:
 		return validation
@@ -167,9 +169,9 @@ func nearest_base(position: Vector3) -> Vector2i:
 func toggle_door(cell: Vector2i, run: Dictionary) -> Dictionary:
 	var structure: Dictionary = by_cell.get(cell, {})
 	if structure.get("kind") != "wall" or not near(cell, run):
-		return Rules.result(false, "靠近可见围墙才能开关门")
+		return Rules.result(false, OfficeText.line("靠近可见围墙才能开关门"))
 	if int(structure["recover_at"]) >= 0:
-		return Rules.result(false, "围墙正在回收")
+		return Rules.result(false, OfficeText.line("围墙正在回收"))
 	var closing: bool = structure["door"] == "open"
 	structure["door"] = "closing" if closing else "open"
 	structure["close_at"] = game.tick + Rules.DOOR_TICKS if closing else 0
@@ -180,11 +182,11 @@ func toggle_door(cell: Vector2i, run: Dictionary) -> Dictionary:
 func recover(cell: Vector2i, run: Dictionary) -> Dictionary:
 	var structure: Dictionary = by_cell.get(cell, {})
 	if structure.is_empty() or not near(cell, run):
-		return Rules.result(false, "回收目标必须在可接近的可见八邻格")
+		return Rules.result(false, OfficeText.line("回收目标必须在可接近的可见八邻格"))
 	if int(structure["recover_at"]) >= 0:
-		return Rules.result(false, "已经在回收")
+		return Rules.result(false, OfficeText.line("已经在回收"))
 	if not attached_cells(String(structure["id"])).is_empty():
-		return Rules.result(false, "先拆下元素模块")
+		return Rules.result(false, OfficeText.line("先拆下元素模块"))
 	structure["recover_at"] = game.tick + Rules.SALVAGE_TICKS
 	return {"ok": true, "pending": true, "id": structure["id"]}
 
@@ -231,28 +233,28 @@ func card_target_preview(cell: Vector2i, card: Dictionary, run: Dictionary) -> D
 
 func card_effect_site(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dictionary:
 	if not world.inside(cell) or not world.is_cell_visible(cell):
-		return Rules.result(false, "目标必须在当前视野内")
+		return Rules.result(false, OfficeText.line("目标必须在当前视野内"))
 	var structure: Dictionary = by_cell.get(cell, {})
 	match String(card.get("kind", "")):
 		"repair":
 			if structure.get("kind") != "wall" or int(structure.get("recover_at", -1)) >= 0:
-				return Rules.result(false, "修理卡只用于可见的受损墙")
+				return Rules.result(false, OfficeText.line("修理卡只用于可见的受损墙"))
 			var missing := float(structure["max_hp"]) - float(structure["hp"])
 			if missing < 0.001:
-				return Rules.result(false, "围墙真实生命已满")
+				return Rules.result(false, OfficeText.line("围墙真实生命已满"))
 			var repaired := minf(float(structure["max_hp"]) * Rules.WALL_REPAIR_FRACTION, missing)
 			return {"ok": true, "kind": "repair", "cell": cell, "host": structure, "repair_amount": repaired}
 		"form":
 			var form: String = String(card.get("content_id", ""))
 			if structure.get("kind") != "tower" or int(structure.get("recover_at", -1)) >= 0:
-				return Rules.result(false, "改造卡需要一座可用的塔")
+				return Rules.result(false, OfficeText.line("改造卡需要一座可用的塔"))
 			if structure.get("form") == form or form == "form.basic" or not meets_requirements(form, run):
-				return Rules.result(false, "形态相同或当前研究未达门槛")
+				return Rules.result(false, OfficeText.line("形态相同或当前研究未达门槛"))
 			if not Rules.FORMS[form]["modules"] and not attached_cells(String(structure["id"])).is_empty():
-				return Rules.result(false, "该塔型无法保留模块，请先拆下它们")
+				return Rules.result(false, OfficeText.line("该塔型无法保留模块，请先拆下它们"))
 			return {"ok": true, "kind": "form", "cell": cell, "host": structure, "form": form}
 		"module": return module_site(cell, card)
-	return Rules.result(false, "这张卡无法使用在这里")
+	return Rules.result(false, OfficeText.line("这张卡无法使用在这里"))
 
 
 func install_module(cell: Vector2i, card: Dictionary) -> Dictionary:
@@ -294,7 +296,7 @@ func module_site(cell: Vector2i, card: Dictionary) -> Dictionary:
 	var id := String(card.get("id", ""))
 	var label := String(card.get("content_id", "")).trim_prefix("module.").trim_prefix("element.")
 	if id.is_empty() or label not in Rules.ELEMENTS or by_cell.has(cell) or modules.has(cell) or forces.campaign_cell(cell):
-		return Rules.result(false, "模块需要未占用的位置")
+		return Rules.result(false, OfficeText.line("模块需要未占用的位置"))
 	var placement := placement_check(cell, "module")
 	if not placement["ok"]:
 		return placement
@@ -321,7 +323,7 @@ func module_site(cell: Vector2i, card: Dictionary) -> Dictionary:
 		host = tower
 		nearest = distance
 	if host.is_empty():
-		return Rules.result(false, "同一平台附近没有可连接的塔或模块组已满")
+		return Rules.result(false, OfficeText.line("同一平台附近没有可连接的塔或模块组已满"))
 	return {"ok": true, "host": host, "element": label}
 
 
@@ -347,7 +349,7 @@ func shares_module_platform(origin: Vector2i, target: Vector2i) -> bool:
 
 func detach_module(cell: Vector2i, run: Dictionary) -> Dictionary:
 	if not modules.has(cell) or not near(cell, run):
-		return Rules.result(false, "靠近可见模块才能拆下")
+		return Rules.result(false, OfficeText.line("靠近可见模块才能拆下"))
 	var module: Dictionary = modules[cell]
 	world.clear_building(cell, module["id"])
 	modules.erase(cell)
@@ -391,9 +393,9 @@ func refresh_groups(tower: Dictionary) -> void:
 	for element: String in groups:
 		var shape := group_shape(origin, groups[element], element)
 		if shape == "":
-			inactive[element] = "需要四个同元素模块在同一平台正交连通并接触塔"
+			inactive[element] = OfficeText.line("需要四个同元素模块在同一平台正交连通并接触塔")
 		elif shape == "pattern":
-			inactive[element] = "需要 2×2 方阵或四格直线"
+			inactive[element] = OfficeText.line("需要 2×2 方阵或四格直线")
 		else:
 			active[element] = shape
 	tower["groups"] = active
@@ -495,7 +497,7 @@ func update_building(structure: Dictionary, run: Dictionary) -> void:
 		structure["high_max"] = high_max
 	if structure["door"] == "closing" and game.tick >= int(structure["close_at"]):
 		if game.bodies_in_cell(structure["cell"], run):
-			structure["reason"] = "门口仍有单位，等待清空"
+			structure["reason"] = OfficeText.line("门口仍有单位，等待清空")
 			return
 		structure["door"] = "closed"
 		structure["reason"] = ""
@@ -589,7 +591,7 @@ func tower_stats(tower: Dictionary, run: Dictionary) -> Dictionary:
 func step_tower(tower: Dictionary, run: Dictionary, heals: Dictionary) -> void:
 	var muzzles: PackedVector3Array = tower["muzzles"]
 	if muzzles.is_empty():
-		tower["reason"] = "没有暴露炮口"
+		tower["reason"] = OfficeText.line("没有暴露炮口")
 		return
 	var groups: Dictionary = tower["groups"]
 	if groups.has("wood"):
@@ -599,10 +601,10 @@ func step_tower(tower: Dictionary, run: Dictionary, heals: Dictionary) -> void:
 			apply_auras(tower)
 			tower["aura_at"] = game.tick + Rules.AURA_INTERVAL
 	if tower["form"] == "form.lookout":
-		tower["reason"] = "冷却中" if game.tick < int(tower["lookout_at"]) else "可投射侦察照明"
+		tower["reason"] = OfficeText.line("冷却中") if game.tick < int(tower["lookout_at"]) else OfficeText.line("可投射侦察照明")
 		return
 	if game.tick < int(tower["ready_at"]):
-		tower["reason"] = "冷却中"
+		tower["reason"] = OfficeText.line("冷却中")
 		return
 	var stats := tower_stats(tower, run)
 	if tower["form"] == "form.extractor":
@@ -611,14 +613,14 @@ func step_tower(tower: Dictionary, run: Dictionary, heals: Dictionary) -> void:
 			game.record_run_event(run, "turret_forms_used", tower["form"])
 		else:
 			tower["ready_at"] = game.tick + 15
-			tower["reason"] = "射界内没有剩余可提取价值"
+			tower["reason"] = OfficeText.line("射界内没有剩余可提取价值")
 		return
 	var primary := best_target(tower, float(stats["range"]))
 	if primary.is_empty():
-		tower["reason"] = "无射界内可攻击目标"
+		tower["reason"] = OfficeText.line("无射界内可攻击目标")
 		tower["ready_at"] = game.tick + 4
 		return
-	tower["reason"] = "射击"
+	tower["reason"] = OfficeText.line("射击")
 	tower["ready_at"] = game.tick + int(stats["cooldown"])
 	game.record_metric("tower_shots")
 	game.record_run_event(run, "turret_forms_used", tower["form"])
@@ -874,7 +876,7 @@ func extract(tower: Dictionary, stats: Dictionary, run: Dictionary) -> bool:
 	if removed <= 0:
 		return false
 	game.credit(run, float(removed) * (1.0 + float(game.level(run, "extraction")) * Content.EXTRACTOR_YIELD_PER_LEVEL), "extraction")
-	tower["reason"] = "提取：%d" % removed
+	tower["reason"] = OfficeText.line("提取：%d") % removed
 	return true
 
 
@@ -882,13 +884,13 @@ func illuminate(cell: Vector2i, aim: Vector3, run: Dictionary) -> Dictionary:
 	refresh_terrain()
 	var tower: Dictionary = by_cell.get(cell, {})
 	if tower.get("form") != "form.lookout" or not world.is_cell_visible(cell) or int(tower["recover_at"]) >= 0:
-		return Rules.result(false, "请选择视野内的瞭望塔")
+		return Rules.result(false, OfficeText.line("请选择视野内的瞭望塔"))
 	if game.tick < int(tower["lookout_at"]):
-		return Rules.result(false, "照明仍在冷却")
+		return Rules.result(false, OfficeText.line("照明仍在冷却"))
 	var stats := tower_stats(tower, run)
 	var point := aim + Vector3.UP * 0.42
 	if find_muzzle(tower, point, float(stats["range"])) == Rules.DEFAULT_POSE:
-		return Rules.result(false, "照明落点超出射程或被遮挡")
+		return Rules.result(false, OfficeText.line("照明落点超出射程或被遮挡"))
 	var radius := Rules.LOOKOUT_RADIUS + float(game.level(run, "range")) / 5.0
 	var field := {"center": aim, "radius": radius, "until": game.tick + Rules.LOOKOUT_TIME, "id": tower["id"]}
 	lookout_fields.append(field)

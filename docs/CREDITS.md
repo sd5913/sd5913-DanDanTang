@@ -32,6 +32,12 @@ The prototypes generate terrain, units, buildings and fog in code. R1 and R2 use
 
 The browser synthesizes firing and extraction sounds with Web Audio. Godot generates native sound cues as PCM audio streams.
 
+## Office assets in the local playtest
+
+The adapted desks, chairs, sofa and printer are provisionally associated with Companion_Cube’s *Isometric office*. Its source page lists CC BY 4.0. The filing cabinet is provisionally associated with SeanNicolas’s *60’s Office Props*, whose source metadata lists CC BY-NC 4.0. The prototype resized and restyled these models. Individual source files and inherited asset licenses still require verification before public distribution. See the packaged third-party notices for the source links.
+
+For this office presentation pass, I used Codex to group existing scenery into readable work areas, adapt enemy and equipment silhouettes, prepare bilingual interface copy and contextual guidance, and test camera picking, saves and rendered Windows play. The ventilation loop is synthesized in engine code. The new equipment shapes and role details use the project's procedural geometry. The existing third-party furniture attribution and local distribution boundary still apply.
+
 ## Development tools
 
 Node.js and npm run browser development and tests. On Windows the .NET SDK compiles the browser launcher for the Windows .NET Framework. The native executable uses the matching Godot Windows export template. Git records changes. Microsoft Edge runs the automated browser regression suite.
@@ -39,6 +45,8 @@ Node.js and npm run browser development and tests. On Windows the .NET SDK compi
 ## AI Usage and Disclosure
 
 I used ChatGPT to discuss design options, plan development, and draft documentation. I used Codex to help implement gameplay and interface changes, investigate bugs, and write and run automated tests. That work included the original P0-K candidate checks, reconstruction of the documented wall charge, the P0-L terrain-mounted tower and side-barrel rules, and R1 shooting, construction, camp behavior, and browser coverage. Codex also helped define migration data contracts and replayable tests for future comparison with Godot, and implement and verify R1's two tower placements. I used Codex to implement and test the R2 exploration route, weapon and research rules, extraction interface, browser archive and recovery. For the terrain-efficiency update, I used Codex to implement aiming feedback, replay weapon timings, and independently check excavation and archive compatibility. For the full browser prototype, Codex assisted with the safehouse, tower and module rules, world events, archive compatibility, production browser scenarios and documentation. Codex also helped build and test the Windows launcher for the browser edition and implement, review, and verify the v1.1 enemy tactics and v1.2 encounter, camp and pursuit changes. I also used Codex to compare course commits, design records, and validation evidence when revising the weekly history. For the v1.2.1 patch, I used Codex to implement and test the closer view, structure detection, and garrison contact behavior. I used Codex to tune the v1.2.2 opening view and to implement and test local garrison wake-up. I used Codex to implement and test the v1.2.4 opening fog radius and continuous pistol fire. I set the project scope and chose the design changes to carry forward. Recorded automated results and human playtesting have separate evidence in the progress reports.
+
+For the balance study, I used Codex to extract rule values, prepare and check the spreadsheet, run matched scenarios, and organize the independent test evidence.
 
 I used Codex to implement the native Godot world, combat, progression, save system, interface, Windows export and automated tests. Codex also implemented the browser archive export and exercised migration with a collection earned in an isolated browser playthrough. Separate Codex agents implemented terrain and navigation, combat, inventory and progression. Other agents reviewed the rules, replayed Windows mouse and keyboard input, and profiled frame times. Integration covered save recovery, release packaging and verification. Human playtesting remains a separate activity.
 

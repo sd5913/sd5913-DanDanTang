@@ -1,30 +1,57 @@
-# Excavation Survival Tower Defense
+# Slack Off: Office Siege
 
-Excavation Survival Tower Defense is an expedition game about mining a route, building a defense and deciding what to carry home. The native Godot project and its browser predecessor share this repository.
+**Office-Themed Survival Tower Defense Roguelite**
 
-I want excavating a route to change how both sides can move and fight. I chose to let players build the same tower on intact soil or open ground so they can defend both narrow passages and open areas.
+> Overtime is not an option. Clock out by any means necessary.
+
+You're stuck on the late shift, the office has turned into a siege, and the employees are coming in waves. Smash through furniture, turn a shortcut into a firing lane, and defend the outposts that pay for your escape. When you've found something worth keeping, decide whether to call for a pickup or push deeper into the building.
+
+Slack Off: Office Siege is a single-player, top-down Godot game developed for SD5913. Earlier prototypes and course records use the development names **ESTD** and **Excavation Survival TD**.
+
+## How an expedition plays
+
+1. **Break through and explore.** Shoot destructible obstacles to open passages and earn gold. Damage stays on partially broken tiles. Solid barriers, elevation, and fog of war make it worth scouting before carving a shortcut. Seeded layouts vary between expeditions, and enemies can use the routes you open.
+2. **Build a defense.** Put up walls and towers to cover entrances and protect outposts. Towers can stand on intact destructible terrain or open ground. A wall can delay a push at a choke point. Leave a usable side route and a patrol may go around it.
+3. **Spend what you earn.** Use gold from mining, kills, and base production to build defenses, craft supplies, or research player, tower, and economy upgrades. Blueprints unlock tower refits, and connected elemental modules add effects such as piercing shots, slows, and repair.
+4. **Respond to the waves.** Roaming enemies and the camp's mustered squads pressure the routes and outposts they can discover. Invest in a position, reinforce it under fire, or leave before it stops paying for itself.
+5. **Clock out or press on.** Call a helicopter, defend the landing zone, and board to bring eligible discoveries and carried items back to the safehouse. You can also destroy the camp and advance through the north station. The safehouse preserves what you've earned for later expeditions.
+
+I designed excavation to create an opening for both sides. I kept towers usable on intact obstacles and open ground so defending a newly opened route gives the player a meaningful placement choice.
+
+## Development status
+
+The native Windows playtest supports the expedition loop from a fresh start through construction, research, waves, and helicopter extraction. Existing routes are dressed as work areas, meeting rooms, offices and service corridors. Nearby walls and high furniture fade when they would hide an already visible subject. The battle uses office staff silhouettes and themed equipment, including the Printer Tower, Spread Copier, Watch Switchboard and Budget Shredder. The interface and contextual field guide are available in English and Simplified Chinese.
+
+The default orthographic camera looks down at 69 degrees with a 16.2 m horizontal field of view and damped follow. Individual office asset provenance remains open, so the art build is for local playtesting. Balance, longer performance runs and player feedback remain ongoing. See the [office terminology](Godot%20Project/localization/OFFICE_TERMINOLOGY.md) for the paired English and Chinese labels.
 
 ## Play on Windows
 
-The current playtest is the native Godot edition for 64-bit Windows, build `ESTD-wave03-D6637FEF5979`. In a Git LFS-enabled checkout, double-click [ESTD.exe](ESTD.exe) at the top of the repository. If the checkout contains only the small LFS pointer, run `git lfs install` and `git lfs pull` from the repository folder to fetch the executable. The game embeds its resources and runs without the Godot editor. The playtest ZIP includes the build ID and the executable's SHA-256 in `build-info.json`. [Third-party notices](THIRD-PARTY-NOTICES.txt)
+1. Clone the [SD5913 repository](https://github.com/sd5913/sd5913-DanDanTang).
+2. Open [ESTD.exe](ESTD.exe) from the repository root. If it downloaded as a Git LFS pointer, install Git LFS and run `git lfs install` and `git lfs pull` from the repository folder.
+3. Start an expedition from the safehouse or continue a checkpoint. The Windows build includes its resources and runs without the editor.
 
-To run from source, open [the native project](Godot%20Project/project.godot) in Godot 4.7.2 Standard and run the main scene, or export `Godot Project/build/ESTD.exe` using the command below. The working source includes a later district-search optimization. The Windows playtest above remains the player build while the departure-frame timing target is open.
+The build keeps the existing `ESTD.exe` launch path. Read [build information](build-info.json) for the Windows build ID and SHA-256, and [third-party notices](THIRD-PARTY-NOTICES.txt) for its bundled licenses.
 
-Choose **出击** in the safehouse. Move with WASD and hold the left mouse button to fire at terrain or enemies. Press T, Y or U to choose a tower, wall or base, then left-click a valid tile. Use B for the backpack, E to interact, R to reload the SMG and F to light a signal at the landing site. Drag an item from the backpack to a visible target. With an explosive in the backpack, press G and click its target. The northern station advances the expedition after the camp falls. Use the radio and signal flare, defend the landing site, then hold E for three uninterrupted seconds to board. After destroying the third-tier camp, take the helicopter to complete the expedition. Esc cancels the current operation or pauses the field. Press F5 to save while playing. The game confirms when the checkpoint has been written.
+| Input | Action |
+| --- | --- |
+| WASD | Move |
+| Hold left mouse button | Shoot at terrain or enemies |
+| T / Y / U, then left-click | Place a tower / wall / base |
+| B or Tab | Open the backpack. Drag carried items onto a valid target. |
+| E | Interact. Hold for three uninterrupted seconds to board during the boarding window. |
+| R | Reload the SMG |
+| G, then left-click | Throw a carried explosive |
+| F | Light a carried signal flare at the landing site |
+| F5 | Save a checkpoint |
+| Esc | Cancel the current action or pause |
 
-The camera reveals nearby visible paths behind high foreground banks and leaves their solid bases visible. The aim marker shows a visible obstruction where the shot would stop. The camera recenters while you work in the interface. After focus returns, use the pause menu to resume, then press the movement or fire controls again.
+Use the radio to call for extraction, then go to the landing site and signal. The expedition continues while the backpack or research panel is open.
 
-Watch the point of impact when firing. A chip of soil gives a short, dry sound, and the last shot opens the passage with a deeper crack. Rock and solid structures give off pale sparks. You can shoot over your own walls. When a bullet wounds an enemy, a bright burst follows the bullet direction at the point of contact. The struck enemy flinches. A short thud marks the hit, with some sounds spaced out during an SMG burst. You can aim at a visible soldier on guard at the camp entrance. Wounding it alerts the defenders. A kill has its own sound. Reduced Flash keeps the flinch and a small matte mark on the enemy.
+## Run and build from source
 
-A new expedition starts at 2 HP. Continuing an older save preserves its recorded health, equipment and map. When a camp comes under fire, its defenders and newly produced soldiers can fight before the normal fifty-soldier expedition is ready. A closed allied wall gives you cover from enemy shots. Friendly fire can pass through it. Soil grades I to IV have different markings. The fourth-grade bands on either side lead to guarded rewards before the rocky map boundary.
+Open [the native project](Godot%20Project/project.godot) in **Godot 4.7.2 Standard** and run the main scene. It uses the Compatibility renderer, a one-metre terrain grid, and a fixed 100 Hz simulation. Existing profiles use the original Godot data directory so the display title can change without moving saves.
 
-Each soldier judges a closed wall from its own position. If scouts see that a known outpost has been cleared, they search there briefly and return to a reachable patrol route. They must discover any replacement outpost separately.
-
-The starting scouting circle has a radius of 3.5 metres. Nearby terrain, enemies and pickups can be observed across cover. Bullets still strike the first physical obstruction. Outside the circle, explored terrain shows the last observed state. Newly generated maps contain denser seams that can be cut into new routes. Continuing an existing expedition preserves its current map layout and progress.
-
-The field guide follows what you actually do. Use the controls help to look up actions again, and Settings to choose interface scale, sound levels and reduced effects. The field keeps running while the backpack or research is open. Heading north carries your current expedition onward. A successful helicopter extraction archives eligible discoveries and stores the equipment you carry back.
-
-To test or export the native project from PowerShell, install the matching Windows x86-64 Godot export template and set `GODOT_PATH` to the engine's console executable.
+To test or export from PowerShell, install the matching Windows x86-64 Godot export template and set `GODOT_PATH` to the engine's console executable.
 
 ```powershell
 & ".\Godot Project\tools\windows.ps1" -Action check
@@ -32,11 +59,10 @@ To test or export the native project from PowerShell, install the matching Windo
 & ".\Godot Project\tools\windows.ps1" -Action export -Output ".\Godot Project\build\ESTD.exe"
 ```
 
-## Browser prototype
+The export creates the executable, third-party notices, and a build information file in the output directory. The archived v1.2.4 web prototype is documented in the [browser prototype README](Prototype/README.md).
 
-The historical v1.2.4 browser edition is in `Prototype`. Its `Play ESTD.exe` opens the archived browser playtest. For controls, source builds and collection export for Godot, see the [browser prototype README](Prototype/README.md).
-
-## Project records
+## Project records and credits
 
 - [Weekly progress reports](docs/progress/README.md)
-- [Credits, licenses, and AI disclosure](docs/CREDITS.md)
+- [SD5913 project board (course access)](https://github.com/orgs/sd5913/projects/35)
+- [Contributors, licenses, and AI disclosure](docs/CREDITS.md)

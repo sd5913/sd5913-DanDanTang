@@ -42,7 +42,7 @@ func bought(ctx: Dictionary, kind: String, site: Vector2i, unaffordable := false
 		var result: Dictionary = ctx.combat.command("build_" + kind, site, ctx.run)
 		var cost: int = Rules.BUILDINGS[kind].cost
 		if unaffordable:
-			check(not result.ok and result.get("message", "").contains("金币不足")
+			check(not result.ok and result.get("message", "").contains(String(tr("金币不足，需要 %s 金")) % cost)
 				and int(ctx.run.gold) == before and signal_ledger(ctx).is_empty(), "a denied purchase spends nothing and gives no lead")
 			return {}
 		if check(result.ok and before - int(ctx.run.gold) == cost, "real gold buys " + kind):

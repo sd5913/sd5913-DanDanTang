@@ -1,5 +1,7 @@
 extends RefCounted
 
+const OfficeText := preload("res://scripts/ui/office_text.gd")
+
 const Lock := preload("res://scripts/persistence/profile_lock.gd")
 const WebImport := preload("res://scripts/persistence/web_import.gd")
 const Pack := preload("res://scripts/inventory/pack_grid.gd")
@@ -40,9 +42,9 @@ func open_profile() -> Dictionary:
 		return _transition_wait()
 	poll_field_write(true)
 	if DirAccess.make_dir_recursive_absolute(_folder) != OK:
-		return _error("无法打开本机档案目录。", "unavailable")
+		return _error(OfficeText.line("无法打开本机档案目录。"), "unavailable")
 	if not _lock.acquire(_folder.path_join("writer.lock")):
-		return _error("此档案正在另一个游戏窗口使用。", "locked")
+		return _error(OfficeText.line("此档案正在另一个游戏窗口使用。"), "locked")
 	var existing := _latest()
 	if existing.ok:
 		_profile_id = String(existing.data.profile.profile_id)
@@ -79,7 +81,7 @@ func save_state(data: Dictionary) -> Dictionary:
 	if not _transition.is_empty() or _transition_busy():
 		return _transition_wait()
 	if data.get("phase") == "FIELD" and _map_is_closed(data):
-		return _error("此前线地图已结算，无法写入旧检查点。", "conflict")
+		return _error(OfficeText.line("此前线地图已结算，无法写入旧检查点。"), "conflict")
 	poll_field_write(true)
 	return _commit(data, false)
 
@@ -93,7 +95,7 @@ func enqueue_field(data: Dictionary) -> Dictionary:
 	if not _transition.is_empty() or _transition_busy():
 		return _transition_wait()
 	if data.get("phase") != "FIELD" or _map_is_closed(data):
-		return _error("此前线地图已结算或阶段无效。", "conflict")
+		return _error(OfficeText.line("此前线地图已结算或阶段无效。"), "conflict")
 	return _queue_write({"data": data, "raw_combat": true, "terminal": false, "expected": {}})
 
 
@@ -102,18 +104,18 @@ func enqueue_transition(data: Dictionary, raw_combat: bool = false) -> Dictionar
 	if _transition_busy():
 		return _transition_wait()
 	if not data.get("run") is Dictionary or not data.get("profile") is Dictionary:
-		return _error("转场档案缺少远征或收藏数据。", "corrupt")
+		return _error(OfficeText.line("转场档案缺少远征或收藏数据。"), "corrupt")
 	var phase := String(data.get("phase", ""))
 	var identity := _snapshot_identity(data)
 	var expected: Dictionary = {}
 	if TRANSITION_OUTCOMES.has(phase):
 		if (not _transition.is_empty() and (_transition.phase != phase or _transition.identity != identity)) \
 				or (data.run.get("pending_from", "FIELD") == "FIELD" and _map_is_closed(data)):
-			return _error("转场与当前远征或地图不匹配。", "conflict")
+			return _error(OfficeText.line("转场与当前远征或地图不匹配。"), "conflict")
 		_transition = {"phase": phase, "identity": identity}
 	else:
 		if _pending_revision <= 0 or _transition.identity != identity or TRANSITION_OUTCOMES[_transition.phase] != phase:
-			return _error("需要先提交此远征的转场记录。", "conflict")
+			return _error(OfficeText.line("需要先提交此远征的转场记录。"), "conflict")
 		expected = {"revision": _pending_revision, "phase": _transition.phase}
 	# Let the current disk write finish, then write this transition before any newer request.
 	_queued_write = {}
@@ -145,7 +147,7 @@ func _queue_write(request: Dictionary) -> Dictionary:
 func _start_write(request: Dictionary) -> Dictionary:
 	var writer := Thread.new()
 	if writer.start(_commit_snapshot.bind(request.data, request.raw_combat, request.expected)) != OK:
-		return _error("无法启动存档写入，请重试。", "unavailable")
+		return _error(OfficeText.line("无法启动存档写入，请重试。"), "unavailable")
 	_active_write = request
 	_writer = writer
 	return {"ok": true}
@@ -154,7 +156,7 @@ func _start_write(request: Dictionary) -> Dictionary:
 func _commit_snapshot(data: Dictionary, raw_combat: bool, expected: Dictionary) -> Dictionary:
 	if raw_combat:
 		if not data.get("combat") is Dictionary:
-			return _error("档案缺少战斗数据。", "corrupt")
+			return _error(OfficeText.line("档案缺少战斗数据。"), "corrupt")
 		data.combat = Combat.pack(data.combat)
 	return _commit(data, false, expected)
 
@@ -163,7 +165,7 @@ func _pump_writes(wait: bool, field_only: bool = false) -> void:
 	while _writer != null and (not _writer.is_alive() or (wait and (not field_only or not _active_write.terminal))):
 		var outcome: Variant = _writer.wait_to_finish()
 		_writer = null
-		var completed: Dictionary = outcome if outcome is Dictionary else _error("存档写入中断。", "write_failed")
+		var completed: Dictionary = outcome if outcome is Dictionary else _error(OfficeText.line("存档写入中断。"), "write_failed")
 		_finish_write(_active_write, completed)
 		_active_write = {}
 		if not _queued_write.is_empty():
@@ -191,7 +193,7 @@ func _transition_busy() -> bool:
 
 
 func _transition_wait() -> Dictionary:
-	return _error("转场存档仍待完成，请稍后重试。", "transition_pending")
+	return _error(OfficeText.line("转场存档仍待完成，请稍后重试。"), "transition_pending")
 
 
 func _snapshot_identity(data: Dictionary) -> Array[String]:
@@ -221,16 +223,16 @@ func export_state(path: String, data: Dictionary) -> Dictionary:
 		return _transition_wait()
 	poll_field_write(true)
 	if not _valid_export_path(path):
-		return _error("请选择档案目录以外的 JSON 文件。", "invalid_path")
+		return _error(OfficeText.line("请选择档案目录以外的 JSON 文件。"), "invalid_path")
 	if FileAccess.file_exists(path) or DirAccess.dir_exists_absolute(path):
-		return _error("该文件已存在，请选择新文件名。", "exists")
+		return _error(OfficeText.line("该文件已存在，请选择新文件名。"), "exists")
 	var validation := _validate(data)
 	if not validation.ok:
 		return validation
 	var raw := _encode(data, 1)
 	if not _write_verified(path, raw):
-		return _error("导出失败，原档案仍保留。", "write_failed")
-	return {"ok": true, "message": "完整档案已导出。"}
+		return _error(OfficeText.line("导出失败，原档案仍保留。"), "write_failed")
+	return {"ok": true, "message": OfficeText.line("完整档案已导出。")}
 
 
 func inspect_import(path: String) -> Dictionary:
@@ -255,18 +257,18 @@ func install_import(inspection: Dictionary) -> Dictionary:
 		return _transition_wait()
 	poll_field_write(true)
 	if not _lock.owned():
-		return _error("档案只读，无法导入。", "locked")
+		return _error(OfficeText.line("档案只读，无法导入。"), "locked")
 	if not inspection.get("ok", false) or not inspection.get("source_raw") is String:
-		return _error("请先预览有效的档案文件。", "corrupt")
+		return _error(OfficeText.line("请先预览有效的档案文件。"), "corrupt")
 	var raw := String(inspection.source_raw)
 	var digest := raw.sha256_text()
 	if digest != String(inspection.get("digest", "")):
-		return _error("待导入档案与预览不一致。", "conflict")
+		return _error(OfficeText.line("待导入档案与预览不一致。"), "conflict")
 	var current := _latest()
 	if not current.ok and current.code != "missing":
 		return current
 	if current.ok and current.data.profile.get("import_digests", {}).has(digest):
-		return {"ok": true, "already_imported": true, "data": current.data, "message": "此档案已导入，保留当前进度。"}
+		return {"ok": true, "already_imported": true, "data": current.data, "message": OfficeText.line("此档案已导入，保留当前进度。")}
 	var converted := _inspect_bytes(raw)
 	if not converted.ok:
 		return converted
@@ -274,9 +276,9 @@ func install_import(inspection: Dictionary) -> Dictionary:
 	if current.ok:
 		var old_raw := String(current.raw)
 		if not _store_recovery("native", old_raw):
-			return _error("无法建立当前档案的恢复副本，导入已暂停。", "write_failed")
+			return _error(OfficeText.line("无法建立当前档案的恢复副本，导入已暂停。"), "write_failed")
 	if not _store_recovery(String(converted.kind), raw):
-		return _error("无法保留导入原件，导入已暂停。", "write_failed")
+		return _error(OfficeText.line("无法保留导入原件，导入已暂停。"), "write_failed")
 	if not target.profile.has("import_digests"):
 		target.profile.import_digests = {}
 	target.profile.import_digests[digest] = true
@@ -290,19 +292,19 @@ func install_import(inspection: Dictionary) -> Dictionary:
 
 func _commit(data: Dictionary, replace_profile: bool, expected: Dictionary = {}) -> Dictionary:
 	if not _lock.owned():
-		return _error("档案只读，未进行写入。", "locked")
+		return _error(OfficeText.line("档案只读，未进行写入。"), "locked")
 	var validation := _validate(data, replace_profile)
 	if not validation.ok:
 		return validation
 	var id := String(data.profile.profile_id)
 	if not replace_profile and id != _profile_id:
-		return _error("当前档案编号已改变。", "conflict")
+		return _error(OfficeText.line("当前档案编号已改变。"), "conflict")
 	var current := _latest()
 	if not current.ok and current.code != "missing":
 		return current
 	if not expected.is_empty() and (not current.ok or current.revision != expected.revision \
 			or current.data.phase != expected.phase or _snapshot_identity(current.data) != _snapshot_identity(data)):
-		return _error("转场存档已改变，未提交结算。", "conflict")
+		return _error(OfficeText.line("转场存档已改变，未提交结算。"), "conflict")
 	var slot := 0
 	var revision := 1
 	if current.ok:
@@ -315,19 +317,19 @@ func _commit(data: Dictionary, replace_profile: bool, expected: Dictionary = {})
 	var pending_path := _folder.path_join("write.%s.tmp" % _nonce())
 	var wrote := _write_bytes(pending_path, raw)
 	if not wrote:
-		return _error("无法写入存档临时文件，已保留最近一次存档。", "write_failed")
+		return _error(OfficeText.line("无法写入存档临时文件，已保留最近一次存档。"), "write_failed")
 	var readback := _read_candidate(pending_path)
 	if not readback.ok or readback.revision != revision or readback.raw != raw:
-		return _error("存档临时校验失败，已保留最近一次存档。", "write_failed")
+		return _error(OfficeText.line("存档临时校验失败，已保留最近一次存档。"), "write_failed")
 	if not _lock.owned() or DirAccess.rename_absolute(pending_path, path) != OK:
-		return _error("存档提交失败，已保留最近一次存档。", "write_failed")
+		return _error(OfficeText.line("存档提交失败，已保留最近一次存档。"), "write_failed")
 	# The unchanged alternate slot stays readable throughout the commit.
 	_profile_id = id
-	return {"ok": true, "revision": revision, "message": "已保存。"}
+	return {"ok": true, "revision": revision, "message": OfficeText.line("已保存。")}
 
 
 func _latest() -> Dictionary:
-	var latest := _error("暂无本机档案。", "missing")
+	var latest := _error(OfficeText.line("暂无本机档案。"), "missing")
 	var invalid := false
 	for index: int in range(SLOTS.size()):
 		var candidate := _read_candidate(_folder.path_join(SLOTS[index]))
@@ -337,15 +339,15 @@ func _latest() -> Dictionary:
 			invalid = invalid or candidate.code != "missing"
 			continue
 		if latest.ok and candidate.revision == latest.revision and candidate.raw != latest.raw:
-			return _error("两个存档副本的提交序号冲突，请保留原件用于恢复。", "conflict")
+			return _error(OfficeText.line("两个存档副本的提交序号冲突，请保留原件用于恢复。"), "conflict")
 		if not latest.ok or candidate.revision > latest.revision:
 			latest = candidate
 			latest.slot = index
 	if invalid:
 		if not latest.ok:
-			return _error("两个存档副本均无法校验，原文件已保留。", "corrupt")
+			return _error(OfficeText.line("两个存档副本均无法校验，原文件已保留。"), "corrupt")
 		latest.recovered = true
-		latest.message = "已从最近有效的存档副本恢复。"
+		latest.message = OfficeText.line("已从最近有效的存档副本恢复。")
 	return latest
 
 
@@ -358,13 +360,13 @@ func _read_candidate(path: String) -> Dictionary:
 
 func _read_raw(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
-		return _error("找不到指定的档案文件。", "missing")
+		return _error(OfficeText.line("找不到指定的档案文件。"), "missing")
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
-		return _error("无法读取档案文件。", "unavailable")
+		return _error(OfficeText.line("无法读取档案文件。"), "unavailable")
 	if file.get_length() > MAX_FILE_BYTES:
 		file.close()
-		return _error("档案文件超过大小上限，原件已保留。", "too_large")
+		return _error(OfficeText.line("档案文件超过大小上限，原件已保留。"), "too_large")
 	var raw := file.get_as_text()
 	file.close()
 	return {"ok": true, "raw": raw}
@@ -373,13 +375,13 @@ func _read_raw(path: String) -> Dictionary:
 func _inspect_bytes(raw: String) -> Dictionary:
 	var parsed: Variant = _parse_json(raw)
 	if not parsed is Dictionary:
-		return _error("JSON 档案损坏，原文件已保留。", "corrupt")
+		return _error(OfficeText.line("JSON 档案损坏，原文件已保留。"), "corrupt")
 	var decoded: Dictionary
 	if parsed.get("record_type") == RECORD_TYPE:
 		decoded = _parse_native(raw)
 		if decoded.ok:
 			decoded.kind = "native"
-			decoded.message = "完整原生档案已就绪。导入将切换档案，当前档案会保留恢复副本。"
+			decoded.message = OfficeText.line("完整原生档案已就绪。导入将切换档案，当前档案会保留恢复副本。")
 		return decoded
 	return WebImport.new().convert(parsed)
 
@@ -387,17 +389,17 @@ func _inspect_bytes(raw: String) -> Dictionary:
 func _parse_native(raw: String) -> Dictionary:
 	var parsed: Variant = _parse_json(raw)
 	if not parsed is Dictionary or parsed.get("record_type") != RECORD_TYPE:
-		return _error("无法识别原生存档。", "corrupt")
+		return _error(OfficeText.line("无法识别原生存档。"), "corrupt")
 	if parsed.get("schema_version") != SCHEMA_VERSION or parsed.get("content_version") != CONTENT_VERSION:
-		return _error("此版本无法打开该存档，原文件已保留。请使用保存它的版本恢复。", "unsupported_version")
+		return _error(OfficeText.line("此版本无法打开该存档，原文件已保留。请使用保存它的版本恢复。"), "unsupported_version")
 	var payload: Variant = parsed.get("payload")
 	var digest: Variant = parsed.get("sha256")
 	var revision: Variant = parsed.get("revision")
 	if not payload is String or not digest is String or payload.sha256_text() != digest or not _integral(revision, 1):
-		return _error("存档校验失败。", "corrupt")
+		return _error(OfficeText.line("存档校验失败。"), "corrupt")
 	var data: Variant = _restore_integers(_parse_json(payload))
 	if not data is Dictionary:
-		return _error("存档数据损坏。", "corrupt")
+		return _error(OfficeText.line("存档数据损坏。"), "corrupt")
 	if not digest in _validated_hashes:
 		var validation := _validate(data, true)
 		if not validation.ok:
@@ -414,28 +416,28 @@ func _encode(data: Dictionary, revision: int) -> String:
 
 func _validate(data: Dictionary, verify_layout: bool = true) -> Dictionary:
 	if not data.get("phase") in PHASES:
-		return _error("档案阶段无效。", "corrupt")
+		return _error(OfficeText.line("档案阶段无效。"), "corrupt")
 	for key: String in ["profile", "run", "combat", "world", "events"]:
 		if not data.get(key) is Dictionary:
-			return _error("档案缺少 %s 数据。" % key, "corrupt")
+			return _error(OfficeText.line("档案缺少 %s 数据。") % key, "corrupt")
 	var profile: Dictionary = data.profile
 	var run: Dictionary = data.run
 	if not profile.get("profile_id") is String or String(profile.profile_id).is_empty():
-		return _error("档案编号无效。", "corrupt")
+		return _error(OfficeText.line("档案编号无效。"), "corrupt")
 	for key: String in ["warehouse", "staging", "knowledge", "legacy_forms", "unlimited", "receipts", "import_digests", "titles"]:
 		if profile.has(key) and not profile[key] is Dictionary:
-			return _error("收藏或库存记录损坏。", "corrupt")
+			return _error(OfficeText.line("收藏或库存记录损坏。"), "corrupt")
 	if not _valid_knowledge(profile.get("knowledge", {})):
-		return _error("收藏来源记录损坏。", "corrupt")
+		return _error(OfficeText.line("收藏来源记录损坏。"), "corrupt")
 	if not run.is_empty():
 		if not _valid_run(run):
-			return _error("远征状态记录损坏。", "corrupt")
+			return _error(OfficeText.line("远征状态记录损坏。"), "corrupt")
 	elif data.phase != "SHELTER":
-		return _error("档案缺少进行中的远征。", "corrupt")
+		return _error(OfficeText.line("档案缺少进行中的远征。"), "corrupt")
 	if not _valid_inventory(profile, run):
-		return _error("档案存在不一致的物品归属。", "corrupt")
+		return _error(OfficeText.line("档案存在不一致的物品归属。"), "corrupt")
 	if not _is_json(data):
-		return _error("档案含无法保存的内容。", "corrupt")
+		return _error(OfficeText.line("档案含无法保存的内容。"), "corrupt")
 	return _validate_phase(data, verify_layout)
 
 
@@ -444,22 +446,22 @@ func _validate_phase(data: Dictionary, verify_layout: bool) -> Dictionary:
 	var run: Dictionary = data.run
 	if phase in ["SHELTER", "RESULT", "ARRIVAL"] or (phase == "DEATH_COMMIT_PENDING" and run.get("pending_from") == "SHELTER"):
 		if not data.world.is_empty() or not data.combat.is_empty() or not data.events.is_empty():
-			return _error("存档阶段与前线数据不一致。", "incompatible_snapshot")
+			return _error(OfficeText.line("存档阶段与前线数据不一致。"), "incompatible_snapshot")
 		return {"ok": true}
 	if phase != "FIELD" and not run.get("pending_from", "FIELD") in ["FIELD"]:
-		return _error("存档缺少合法的转场来源。", "incompatible_snapshot")
+		return _error(OfficeText.line("存档缺少合法的转场来源。"), "incompatible_snapshot")
 	var map_id := String(run.get("map_instance_id", ""))
 	if map_id.is_empty() or not _valid_position(run.get("player")) or not _integral(run.get("map_seed"), -2147483648) \
 		or run.map_seed != data.world.get("requested_seed") or run.tier != data.world.get("tier"):
-		return _error("前线地图身份与存档不匹配。", "incompatible_snapshot")
+		return _error(OfficeText.line("前线地图身份与存档不匹配。"), "incompatible_snapshot")
 	if not World.validate_snapshot(data.world, verify_layout) or not Combat.validate_snapshot(data.combat) \
 		or not Evacuation.validate_snapshot(data.events, map_id):
-		return _error("前线地图、战斗或撤离记录不完整或版本不兼容，原件已保留。", "incompatible_snapshot")
+		return _error(OfficeText.line("前线地图、战斗或撤离记录不完整或版本不兼容，原件已保留。"), "incompatible_snapshot")
 	if (phase == "EXTRACT_COMMIT_PENDING") != (data.events.flight == "COMMIT") \
 		or (phase == "EXTRACT_COMMIT_PENDING" and float(run.get("hp", 0.0)) <= 0.0):
-		return _error("撤离回执和登机状态不一致。", "incompatible_snapshot")
+		return _error(OfficeText.line("撤离回执和登机状态不一致。"), "incompatible_snapshot")
 	if phase == "TRANSIT_COMMIT_PENDING" and (not run.get("camp_destroyed", false) or int(run.tier) >= 3 or float(run.get("hp", 0.0)) <= 0.0):
-		return _error("北站转场记录缺少有效的毁营和晋阶状态。", "incompatible_snapshot")
+		return _error(OfficeText.line("北站转场记录缺少有效的毁营和晋阶状态。"), "incompatible_snapshot")
 	return {"ok": true}
 
 

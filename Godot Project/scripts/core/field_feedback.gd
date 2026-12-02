@@ -24,6 +24,9 @@ var marker_meshes: Dictionary = {}
 var scout_badge_mesh: Mesh
 var scout_badge_material: StandardMaterial3D
 var sounds: Dictionary = {}
+const OfficeAmbience := preload("res://scripts/world/office_ambience.gd")
+
+var _office_ambience: OfficeAmbience
 var voices: Array[AudioStreamPlayer] = []
 var weapon_voice: AudioStreamPlayer
 var sound_ready_at: Dictionary = {}
@@ -152,6 +155,10 @@ func setup(game: Node) -> void:
 	sounds = game.tones
 	game.combat.visuals.sound_requested.connect(sound)
 	game.combat.player_shot_resolved.connect(shot)
+	if ProjectSettings.get_setting("estd/presentation/office", false) and DisplayServer.get_name() != "headless":
+		_office_ambience = OfficeAmbience.new()
+		_office_ambience.name = "OfficeVentilation"
+		add_child(_office_ambience)
 	apply_options()
 
 
@@ -160,6 +167,8 @@ func apply_options() -> void:
 	sfx_gain = clampf(float(options.get("sfx_volume", 100.0)) * 0.01, 0.0, 1.0)
 	if float(options.get("master_volume", 100.0)) <= 0.0:
 		sfx_gain = 0.0
+	if _office_ambience != null:
+		_office_ambience.set_sfx_gain(sfx_gain)
 	if sfx_gain <= 0.0:
 		for voice in voices:
 			voice.stop()

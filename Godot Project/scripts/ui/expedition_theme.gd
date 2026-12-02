@@ -1,15 +1,21 @@
 extends RefCounted
 
-const BACKGROUND := Color("#10212c")
-const PANEL := Color("#193342")
-const RAISED := Color("#264755")
-const EDGE := Color("#41616c")
-const TEXT := Color("#f4ebd2")
-const MUTED := Color("#c9d9d8")
-const FOCUS := Color("#f2bc63")
-const CONFIRM := Color("#7dd2ae")
-const DANGER := Color("#f06c65")
-const INFO := Color("#82c7df")
+const OfficeText := preload("res://scripts/ui/office_text.gd")
+
+const BACKGROUND := Color("#101c22")
+const PANEL := Color("#1b2d33")
+const RAISED := Color("#2b4147")
+const EDGE := Color("#56716e")
+const TEXT := Color("#f7eddb")
+const MUTED := Color("#cbd8d2")
+const FOCUS := Color("#f3c27b")
+const CONFIRM := Color("#9dd4b9")
+const DANGER := Color("#f49384")
+const INFO := Color("#91ced4")
+const NOTICE_PAPER := Color("#e8dec9")
+const NOTICE_INK := Color("#20302e")
+const NOTICE_DETAIL := Color("#3e514b")
+const DISPATCH_INK := Color("#edc08a")
 const BODY := 24
 const SMALL := 18
 const HEADING := 32
@@ -33,31 +39,46 @@ static func build(scale: float) -> Theme:
 	theme.default_font = _weighted_typeface(500)
 	theme.default_font_size = roundi(BODY * scale)
 	theme.set_color("font_color", "Label", TEXT)
-	theme.set_stylebox("panel", "PanelContainer", flat(PANEL, EDGE, 16, 14, 12, scale))
-	theme.set_stylebox("panel", "Panel", flat(PANEL, EDGE, 16, 14, 12, scale))
-	_panel(theme, &"HudSurface", Color(PANEL, 0.94), EDGE, 16, 14, 10, scale)
-	_panel(theme, &"QuietSurface", Color(BACKGROUND, 0.94), EDGE, 12, 13, 8, scale)
-	_panel(theme, &"ToastSurface", Color(BACKGROUND, 0.94), EDGE, 14, 18, 9, scale)
-	_panel(theme, &"AlertSurface", Color("#45292b"), Color(DANGER, 0.85), 14, 18, 9, scale)
+	theme.set_stylebox("panel", "PanelContainer", flat(PANEL, EDGE, 7, 14, 12, scale))
+	theme.set_stylebox("panel", "Panel", flat(PANEL, EDGE, 7, 14, 12, scale))
+	_panel(theme, &"HudSurface", Color(PANEL, 0.97), EDGE, 7, 14, 10, scale)
+	_panel(theme, &"QuietSurface", Color(BACKGROUND, 0.96), EDGE, 7, 13, 8, scale)
+	_panel(theme, &"ToastSurface", Color(BACKGROUND, 0.96), EDGE, 7, 18, 9, scale)
+	_panel(theme, &"AlertSurface", Color("#402b2b"), Color(DANGER, 0.85), 7, 18, 9, scale)
+	_panel(theme, &"IntranetSurface", Color(PANEL, 0.99), EDGE, 8, 18, 14, scale)
+	_panel(theme, &"NoticePaper", NOTICE_PAPER, Color("#b4a58a"), 5, 23, 16, scale)
+	var employee := _panel(theme, &"EmployeeSurface", Color("#19342e", 0.97), Color("#639181"), 7, 14, 10, scale)
+	employee.border_width_left = maxi(2, roundi(3.0 * scale))
+	var dispatch := _panel(theme, &"DispatchSurface", Color("#2d2826", 0.98), Color("#8e7056"), 7, 15, 9, scale)
+	dispatch.border_width_top = maxi(2, roundi(3.0 * scale))
+	var rule := StyleBoxLine.new()
+	rule.color = EDGE
+	rule.thickness = maxi(1, roundi(scale))
+	theme.set_type_variation(&"IntranetRule", &"HSeparator")
+	theme.set_stylebox("separator", "IntranetRule", rule)
+	theme.set_constant("separation", "IntranetRule", roundi(5.0 * scale))
 	_button(theme, &"Button", RAISED, EDGE, TEXT, scale)
 	_button(theme, &"PrimaryButton", CONFIRM, CONFIRM, BACKGROUND, scale)
 	theme.set_font("font", "PrimaryButton", _weighted_typeface(650))
-	_button(theme, &"SelectedButton", Color("#59482f"), FOCUS, TEXT, scale)
+	_button(theme, &"SelectedButton", Color("#55432e"), FOCUS, TEXT, scale)
 	_button(theme, &"ItemButton", RAISED, EDGE, TEXT, scale, 3, 2)
-	_button(theme, &"SelectedItemButton", Color("#59482f"), FOCUS, TEXT, scale, 3, 2)
+	_button(theme, &"SelectedItemButton", Color("#55432e"), FOCUS, TEXT, scale, 3, 2)
 	for type: StringName in [&"CheckButton", &"CheckBox", &"OptionButton", &"LineEdit"]:
 		theme.set_color("font_color", type, TEXT)
 		theme.set_color("font_focus_color", type, TEXT)
 		theme.set_font_size("font_size", type, roundi(BODY * scale))
-	theme.set_stylebox("normal", "LineEdit", flat(BACKGROUND, EDGE, 10, 13, 10, scale))
+	theme.set_stylebox("normal", "LineEdit", flat(BACKGROUND, EDGE, 6, 13, 10, scale))
 	theme.set_stylebox("focus", "LineEdit", _focus(scale))
 	theme.set_color("font_placeholder_color", "LineEdit", MUTED)
 	theme.set_color("font_selected_color", "LineEdit", BACKGROUND)
 	theme.set_color("selection_color", "LineEdit", FOCUS)
-	theme.set_stylebox("background", "ProgressBar", flat(BACKGROUND, EDGE, 4, 0, 0, scale))
-	theme.set_stylebox("fill", "ProgressBar", flat(CONFIRM, Color.TRANSPARENT, 4, 0, 0, scale))
+	theme.set_stylebox("background", "ProgressBar", flat(BACKGROUND, EDGE, 2, 0, 0, scale))
+	theme.set_stylebox("fill", "ProgressBar", flat(CONFIRM, Color.TRANSPARENT, 2, 0, 0, scale))
 	theme.set_type_variation(&"ObjectiveProgress", &"ProgressBar")
-	theme.set_stylebox("fill", "ObjectiveProgress", flat(INFO, Color.TRANSPARENT, 4, 0, 0, scale))
+	theme.set_stylebox("fill", "ObjectiveProgress", flat(INFO, Color.TRANSPARENT, 2, 0, 0, scale))
+	theme.set_type_variation(&"DispatchProgress", &"ProgressBar")
+	theme.set_stylebox("background", "DispatchProgress", flat(Color("#201d1b"), Color("#8e7056"), 2, 0, 0, scale))
+	theme.set_stylebox("fill", "DispatchProgress", flat(DISPATCH_INK, Color.TRANSPARENT, 2, 0, 0, scale))
 	theme.set_constant("separation", "HBoxContainer", roundi(8 * scale))
 	theme.set_constant("separation", "VBoxContainer", roundi(8 * scale))
 	for axis: StringName in [&"h_separation", &"v_separation"]:
@@ -106,10 +127,10 @@ static func item_icon(item: Dictionary) -> String:
 
 static func weapon_ammo(item: Dictionary, tick: int) -> String:
 	if item.get("content_id", "") == "weapon.pistol":
-		return "∞ · 无需换弹"
+		return OfficeText.line("∞ · 无需换弹")
 	var state: Dictionary = item.get("state", {})
 	if int(state.get("reload_until", 0)) > tick:
-		return "装填中"
+		return OfficeText.line("装填中")
 	var reserve := int(state.get("reserve", 0))
 	return "%d / %s" % [int(state.get("ammo", 0)), "∞" if reserve < 0 else str(reserve)]
 
@@ -172,19 +193,21 @@ static func _weighted_typeface(weight: int) -> Font:
 	return _font_weights[weight]
 
 
-static func _panel(theme: Theme, type: StringName, color: Color, border: Color, radius: int, horizontal: int, vertical: int, scale: float) -> void:
+static func _panel(theme: Theme, type: StringName, color: Color, border: Color, radius: int, horizontal: int, vertical: int, scale: float) -> StyleBoxFlat:
+	var style := flat(color, border, radius, horizontal, vertical, scale)
 	theme.set_type_variation(type, &"PanelContainer")
-	theme.set_stylebox("panel", type, flat(color, border, radius, horizontal, vertical, scale))
+	theme.set_stylebox("panel", type, style)
+	return style
 
 
 static func _button(theme: Theme, type: StringName, color: Color, border: Color, ink: Color, scale: float, horizontal: int = 13, vertical: int = 9) -> void:
 	if type != &"Button":
 		theme.set_type_variation(type, &"Button")
-	theme.set_stylebox("normal", type, flat(color, border, 10, horizontal, vertical, scale))
-	theme.set_stylebox("hover", type, flat(color.lightened(0.15), FOCUS, 10, horizontal, vertical, scale))
-	theme.set_stylebox("pressed", type, flat(color.darkened(0.09), FOCUS, 10, horizontal, vertical, scale))
-	theme.set_stylebox("hover_pressed", type, flat(color.lightened(0.05), FOCUS, 10, horizontal, vertical, scale))
-	theme.set_stylebox("disabled", type, flat(BACKGROUND, EDGE, 10, horizontal, vertical, scale))
+	theme.set_stylebox("normal", type, flat(color, border, 6, horizontal, vertical, scale))
+	theme.set_stylebox("hover", type, flat(color.lightened(0.12), FOCUS, 6, horizontal, vertical, scale))
+	theme.set_stylebox("pressed", type, flat(color.darkened(0.09), FOCUS, 6, horizontal, vertical, scale))
+	theme.set_stylebox("hover_pressed", type, flat(color.lightened(0.04), FOCUS, 6, horizontal, vertical, scale))
+	theme.set_stylebox("disabled", type, flat(BACKGROUND, EDGE, 6, horizontal, vertical, scale))
 	theme.set_stylebox("focus", type, _focus(scale))
 	for state: String in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
 		theme.set_color(state, type, ink)
@@ -197,7 +220,7 @@ static func _button(theme: Theme, type: StringName, color: Color, border: Color,
 
 
 static func _focus(scale: float) -> StyleBoxFlat:
-	var box := flat(Color.TRANSPARENT, FOCUS, 10, 0, 0, scale)
+	var box := flat(Color.TRANSPARENT, FOCUS, 6, 0, 0, scale)
 	box.set_border_width_all(maxi(2, roundi(scale * 2)))
 	box.draw_center = false
 	return box

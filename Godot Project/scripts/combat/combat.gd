@@ -1,5 +1,7 @@
 extends Node3D
 
+const OfficeText := preload("res://scripts/ui/office_text.gd")
+
 signal shot_fired(origin: Vector3, impact: Vector3)
 signal player_shot_resolved(shot: Dictionary)
 signal player_soil_hit(cell: Vector2i, destroyed: bool)
@@ -56,7 +58,7 @@ func setup(field: Node3D, run: Dictionary) -> void:
 
 func command(action: String, cell: Vector2i, run: Dictionary) -> Dictionary:
 	if float(run.get("hp", 0.0)) <= 0.0:
-		return Rules.result(false, "本次战斗已经结束")
+		return Rules.result(false, OfficeText.line("本次战斗已经结束"))
 	match action:
 		"activate_boss": return forces.activate_boss(cell, run)
 		"throw_explosive":
@@ -73,7 +75,7 @@ func use_item(action: String, payload: Dictionary, run: Dictionary, profile: Dic
 		return detach_module(cell, run)
 	var id := String(payload.get("id", payload.get("item_id", "")))
 	if float(run.get("hp", 0.0)) <= 0.0 or not growth.item_available(run, id):
-		return Rules.result(false, "这件物品需要在当前背包内")
+		return Rules.result(false, OfficeText.line("这件物品需要在当前背包内"))
 	var card: Dictionary = growth.get_item(run, id)
 	var kind: String = card["kind"]
 	if kind == "explosive":
@@ -81,13 +83,13 @@ func use_item(action: String, payload: Dictionary, run: Dictionary, profile: Dic
 	if Rules.BUILDINGS.has(kind):
 		var form := String(card.get("state", {}).get("form", "form.basic"))
 		if kind == "tower" and not growth.form_eligible(form, run, profile):
-			return Rules.result(false, "当前远征的蓝图识读或研究不满足该塔型")
+			return Rules.result(false, OfficeText.line("当前远征的蓝图识读或研究不满足该塔型"))
 		var deployment := deploy_card(cell, card, run)
 		if deployment["ok"]:
 			growth.mark_deployed(run, id)
 		return deployment
 	if kind == "form" and not growth.form_eligible(String(card["content_id"]), run, profile):
-		return Rules.result(false, "当前远征的蓝图识读或研究不满足该塔型")
+		return Rules.result(false, OfficeText.line("当前远征的蓝图识读或研究不满足该塔型"))
 	var effect := apply_card(cell, card, run)
 	if effect["ok"]:
 		if kind == "module":
@@ -265,13 +267,13 @@ func credit(run: Dictionary, amount: float, reason: String) -> void:
 	if not run.has("ledger"):
 		run["ledger"] = {}
 	run["ledger"]["gain." + reason] = int(run["ledger"].get("gain." + reason, 0)) + whole
-	var description := "金币已入账"
+	var description := OfficeText.line("金币已入账")
 	match reason:
-		"mining": description = "开采金币已入账"
-		"production": description = "基地生产已入账"
-		"extraction": description = "提取收益已入账"
-		"kills": description = "战斗收益已入账"
-		"camp": description = "敌营奖励已入账"
+		"mining": description = OfficeText.line("开采金币已入账")
+		"production": description = OfficeText.line("基地生产已入账")
+		"extraction": description = OfficeText.line("提取收益已入账")
+		"kills": description = OfficeText.line("战斗收益已入账")
+		"camp": description = OfficeText.line("敌营奖励已入账")
 	alert(run, "gain", player_point(run), description)
 
 
@@ -288,9 +290,9 @@ func alert(run: Dictionary, kind: String, location: Vector3, message: String) ->
 	var bearing := ""
 	if delta.x * delta.x + delta.z * delta.z > 0.09:
 		if absf(delta.x) > absf(delta.z):
-			bearing = "东" if delta.x >= 0.0 else "西"
+			bearing = OfficeText.line("东") if delta.x >= 0.0 else OfficeText.line("西")
 		else:
-			bearing = "南" if delta.z >= 0.0 else "北"
+			bearing = OfficeText.line("南") if delta.z >= 0.0 else OfficeText.line("北")
 	var site := player if kind in ["player_low", "gain"] else location
 	alerts.post(kind, world.cell_at(site), tick, message, bearing)
 
@@ -598,7 +600,7 @@ func damage_player(amount: float, origin: Vector3, run: Dictionary, cause: Strin
 	if cause == "demon":
 		record_metric("demon_hit_player_or_building")
 	if float(run["hp"]) <= 3.0:
-		alert(run, "player_low", origin, "生命濒危")
+		alert(run, "player_low", origin, OfficeText.line("生命濒危"))
 	visuals.damage_text(player_point(run) + Vector3.UP * 0.50, amount, tick, Color("f68172"))
 
 
@@ -610,7 +612,7 @@ func damage_structure(id: String, amount: float, run: Dictionary, cause: String 
 
 func consume_explosive(cell: Vector2i, id: String, run: Dictionary) -> Dictionary:
 	if not growth.item_available(run, id) or growth.get_item(run, id).get("content_id") != "item.explosive":
-		return Rules.result(false, "背包里没有炸药，可到基地制造")
+		return Rules.result(false, OfficeText.line("背包里没有炸药，可到基地制造"))
 	var toss := throw_explosive(cell, run)
 	if toss["ok"]:
 		growth.consume(run, id)
@@ -632,12 +634,12 @@ func throw_explosive(cell: Vector2i, run: Dictionary) -> Dictionary:
 	payload["id"] = next_id("blast")
 	jobs.append(payload)
 	visuals.pulse(payload["to"], float(Rules.BLAST["radius"]), Color("f5bc61"), tick, int(Rules.BLAST["flight"]))
-	return {"ok": true, "message": "炸药已投掷", "id": payload["id"]}
+	return {"ok": true, "message": OfficeText.line("炸药已投掷"), "id": payload["id"]}
 
 
 func explosive_preview(cell: Vector2i, run: Dictionary) -> Dictionary:
 	if bag_explosive_id(run).is_empty():
-		return Rules.result(false, "背包里没有炸药，可到基地制造")
+		return Rules.result(false, OfficeText.line("背包里没有炸药，可到基地制造"))
 	var result := blast_payload(cell, run)
 	if not result["ok"]:
 		return result
@@ -656,15 +658,15 @@ func explosive_preview(cell: Vector2i, run: Dictionary) -> Dictionary:
 
 func blast_payload(cell: Vector2i, run: Dictionary) -> Dictionary:
 	if float(run.get("hp", 0.0)) <= 0.0:
-		return Rules.result(false, "本次战斗已经结束")
+		return Rules.result(false, OfficeText.line("本次战斗已经结束"))
 	if not world.inside(cell) or not world.is_explored(cell):
-		return Rules.result(false, "投掷落点必须已经探索")
+		return Rules.result(false, OfficeText.line("投掷落点必须已经探索"))
 	var from := player_point(run) + Vector3.UP * 0.49
 	var target: Vector3 = world.observed_surface_center(cell) + Vector3.UP * 0.11
 	if Rules.planar_distance(from, target) > float(Rules.BLAST["range"]) or absf(from.y - target.y) > 1.9:
-		return Rules.result(false, "落点超出炸药的五格投掷范围")
+		return Rules.result(false, OfficeText.line("落点超出炸药的五格投掷范围"))
 	if world.cell_kind(cell) == "water":
-		return Rules.result(false, "请选择有地面支撑的落点")
+		return Rules.result(false, OfficeText.line("请选择有地面支撑的落点"))
 	return {"ok": true, "job": {"kind": "blast", "from": from, "to": target, "start": tick,
 		"until": tick + int(Rules.BLAST["flight"]), "last": from}}
 

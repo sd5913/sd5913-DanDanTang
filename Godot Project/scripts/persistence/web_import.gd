@@ -1,5 +1,7 @@
 extends RefCounted
 
+const OfficeText := preload("res://scripts/ui/office_text.gd")
+
 const Content := preload("res://scripts/progression/progression_content.gd")
 const Growth := preload("res://scripts/progression/progression.gd")
 const Pack := preload("res://scripts/inventory/pack_grid.gd")
@@ -7,7 +9,7 @@ const Pack := preload("res://scripts/inventory/pack_grid.gd")
 
 func convert(source: Dictionary) -> Dictionary:
 	if not _v1(source):
-		return _error("网页档案版本不兼容。", "unsupported_version")
+		return _error(OfficeText.line("网页档案版本不兼容。"), "unsupported_version")
 	var legacy: Variant = source
 	var pending: Variant = []
 	match String(source.get("recordType", "")):
@@ -20,9 +22,9 @@ func convert(source: Dictionary) -> Dictionary:
 			legacy = source.get("history")
 			pending = [source]
 		_:
-			return _error("无法识别此网页档案。")
+			return _error(OfficeText.line("无法识别此网页档案。"))
 	if not legacy is Dictionary or not pending is Array:
-		return _error("网页档案或待归档回执损坏。")
+		return _error(OfficeText.line("网页档案或待归档回执损坏。"))
 	var converted := _convert_profile(legacy, pending)
 	if not converted.ok:
 		return converted
@@ -31,58 +33,58 @@ func convert(source: Dictionary) -> Dictionary:
 		"expedition_id": "expedition." + Crypto.new().generate_random_bytes(12).hex_encode(),
 		"seed": randi(), "tier": 1, "map_serial": 0, "tick": 0, "gold": 0,
 		"weapon": "weapon.pistol", "player": [0, 0, 0], "aim": [0, 0, 0], "hit_tick": -1,
-		"phase": "SHELTER", "summary": "网页收藏已迁移 · 本次原生远征从第一阶开始",
+		"phase": "SHELTER", "summary": OfficeText.line("网页收藏已迁移 · 本次原生远征从第一阶开始"),
 	}
 	var growth := Growth.new()
 	growth.setup(run, profile)
 	if not _restore_items(source.get("portableItems", []), profile):
-		return _error("网页实体物品记录损坏。")
+		return _error(OfficeText.line("网页实体物品记录损坏。"))
 	if not _restore_research(source.get("paidResearch", {}), run):
-		return _error("已付费研究记录损坏。")
-	var message := "导入网页收藏和已确认回执，进入安全屋准备新远征。"
+		return _error(OfficeText.line("已付费研究记录损坏。"))
+	var message := OfficeText.line("导入网页收藏和已确认回执，进入安全屋准备新远征。")
 	if source.get("activeRun") != null:
-		message += "旧战局仍保存在导入原件，请用原网页版本继续。"
-		run.summary += " · 旧战局请在网页端恢复"
+		message += OfficeText.line("旧战局仍保存在导入原件，请用原网页版本继续。")
+		run.summary += OfficeText.line(" · 旧战局请在网页端恢复")
 	return {"ok": true, "kind": "web", "data": {"profile": profile, "run": run, "phase": "SHELTER",
 		"world": {}, "combat": {}, "events": {}}, "message": message}
 
 
 func _convert_profile(old: Dictionary, pending: Array) -> Dictionary:
 	if not _v1(old):
-		return _error("网页档案版本不兼容。", "unsupported_version")
+		return _error(OfficeText.line("网页档案版本不兼容。"), "unsupported_version")
 	var id := String(old.get("profileId", ""))
 	var archive: Variant = old.get("archive")
 	var receipts: Variant = old.get("receipts")
 	if old.get("recordType") != "r2-profile" or not id.begins_with("profile.") or not archive is Dictionary or not receipts is Array:
-		return _error("网页档案结构损坏。")
+		return _error(OfficeText.line("网页档案结构损坏。"))
 	var permanent: Variant = archive.get("profile")
 	if not permanent is Dictionary or not _v1(archive) or not _v1(permanent):
-		return _error("网页收藏版本不兼容。", "unsupported_version")
+		return _error(OfficeText.line("网页收藏版本不兼容。"), "unsupported_version")
 	var progress: Variant = permanent.get("progress")
 	var settlements: Variant = archive.get("settlements")
 	if archive.get("recordType") != "archive" or permanent.get("recordType") != "permanent-profile" \
 		or not _valid_discovery(progress) or not settlements is Array:
-		return _error("网页收藏结构损坏。")
+		return _error(OfficeText.line("网页收藏结构损坏。"))
 	var profile := {"profile_id": id, "legacy_forms": {}, "unlimited": {}, "knowledge": {}, "receipts": {},
 		"warehouse": {}, "staging": {}}
 	var settlement_ids := {}
 	for record: Variant in settlements:
 		if not record is Dictionary or not _v1(record) or record.get("recordType") != "settlement" \
 			or record.get("outcome") != "success" or record.get("archiveCommitted") != true:
-			return _error("网页归档回执损坏。")
+			return _error(OfficeText.line("网页归档回执损坏。"))
 		var run_id := String(record.get("runId", ""))
 		if not run_id.begins_with("run.") or settlement_ids.has(run_id):
-			return _error("网页归档回执编号发生冲突。")
+			return _error(OfficeText.line("网页归档回执编号发生冲突。"))
 		settlement_ids[run_id] = true
 	for receipt: Variant in receipts:
 		if not _valid_increment(receipt):
-			return _error("网页收获记录损坏。")
+			return _error(OfficeText.line("网页收获记录损坏。"))
 		var run_id := String(receipt.runId)
 		if not settlement_ids.erase(run_id):
-			return _error("网页收获记录与归档回执不一致。")
+			return _error(OfficeText.line("网页收获记录与归档回执不一致。"))
 		_store_receipt(profile, receipt)
 	if not settlement_ids.is_empty():
-		return _error("网页档案缺少已确认的收获记录。")
+		return _error(OfficeText.line("网页档案缺少已确认的收获记录。"))
 	_merge_discovery(profile, progress, id)
 	if "weapon.smg" in progress.unlockedContentIds:
 		profile.unlimited["weapon.smg"] = true
@@ -101,17 +103,17 @@ func _convert_profile(old: Dictionary, pending: Array) -> Dictionary:
 func _recover_pending(profile: Dictionary, packet: Variant) -> Dictionary:
 	if not packet is Dictionary or not _v1(packet) or packet.get("recordType") != "r2-pending" \
 		or packet.get("outcome") != "success" or packet.get("profileId") != profile.profile_id:
-		return _error("待归档回执与此网页档案不一致。")
+		return _error(OfficeText.line("待归档回执与此网页档案不一致。"))
 	var increment: Variant = packet.get("increment")
 	var history: Variant = packet.get("history")
 	if not history is Dictionary or not _v1(history) or history.get("recordType") != "r2-profile" \
 		or history.get("profileId") != profile.profile_id or not _valid_increment(increment):
-		return _error("待归档回执缺少有效的收获记录。")
+		return _error(OfficeText.line("待归档回执缺少有效的收获记录。"))
 	var run_id := String(increment.runId)
 	var previous: Dictionary = profile.receipts.get(run_id, {})
 	if not previous.is_empty():
 		if JSON.stringify(previous.discovered) != JSON.stringify(increment.discovered):
-			return _error("同一网页回执出现不同的收获记录，原件已保留。")
+			return _error(OfficeText.line("同一网页回执出现不同的收获记录，原件已保留。"))
 		return {"ok": true}
 	_merge_discovery(profile, increment.discovered, run_id)
 	_store_receipt(profile, increment)

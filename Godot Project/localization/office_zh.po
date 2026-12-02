@@ -1,0 +1,2452 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: Slack Off: Office Siege\n"
+"Language: zh\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "  Lv.%d → %d"
+msgstr "  等级 %d → %d"
+
+msgid "  ·  下批驻军 %d/%d"
+msgstr "  ·  下批催工队 %d/%d"
+
+msgid "  ·  剩余 %d 秒"
+msgstr "  ·  剩余 %d 秒"
+
+msgid "  ·  天魔 %d 秒后预警"
+msgstr " · %d 秒后发布总部审计组预警"
+
+msgid "  ·  天魔降临预警"
+msgstr " · 总部审计组即将抵达"
+
+msgid "  ·  耐久 %.1f / %.1f"
+msgstr "  ·  耐久 %.1f / %.1f"
+
+msgid " · 交付物资"
+msgstr " · 交付物资"
+
+msgid " · 可重试或导出恢复档"
+msgstr " · 可重试或导出恢复档"
+
+msgid " · 同批单买 %d 金"
+msgstr " · 同批单买 %d 预算"
+
+msgid " · 在基地旁领取"
+msgstr " · 在据点旁领取"
+
+msgid " · 已研究无限备弹"
+msgstr " · 已解锁无限备弹"
+
+msgid " · 拾取获得试用冲锋枪"
+msgstr " · 拾取获得试用冲锋枪"
+
+msgid " · 拾取补充 %d 发试用弹"
+msgstr " · 拾取补充 %d 发试用弹"
+
+msgid " · 旧战局请在网页端恢复"
+msgstr " · 旧行动请在网页端恢复"
+
+msgid " · 此来源试用已领"
+msgstr " · 已领取此来源的试用奖励"
+
+msgid " · 研究等级未达标"
+msgstr " · 设备研究等级不足"
+
+msgid " · 腾出副武器位可试用"
+msgstr " · 腾出副武器位即可试用"
+
+msgid " 移动。"
+msgstr " 移动。"
+
+msgid "%.1f 格"
+msgstr "%.1f 格"
+
+msgid "%d 分 %02d 秒"
+msgstr "%d 分 %02d 秒"
+
+msgid "%s\n\n仓库 %d 件 · 暂存 %d 件。\n导入会切换当前档案，当前档案可从恢复副本取回。"
+msgstr "%s\n\n仓库 %d 件 · 暂存 %d 件。\n导入会切换当前档案，当前档案可从恢复副本取回。"
+
+msgid "%s   生命 %s/%s   冷却剩余 %.2f 秒   %s"
+msgstr "%s · 生命 %s/%s · 冷却 %.2f 秒 · %s"
+
+msgid "%s   生命 %s/%s   有效高地层 %s   %s"
+msgstr "%s · 生命 %s/%s · 高地护甲 %s · %s"
+
+msgid "%s  %d 金"
+msgstr "%s · %d 预算"
+
+msgid "%s  ·  靠近后按 E 拾取"
+msgstr "%s · 靠近后按 E 拾取"
+
+msgid "%s · %d×%d 格%s"
+msgstr "%s · %d×%d 格%s"
+
+msgid "%s · %s\n当局科技  %s"
+msgstr "%s · %s\n本局研究  %s"
+
+msgid "%s · %s → %s 秒"
+msgstr "%s · %s → %s 秒"
+
+msgid "%s · %s已生效"
+msgstr "%s · %s已生效"
+
+msgid "%s · 基础塔 %s → %s %s"
+msgstr "%s · 基础塔 %s → %s %s"
+
+msgid "%s · 尚未生效 · %s"
+msgstr "%s · 尚未生效 · %s"
+
+msgid "%s · 靠近后按 %s 拾取"
+msgstr "%s · 靠近后按 %s 拾取"
+
+msgid "%s 塔 · %s 墙 · %s 基地。墙与回收须在可见近邻格。"
+msgstr "%s 防御塔 · %s 围墙 · %s 摸鱼据点。建墙与回收限可见的近邻格。"
+
+msgid "%s 移动  ·  %s 使用终端"
+msgstr "%s 移动  ·  %s 使用终端"
+
+msgid "%s%s%s%s 移动 · %s持续开火。不同土层的耐久与预计发数显示在准星下。"
+msgstr "%s%s%s%s 移动 · %s 持续开火。准星下显示家具耐久与预计发数。"
+
+msgid "%s%s%s%s 移动，%s打碎松土。"
+msgstr "%s%s%s%s 移动，%s 击碎普通家具。"
+
+msgid "%s已交付到地面 · 靠近按 %s 拾取"
+msgstr "%s已交付到地面 · 靠近按 %s 拾取"
+
+msgid "%s研究还差 %d 级"
+msgstr "%s研究还差 %d 级"
+
+msgid "%s确认建造 · %s · %d 金"
+msgstr "%s 确认建造 · %s · %d 预算"
+
+msgid "%s／%s 切换武器，%s 装填冲锋枪。围墙挡近身敌人，友军塔仍可隔墙射击。"
+msgstr "%s／%s 切换武器，%s 装填冲锋枪。围墙阻挡近战敌人，己方防御塔可隔墙射击。"
+
+msgid "*.json ; ESTD 档案"
+msgstr "*.json ; ESTD 档案"
+
+msgid "JSON 档案损坏，原文件已保留。"
+msgstr "JSON 存档损坏，原文件已保留。"
+
+msgid "Noto Sans SC 字体许可"
+msgstr "Noto Sans SC 字体许可"
+
+msgid "Slack Off: Office Siege"
+msgstr "Slack Off: Office Siege"
+
+msgid " 移动。\n"
+msgstr " 移动。\n"
+
+msgid "↑ 北"
+msgstr "↑ 北"
+
+msgid "∞ · 无需换弹"
+msgstr "∞ · 无需换弹"
+
+msgid "、"
+msgstr "、"
+
+msgid "不可用的操作。"
+msgstr "此操作不可用。"
+
+msgid "与三个同元素模块拼接"
+msgstr "与另外三个同元素模块相连"
+
+msgid "东"
+msgstr "东"
+
+msgid "两个存档副本均无法校验，原文件已保留。"
+msgstr "两个存档副本均无法校验，原文件已保留。"
+
+msgid "两个存档副本的提交序号冲突，请保留原件用于恢复。"
+msgstr "两个存档副本的提交序号冲突，请保留原件用于恢复。"
+
+msgid "个人"
+msgstr "个人"
+
+msgid "中型"
+msgstr "催工组长"
+
+msgid "中止航班"
+msgstr "中止航班"
+
+msgid "主动结束远征"
+msgstr "主动结束本次行动"
+
+msgid "主武器保持装备。"
+msgstr "主武器须保持装备。"
+
+msgid "交战"
+msgstr "交战"
+
+msgid "从摸鱼据点打开设备研究。已付费的候选会保留。"
+msgstr "从摸鱼据点打开设备研究。已付费的候选会保留。"
+
+msgid "从目标有限提取金币"
+msgstr "从目标提取有限预算"
+
+msgid "从近处可拆家具开始。准星显示还需几发。"
+msgstr "从近处可拆家具开始。准星显示还需几发。"
+
+msgid "仓库"
+msgstr "仓库"
+
+msgid "仓库 %d 件 · 暂存 %d 件 · 遗留 %d 件"
+msgstr "仓库 %d 件 · 暂存 %d 件 · 遗留 %d 件"
+
+msgid "仓库没有合适的空位。"
+msgstr "仓库没有合适的空位。"
+
+msgid "仓库没有需要整修的设施。"
+msgstr "仓库没有需要整修的设施。"
+
+msgid "仓库空间不足 · %d 件待整理"
+msgstr "仓库空间不足 · %d 件待整理"
+
+msgid "休整"
+msgstr "休整"
+
+msgid "休眠巨兽"
+msgstr "待命部门总监"
+
+msgid "传承 "
+msgstr "传承 "
+
+msgid "传承写入失败，可重试"
+msgstr "传承保存失败，可重试"
+
+msgid "伤害"
+msgstr "伤害"
+
+msgid "位置不在当前视野内"
+msgstr "位置不在当前视野内"
+
+msgid "侦察与恐慌 · 持续 10 秒 / 冷却 30 秒"
+msgstr "侦察与恐慌 · 持续 10 秒 / 冷却 30 秒"
+
+msgid "保存失败，仍停留在原处"
+msgstr "保存失败，仍停留在原处"
+
+msgid "保存失败，请重试。"
+msgstr "保存失败，请重试。"
+
+msgid "保存并返回准备页"
+msgstr "保存并返回准备页"
+
+msgid "信号"
+msgstr "信号"
+
+msgid "信号弹"
+msgstr "信号弹"
+
+msgid "信号弹已不可用"
+msgstr "信号弹已不可用"
+
+msgid "信号弹已备好 · 前往标记核心，距此 %d 格"
+msgstr "带信号弹前往标记的撤离区，距此 %d 格。"
+
+msgid "信号弹已备好 · 在核心按 %s 点火"
+msgstr "在撤离区中央按 %s 点燃信号弹。"
+
+msgid "修墙卡"
+msgstr "防御桌维修卡"
+
+msgid "修复 %s 生命"
+msgstr "修复 %s 生命"
+
+msgid "修理卡只用于可见的受损墙"
+msgstr "修理卡只用于可见的受损防御桌"
+
+msgid "催工攻势"
+msgstr "催工攻势"
+
+msgid "元素"
+msgstr "元素模块"
+
+msgid "元素    "
+msgstr "元素    "
+
+msgid "元素碎片"
+msgstr "元素碎片"
+
+msgid "元素补购"
+msgstr "元素补购"
+
+msgid "元素识读 %d/%d"
+msgstr "元素识读 %d/%d"
+
+msgid "先从基地制造并拾取%s信号弹，再到标记的核心。"
+msgstr "在摸鱼据点制作并领取%s信号弹，带到标记的撤离区。"
+
+msgid "先到基地呼叫，或等待本次航班"
+msgstr "先到摸鱼据点呼叫，或等待本次航班"
+
+msgid "先拆下元素模块"
+msgstr "请先拆下元素模块"
+
+msgid "先探索，再选择投掷点"
+msgstr "先探索，再选择投掷点"
+
+msgid "先移走依赖这格的物品或扩容格。"
+msgstr "请先移走依赖这格的物品或扩容格。"
+
+msgid "入库"
+msgstr "入库"
+
+msgid "关闭面板"
+msgstr "关闭面板"
+
+msgid "再赚 %d 金就能建基地。靠塔防守，继续采矿。"
+msgstr "再赚 %d 预算即可建摸鱼据点。依靠防御塔继续拆家具。"
+
+msgid "再赚 %d 金就能建塔。继续开采近处松土。"
+msgstr "再赚 %d 预算即可建塔。继续拆除附近家具。"
+
+msgid "写入失败，仓库操作已撤回"
+msgstr "保存失败，已撤销仓库操作"
+
+msgid "冲锋枪"
+msgstr "冲锋枪"
+
+msgid "冲锋枪备弹"
+msgstr "冲锋枪备弹"
+
+msgid "冲锋枪备弹 +%d。"
+msgstr "冲锋枪备弹 +%d。"
+
+msgid "冲锋枪无限备弹已研究。"
+msgstr "已解锁冲锋枪无限备弹。"
+
+msgid "冲锋枪无限备弹已研究。仍需装填。"
+msgstr "已解锁冲锋枪无限备弹。仍需装填。"
+
+msgid "冲锋枪组件 I"
+msgstr "冲锋枪组件 I"
+
+msgid "冲锋枪组件 II"
+msgstr "冲锋枪组件 II"
+
+msgid "冲锋枪组件 III"
+msgstr "冲锋枪组件 III"
+
+msgid "冷却中"
+msgstr "冷却中"
+
+msgid "准备前往下一阶 · 新发现随身保留，本次未归档"
+msgstr "准备进入下一层 · 新发现仍随身携带，尚未归档"
+
+msgid "准备基地"
+msgstr "筹备摸鱼据点"
+
+msgid "减少屏幕震动"
+msgstr "减少屏幕震动"
+
+msgid "减少闪烁"
+msgstr "减少闪烁"
+
+msgid "出击"
+msgstr "出击"
+
+msgid "出击   →"
+msgstr "出击   →"
+
+msgid "出击后可改造"
+msgstr "出击后可改造"
+
+msgid "出击后可补购"
+msgstr "出击后可补购"
+
+msgid "出击后，靠近完好的基地使用研究。"
+msgstr "出击后，靠近完好的摸鱼据点使用设备研究。"
+
+msgid "出征"
+msgstr "出征"
+
+msgid "击倒"
+msgstr "击倒"
+
+msgid "击杀收益"
+msgstr "击杀收益"
+
+msgid "到完好的基地旁使用电台"
+msgstr "到完好的摸鱼据点旁使用电台"
+
+msgid "到有空位的完好基地领取"
+msgstr "到有空位的完好据点领取"
+
+msgid "到落点核心使用信号弹"
+msgstr "到落点核心使用信号弹"
+
+msgid "到落点登机"
+msgstr "到落点登机"
+
+msgid "制造"
+msgstr "制造"
+
+msgid "制造 · %d 金"
+msgstr "制造 · %d 预算"
+
+msgid "前往核心并长按 %s · 窗口剩 %d 秒"
+msgstr "到撤离区中央按住 %s 登机。窗口剩 %d 秒。"
+
+msgid "前线地图、战斗或撤离记录不完整或版本不兼容，原件已保留。"
+msgstr "楼层、战斗或下班撤离记录不完整或不兼容，原件已保留。"
+
+msgid "前线地图身份与存档不匹配。"
+msgstr "楼层编号与存档不匹配。"
+
+msgid "前线存档"
+msgstr "前线存档"
+
+msgid "前线检查点已保存"
+msgstr "办公区检查点已保存"
+
+msgid "前线检查点已保存 · 可继续远征"
+msgstr "办公区检查点已保存 · 可继续行动"
+
+msgid "副武器位空"
+msgstr "副武器位空"
+
+msgid "副武器位空0123456789 /"
+msgstr "副武器位空0123456789 /"
+
+msgid "副武器已放进背包。"
+msgstr "副武器已放进背包。"
+
+msgid "加特林塔"
+msgstr "高速复印机"
+
+msgid "北"
+msgstr "北"
+
+msgid "北站"
+msgstr "北站"
+
+msgid "北站 · 按 %s 继续深入，本次不归档"
+msgstr "北站 · 按 %s 深入下一层，发现尚未归档"
+
+msgid "北站关闭 · 先摧毁本图敌营"
+msgstr "北站关闭 · 先摧毁本层的管理部门总部"
+
+msgid "北站尚未开放 · 请先摧毁本图敌营"
+msgstr "北站尚未开放 · 先摧毁本层的管理部门总部"
+
+msgid "北站已到尽头 · 乘直升机带回发现，完成远征"
+msgstr "北站已到尽头。完成下班撤离，带回发现。"
+
+msgid "北站已开放"
+msgstr "北站已开放"
+
+msgid "北站转场记录缺少有效的毁营和晋阶状态。"
+msgstr "北侧离场转场缺少总部停工或晋阶记录。"
+
+msgid "南"
+msgstr "南"
+
+msgid "卡"
+msgstr "卡"
+
+msgid "卸下"
+msgstr "卸下"
+
+msgid "原入口受阻 · 天魔将在五秒后由 %d, %d 进入"
+msgstr "原入口受阻 · 总部审计组将在 5 秒后从 %d, %d 进入"
+
+msgid "发现前线存档。继续后将从上次保存的位置行动。"
+msgstr "找到办公区检查点。继续后将从上次保存的位置出发。"
+
+msgid "取入背包"
+msgstr "取入背包"
+
+msgid "取出"
+msgstr "取出"
+
+msgid "受伤"
+msgstr "受伤"
+
+msgid "可归档增量"
+msgstr "可归档增量"
+
+msgid "可投射侦察照明"
+msgstr "可投射侦察照明"
+
+msgid "可挖 · %s 阶土层   耐久 %s   单发 %s   预计 %d 发    ·   左键开采  /  T 建塔"
+msgstr "可拆 · %s 级家具 · 耐久 %s · 单发 %s · 预计 %d 发 · 左键拆除 / T 建塔"
+
+msgid "可接入塔的实体模块"
+msgstr "可接入塔的实体模块"
+
+msgid "可登机"
+msgstr "可登机"
+
+msgid "可见地面"
+msgstr "可见地面"
+
+msgid "可部署实物"
+msgstr "可部署实物"
+
+msgid "右键"
+msgstr "右键"
+
+msgid "同一平台附近没有可连接的塔或模块组已满"
+msgstr "同层无可连接防御塔，或模块组已满"
+
+msgid "同一网页回执出现不同的收获记录，原件已保留。"
+msgstr "同一网页回执的收获记录冲突，原件已保留。"
+
+msgid "同种子再出击"
+msgstr "同种子再出击"
+
+msgid "后勤走廊"
+msgstr "后勤走廊"
+
+msgid "周围减速场"
+msgstr "周围减速场"
+
+msgid "周围灼烧场"
+msgstr "周围灼烧场"
+
+msgid "命中后范围伤害"
+msgstr "命中后造成范围伤害"
+
+msgid "命中施加减速"
+msgstr "命中施加减速"
+
+msgid "命中施加灼烧"
+msgstr "命中施加灼烧"
+
+msgid "回到最近一次保存的前线"
+msgstr "回到最近一次保存的前线"
+
+msgid "回收"
+msgstr "家具回收"
+
+msgid "回收目标必须在可接近的可见八邻格"
+msgstr "回收目标须在可接近的可见八邻格"
+
+msgid "回收附近设施"
+msgstr "回收附近设施"
+
+msgid "围墙"
+msgstr "防御桌"
+
+msgid "围墙受击"
+msgstr "防御桌受击"
+
+msgid "围墙必须建在可接近的八邻格"
+msgstr "防御桌须放在身边可接近的八邻格"
+
+msgid "围墙最大耐久 +10，保留已受损伤"
+msgstr "防御桌最大耐久 +10，保留已受损伤"
+
+msgid "围墙正在回收"
+msgstr "防御桌正在回收"
+
+msgid "围墙真实生命已满"
+msgstr "防御桌耐久已满"
+
+msgid "围墙突破"
+msgstr "防御桌被突破"
+
+msgid "围墙耐久"
+msgstr "防御桌耐久"
+
+msgid "图"
+msgstr "图"
+
+msgid "土"
+msgstr "土"
+
+msgid "土台"
+msgstr "高台"
+
+msgid "土模块"
+msgstr "土模块"
+
+msgid "在合法塔旁用同类模块正交相接。实际生效的组合会在塔面板显示。"
+msgstr "在兼容炮塔旁连接同类模块，让模块边对边相邻。塔面板会显示已生效的组合。"
+
+msgid "在呼叫后的着陆核心使用"
+msgstr "呼叫救援后，在着陆点核心使用"
+
+msgid "在场景中选择落点 · 右键取消"
+msgstr "在场景中选择落点 · 右键取消"
+
+msgid "在建造中选择回收，然后拾取原设施。已有损伤会保留。"
+msgstr "在建造菜单选择回收，再拾取设施。原有损伤会保留。"
+
+msgid "在役 %d"
+msgstr "在役 %d"
+
+msgid "地图存档与当前生成器不兼容。请从档案页检查备份。"
+msgstr "地图存档与当前生成器不兼容。请在档案页检查备份。"
+
+msgid "地形种子"
+msgstr "地形种子"
+
+msgid "地形种子 %d   ·   第 %d 阶"
+msgstr "楼层种子 %d · 第 %d 层"
+
+msgid "地貌    %s · %s · 当前高地护甲 %s"
+msgstr "地面    %s · %s · 当前高台护甲 %s"
+
+msgid "地面箱"
+msgstr "地面箱"
+
+msgid "地面箱为空"
+msgstr "地面箱为空"
+
+msgid "地面箱只能存放一件单格非容器物品。"
+msgstr "地面箱只能存放一件占一格的非容器物品。"
+
+msgid "坚守 120 秒 · 离开防区最多 10 秒"
+msgstr "坚守 120 秒 · 每次离开防区最多 10 秒"
+
+msgid "基地"
+msgstr "摸鱼据点"
+
+msgid "基地停产"
+msgstr "摸鱼据点停产"
+
+msgid "基地制造"
+msgstr "据点制造"
+
+msgid "基地卡"
+msgstr "摸鱼据点卡"
+
+msgid "基地受击"
+msgstr "摸鱼据点受击"
+
+msgid "基地开始生产"
+msgstr "据点产出预算"
+
+msgid "基地服务"
+msgstr "摸鱼据点服务"
+
+msgid "基地生产"
+msgstr "据点生产"
+
+msgid "基地生产已入账"
+msgstr "摸鱼据点产出已入账"
+
+msgid "基地附近没有可达交付点，请腾出空地"
+msgstr "摸鱼据点附近没有可达交付点，请腾出空地"
+
+msgid "基础"
+msgstr "基础"
+
+msgid "基础塔"
+msgstr "打印机塔"
+
+msgid "塔卡"
+msgstr "塔卡"
+
+msgid "塔型"
+msgstr "塔型"
+
+msgid "塔型改造"
+msgstr "塔型改造"
+
+msgid "塔射程"
+msgstr "塔射程"
+
+msgid "塔攻击"
+msgstr "塔攻击"
+
+msgid "塔攻速"
+msgstr "塔攻速"
+
+msgid "墙卡"
+msgstr "防御桌卡"
+
+msgid "处置"
+msgstr "处置"
+
+msgid "处置 %s 后将无法取回。确定处置？"
+msgstr "处置 %s 后将无法取回。确定处置？"
+
+msgid "天魔"
+msgstr "总部审计组"
+
+msgid "天魔已落地 · 它也会攻击营地部队"
+msgstr "总部审计组已抵达 · 也会攻击管理部门总部的部队"
+
+msgid "天魔已降临"
+msgstr "总部审计组已到场"
+
+msgid "天魔正在降临 · 留意外围预警"
+msgstr "总部审计组即将抵达 · 留意外围预警"
+
+msgid "天魔预警"
+msgstr "总部审计组预警"
+
+msgid "字体许可"
+msgstr "字体许可"
+
+msgid "字体许可文件尚未加载。"
+msgstr "字体许可文件尚未加载。"
+
+msgid "存仓"
+msgstr "存仓"
+
+msgid "存入所选物品"
+msgstr "存入所选物品"
+
+msgid "存档临时校验失败，已保留最近一次存档。"
+msgstr "临时存档校验失败，最近一次存档已保留。"
+
+msgid "存档写入中断。"
+msgstr "存档写入中断。"
+
+msgid "存档提交失败，已保留最近一次存档。"
+msgstr "存档提交失败，最近一次存档已保留。"
+
+msgid "存档数据损坏。"
+msgstr "存档数据损坏。"
+
+msgid "存档校验失败。"
+msgstr "存档校验失败。"
+
+msgid "存档缺少合法的转场来源。"
+msgstr "存档缺少合法的转场来源。"
+
+msgid "存档阶段与前线数据不一致。"
+msgstr "存档阶段与现场数据不一致。"
+
+msgid "守住基地，第一笔产出会自动入账。靠近后按 %s 可查看工坊。"
+msgstr "守住摸鱼据点，办公预算会自动入账。靠近后按 %s 打开工坊。"
+
+msgid "守住撤离区"
+msgstr "守住下班撤离区"
+
+msgid "守点暂停 · 还可在 %d 秒内返回"
+msgstr "守点暂停。请在 %d 秒内返回。"
+
+msgid "安全屋档案已就绪"
+msgstr "员工藏身处档案已就绪"
+
+msgid "安全屋物品可存入仓库。"
+msgstr "在员工藏身处可将物品存入仓库。"
+
+msgid "安全撤离 · 第 %d 阶 · 种子 %d\n带回 %d 件：%s。遗留 %d 件。%s"
+msgstr "下班撤离成功 · 第 %d 层 · 种子 %d\n带回 %d 件：%s。遗留 %d 件。%s"
+
+msgid "完整原生档案已就绪。导入将切换档案，当前档案会保留恢复副本。"
+msgstr "完整本机存档已就绪。导入会切换存档，并备份当前存档。"
+
+msgid "完整档案已导出。"
+msgstr "完整存档已导出。"
+
+msgid "定点投掷 · 有限消耗"
+msgstr "定点投掷 · 有限消耗"
+
+msgid "实体建筑卡 · 部署保留损伤"
+msgstr "部署卡 · 保留既有损伤"
+
+msgid "实体扩容格 ×1"
+msgstr "实体扩容格 ×1"
+
+msgid "实体研究需要基地附近有可达交付点。"
+msgstr "实体研究奖励需要据点附近有可到达的交付点。"
+
+msgid "实战塔型   "
+msgstr "已使用塔型："
+
+msgid "家具回收"
+msgstr "家具回收"
+
+msgid "富矿"
+msgstr "家具回收区"
+
+msgid "寻找蓝图"
+msgstr "寻找蓝图"
+
+msgid "导入 JSON"
+msgstr "导入 JSON"
+
+msgid "导入网页收藏和已确认回执，进入安全屋准备新远征。"
+msgstr "导入网页收藏和已确认回执，进入员工藏身处准备新行动。"
+
+msgid "导出失败，原档案仍保留。"
+msgstr "导出失败，原存档已保留。"
+
+msgid "导出完整 JSON"
+msgstr "导出完整 JSON"
+
+msgid "导出完整档案"
+msgstr "导出完整档案"
+
+msgid "射击"
+msgstr "射击"
+
+msgid "射界内没有剩余可提取价值"
+msgstr "射界内没有剩余可提取价值"
+
+msgid "射程 / 格"
+msgstr "射程 / 格"
+
+msgid "尚未归档"
+msgstr "尚未归档"
+
+msgid "山岩 · 不可破坏"
+msgstr "建筑结构 · 不可破坏"
+
+msgid "工兵"
+msgstr "设施维修员"
+
+msgid "左键"
+msgstr "左键"
+
+msgid "已从最近有效的存档副本恢复。"
+msgstr "已从最近有效的存档副本恢复。"
+
+msgid "已付费研究记录损坏。"
+msgstr "已付费研究记录损坏。"
+
+msgid "已传承 %s I。"
+msgstr "已传承 %s I。"
+
+msgid "已保存"
+msgstr "已保存"
+
+msgid "已保存。"
+msgstr "已保存。"
+
+msgid "已保留原有传承。"
+msgstr "已保留原有传承。"
+
+msgid "已制造 %s%s。"
+msgstr "已制造 %s%s。"
+
+msgid "已取回 %s。"
+msgstr "已取回 %s。"
+
+msgid "已取消，物品保留在原位"
+msgstr "已取消，物品保留在原位"
+
+msgid "已存进地面箱。"
+msgstr "已存进地面箱。"
+
+msgid "已带回 %d 件物品。"
+msgstr "已带回 %d 件物品。"
+
+msgid "已带回 · 第 %d 阶"
+msgstr "已带回 · 第 %d 阶"
+
+msgid "已归档"
+msgstr "已归档"
+
+msgid "已拾取 %s。"
+msgstr "已拾取 %s。"
+
+msgid "已探索，可尝试投掷 · 落点不可见"
+msgstr "已探索，可尝试投掷 · 落点不可见"
+
+msgid "已接通 · 前往小地图金圈，使用信号弹"
+msgstr "电台已接通 · 到小地图的金色圆圈使用信号弹"
+
+msgid "已支付 %d 金 · %d 个候选"
+msgstr "已支付 %d 预算 · %d 个候选"
+
+msgid "已支付 %d 金。请选择一项研究。"
+msgstr "已支付 %d 预算。请选择一项设备研究。"
+
+msgid "已收回扩容格。"
+msgstr "已收回扩容格。"
+
+msgid "已放下 %s。"
+msgstr "已放下 %s。"
+
+msgid "已放置地面箱，可存放一件单格实物。"
+msgstr "已放置地面箱，可存放一件占一格的实物。"
+
+msgid "已整修 %s。"
+msgstr "已整修 %s。"
+
+msgid "已整理物品。"
+msgstr "已整理物品。"
+
+msgid "已更新物品归属。"
+msgstr "已更新物品归属。"
+
+msgid "已有正在进行的远征"
+msgstr "已有行动正在进行"
+
+msgid "已永久归档"
+msgstr "已永久归档"
+
+msgid "已治疗。"
+msgstr "已治疗。"
+
+msgid "已用 %d / %d 格"
+msgstr "已用 %d / %d 格"
+
+msgid "已用 0123456789 / 格"
+msgstr "已用 0123456789 / 格"
+
+msgid "已研究 · 无限备弹"
+msgstr "已研究 · 无限备弹"
+
+msgid "已经在回收"
+msgstr "正在回收"
+
+msgid "已装备 %s。"
+msgstr "已装备 %s。"
+
+msgid "已跳过新手引导"
+msgstr "已跳过新手引导"
+
+msgid "已返回安全屋。整理补给后可继续第 %d 阶。"
+msgstr "已返回员工藏身处。整理补给后可继续第 %d 层。"
+
+msgid "已领取 %s。"
+msgstr "已领取 %s。"
+
+msgid "已领取旧版冲锋枪，备弹无限。"
+msgstr "已领取旧版冲锋枪，备弹无限。"
+
+msgid "布防"
+msgstr "布防"
+
+msgid "带回安全屋永久收藏"
+msgstr "带回员工藏身处永久收藏"
+
+msgid "带回安全屋研究"
+msgstr "带回员工藏身处研究"
+
+msgid "帮助"
+msgstr "帮助"
+
+msgid "平地"
+msgstr "平地"
+
+msgid "建立基地"
+msgstr "建造摸鱼据点"
+
+msgid "建立第一道防线"
+msgstr "建立第一道防线"
+
+msgid "建造"
+msgstr "建造"
+
+msgid "建造 · 回收"
+msgstr "家具回收"
+
+msgid "建造 · 基地"
+msgstr "建造 · 据点"
+
+msgid "建造 · 塔"
+msgstr "建造 · 塔"
+
+msgid "建造 · 墙"
+msgstr "建造 · 墙"
+
+msgid "开路"
+msgstr "清理通道"
+
+msgid "开路收集，搭建防线，把发现带回安全屋。\n毁营后可在北站继续深入，也可用电台呼叫直升机及时撤离。"
+msgstr "拆家具开路，搭建防线，把物资带回员工藏身处。\n摧毁管理部门总部后可从北站深入，也可用电台呼叫直升机下班撤离。"
+
+msgid "开路采矿"
+msgstr "拆家具开路"
+
+msgid "开辟路线"
+msgstr "清理通道"
+
+msgid "开采收益"
+msgstr "家具回收收益"
+
+msgid "开采金币已入账"
+msgstr "家具回收收益已入账"
+
+msgid "当前冲锋枪已有无限备弹。"
+msgstr "这把冲锋枪已有无限备弹。"
+
+msgid "当前备弹无限"
+msgstr "当前备弹无限"
+
+msgid "当前档案编号已改变。"
+msgstr "当前存档编号已改变。"
+
+msgid "当前没有可拾取位置。"
+msgstr "当前没有可用的拾取位置。"
+
+msgid "当前版本不支持这项历史研究。"
+msgstr "当前版本不支持这项旧版研究。"
+
+msgid "当前版本无法使用此候选"
+msgstr "当前版本无法使用此候选"
+
+msgid "当前远征的塔型研究等级不足"
+msgstr "本次行动的塔型研究等级不足"
+
+msgid "当前远征的蓝图识读或研究不满足该塔型"
+msgstr "本次行动的图纸识读或设备研究未达到该塔型要求"
+
+msgid "形态相同或当前研究未达门槛"
+msgstr "塔型相同或设备研究未达要求"
+
+msgid "待发撤离信号"
+msgstr "待发下班撤离信号"
+
+msgid "待导入档案与预览不一致。"
+msgstr "待导入存档与预览不一致。"
+
+msgid "待归档回执与此网页档案不一致。"
+msgstr "待归档回执与此网页版存档不一致。"
+
+msgid "待归档回执缺少有效的收获记录。"
+msgstr "待归档回执缺少有效的收获记录。"
+
+msgid "待整理 · %d 件"
+msgstr "待整理 · %d 件"
+
+msgid "快速装填"
+msgstr "快速装填"
+
+msgid "总收入 %d 金   ·   总支出 %d 金"
+msgstr "总收入 %d 预算 · 总支出 %d 预算"
+
+msgid "总音量"
+msgstr "总音量"
+
+msgid "恢复 %s 点生命"
+msgstr "恢复 %s 点生命"
+
+msgid "恢复围墙最大真实耐久的 50%"
+msgstr "恢复防御桌实际最大耐久的 50%"
+
+msgid "恢复真实耐久 %.1f · 高地额度 %.1f"
+msgstr "恢复真实耐久 %.1f · 高地额度 %.1f"
+
+msgid "战场仍在继续"
+msgstr "战场仍在继续"
+
+msgid "战斗"
+msgstr "战斗"
+
+msgid "战斗收益已入账"
+msgstr "战斗收益已入账"
+
+msgid "手枪"
+msgstr "手枪"
+
+msgid "手枪   ∞ · 无需换弹"
+msgstr "手枪   ∞ · 无需换弹"
+
+msgid "打印机塔 %s，防御桌 %s，摸鱼据点 %s。选身边可见格堵窄口或回收设施。"
+msgstr "打印机塔 %s，防御桌 %s，摸鱼据点 %s。选身边可见格堵窄口或回收设施。"
+
+msgid "打开基地研究页，只有点确认购买才会扣金币。"
+msgstr "在摸鱼据点打开设备研究，确认购买时才会扣预算。"
+
+msgid "打开背包"
+msgstr "打开背包"
+
+msgid "打开背包 · "
+msgstr "打开背包 · "
+
+msgid "打开背包可整理箱内物品"
+msgstr "打开背包整理箱内物品"
+
+msgid "打碎松土赚金币。准星下显示还需几发。"
+msgstr "击碎家具获得办公预算。准星下显示所需发数。"
+
+msgid "扩大可见范围"
+msgstr "扩大可见范围"
+
+msgid "扩大塔的锁定范围"
+msgstr "扩大防御塔锁定范围"
+
+msgid "扩容"
+msgstr "扩容"
+
+msgid "扩容一格或放地面箱"
+msgstr "增加一格背包空间或放置地面箱"
+
+msgid "扩容格"
+msgstr "扩容格"
+
+msgid "扩容格必须紧邻背包，最多扩至 18 格。"
+msgstr "扩容格须紧邻背包，最多扩至 18 格。"
+
+msgid "找不到指定的档案文件。"
+msgstr "找不到指定的存档文件。"
+
+msgid "把准星移到亮处。可建时轮廓为青色，无法建造时可读到原因。"
+msgstr "瞄准可见区域。青色轮廓表示可建，失败原因会直接显示。"
+
+msgid "把准星移到可见格。预览会标出是否可建。"
+msgstr "把准星移到可见格。预览会标出是否可建。"
+
+msgid "把同类模块接在兼容炮塔旁。观察连接预览与生效提示。"
+msgstr "把同类模块接在兼容炮塔旁。预览会显示连接，组合生效时会提示。"
+
+msgid "投掷落点必须已经探索"
+msgstr "投掷落点必须已经探索"
+
+msgid "拖到世界中看预览。中途可取消，无法放置时物品会保留。"
+msgstr "拖到场景中预览。取消或放置失败时会保留物品。"
+
+msgid "拖到可见合法塔上使用"
+msgstr "拖放到视野内可改造的塔"
+
+msgid "拖到相邻空格扩容。也可放在地面作一格储物箱。"
+msgstr "拖到相邻空格扩容。也可放在地面作一格储物箱。"
+
+msgid "拾取补充 %d 发备弹"
+msgstr "拾取补充 %d 发备弹"
+
+msgid "拾取附近物资"
+msgstr "拾取附近物资"
+
+msgid "按 %s 在可见空地建造，花费 %d 预算。靠近后按 %s 打开工坊。"
+msgstr "按 %s 在可见空地建造，花费 %d 预算。靠近后按 %s 打开工坊。"
+
+msgid "按 %s 建塔。可见空地或土台，%d 金。"
+msgstr "按 %s 在可见空地或家具顶部建塔，需 %d 预算。"
+
+msgid "按 %s 打开背包，将改造卡拖到可见的普通塔。"
+msgstr "按 %s 打开背包，将改造卡拖到可见的基础塔。"
+
+msgid "按 %s 打开背包，拖到可见合法目标。松手失败会保留原物，队伍和敌人继续行动。"
+msgstr "按 %s 打开背包，将卡牌拖到可见的合法目标。放置失败会保留卡牌，战场仍在继续。"
+
+msgid "按 %s 整理背包，战场仍在继续。"
+msgstr "按 %s 整理背包。战场仍在继续。"
+
+msgid "按 %s 花 %d 金建在可见空地。靠近后按 %s 使用基地。"
+msgstr "按 %s 花 %d 预算在可见空地建造。靠近后按 %s 使用摸鱼据点。"
+
+msgid "按 %s 试摆近身围墙。己方塔可以隔墙开火。"
+msgstr "按 %s 在身边的窄口预览防御桌。打印机塔能越过防御桌开火。"
+
+msgid "按 %s 预览，在窄口旁点选可建位置。花费 %d 预算。"
+msgstr "按 %s 预览，在窄口旁点选可建位置。花费 %d 预算。"
+
+msgid "捞钱塔"
+msgstr "预算碎纸机"
+
+msgid "提取收益已入账"
+msgstr "提取收益已入账"
+
+msgid "提取效率"
+msgstr "提取效率"
+
+msgid "提取：%d"
+msgstr "提取：%d"
+
+msgid "提高塔的攻击伤害"
+msgstr "提高防御塔伤害"
+
+msgid "提高捞钱塔的提取效率"
+msgstr "提高捞钱塔的预算提取效率"
+
+msgid "搜索"
+msgstr "搜索"
+
+msgid "携带 / 增量"
+msgstr "携带 / 增量"
+
+msgid "摧毁管理部门总部后可走北站。想带回图纸和物资，到摸鱼据点用电台，点信号弹、守点并登机。"
+msgstr "摧毁管理部门总部后可走北站。想带回图纸和物资，到摸鱼据点用电台，点信号弹、守点并登机。"
+
+msgid "撤离位置已标记"
+msgstr "撤离点已标记"
+
+msgid "撤离回执与当前远征不一致。"
+msgstr "下班撤离回执与本次行动不符。"
+
+msgid "撤离回执和登机状态不一致。"
+msgstr "下班撤离回执与登机状态不一致。"
+
+msgid "撤离回执缺少编号。"
+msgstr "下班撤离回执缺少编号。"
+
+msgid "撤离防守"
+msgstr "下班撤离防守"
+
+msgid "支付后，从本次候选中选择一项。"
+msgstr "支付后，从本次候选中选择一项。"
+
+msgid "支援兵"
+msgstr "后勤专员"
+
+msgid "收回扩容格"
+msgstr "收回扩容格"
+
+msgid "收藏"
+msgstr "收藏"
+
+msgid "收藏或库存记录损坏。"
+msgstr "收藏或库存记录损坏。"
+
+msgid "收藏来源记录损坏。"
+msgstr "收藏来源记录损坏。"
+
+msgid "改造卡需要一座可用的塔"
+msgstr "改造卡需要一座可用的塔"
+
+msgid "改造现有炮塔"
+msgstr "改造现有炮塔"
+
+msgid "攻城巨兽"
+msgstr "部门总监"
+
+msgid "攻城巨兽已经醒来"
+msgstr "部门总监已醒来"
+
+msgid "攻城巨兽苏醒，注意冲撞标记"
+msgstr "部门总监已到场，注意冲撞标记"
+
+msgid "攻城巨兽败退，奖励已掉落"
+msgstr "部门总监已败退，奖励已掉落"
+
+msgid "放下"
+msgstr "放下"
+
+msgid "放弃本次远征"
+msgstr "放弃本次行动"
+
+msgid "放置储物箱"
+msgstr "放置储物箱"
+
+msgid "敌方单位"
+msgstr "敌方单位"
+
+msgid "敌营   生命 %s / %s  ·  左键射击"
+msgstr "管理部门总部 · 生命 %s/%s · 左键射击"
+
+msgid "敌营奖励已入账"
+msgstr "管理部门总部奖励已入账"
+
+msgid "敌营已毁，北站解锁"
+msgstr "管理部门总部已停工，北侧离场点解锁"
+
+msgid "敌营进入防卫"
+msgstr "管理部门总部进入防守"
+
+msgid "整修"
+msgstr "整修"
+
+msgid "整修 · %d 金"
+msgstr "整修 · %d 预算"
+
+msgid "整备写入失败，可重试"
+msgstr "整备保存失败，可重试"
+
+msgid "整备新远征"
+msgstr "整备新行动"
+
+msgid "文件在预览后发生变化，请重新预览"
+msgstr "文件在预览后发生变化，请重新预览"
+
+msgid "新"
+msgstr "新"
+
+msgid "新增 1 格背包空间。"
+msgstr "新增 1 格背包空间。"
+
+msgid "新归档知识   "
+msgstr "新归档知识："
+
+msgid "方阵"
+msgstr "方阵"
+
+msgid "方阵 · "
+msgstr "方阵 · "
+
+msgid "旋转"
+msgstr "旋转"
+
+msgid "无"
+msgstr "无"
+
+msgid "无射界内可攻击目标"
+msgstr "射界内没有可攻击目标"
+
+msgid "无有效组合"
+msgstr "无有效组合"
+
+msgid "无法保留导入原件，导入已暂停。"
+msgstr "无法保留导入原件，导入已暂停。"
+
+msgid "无法写入存档临时文件，已保留最近一次存档。"
+msgstr "无法写入临时存档，最近一次存档已保留。"
+
+msgid "无法启动存档写入，请重试。"
+msgstr "无法启动存档写入，请重试。"
+
+msgid "无法建立当前档案的恢复副本，导入已暂停。"
+msgstr "无法备份当前存档，导入已暂停。"
+
+msgid "无法恢复这份战场记录。档案原件仍可从档案页导出。"
+msgstr "无法恢复此办公区检查点。仍可从档案页导出原件。"
+
+msgid "无法打开本机档案目录。"
+msgstr "无法打开本机存档目录。"
+
+msgid "无法打开档案。"
+msgstr "无法打开档案。"
+
+msgid "无法投掷"
+msgstr "无法投掷"
+
+msgid "无法识别原生存档。"
+msgstr "无法识别此本机存档。"
+
+msgid "无法识别此网页档案。"
+msgstr "无法识别此网页版存档。"
+
+msgid "无法读取档案文件。"
+msgstr "无法读取存档文件。"
+
+msgid "无随身实物"
+msgstr "无随身实物"
+
+msgid "无需整修或金币不足。"
+msgstr "无需整修，或办公预算不足。"
+
+msgid "旧战局仍保存在导入原件，请用原网页版本继续。"
+msgstr "旧行动仍在导入原件中，请用原网页版继续。"
+
+msgid "显示与引导"
+msgstr "显示与引导"
+
+msgid "晋阶保留当次成长与随身物资 · 搭乘直升机才会归档"
+msgstr "走北站保留本次成长与物资。下班撤离可把本次发现归档。"
+
+msgid "暂停"
+msgstr "暂停"
+
+msgid "暂停中"
+msgstr "暂停中"
+
+msgid "暂存"
+msgstr "暂存"
+
+msgid "暂无可继续的档案"
+msgstr "暂无可继续的档案"
+
+msgid "暂无合法落点"
+msgstr "暂无合法落点"
+
+msgid "暂无携带实物"
+msgstr "暂无携带实物"
+
+msgid "暂无本机档案。"
+msgstr "暂无本机存档。"
+
+msgid "暂无进行中的航班"
+msgstr "暂无进行中的下班航班"
+
+msgid "暂无进行中的远征"
+msgstr "暂无进行中的行动"
+
+msgid "最大生命和当前生命 +2"
+msgstr "最大生命和当前生命 +2"
+
+msgid "最终    伤害 %s    射程 %s 格    间隔 %s 秒"
+msgstr "最终    伤害 %s    射程 %s 格    间隔 %s 秒"
+
+msgid "有一笔转场正在提交，请先继续并完成结算"
+msgstr "转场正在提交。请先继续存档并完成结算。"
+
+msgid "有部分弹道离开视野"
+msgstr "部分弹道超出视野"
+
+msgid "有限穿透"
+msgstr "有限穿透"
+
+msgid "木"
+msgstr "木"
+
+msgid "木模块"
+msgstr "木模块"
+
+msgid "未发生"
+msgstr "未发生"
+
+msgid "未放置，物品保留在原位"
+msgstr "未放置，物品保留在原位"
+
+msgid "未激活 · %d/4 块 · 需要正交连通"
+msgstr "未激活 · %d/4 块 · 需要正交连通"
+
+msgid "未激活 · 需要 2×2 方阵或四格直线"
+msgstr "未激活 · 需要 2×2 方阵或四格直线"
+
+msgid "未知设置"
+msgstr "未知设置"
+
+msgid "未绑定"
+msgstr "未绑定"
+
+msgid "本次带回   "
+msgstr "本次带回："
+
+msgid "本次战斗已经结束"
+msgstr "本次战斗已经结束"
+
+msgid "本次航班已中止"
+msgstr "本次下班撤离已中止"
+
+msgid "本次航班已中止 · 回到落点使用新信号弹"
+msgstr "本次下班撤离已中止 · 回到落点使用新信号弹"
+
+msgid "本次识读"
+msgstr "本次识读"
+
+msgid "本次远征已结束。"
+msgstr "本次行动已结束。"
+
+msgid "本次远征结束后可选择传承。"
+msgstr "本次行动结束后可选择传承。"
+
+msgid "本池研究已完成。"
+msgstr "该类别的研究已完成。"
+
+msgid "来源"
+msgstr "来源"
+
+msgid "松开按键"
+msgstr "松开按键"
+
+msgid "枪手"
+msgstr "催工专员"
+
+msgid "架设打印机塔"
+msgstr "架设打印机塔"
+
+msgid "查看随身物品"
+msgstr "查看随身物品"
+
+msgid "格"
+msgstr "格"
+
+msgid "格子已被占用"
+msgstr "格子已被占用"
+
+msgid "格子必须在当前视野内"
+msgstr "格子须在当前视野内"
+
+msgid "格子里有单位"
+msgstr "格子里有单位"
+
+msgid "档案"
+msgstr "档案"
+
+msgid "档案只读 · 请先关闭其他游戏窗口，或恢复备份"
+msgstr "档案只读 · 关闭其他游戏窗口或恢复备份"
+
+msgid "档案只读，无法导入。"
+msgstr "存档只读，无法导入。"
+
+msgid "档案只读，未进行写入。"
+msgstr "存档只读，本次未写入。"
+
+msgid "档案含无法保存的内容。"
+msgstr "存档含有无法保存的内容。"
+
+msgid "档案存在不一致的物品归属。"
+msgstr "存档的物品归属记录不一致。"
+
+msgid "档案文件超过大小上限，原件已保留。"
+msgstr "存档超过大小上限，原件已保留。"
+
+msgid "档案编号无效。"
+msgstr "存档编号无效。"
+
+msgid "档案缺少 %s 数据。"
+msgstr "存档缺少 %s 数据。"
+
+msgid "档案缺少战斗数据。"
+msgstr "存档缺少战斗数据。"
+
+msgid "档案缺少进行中的远征。"
+msgstr "存档缺少进行中的行动。"
+
+msgid "档案走廊"
+msgstr "档案走廊"
+
+msgid "档案阶段无效。"
+msgstr "存档阶段无效。"
+
+msgid "模块需要未占用的位置"
+msgstr "模块需要未占用的位置"
+
+msgid "正在保存前线检查点…"
+msgstr "正在保存办公区检查点…"
+
+msgid "正在保存北站进度…"
+msgstr "正在保存北站进度…"
+
+msgid "正在保存并退出"
+msgstr "正在保存并退出"
+
+msgid "正在保存转场进度"
+msgstr "正在保存转场进度"
+
+msgid "正在保存远征结算…"
+msgstr "正在保存行动结算…"
+
+msgid "正在准备矿区…"
+msgstr "正在准备办公区…"
+
+msgid "正在归档撤离物资…"
+msgstr "正在归档下班撤离物资…"
+
+msgid "正在登机"
+msgstr "正在登机"
+
+msgid "正在进入下一片矿区"
+msgstr "正在进入下一层办公区"
+
+msgid "正在进入下一片矿区…"
+msgstr "正在进入下一片办公区…"
+
+msgid "此前归档的知识与留在安全屋的库存可在整备时使用。"
+msgstr "已归档知识和员工藏身处的库存可在整备时使用。"
+
+msgid "此前线地图已结算或阶段无效。"
+msgstr "此楼层已结算，或当前阶段无效。"
+
+msgid "此前线地图已结算，无法写入旧检查点。"
+msgstr "此楼层已结算，无法写入旧检查点。"
+
+msgid "此回执已归档。"
+msgstr "此回执已归档。"
+
+msgid "此处无法布置"
+msgstr "此处无法布置"
+
+msgid "此处暂无法布置"
+msgstr "此处暂无法布置"
+
+msgid "此档案已导入，保留当前进度。"
+msgstr "此存档已导入，当前进度已保留。"
+
+msgid "此档案正在另一个游戏窗口使用。"
+msgstr "此存档正在另一个游戏窗口使用。"
+
+msgid "此档案正在另一个窗口使用。"
+msgstr "此档案正在另一个窗口使用。"
+
+msgid "此版本无法打开该存档，原文件已保留。请使用保存它的版本恢复。"
+msgstr "此版本无法打开该存档，原件已保留。请用创建它的版本恢复。"
+
+msgid "此物品不能在这里使用"
+msgstr "此物品不能在这里使用"
+
+msgid "步兵"
+msgstr "加班员工"
+
+msgid "武器库"
+msgstr "武器库"
+
+msgid "毁营后可走北站继续深入。想把发现和物资带回安全屋，在基地呼叫电台，守点后实际登机。"
+msgstr "摧毁管理部门总部后可从北站深入。要带回发现和物资，在摸鱼据点用电台呼叫直升机，守住落点后登机。"
+
+msgid "毁营解锁北站 · 也可用基地电台提前撤离"
+msgstr "摧毁管理部门总部可开通北站。想先下班，就用摸鱼据点的电台。"
+
+msgid "每次有效对土命中 +1 伤害"
+msgstr "每次有效命中可拆家具时伤害 +1"
+
+msgid "水"
+msgstr "水"
+
+msgid "水模块"
+msgstr "水模块"
+
+msgid "永久 %d/4 · 本次 %d/4"
+msgstr "永久 %d/4 · 本次 %d/4"
+
+msgid "永久已收藏"
+msgstr "已永久收藏"
+
+msgid "永久归档"
+msgstr "永久归档"
+
+msgid "永久归档 %d/%d"
+msgstr "永久归档 %d/%d"
+
+msgid "永久掌握"
+msgstr "永久掌握"
+
+msgid "永久收藏已完成，重复碎片兑换 %d 金。"
+msgstr "已完成永久收藏，重复碎片兑换 %d 预算。"
+
+msgid "永久研究提供无限备弹，交战时仍需装填弹匣。"
+msgstr "永久研究提供无限备弹，交战时仍需装填弹匣。"
+
+msgid "没有可丢下的物品。"
+msgstr "没有可丢下的物品。"
+
+msgid "没有可用的背包空间或合法落点。"
+msgstr "背包没有空位，也没有可用的地面落点。"
+
+msgid "没有可连接的塔"
+msgstr "没有可连接的塔"
+
+msgid "没有暴露炮口"
+msgstr "炮口被挡"
+
+msgid "没有正在进行的远征"
+msgstr "没有正在进行的行动"
+
+msgid "没有此制造项目。"
+msgstr "此制造项目不可用。"
+
+msgid "没有该传承可供选择。"
+msgstr "该传承不可选择。"
+
+msgid "治疗 · %d 金"
+msgstr "治疗 · %d 预算"
+
+msgid "沿可见空地接近家具，先从近处开路。"
+msgstr "沿可见空地接近家具，先从近处开路。"
+
+msgid "深入与下班撤离"
+msgstr "深入与下班撤离"
+
+msgid "火"
+msgstr "火"
+
+msgid "火模块"
+msgstr "火模块"
+
+msgid "炸药"
+msgstr "炸药"
+
+msgid "炸药只能投向已探索区域"
+msgstr "炸药只能投向已探索区域"
+
+msgid "炸药已投掷"
+msgstr "炸药已投掷"
+
+msgid "照明仍在冷却"
+msgstr "照明仍在冷却"
+
+msgid "照明落点超出射程或被遮挡"
+msgstr "照明落点超出射程或被遮挡"
+
+msgid "爆炸落点"
+msgstr "爆炸落点"
+
+msgid "物品归属冲突。"
+msgstr "物品归属冲突。"
+
+msgid "物资已开启 · 背包放不下的物品留在原地"
+msgstr "物资已开启 · 装不进背包的物品留在原地"
+
+msgid "狙击塔"
+msgstr "远程订书机"
+
+msgid "狭口"
+msgstr "狭道"
+
+msgid "玩家和炮塔的有效击杀金币 +1"
+msgstr "玩家和防御塔的有效击杀预算 +1"
+
+msgid "生命"
+msgstr "生命"
+
+msgid "生命 %s / %s"
+msgstr "生命 %s / %s"
+
+msgid "生命濒危"
+msgstr "生命濒危"
+
+msgid "用 %s/%s/%s/%s 移动，按住 %s 拆家具赚取办公预算。准星显示所需发数。"
+msgstr "用 %s/%s/%s/%s 移动，按住 %s 拆家具赚取办公预算。准星显示所需发数。"
+
+msgid "用 %s/%s/%s/%s 移动，接近可拆的家具。"
+msgstr "用 %s/%s/%s/%s 移动，接近可拆的家具。"
+
+msgid "电台"
+msgstr "电台"
+
+msgid "界面缩放"
+msgstr "界面缩放"
+
+msgid "界面缩放只支持 100%、125% 或 150%"
+msgstr "界面缩放仅支持 100%、125% 或 150%"
+
+msgid "留在前线   "
+msgstr "留在办公区："
+
+msgid "留在本图 · %d 件"
+msgstr "留在本图 · %d 件"
+
+msgid "登机 %d%%  ·  将带回 %s  ·  留在地图 %d 件物资及已部署设施"
+msgstr "登机 %d%% · 将带回 %s · 将留下 %d 件物资及已部署设施"
+
+msgid "登机中断 · %s，重新长按 %s"
+msgstr "登机中断 · %s，重新长按 %s"
+
+msgid "登机并保存后可带回"
+msgstr "登机并保存后可带回"
+
+msgid "登机核心 · 长按 %s %d 秒"
+msgstr "登机区 · 长按 %s %d 秒"
+
+msgid "目前无需治疗"
+msgstr "目前无需治疗"
+
+msgid "目标不在视野内"
+msgstr "目标不在视野内"
+
+msgid "目标必须在当前视野内"
+msgstr "目标须在当前视野内"
+
+msgid "直升机已抵达"
+msgstr "下班直升机已抵达"
+
+msgid "直升机已抵达 · 到落点长按 %s 登机"
+msgstr "下班直升机抵达 · 到落点长按 %s 登机"
+
+msgid "直升机抵达前还需守 %d 秒"
+msgstr "再守 %d 秒，接送直升机就会抵达。"
+
+msgid "直线"
+msgstr "直线"
+
+msgid "直线 · "
+msgstr "直线 · "
+
+msgid "瞄准可拆的家具，按住 %s 射击。拆除后获得办公预算。"
+msgstr "瞄准可拆的家具，按住 %s 射击。拆除后获得办公预算。"
+
+msgid "瞄准炸药落点 · 左键投掷 · 右键取消"
+msgstr "瞄准炸药落点 · 左键投掷 · 右键取消"
+
+msgid "瞭望塔"
+msgstr "值班电话台"
+
+msgid "瞭望塔已选中 · 点击射程内的目标地面投射照明"
+msgstr "已选值班电话台 · 点击射程内的地面投射照明"
+
+msgid "研究"
+msgstr "设备研究"
+
+msgid "研究 · %d 金"
+msgstr "研究 · %d 预算"
+
+msgid "研究与图纸"
+msgstr "设备研究与图纸"
+
+msgid "研究强化"
+msgstr "设备研究"
+
+msgid "研究无限备弹"
+msgstr "研究无限备弹"
+
+msgid "研究类别无效。"
+msgstr "设备研究类别无效。"
+
+msgid "破土先锋"
+msgstr "破门维修员"
+
+msgid "确认导入后会切换档案。当前档案和导入原件均保留恢复副本。"
+msgstr "确认导入后会切换档案。当前档案和导入原件均保留恢复副本。"
+
+msgid "离开核心"
+msgstr "离开登机区"
+
+msgid "种子须为整数，或留空随机"
+msgstr "种子必须是整数。留空可随机。"
+
+msgid "秒"
+msgstr "秒"
+
+msgid "称号 · 破阵者"
+msgstr "称号 · 破阵者"
+
+msgid "移动速度"
+msgstr "移动速度"
+
+msgid "移动速度 +10% 基础值"
+msgstr "移动速度 +10% 基础值"
+
+msgid "稳住阵地"
+msgstr "封住窄口"
+
+msgid "空地"
+msgstr "空地"
+
+msgid "空槽"
+msgstr "空槽"
+
+msgid "第 %d 波驻军出征"
+msgstr "第 %d 轮催工队已出勤"
+
+msgid "第 %d 轮催工"
+msgstr "第 %d 轮催工攻势"
+
+msgid "第 %d 阶"
+msgstr "第 %d 阶"
+
+msgid "第一阶出击准备 · 可从仓库取回装备"
+msgstr "第 1 层行动准备 · 可从仓库取回装备"
+
+msgid "第三阶北站 · 最终带回需乘直升机"
+msgstr "第 3 层北站 · 乘直升机才能带回物资"
+
+msgid "第三阶已是终点 · 请呼叫直升机带回物资"
+msgstr "第 3 层已是终点 · 呼叫直升机带回物资"
+
+msgid "第三阶敌营已清除"
+msgstr "第 3 层管理部门总部已清除"
+
+msgid "第三阶远征已完成。"
+msgstr "第 3 层行动已完成。"
+
+msgid "等待与炮塔连接"
+msgstr "等待连接炮塔"
+
+msgid "等待保存"
+msgstr "等待保存"
+
+msgid "筹备打印机塔"
+msgstr "筹备打印机塔"
+
+msgid "筹备摸鱼据点"
+msgstr "筹备摸鱼据点"
+
+msgid "筹备第一座塔"
+msgstr "筹备第一座防御塔"
+
+msgid "管理层走廊"
+msgstr "管理层走廊"
+
+msgid "管理部门已停工"
+msgstr "管理部门总部已停工"
+
+msgid "管理部门调度"
+msgstr "管理部门调度"
+
+msgid "箱内 · "
+msgstr "箱内 · "
+
+msgid "箱子需要放在身边可到达的空地上"
+msgstr "箱子须放在身边可达的空地上"
+
+msgid "经济"
+msgstr "经济"
+
+msgid "结束本次远征？未带回的物品与本次研究将丢失。"
+msgstr "结束本次行动？未带回的物品与本次研究将丢失。"
+
+msgid "结束远征"
+msgstr "结束行动"
+
+msgid "结构库"
+msgstr "设施图纸库"
+
+msgid "结算待重试"
+msgstr "结算待重试"
+
+msgid "结算未提交"
+msgstr "结算未提交"
+
+msgid "结算等待写入。选择继续存档重试，或在档案中导出恢复副本。"
+msgstr "结算等待写入。继续存档以重试，或从档案中导出恢复副本。"
+
+msgid "继续"
+msgstr "继续"
+
+msgid "继续与带回"
+msgstr "深入与下班撤离"
+
+msgid "继续存档"
+msgstr "继续存档"
+
+msgid "继续按住 %s · 窗口剩 %d 秒，受伤或离开核心会中断"
+msgstr "继续按住 %s。窗口剩 %d 秒，受伤或离开撤离区中央会中断。"
+
+msgid "缩短基地生产周期"
+msgstr "缩短摸鱼据点的生产周期"
+
+msgid "缩短塔的攻击间隔"
+msgstr "缩短防御塔攻击间隔"
+
+msgid "网页实体物品记录损坏。"
+msgstr "网页版实体物品记录损坏。"
+
+msgid "网页归档回执损坏。"
+msgstr "网页归档回执损坏。"
+
+msgid "网页归档回执编号发生冲突。"
+msgstr "网页归档回执编号冲突。"
+
+msgid "网页收获记录与归档回执不一致。"
+msgstr "网页收获记录与归档回执不一致。"
+
+msgid "网页收获记录损坏。"
+msgstr "网页收获记录损坏。"
+
+msgid "网页收藏已迁移 · 本次原生远征从第一阶开始"
+msgstr "网页收藏已迁移 · 本机行动从第 1 阶开始"
+
+msgid "网页收藏版本不兼容。"
+msgstr "网页收藏版本不兼容。"
+
+msgid "网页收藏结构损坏。"
+msgstr "网页收藏结构损坏。"
+
+msgid "网页档案或待归档回执损坏。"
+msgstr "网页版存档或待归档回执损坏。"
+
+msgid "网页档案版本不兼容。"
+msgstr "网页版存档版本不兼容。"
+
+msgid "网页档案结构损坏。"
+msgstr "网页版存档结构损坏。"
+
+msgid "网页档案缺少已确认的收获记录。"
+msgstr "网页版存档缺少已确认的收获记录。"
+
+msgid "背包"
+msgstr "背包"
+
+msgid "背包与卡牌"
+msgstr "背包与卡牌"
+
+msgid "背包已满。"
+msgstr "背包已满。"
+
+msgid "背包收藏档案仓库×"
+msgstr "背包收藏档案仓库×"
+
+msgid "背包没有可收回扩容格的位置。"
+msgstr "背包没有可收回扩容格的空位。"
+
+msgid "背包没有足够的相邻格。"
+msgstr "背包没有足够的相邻空格。"
+
+msgid "背包装不下 %s。"
+msgstr "背包装不下 %s。"
+
+msgid "背包装不下副武器。"
+msgstr "背包装不下副武器。"
+
+msgid "背包装不下这件物品。"
+msgstr "背包装不下这件物品。"
+
+msgid "背包里没有炸药，可到基地制造"
+msgstr "背包里没有炸药，可到摸鱼据点制造"
+
+msgid "腾出基地旁的可达空地"
+msgstr "腾出据点旁的可达空地"
+
+msgid "航班已中止"
+msgstr "下班撤离中断"
+
+msgid "营地受袭"
+msgstr "总部受袭"
+
+msgid "营地防卫"
+msgstr "总部防卫"
+
+msgid "落点 · %d 格"
+msgstr "落点 · %d 格"
+
+msgid "落点不在附近。"
+msgstr "落点太远。"
+
+msgid "落点已标记在小地图"
+msgstr "落点已标记在小地图"
+
+msgid "落点超出炸药的五格投掷范围"
+msgstr "落点超出炸药的五格投掷范围"
+
+msgid "蓝图"
+msgstr "蓝图"
+
+msgid "蓝图 %d/%d"
+msgstr "蓝图 %d/%d"
+
+msgid "蓝图或当局研究尚不足"
+msgstr "图纸或本次设备研究未达要求"
+
+msgid "行动指南"
+msgstr "行动指南"
+
+msgid "装填中"
+msgstr "装填中"
+
+msgid "装填时间缩短 5%"
+msgstr "装填时间缩短 5%"
+
+msgid "装备"
+msgstr "装备"
+
+msgid "西"
+msgstr "西"
+
+msgid "视野"
+msgstr "视野"
+
+msgid "设备研究与蓝图"
+msgstr "设备研究与蓝图"
+
+msgid "设立摸鱼据点"
+msgstr "设立摸鱼据点"
+
+msgid "设置"
+msgstr "设置"
+
+msgid "该区域没有此物品。"
+msgstr "该区域没有此物品。"
+
+msgid "该塔型无法保留模块，请先拆下它们"
+msgstr "该塔型不支持现有模块，请先拆下"
+
+msgid "该处核心被占用"
+msgstr "该落点核心被占用"
+
+msgid "该文件已存在，请选择新文件名。"
+msgstr "该文件已存在，请选择新文件名。"
+
+msgid "该格仍在清理，稍后重试"
+msgstr "该格正在清理，请稍后重试"
+
+msgid "该武器槽为空"
+msgstr "该武器槽为空"
+
+msgid "该物品不在地面箱里。"
+msgstr "该物品不在地面箱里。"
+
+msgid "该选项已失效或尚未付费。"
+msgstr "该选项已失效或尚未付费。"
+
+msgid "请先保存并返回准备页"
+msgstr "请先保存并返回准备页"
+
+msgid "请先出击"
+msgstr "请先开始行动"
+
+msgid "请先卸下当前副武器。"
+msgstr "请先卸下当前副武器。"
+
+msgid "请先取空地面箱。"
+msgstr "请先清空地面箱。"
+
+msgid "请先将暂存实物整理入库。"
+msgstr "请先将暂存实物整理入库。"
+
+msgid "请先整理结算暂存"
+msgstr "请先整理结算暂存物品"
+
+msgid "请先清空扩容格。"
+msgstr "请先清空扩容格。"
+
+msgid "请先清空这格及相连扩容格。"
+msgstr "请先清空这格及相连的扩容格。"
+
+msgid "请先继续已保存的前线远征"
+msgstr "请先继续已保存的办公区行动"
+
+msgid "请先腾出副武器位。"
+msgstr "请先腾出副武器位。"
+
+msgid "请先预览有效的档案文件。"
+msgstr "请先预览有效的存档文件。"
+
+msgid "请先领取本池已付费的研究。"
+msgstr "请先领取该类别已付费的研究。"
+
+msgid "请在安全屋使用仓库终端。"
+msgstr "请在员工藏身处使用仓库终端。"
+
+msgid "请在安全屋整理仓库。"
+msgstr "请在员工藏身处整理仓库。"
+
+msgid "请在有合法交付点的基地制造。"
+msgstr "请在交付点可用的摸鱼据点制造。"
+
+msgid "请在有合法交付点的基地领取实体奖励。"
+msgstr "请在交付点可用的摸鱼据点领取实体奖励。"
+
+msgid "请在野外选择一个未安装的扩容格。"
+msgstr "请在行动区域内选择一个未安装的扩容格。"
+
+msgid "请带回冲锋枪组件 I、II、III。"
+msgstr "请带回冲锋枪组件 I、II、III。"
+
+msgid "请确认处置仓库或暂存实物。"
+msgstr "请确认处置仓库或暂存的实物。"
+
+msgid "请输入 32 位地形种子"
+msgstr "请输入 32 位楼层种子"
+
+msgid "请选择一张建筑卡。"
+msgstr "请选择一张部署卡。"
+
+msgid "请选择可见地面"
+msgstr "请选择可见地面"
+
+msgid "请选择当前可见的目标"
+msgstr "请选择当前可见的目标"
+
+msgid "请选择有地面支撑的落点"
+msgstr "请选择有地面支撑的落点"
+
+msgid "请选择本次远征实际获得的一项可传承属性。"
+msgstr "请选择本次行动获得的一项可传承属性。"
+
+msgid "请选择档案目录以外的 JSON 文件。"
+msgstr "请选择存档目录以外的 JSON 文件。"
+
+msgid "请选择照明落点"
+msgstr "请选择照明落点"
+
+msgid "请选择背包里的武器。"
+msgstr "请选择背包里的武器。"
+
+msgid "请选择视野内的瞭望塔"
+msgstr "请选择视野内的值班电话台"
+
+msgid "请选择附近可见空地"
+msgstr "请选择附近可见空地"
+
+msgid "请靠近一座完好的基地使用研究。"
+msgstr "请靠近可用的摸鱼据点，打开设备研究。"
+
+msgid "请靠近完好的基地"
+msgstr "请靠近完好的摸鱼据点"
+
+msgid "请靠近该地面箱。"
+msgstr "请靠近该地面箱。"
+
+msgid "贴近棕色松土再开火，瞄准时会显示还需几发。"
+msgstr "靠近棕色普通家具再开火。瞄准时会显示所需发数。"
+
+msgid "贴近窄口。预览会标出身边可放防御桌的位置。"
+msgstr "贴近窄口。预览会标出身边可放防御桌的位置。"
+
+msgid "走出起点"
+msgstr "走出起点"
+
+msgid "跳过新手引导"
+msgstr "跳过新手引导"
+
+msgid "转场与当前远征或地图不匹配。"
+msgstr "转场和当前行动或楼层不匹配。"
+
+msgid "转场存档仍待完成，请稍后重试。"
+msgstr "正在完成转场存档，请稍后重试。"
+
+msgid "转场存档已改变，未提交结算。"
+msgstr "转场存档已改变，本次未结算。"
+
+msgid "转场存档待重试"
+msgstr "转场存档待重试"
+
+msgid "转场存档未能开始"
+msgstr "转场存档未能开始"
+
+msgid "转场档案缺少远征或收藏数据。"
+msgstr "转场存档缺少行动或收藏数据。"
+
+msgid "近距离群体爆发"
+msgstr "近距离群体爆发"
+
+msgid "近距离连续压制"
+msgstr "近距离连续压制"
+
+msgid "返回"
+msgstr "返回"
+
+msgid "返回守点区"
+msgstr "返回撤离区"
+
+msgid "返回安全屋"
+msgstr "返回员工藏身处"
+
+msgid "返回安全屋后可以治疗"
+msgstr "返回员工藏身处后可以治疗"
+
+msgid "还差 %d 预算。继续回收附近的家具。"
+msgstr "还差 %d 预算。继续回收附近的家具。"
+
+msgid "还差 %d 预算。靠打印机塔掩护，继续回收家具。"
+msgstr "还差 %d 预算。靠打印机塔掩护，继续回收家具。"
+
+msgid "这些位置不可用或已被占用。"
+msgstr "这些位置不可用或已被占用。"
+
+msgid "这件物品不能入库。"
+msgstr "这件物品不能入库。"
+
+msgid "这件物品需要在当前背包内"
+msgstr "这件物品需要在当前背包内"
+
+msgid "这张卡无法使用在这里"
+msgstr "这张卡无法用在这里"
+
+msgid "这张建筑卡无法部署"
+msgstr "这张部署卡无法放置"
+
+msgid "这是俺拾嘞"
+msgstr "这份报销单归我了！"
+
+msgid "这次候选已经付费，可回到研究选择。"
+msgstr "设备研究已付费。回到研究页选一项。"
+
+msgid "这里已有一个地面箱。"
+msgstr "这里已有地面箱。"
+
+msgid "这里是任务区域，需要留出空地"
+msgstr "这里是任务区域，需要留出空地"
+
+msgid "这里没有可使用的建筑"
+msgstr "这里没有可使用的建筑"
+
+msgid "这里没有可唤醒的攻城巨兽"
+msgstr "这里没有可唤醒的部门总监"
+
+msgid "这里需要可行走的空地"
+msgstr "这里需要可走的空地"
+
+msgid "远征复盘"
+msgstr "行动复盘"
+
+msgid "远征已开始"
+msgstr "行动已开始"
+
+msgid "远征暂停"
+msgstr "行动暂停"
+
+msgid "远征状态记录损坏。"
+msgstr "行动状态记录损坏。"
+
+msgid "远征用时 %d 分 %02d 秒   ·   结余 %d 金"
+msgstr "行动用时 %d 分 %02d 秒 · 结余 %d 预算"
+
+msgid "远征结束"
+msgstr "行动结束"
+
+msgid "远征结束 · 第 %d 阶 · 种子 %d\n%s。随身物资遗失 %d 件，仓库保留 %d 件。"
+msgstr "行动结束 · 第 %d 层 · 种子 %d\n%s。遗失 %d 件随身物资，仓库仍有 %d 件。"
+
+msgid "远程兵"
+msgstr "催工专员"
+
+msgid "远程敌人正在瞄准"
+msgstr "远程敌人正在瞄准"
+
+msgid "远距离优先攻击危险敌人"
+msgstr "远距离优先攻击危险敌人"
+
+msgid "连接同类元素"
+msgstr "连接同类元素"
+
+msgid "连线治疗"
+msgstr "连线治疗"
+
+msgid "连通"
+msgstr "连通"
+
+msgid "选择照明落点   ·   左键施放   右键取消"
+msgstr "选择照明落点 · 左键施放 · 右键取消"
+
+msgid "选择目标 · %s确认 · %s取消"
+msgstr "选择目标 · %s 确认 · %s 取消"
+
+msgid "选择研究结果"
+msgstr "选一项设备研究"
+
+msgid "选择落点"
+msgstr "选择落点"
+
+msgid "选择要导入的档案"
+msgstr "选择要导入的档案"
+
+msgid "遗失的随身物资   "
+msgstr "遗失的随身物资："
+
+msgid "遭"
+msgstr "遭"
+
+msgid "部署 "
+msgstr "部署 "
+
+msgid "采掘伤害"
+msgstr "拆家具伤害"
+
+msgid "采空土格金币 +1"
+msgstr "拆除家具时预算 +1"
+
+msgid "重型"
+msgstr "强拆员"
+
+msgid "重装兵"
+msgstr "强拆员"
+
+msgid "重试上一次结算写入"
+msgstr "重试上一次结算写入"
+
+msgid "金"
+msgstr "预算"
+
+msgid "金币   %d"
+msgstr "办公预算 %d"
+
+msgid "金币不足，需要 %d 金。"
+msgstr "办公预算不足，需要 %d 预算。"
+
+msgid "金币不足，需要 %s 金"
+msgstr "办公预算不足，需要 %s 预算"
+
+msgid "金币已入账"
+msgstr "办公预算已入账"
+
+msgid "金币还差 %d"
+msgstr "还差 %d 预算"
+
+msgid "金方阵 · 溅射半径 %s 格"
+msgstr "金方阵 · 溅射半径 %s 格"
+
+msgid "金模块"
+msgstr "金模块"
+
+msgid "金直线 · 穿透至多 %d 个目标"
+msgstr "金直线 · 穿透至多 %d 个目标"
+
+msgid "长按 %s %d 秒登机 · 窗口剩 %d 秒"
+msgstr "按住 %s %d 秒登机。窗口剩 %d 秒。"
+
+msgid "门口仍有单位，等待清空"
+msgstr "门口仍有单位，请等通道清空"
+
+msgid "间隔 / 秒"
+msgstr "间隔 / 秒"
+
+msgid "防御"
+msgstr "防御"
+
+msgid "防御塔受击"
+msgstr "防御塔受击"
+
+msgid "防御塔损毁"
+msgstr "防御塔损毁"
+
+msgid "阵地损失   "
+msgstr "阵地损失："
+
+msgid "附近没有可拾取物品。"
+msgstr "附近没有可拾取物品。"
+
+msgid "附近物资"
+msgstr "附近物资"
+
+msgid "附近采掘支援"
+msgstr "支援附近的家具回收"
+
+msgid "降低浮字密度"
+msgstr "减少浮字"
+
+msgid "随机"
+msgstr "随机"
+
+msgid "集结"
+msgstr "集结"
+
+msgid "需携带冲锋枪"
+msgstr "需携带冲锋枪"
+
+msgid "需要 2×2 方阵或四格直线"
+msgstr "需要 2×2 方阵或四格直线"
+
+msgid "需要 4 份蓝图及指定的当次研究等级。"
+msgstr "需识读 4 份蓝图，并达到本次设备研究等级要求。"
+
+msgid "需要一件实体扩容格。"
+msgstr "需要一件实体扩容格。"
+
+msgid "需要信号弹 · 基地制造 5 金"
+msgstr "需要信号弹 · 在摸鱼据点花 5 预算制造"
+
+msgid "需要先提交此远征的转场记录。"
+msgstr "请先提交本次行动的转场记录。"
+
+msgid "需要受伤且持有 5 金。"
+msgstr "须处于受伤状态，并持有 5 预算。"
+
+msgid "需要可承载的空地或土台"
+msgstr "需要可承载的空地或平台"
+
+msgid "需要四个同元素模块在同一平台正交连通并接触塔"
+msgstr "四个同元素模块须同层正交相连并接触塔"
+
+msgid "需要归档组件 %d/%d"
+msgstr "需要归档组件 %d/%d"
+
+msgid "需要携带冲锋枪才能领取备弹。"
+msgstr "需携带冲锋枪才能领取备弹。"
+
+msgid "需要识读 4 份对应元素碎片。"
+msgstr "需要识读 4 份对应元素碎片。"
+
+msgid "需要身边可到达的空地"
+msgstr "需要身边可到达的空地"
+
+msgid "霰弹塔"
+msgstr "散射复印机"
+
+msgid "靠近可见围墙才能开关门"
+msgstr "靠近可见防御桌才能开关门"
+
+msgid "靠近可见图纸按 %s 拾取。在摸鱼据点的设备研究页付费后选一项，候选会保留。"
+msgstr "靠近可见图纸按 %s 拾取。在摸鱼据点的设备研究页付费后选一项，候选会保留。"
+
+msgid "靠近可见模块才能拆下"
+msgstr "靠近可见模块才能拆下"
+
+msgid "靠近可见的图纸按 %s 拾取。归档前，它只属于这场远征。"
+msgstr "到可见图纸旁按 %s 拾取。完成下班撤离，将发现归档。"
+
+msgid "靠近基地打开研究。付费后选择一项，本次候选会保留。"
+msgstr "打开摸鱼据点的设备研究页。用办公预算购买，再选一项。"
+
+msgid "靠近完好的基地"
+msgstr "靠近完好的据点"
+
+msgid "靠近完好的基地开启研究。先付费再选择已保留的候选，打开和关闭面板不会刷新候选。"
+msgstr "靠近完好的摸鱼据点开启设备研究。付费后选择一项，关掉面板也会保留候选。"
+
+msgid "靠近封印才能开启挑战"
+msgstr "靠近挑战装置才能开启挑战"
+
+msgid "靠近物资、基地或北站，再按 E"
+msgstr "靠近物资、摸鱼据点或北站，再按 E"
+
+msgid "靠近需要封住的入口，脚边标亮的是当下可建墙的位置。"
+msgstr "靠近需要封住的入口，脚边高亮格可建围墙。"
+
+msgid "音效音量"
+msgstr "音效音量"
+
+msgid "音量值无效"
+msgstr "音量值无效"
+
+msgid "预计  "
+msgstr "预计  "
+
+msgid "领取旧版冲锋枪"
+msgstr "领取旧版冲锋枪"
+
+msgid "首次破墙 %s"
+msgstr "首次破墙 %s"
+
+msgid "高地"
+msgstr "高台"
+
+msgid "，取自基地交付点"
+msgstr "，请到据点交付点领取"
+

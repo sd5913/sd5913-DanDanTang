@@ -1,5 +1,7 @@
 extends Control
 
+const OfficeText := preload("res://scripts/ui/office_text.gd")
+
 const Content := preload("res://scripts/progression/progression_content.gd")
 const Growth := preload("res://scripts/progression/progression.gd")
 const Pack := preload("res://scripts/inventory/pack_grid.gd")
@@ -84,7 +86,7 @@ func setup(p_host: Node) -> void:
 	_title = _label(header, "", 30, TEAL)
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var close := _button(header, "×", _hide_panel)
-	close.tooltip_text = "关闭面板"
+	close.tooltip_text = OfficeText.line("关闭面板")
 	_tabs = HFlowContainer.new()
 	column.add_child(_tabs)
 	for id: String in PANEL_NAMES:
@@ -115,7 +117,7 @@ func setup(p_host: Node) -> void:
 	_context_window.hide()
 	_dialog = FileDialog.new()
 	_dialog.access = FileDialog.ACCESS_FILESYSTEM
-	_dialog.filters = PackedStringArray(["*.json ; ESTD 档案"])
+	_dialog.filters = PackedStringArray([OfficeText.line("*.json ; ESTD 档案")])
 	_dialog.file_selected.connect(_file_selected)
 	add_child(_dialog)
 	_confirm = ConfirmationDialog.new()
@@ -249,7 +251,7 @@ func cancel_targeting(show_feedback: bool = false) -> bool:
 		get_viewport().gui_cancel_drag()
 	_target.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if was_active and show_feedback:
-		_show_notice("已取消，物品保留在原位")
+		_show_notice(OfficeText.line("已取消，物品保留在原位"))
 	elif was_active:
 		_notice.hide()
 	return was_active
@@ -284,7 +286,7 @@ func _notification(what: int) -> void:
 		_drag_icon = null
 		_target.mouse_filter = Control.MOUSE_FILTER_IGNORE if _armed.is_empty() else Control.MOUSE_FILTER_STOP
 		if missed and is_visible_in_tree():
-			_show_notice("未放置，物品保留在原位")
+			_show_notice(OfficeText.line("未放置，物品保留在原位"))
 		refresh()
 
 
@@ -435,7 +437,7 @@ func _setup_backpack() -> void:
 	var equipment := HFlowContainer.new()
 	_backpack.add_child(equipment)
 	for slot: String in ["1", "2"]:
-		var weapon := _button(equipment, "副武器位空", _select_weapon.bind(slot))
+		var weapon := _button(equipment, OfficeText.line("副武器位空"), _select_weapon.bind(slot))
 		weapon.expand_icon = true
 		_bag_weapons.append(weapon)
 	_bag_count = _label(_backpack, "", 20, DIM)
@@ -447,27 +449,27 @@ func _setup_backpack() -> void:
 	_bag_detail = _label(_backpack, "", 20)
 	_bag_actions = HFlowContainer.new()
 	_backpack.add_child(_bag_actions)
-	for action: Array in [["rotate", "旋转"], ["arm", "选择落点"], ["equip", "装备"],
-			["unequip", "卸下"], ["contract", "收回扩容格"], ["store", "存仓"], ["drop", "放下"]]:
+	for action: Array in [["rotate", OfficeText.line("旋转")], ["arm", OfficeText.line("选择落点")], ["equip", OfficeText.line("装备")],
+			["unequip", OfficeText.line("卸下")], ["contract", OfficeText.line("收回扩容格")], ["store", OfficeText.line("存仓")], ["drop", OfficeText.line("放下")]]:
 		var kind := String(action[0])
 		_bag_buttons[kind] = _button(_bag_actions, String(action[1]), _backpack_action.bind(kind), kind == "arm")
-	_bag_expansion_hint = _label(_backpack, "拖到相邻空格扩容。也可放在地面作一格储物箱。", 18, DIM)
+	_bag_expansion_hint = _label(_backpack, OfficeText.line("拖到相邻空格扩容。也可放在地面作一格储物箱。"), 18, DIM)
 	var context_scroll := ScrollContainer.new()
 	context_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_context_window.add_child(context_scroll)
 	_bag_ground = _column(context_scroll, 8)
 	_bag_ground.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_bag_field_hint = _label(_backpack, "战场仍在继续", ExpeditionTheme.SMALL, DIM)
+	_bag_field_hint = _label(_backpack, OfficeText.line("战场仍在继续"), ExpeditionTheme.SMALL, DIM)
 	_prepare_backpack_text()
 
 
 func _prepare_backpack_text() -> void:
 	_mark_backpack("text prepare begin")
 	ExpeditionTheme.prepare_label_glyphs(_title, PANEL_NAMES.backpack)
-	ExpeditionTheme.prepare_label_glyphs(_tabs.get_node("backpack"), "背包收藏档案仓库×")
-	ExpeditionTheme.prepare_label_glyphs(_bag_weapons[0], "手枪   ∞ · 无需换弹")
-	ExpeditionTheme.prepare_label_glyphs(_bag_weapons[1], "副武器位空0123456789 /")
-	ExpeditionTheme.prepare_label_glyphs(_bag_count, "已用 0123456789 / 格")
+	ExpeditionTheme.prepare_label_glyphs(_tabs.get_node("backpack"), OfficeText.line("背包收藏档案仓库×"))
+	ExpeditionTheme.prepare_label_glyphs(_bag_weapons[0], OfficeText.line("手枪   ∞ · 无需换弹"))
+	ExpeditionTheme.prepare_label_glyphs(_bag_weapons[1], OfficeText.line("副武器位空0123456789 /"))
+	ExpeditionTheme.prepare_label_glyphs(_bag_count, OfficeText.line("已用 0123456789 / 格"))
 	ExpeditionTheme.prepare_label_glyphs(_bag_field_hint, _bag_field_hint.text)
 	_mark_backpack("text prepare end")
 
@@ -492,13 +494,13 @@ func _update_backpack(items: Dictionary, run: Dictionary, nearby: Array[Dictiona
 		control.disabled = weapon.is_empty()
 		if control.theme_type_variation != style:
 			control.theme_type_variation = style
-		var words := "副武器位空" if weapon.is_empty() else "%s   %s" % [
+		var words := OfficeText.line("副武器位空") if weapon.is_empty() else "%s   %s" % [
 			Content.label(weapon.content_id), ExpeditionTheme.weapon_ammo(weapon, int(run.get("tick", 0)))]
 		if control.text != words:
 			control.text = words
 			control.icon = ExpeditionTheme.icon(ExpeditionTheme.item_icon(weapon))
 	var occupied := Pack.occupied(items, "bag").size()
-	ExpeditionTheme.update_text(_bag_count, "已用 %d / %d 格" % [occupied, Pack.pack_cells(items).size()])
+	ExpeditionTheme.update_text(_bag_count, OfficeText.line("已用 %d / %d 格") % [occupied, Pack.pack_cells(items).size()])
 	_sync_grid(_bag_grid, items)
 	var item: Dictionary = items.get(_selected, {})
 	_show_backpack_actions(item)
@@ -575,7 +577,7 @@ func _sync_ground_boxes(nearby: Array[Dictionary], selected: Dictionary) -> void
 	_bag_ground.visible = not nearby.is_empty()
 	var has_drops := false
 	if _bag_ground.visible:
-		_label(_bag_ground, "附近物资", 27, TEAL)
+		_label(_bag_ground, OfficeText.line("附近物资"), 27, TEAL)
 	for box: Dictionary in nearby:
 		if box.has("drop"):
 			has_drops = true
@@ -585,14 +587,14 @@ func _sync_ground_boxes(nearby: Array[Dictionary], selected: Dictionary) -> void
 		var line := _row(_bag_ground)
 		var inside: Dictionary = box.inside
 		if inside.is_empty():
-			_label(line, "地面箱为空", 19, DIM)
+			_label(line, OfficeText.line("地面箱为空"), 19, DIM)
 			if eligible:
-				_button(line, "存入所选物品", _dispatch.bind("container_store", {"id": selected.id, "container_id": box.id}))
+				_button(line, OfficeText.line("存入所选物品"), _dispatch.bind("container_store", {"id": selected.id, "container_id": box.id}))
 		else:
-			_label(line, "箱内 · " + Content.label(inside.content_id), 19, DIM)
-			_button(line, "取出", _dispatch.bind("container_take", {"id": inside.id, "container_id": box.id}))
+			_label(line, OfficeText.line("箱内 · ") + Content.label(inside.content_id), 19, DIM)
+			_button(line, OfficeText.line("取出"), _dispatch.bind("container_take", {"id": inside.id, "container_id": box.id}))
 	if has_drops:
-		_button(_bag_ground, "拾取附近物资", _dispatch.bind("collect_nearby", {}), true)
+		_button(_bag_ground, OfficeText.line("拾取附近物资"), _dispatch.bind("collect_nearby", {}), true)
 
 
 func _build_grid(items: Dictionary, area: String) -> void:
@@ -675,7 +677,7 @@ func _add_grid_token(surface: GridTarget) -> ItemToken:
 func _present_grid_token(token: ItemToken, item: Dictionary, edge: float) -> void:
 	token.item_id = item.id
 	var is_expansion: bool = item.location == "capacity"
-	var words := "扩容格" if is_expansion else _short_label(item)
+	var words := OfficeText.line("扩容格") if is_expansion else _short_label(item)
 	if token.text != words:
 		token.text = words
 		token.caption.text = words
@@ -701,11 +703,11 @@ func _present_grid_token(token: ItemToken, item: Dictionary, edge: float) -> voi
 
 
 func _build_research() -> void:
-	_research_empty = _label(_research, "出击后，靠近完好的基地使用研究。", 22, DIM)
+	_research_empty = _label(_research, OfficeText.line("出击后，靠近完好的基地使用研究。"), 22, DIM)
 	for pool: String in Content.POOLS:
 		var section := _card(_research)
 		var row := _row(section)
-		var name := _label(row, Content.POOL_NAMES[pool], 24, TEAL)
+		var name := _label(row, OfficeText.line(Content.POOL_NAMES[pool]), 24, TEAL)
 		name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var purchase := _button(row, "", _dispatch.bind("research_buy", {"pool": pool}), true)
 		var status := _label(section, "", 19, DIM)
@@ -742,13 +744,13 @@ func _update_research() -> void:
 		var pay: Button = entry.buy
 		pay.visible = buying
 		pay.disabled = not buying or not near or deficiency > 0
-		_button_text(pay, "研究 · %d 金" % price)
-		var reason := "靠近完好的基地" if not near else ("金币还差 %d" % deficiency if deficiency > 0 else "")
+		_button_text(pay, OfficeText.line("研究 · %d 金") % price)
+		var reason := OfficeText.line("靠近完好的基地") if not near else (OfficeText.line("金币还差 %d") % deficiency if deficiency > 0 else "")
 		if buying:
 			pay.tooltip_text = reason
-			ExpeditionTheme.update_text(entry.status, reason if not reason.is_empty() else "支付后，从本次候选中选择一项。")
+			ExpeditionTheme.update_text(entry.status, reason if not reason.is_empty() else OfficeText.line("支付后，从本次候选中选择一项。"))
 		else:
-			ExpeditionTheme.update_text(entry.status, "已支付 %d 金 · %d 个候选" % [int(state.get("paid", 0)), pending.size()])
+			ExpeditionTheme.update_text(entry.status, OfficeText.line("已支付 %d 金 · %d 个候选") % [int(state.get("paid", 0)), pending.size()])
 		entry.options.visible = not buying
 		for index: int in entry.slots.size():
 			var slot: Dictionary = entry.slots[index]
@@ -778,21 +780,21 @@ func _show_candidate(slot: Dictionary, choice: Dictionary, run: Dictionary, deli
 	var blocked := ""
 	if choice.has("content_id"):
 		label = "%s  ×%d" % [Content.label(choice.content_id), int(choice.get("count", 1))]
-		detail = String(Content.RESEARCH.get(id, {}).get("effect", "可接入塔的实体模块"))
-		detail += " · 在基地旁领取"
+		detail = OfficeText.line(String(Content.RESEARCH.get(id, {}).get("effect", OfficeText.line("可接入塔的实体模块"))))
+		detail += OfficeText.line(" · 在基地旁领取")
 		if choice.has("value"):
-			detail += " · 同批单买 %d 金" % int(choice.value)
+			detail += OfficeText.line(" · 同批单买 %d 金") % int(choice.value)
 		if not delivery:
-			blocked = "到有空位的完好基地领取"
+			blocked = OfficeText.line("到有空位的完好基地领取")
 	else:
 		var rule: Dictionary = Content.RESEARCH.get(id, {})
 		if rule.is_empty():
-			blocked = "当前版本无法使用此候选"
+			blocked = OfficeText.line("当前版本无法使用此候选")
 		else:
 			var stat := String(rule.stat)
 			var level := int(run.stats.get(stat, 0))
-			label += "  Lv.%d → %d" % [level, level + 1]
-			detail = _research_change(stat, level, run, String(rule.effect))
+			label += OfficeText.line("  Lv.%d → %d") % [level, level + 1]
+			detail = _research_change(stat, level, run, OfficeText.line(String(rule.effect)))
 	var button: Button = slot.button
 	_button_text(button, label)
 	button.disabled = not blocked.is_empty()
@@ -813,7 +815,7 @@ func _research_change(stat: String, level: int, run: Dictionary, effect: String)
 	upgraded.stats[stat] = level + 1
 	if stat == "production":
 		var tick_rate := float(Engine.physics_ticks_per_second)
-		return "%s · %s → %s 秒" % [
+		return OfficeText.line("%s · %s → %s 秒") % [
 			effect, String.num(host.combat.structures.base_period(run) / tick_rate, 2),
 			String.num(host.combat.structures.base_period(upgraded) / tick_rate, 2)]
 	var tower := {"form": "form.basic", "highland": false, "high_hp": 0}
@@ -821,8 +823,8 @@ func _research_change(stat: String, level: int, run: Dictionary, effect: String)
 	var new_values: Dictionary = host.combat.structures.tower_stats(tower, upgraded)
 	var field: String = {"attack": "damage", "range": "range", "speed": "cooldown"}[stat]
 	var scale := 1.0 / Engine.physics_ticks_per_second if stat == "speed" else 1.0
-	var unit: String = {"attack": "伤害", "range": "格", "speed": "秒"}[stat]
-	return "%s · 基础塔 %s → %s %s" % [effect,
+	var unit: String = {"attack": OfficeText.line("伤害"), "range": OfficeText.line("格"), "speed": OfficeText.line("秒")}[stat]
+	return OfficeText.line("%s · 基础塔 %s → %s %s") % [effect,
 		String.num(float(old_values[field]) * scale, 3), String.num(float(new_values[field]) * scale, 3), unit]
 
 
@@ -840,15 +842,15 @@ func _base_has_delivery(near: bool) -> bool:
 
 
 func _build_workshop() -> void:
-	_section(_workshop, "基地制造")
+	_section(_workshop, OfficeText.line("基地制造"))
 	for id: String in Content.CONSUMABLES:
 		_craft_row(id, int(Content.CONSUMABLES[id]))
-	_section(_workshop, "塔型改造")
+	_section(_workshop, OfficeText.line("塔型改造"))
 	for id: String in Content.FORMS:
-		var manufacture := _craft_row(id, int(Content.FORMS[id].price), Content.FORMS[id].effect)
+		var manufacture := _craft_row(id, int(Content.FORMS[id].price), OfficeText.line(String(Content.FORMS[id].effect)))
 		_workshop_progress[id] = _workshop_rows[id].info
-		manufacture.tooltip_text = String(Content.FORMS[id].effect)
-	_section(_workshop, "元素补购")
+		manufacture.tooltip_text = OfficeText.line(String(Content.FORMS[id].effect))
+	_section(_workshop, OfficeText.line("元素补购"))
 	for element: String in Content.ELEMENTS:
 		_craft_row("module." + element.get_slice(".", 1), Content.ELEMENT_PRICE)
 	_update_workshop()
@@ -863,7 +865,7 @@ func _update_workshop() -> void:
 	var delivery := _base_has_delivery(near)
 	var locations := _inventory_locations()
 	for id: String in Content.CONSUMABLES:
-		var reason := "靠近完好的基地" if not near else ("腾出基地旁的可达空地" if not delivery else "")
+		var reason := OfficeText.line("靠近完好的基地") if not near else (OfficeText.line("腾出基地旁的可达空地") if not delivery else "")
 		_set_craft_available(_workshop_rows[id], reason, gold, locations.get(id, ""))
 	for id: String in Content.FORMS:
 		var known := _growth.knowledge_count(id, run, profile)
@@ -873,20 +875,20 @@ func _update_workshop() -> void:
 		for stat: String in Content.FORMS[id].requirements:
 			var required := int(Content.FORMS[id].requirements[stat])
 			var current := int(run.get("stats", {}).get(stat, 0))
-			requirements.append("%s %d/%d" % [Content.STAT_NAMES[stat], current, required])
+			requirements.append("%s %d/%d" % [OfficeText.line(Content.STAT_NAMES[stat]), current, required])
 			if research_block.is_empty() and current < required:
-				research_block = "%s研究还差 %d 级" % [Content.STAT_NAMES[stat], required - current]
+				research_block = OfficeText.line("%s研究还差 %d 级") % [OfficeText.line(Content.STAT_NAMES[stat]), required - current]
 		var progress: Label = _workshop_progress[id]
-		var knowledge := "蓝图 %d/%d" % [known, Content.KNOWLEDGE_REQUIRED]
-		var mastery := "永久掌握" if permanent >= Content.KNOWLEDGE_REQUIRED else "永久归档 %d/%d" % [permanent, Content.KNOWLEDGE_REQUIRED]
-		ExpeditionTheme.update_text(progress, "%s · %s\n当局科技  %s" % [knowledge, mastery, "  ".join(requirements)])
-		var reason := "出击后可改造" if not field else (knowledge if known < Content.KNOWLEDGE_REQUIRED else research_block)
+		var knowledge := OfficeText.line("蓝图 %d/%d") % [known, Content.KNOWLEDGE_REQUIRED]
+		var mastery := OfficeText.line("永久掌握") if permanent >= Content.KNOWLEDGE_REQUIRED else OfficeText.line("永久归档 %d/%d") % [permanent, Content.KNOWLEDGE_REQUIRED]
+		ExpeditionTheme.update_text(progress, OfficeText.line("%s · %s\n当局科技  %s") % [knowledge, mastery, "  ".join(requirements)])
+		var reason := OfficeText.line("出击后可改造") if not field else (knowledge if known < Content.KNOWLEDGE_REQUIRED else research_block)
 		_set_craft_available(_workshop_rows[id], reason, gold, locations.get(id, ""))
 	for element: String in Content.ELEMENTS:
 		var known := _growth.knowledge_count(element, run, profile)
 		var id := "module." + element.get_slice(".", 1)
 		var entry: Dictionary = _workshop_rows[id]
-		var reason := "出击后可补购" if not field else ("元素识读 %d/%d" % [known, Content.KNOWLEDGE_REQUIRED] if known < Content.KNOWLEDGE_REQUIRED else "")
+		var reason := OfficeText.line("出击后可补购") if not field else (OfficeText.line("元素识读 %d/%d") % [known, Content.KNOWLEDGE_REQUIRED] if known < Content.KNOWLEDGE_REQUIRED else "")
 		_set_craft_available(entry, reason, gold, locations.get(id, ""))
 
 
@@ -895,7 +897,7 @@ func _craft_row(id: String, price: int, effect: String = "") -> Button:
 	var row := _row(contents)
 	var title := _label(row, Content.label(id), 20)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var manufacture := _button(row, "制造 · %d 金" % price, _dispatch.bind("craft", {"id": id}))
+	var manufacture := _button(row, OfficeText.line("制造 · %d 金") % price, _dispatch.bind("craft", {"id": id}))
 	if not effect.is_empty():
 		_label(contents, effect, 19, DIM)
 	var info := _label(contents, "", 18, DIM)
@@ -910,7 +912,7 @@ func _craft_row(id: String, price: int, effect: String = "") -> Button:
 func _set_craft_available(entry: Dictionary, reason: String, gold: int, places: String) -> void:
 	var button: Button = entry.button
 	var missing := int(entry.price) - gold
-	var why := reason if not reason.is_empty() else ("金币还差 %d" % missing if missing > 0 else "")
+	var why := reason if not reason.is_empty() else (OfficeText.line("金币还差 %d") % missing if missing > 0 else "")
 	button.disabled = not why.is_empty()
 	button.icon = ExpeditionTheme.icon("lock") if button.disabled else null
 	button.expand_icon = true
@@ -923,7 +925,7 @@ func _set_craft_available(entry: Dictionary, reason: String, gold: int, places: 
 
 func _inventory_locations() -> Dictionary:
 	var counts: Dictionary = {}
-	var owned_locations := {"bag": "背包", "warehouse": "仓库", "staging": "暂存", "ground": "可见地面"}
+	var owned_locations := {"bag": OfficeText.line("背包"), "warehouse": OfficeText.line("仓库"), "staging": OfficeText.line("暂存"), "ground": OfficeText.line("可见地面")}
 	for item_set: Dictionary in [host.run.get("items", {}), host.profile.get("warehouse", {}), host.profile.get("staging", {})]:
 		for item: Dictionary in item_set.values():
 			var id := String(item.content_id)
@@ -970,36 +972,36 @@ func _build_warehouse() -> void:
 	var warehouse: Dictionary = profile.get("warehouse", {})
 	var staging: Dictionary = profile.get("staging", {})
 	var shelter: bool = host.phase == "SHELTER"
-	var mode_label := _section(_body, "已用 %d / %d 格" % [
+	var mode_label := _section(_body, OfficeText.line("已用 %d / %d 格") % [
 		Pack.occupied(warehouse, "warehouse").size(), Pack.WAREHOUSE_SIZE.x * Pack.WAREHOUSE_SIZE.y])
-	_button(mode_label, "打开背包", show_panel.bind("backpack"))
+	_button(mode_label, OfficeText.line("打开背包"), show_panel.bind("backpack"))
 	if not staging.is_empty():
-		_section(_body, "待整理 · %d 件" % staging.size())
+		_section(_body, OfficeText.line("待整理 · %d 件") % staging.size())
 		for item: Dictionary in staging.values():
 			var row := _row(_body)
 			var name_label := _label(row, Content.label(item.content_id), 19)
 			name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_button(row, "入库", _dispatch.bind("item_store", {"id": item.id})).disabled = not shelter
-			_button(row, "处置", _confirm_discard.bind(item)).disabled = not shelter
+			_button(row, OfficeText.line("入库"), _dispatch.bind("item_store", {"id": item.id})).disabled = not shelter
+			_button(row, OfficeText.line("处置"), _confirm_discard.bind(item)).disabled = not shelter
 	_build_grid(warehouse, "warehouse")
 	if shelter and warehouse.has(_selected):
 		var item: Dictionary = warehouse[_selected]
 		_label(_body, _describe_item(item), 20)
 		var actions := HFlowContainer.new()
 		_body.add_child(actions)
-		_button(actions, "取入背包", _dispatch.bind("item_take", {"id": item.id}), true)
+		_button(actions, OfficeText.line("取入背包"), _dispatch.bind("item_take", {"id": item.id}), true)
 		if Pack.dimensions(item).x != Pack.dimensions(item).y:
-			_button(actions, "旋转", _rotate.bind(item, "warehouse"))
+			_button(actions, OfficeText.line("旋转"), _rotate.bind(item, "warehouse"))
 		var cost := _growth.repair_price(item)
 		if cost > 0:
-			var b := _button(actions, "整修 · %d 金" % cost, _dispatch.bind("shelter_repair", {"id": item.id}))
+			var b := _button(actions, OfficeText.line("整修 · %d 金") % cost, _dispatch.bind("shelter_repair", {"id": item.id}))
 			b.disabled = int(run.get("gold", 0)) < cost
 			var state: Dictionary = item.state
-			b.tooltip_text = "恢复真实耐久 %.1f · 高地额度 %.1f" % [
+			b.tooltip_text = OfficeText.line("恢复真实耐久 %.1f · 高地额度 %.1f") % [
 				float(state.get("max_hp", 0)) - float(state.get("hp", 0)),
 				float(state.get("high_max", 0)) - float(state.get("high_hp", 0)),
 			]
-		_button(actions, "处置", _confirm_discard.bind(item))
+		_button(actions, OfficeText.line("处置"), _confirm_discard.bind(item))
 
 
 func _build_maintenance() -> void:
@@ -1009,19 +1011,19 @@ func _build_maintenance() -> void:
 	var health := float(run.get("hp", 0.0))
 	var maximum := float(run.get("max_hp", 0.0))
 	var medic := _card(_body)
-	var row := _section(medic, "生命 %s / %s" % [String.num(health, 1), String.num(maximum, 1)])
+	var row := _section(medic, OfficeText.line("生命 %s / %s") % [String.num(health, 1), String.num(maximum, 1)])
 	var cost := Content.SHELTER_HEAL_COST
-	var heal := _button(row, "治疗 · %d 金" % cost, _dispatch.bind("shelter_heal", {}))
+	var heal := _button(row, OfficeText.line("治疗 · %d 金") % cost, _dispatch.bind("shelter_heal", {}))
 	var reason := ""
 	if not shelter:
-		reason = "返回安全屋后可以治疗"
+		reason = OfficeText.line("返回安全屋后可以治疗")
 	elif health >= maximum:
-		reason = "目前无需治疗"
+		reason = OfficeText.line("目前无需治疗")
 	elif gold < cost:
-		reason = "金币还差 %d" % (cost - gold)
+		reason = OfficeText.line("金币还差 %d") % (cost - gold)
 	heal.disabled = not reason.is_empty()
 	var restores := minf(maximum - health, maximum * Content.SHELTER_HEAL_FRACTION)
-	_label(medic, reason if not reason.is_empty() else "恢复 %s 点生命" % String.num(restores, 1), 18, DIM)
+	_label(medic, reason if not reason.is_empty() else OfficeText.line("恢复 %s 点生命") % String.num(restores, 1), 18, DIM)
 	var damaged := 0
 	for item: Dictionary in host.profile.get("warehouse", {}).values():
 		var repair_cost := _growth.repair_price(item)
@@ -1030,35 +1032,35 @@ func _build_maintenance() -> void:
 		damaged += 1
 		var repairs := _card(_body)
 		var item_line := _section(repairs, Content.label(item.content_id))
-		var repair := _button(item_line, "整修 · %d 金" % repair_cost, _dispatch.bind("shelter_repair", {"id": item.id}))
+		var repair := _button(item_line, OfficeText.line("整修 · %d 金") % repair_cost, _dispatch.bind("shelter_repair", {"id": item.id}))
 		repair.disabled = not shelter or gold < repair_cost
-		var detail := "金币还差 %d" % (repair_cost - gold) if gold < repair_cost else _describe_item(item)
+		var detail := OfficeText.line("金币还差 %d") % (repair_cost - gold) if gold < repair_cost else _describe_item(item)
 		_label(repairs, detail, 18, DIM)
 	if damaged == 0:
-		_label(_body, "仓库没有需要整修的设施。", 20, DIM)
+		_label(_body, OfficeText.line("仓库没有需要整修的设施。"), 20, DIM)
 
 
 func _build_shelter_research() -> void:
 	var profile: Dictionary = host.profile
 	var card := _card(_body)
-	_label(card, "冲锋枪", 26, TEAL)
-	_label(card, "永久研究提供无限备弹，交战时仍需装填弹匣。", 20, DIM)
+	_label(card, OfficeText.line("冲锋枪"), 26, TEAL)
+	_label(card, OfficeText.line("永久研究提供无限备弹，交战时仍需装填弹匣。"), 20, DIM)
 	var parts := 0
 	for part: String in Content.WEAPON_PARTS:
 		var archived: bool = not profile.get("knowledge", {}).get(part, {}).is_empty()
 		if archived:
 			parts += 1
-		_label(card, "%s · %s" % [Content.label(part), "已归档" if archived else "尚未归档"], 19, INK if archived else DIM)
+		_label(card, "%s · %s" % [Content.label(part), OfficeText.line("已归档") if archived else OfficeText.line("尚未归档")], 19, INK if archived else DIM)
 	var unlimited := bool(profile.get("unlimited", {}).get("weapon.smg", false))
 	var legacy_claim := bool(profile.get("legacy_smg_claim", false))
-	var button_text := "领取旧版冲锋枪" if legacy_claim else "研究无限备弹"
+	var button_text := OfficeText.line("领取旧版冲锋枪") if legacy_claim else OfficeText.line("研究无限备弹")
 	if unlimited and not legacy_claim:
-		_label(card, "已研究 · 无限备弹", 20, TEAL)
+		_label(card, OfficeText.line("已研究 · 无限备弹"), 20, TEAL)
 		return
 	var research := _button(card, button_text, _dispatch.bind("shelter_upgrade_weapon", {}), true)
 	research.disabled = host.phase != "SHELTER" or (parts < Content.WEAPON_PARTS.size() and not legacy_claim)
 	if research.disabled:
-		_label(card, "需要归档组件 %d/%d" % [parts, Content.WEAPON_PARTS.size()], 18, AMBER)
+		_label(card, OfficeText.line("需要归档组件 %d/%d") % [parts, Content.WEAPON_PARTS.size()], 18, AMBER)
 
 
 func _build_collection() -> void:
@@ -1071,10 +1073,10 @@ func _build_collection() -> void:
 	table.add_theme_constant_override("v_separation", 6)
 	_body.add_child(table)
 	_collection_cell(table, "", INK)
-	_collection_cell(table, "永久归档", TEAL)
-	_collection_cell(table, "本次识读", AMBER)
-	_collection_cell(table, "携带 / 增量", DIM)
-	for catalog: Dictionary in [{"塔型": Content.FORMS.keys()}, {"元素": Content.ELEMENTS}, {"冲锋枪": Content.WEAPON_PARTS}]:
+	_collection_cell(table, OfficeText.line("永久归档"), TEAL)
+	_collection_cell(table, OfficeText.line("本次识读"), AMBER)
+	_collection_cell(table, OfficeText.line("携带 / 增量"), DIM)
+	for catalog: Dictionary in [{OfficeText.line("塔型"): Content.FORMS.keys()}, {OfficeText.line("元素"): Content.ELEMENTS}, {OfficeText.line("冲锋枪"): Content.WEAPON_PARTS}]:
 		for title: String in catalog:
 			_collection_cell(table, title, TEAL)
 			for index: int in range(3):
@@ -1106,29 +1108,29 @@ func _build_archive() -> void:
 	var phase := String(host.phase)
 	var row := HFlowContainer.new()
 	_body.add_child(row)
-	_button(row, "导出完整 JSON", _open_file.bind(false), true)
-	var importer := _button(row, "导入 JSON", _open_file.bind(true))
+	_button(row, OfficeText.line("导出完整 JSON"), _open_file.bind(false), true)
+	var importer := _button(row, OfficeText.line("导入 JSON"), _open_file.bind(true))
 	importer.disabled = phase == "FIELD"
 	if phase != "FIELD" or not host.run.has("items"):
 		var receipt_id := String(host.run.get("map_instance_id", "")) + "/extract"
 		var receipt: Dictionary = host.profile.get("receipts", {}).get(receipt_id, {})
 		if not receipt.is_empty():
-			_section(_body, "已带回 · 第 %d 阶" % int(receipt.tier))
+			_section(_body, OfficeText.line("已带回 · 第 %d 阶") % int(receipt.tier))
 			var returned: Array = receipt.get("returned", [])
-			_label(_body, "、".join(returned) if not returned.is_empty() else "无随身实物", 20)
-			_label(_body, "仓库 %d 件 · 暂存 %d 件 · 遗留 %d 件" % [
+			_label(_body, OfficeText.line("、").join(returned) if not returned.is_empty() else OfficeText.line("无随身实物"), 20)
+			_label(_body, OfficeText.line("仓库 %d 件 · 暂存 %d 件 · 遗留 %d 件") % [
 				receipt.get("stored", []).size(), receipt.get("staged", []).size(), int(receipt.get("left_count", 0))], 19, DIM)
-			_list_knowledge(receipt.get("new_knowledge", {}), "已永久归档")
-		_label(_body, "确认导入后会切换档案。当前档案和导入原件均保留恢复副本。", 19, DIM)
+			_list_knowledge(receipt.get("new_knowledge", {}), OfficeText.line("已永久归档"))
+		_label(_body, OfficeText.line("确认导入后会切换档案。当前档案和导入原件均保留恢复副本。"), 19, DIM)
 		return
 	var manifest := _growth.settlement_preview(host.run, host.profile, _manifest_buildings())
-	_section(_body, "登机并保存后可带回")
+	_section(_body, OfficeText.line("登机并保存后可带回"))
 	if manifest.carried.is_empty():
-		_label(_body, "暂无携带实物", 19, DIM)
+		_label(_body, OfficeText.line("暂无携带实物"), 19, DIM)
 	for item: Dictionary in manifest.carried:
 		_label(_body, _describe_item(item), 19)
-	_list_knowledge(manifest.new_knowledge, "可归档增量")
-	_section(_body, "留在本图 · %d 件" % manifest.left.size())
+	_list_knowledge(manifest.new_knowledge, OfficeText.line("可归档增量"))
+	_section(_body, OfficeText.line("留在本图 · %d 件") % manifest.left.size())
 	for item: Dictionary in manifest.left:
 		_label(_body, _left_item_label(item), 18, DIM)
 
@@ -1147,12 +1149,12 @@ func _manifest_buildings() -> Dictionary:
 
 func _left_item_label(item: Dictionary) -> String:
 	if item.location == "container_ground":
-		return "地面箱"
+		return OfficeText.line("地面箱")
 	if item.location == "deployed":
 		match item.kind:
 			"tower": return Content.label(item.state.get("form", "form.basic"))
-			"wall": return "围墙"
-			"base": return "基地"
+			"wall": return OfficeText.line("围墙")
+			"base": return OfficeText.line("基地")
 	return Content.label(item.content_id)
 
 
@@ -1181,7 +1183,7 @@ func _arm(id: String) -> void:
 		return
 	_armed = id
 	_target.mouse_filter = Control.MOUSE_FILTER_STOP
-	_show_notice("在场景中选择落点 · 右键取消")
+	_show_notice(OfficeText.line("在场景中选择落点 · 右键取消"))
 
 
 func _can_target(id: String) -> bool:
@@ -1253,19 +1255,19 @@ func _describe_item(item: Dictionary) -> String:
 	var words := Content.label(item.content_id)
 	var form := String(item.state.get("form", ""))
 	if item.kind == "tower" and not form.is_empty() and form != "form.basic":
-		words = Content.label(form) + "卡"
+		words = Content.label(form) + OfficeText.line("卡")
 	if item.kind in Growth.KNOWLEDGE_KINDS:
-		words += "蓝图" if item.kind == "blueprint" else ("元素碎片" if item.kind == "element" else "")
+		words += OfficeText.line("蓝图") if item.kind == "blueprint" else (OfficeText.line("元素碎片") if item.kind == "element" else "")
 	var durability := ""
 	if item.state.has("max_hp"):
-		durability = "  ·  耐久 %.1f / %.1f" % [float(item.state.get("hp", 0)), float(item.state.max_hp)]
+		durability = OfficeText.line("  ·  耐久 %.1f / %.1f") % [float(item.state.get("hp", 0)), float(item.state.max_hp)]
 	return "%s  ·  %d×%d%s" % [words, footprint.x, footprint.y, durability]
 
 
 func _short_label(item: Dictionary) -> String:
 	var words := Content.label(item.content_id)
 	if item.kind == "blueprint":
-		return words.left(2) + "图"
+		return words.left(2) + OfficeText.line("图")
 	if item.kind == "weapon_part":
 		return item.content_id.get_slice(".", 2).to_upper()
 	return words.left(3)
@@ -1273,7 +1275,7 @@ func _short_label(item: Dictionary) -> String:
 
 func _open_file(importing: bool) -> void:
 	_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE if importing else FileDialog.FILE_MODE_SAVE_FILE
-	_dialog.title = "选择要导入的档案" if importing else "导出完整档案"
+	_dialog.title = OfficeText.line("选择要导入的档案") if importing else OfficeText.line("导出完整档案")
 	_dialog.current_dir = OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS)
 	_dialog.current_file = "" if importing else "ESTD-%s.json" % Time.get_datetime_string_from_system().replace(":", "-")
 	_dialog.popup_centered(Vector2i(850, 520))
@@ -1286,13 +1288,13 @@ func _file_selected(path: String) -> void:
 	var reply := _dispatch("archive_import", {"path": path, "confirm": false})
 	if not reply.get("ok", false):
 		return
-	var summary := "%s\n\n仓库 %d 件 · 暂存 %d 件。\n导入会切换当前档案，当前档案可从恢复副本取回。" % [
+	var summary := OfficeText.line("%s\n\n仓库 %d 件 · 暂存 %d 件。\n导入会切换当前档案，当前档案可从恢复副本取回。") % [
 		reply.get("message", ""), int(reply.get("warehouse_count", 0)), int(reply.get("staging_count", 0))]
 	_ask(summary, _dispatch.bind("archive_import", {"path": path, "digest": reply.get("digest", ""), "confirm": true}))
 
 
 func _confirm_discard(item: Dictionary) -> void:
-	_ask("处置 %s 后将无法取回。确定处置？" % Content.label(item.content_id),
+	_ask(OfficeText.line("处置 %s 后将无法取回。确定处置？") % Content.label(item.content_id),
 		_dispatch.bind("item_discard", {"id": item.id, "confirm": true}))
 
 

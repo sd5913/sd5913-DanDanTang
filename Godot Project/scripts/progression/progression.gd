@@ -1,5 +1,7 @@
 extends RefCounted
 
+const OfficeText := preload("res://scripts/ui/office_text.gd")
+
 const Content := preload("res://scripts/progression/progression_content.gd")
 const Pack := preload("res://scripts/inventory/pack_grid.gd")
 const CombatRules := preload("res://scripts/combat/combat_rules.gd")
@@ -61,13 +63,13 @@ func command(action: String, payload: Dictionary, run: Dictionary, profile: Dict
 		"container_store", "container_take": return _transfer_container(action, payload, run)
 		"legacy_select":
 			if not run.get("phase", "") in ["SHELTER", "RESULT"]:
-				return _result(false, "本次远征结束后可选择传承。")
+				return _result(false, OfficeText.line("本次远征结束后可选择传承。"))
 			return _select_legacy(profile, String(payload.get("stat", "")))
 		"item_take", "item_store", "item_discard", "shelter_upgrade_weapon", "shelter_heal", "shelter_repair":
 			if String(run.get("phase", "")) != "SHELTER":
-				return _result(false, "请在安全屋使用仓库终端。")
+				return _result(false, OfficeText.line("请在安全屋使用仓库终端。"))
 			return _shelter_command(action, payload, run, profile)
-	return _result(false, "不可用的操作。")
+	return _result(false, OfficeText.line("不可用的操作。"))
 
 
 func get_item(run: Dictionary, id: String) -> Dictionary:
@@ -165,46 +167,46 @@ func ground_item_info(item: Dictionary, run: Dictionary, profile: Dictionary) ->
 	var detail := ""
 	match String(item.kind):
 		"blueprint", "element":
-			words += "蓝图" if item.kind == "blueprint" else "元素碎片"
-			detail = "永久 %d/4 · 本次 %d/4" % [knowledge_count(id, run, profile, false), knowledge_count(id, run, profile)]
+			words += OfficeText.line("蓝图") if item.kind == "blueprint" else OfficeText.line("元素碎片")
+			detail = OfficeText.line("永久 %d/4 · 本次 %d/4") % [knowledge_count(id, run, profile, false), knowledge_count(id, run, profile)]
 			if item.kind == "blueprint" and knowledge_count(id, run, profile) >= Content.KNOWLEDGE_REQUIRED and not form_eligible(id, run, profile):
-				detail += " · 研究等级未达标"
+				detail += OfficeText.line(" · 研究等级未达标")
 		"weapon_part":
 			detail = _component_detail(item, run, profile)
 		"ammo":
 			var weapon := _owned_weapon(run, "weapon.smg")
 			if weapon.is_empty():
-				detail = "需携带冲锋枪"
+				detail = OfficeText.line("需携带冲锋枪")
 			elif int(weapon.state.get("reserve", 0)) < 0:
-				detail = "当前备弹无限"
+				detail = OfficeText.line("当前备弹无限")
 			else:
-				detail = "拾取补充 %d 发备弹" % Content.AMMO_PACK_ROUNDS
+				detail = OfficeText.line("拾取补充 %d 发备弹") % Content.AMMO_PACK_ROUNDS
 		"capacity":
-			detail = "扩容一格或放地面箱"
+			detail = OfficeText.line("扩容一格或放地面箱")
 			if item.location == "container_ground":
-				words = "地面箱"
-				detail = "打开背包可整理箱内物品"
-		"repair": detail = "恢复围墙最大真实耐久的 50%"
-		"explosive": detail = "定点投掷 · 有限消耗"
-		"signal": detail = "在呼叫后的着陆核心使用"
-		"wall", "tower", "base": detail = "实体建筑卡 · 部署保留损伤"
-		"form": detail = "拖到可见合法塔上使用"
-		"module": detail = "与三个同元素模块拼接"
-		"title": detail = "带回安全屋永久收藏"
-	return "%s · %d×%d 格%s" % [words, footprint.x, footprint.y, "" if detail.is_empty() else " · " + detail]
+				words = OfficeText.line("地面箱")
+				detail = OfficeText.line("打开背包可整理箱内物品")
+		"repair": detail = OfficeText.line("恢复围墙最大真实耐久的 50%")
+		"explosive": detail = OfficeText.line("定点投掷 · 有限消耗")
+		"signal": detail = OfficeText.line("在呼叫后的着陆核心使用")
+		"wall", "tower", "base": detail = OfficeText.line("实体建筑卡 · 部署保留损伤")
+		"form": detail = OfficeText.line("拖到可见合法塔上使用")
+		"module": detail = OfficeText.line("与三个同元素模块拼接")
+		"title": detail = OfficeText.line("带回安全屋永久收藏")
+	return OfficeText.line("%s · %d×%d 格%s") % [words, footprint.x, footprint.y, "" if detail.is_empty() else " · " + detail]
 
 
 func _component_detail(item: Dictionary, run: Dictionary, profile: Dictionary) -> String:
 	var recorded: bool = not profile.get("knowledge", {}).get(item.content_id, {}).is_empty()
-	var collection := "永久已收藏" if recorded else "带回安全屋研究"
+	var collection := OfficeText.line("永久已收藏") if recorded else OfficeText.line("带回安全屋研究")
 	if run.get("trial_receipts", {}).has(item.source_id):
-		return collection + " · 此来源试用已领"
+		return collection + OfficeText.line(" · 此来源试用已领")
 	var smg := _owned_weapon(run, "weapon.smg")
 	if smg.is_empty() and run.get("equipped", {}).has("2"):
-		return collection + " · 腾出副武器位可试用"
+		return collection + OfficeText.line(" · 腾出副武器位可试用")
 	if bool(profile.get("unlimited", {}).get("weapon.smg", false)) or int(smg.get("state", {}).get("reserve", 0)) < 0:
-		return collection + " · 已研究无限备弹"
-	return collection + (" · 拾取获得试用冲锋枪" if smg.is_empty() else " · 拾取补充 %d 发试用弹" % Content.TRIAL_AMMO)
+		return collection + OfficeText.line(" · 已研究无限备弹")
+	return collection + (OfficeText.line(" · 拾取获得试用冲锋枪") if smg.is_empty() else OfficeText.line(" · 拾取补充 %d 发试用弹") % Content.TRIAL_AMMO)
 
 
 func settlement_preview(run: Dictionary, profile: Dictionary, field_buildings: Dictionary = {}) -> Dictionary:
@@ -231,11 +233,11 @@ func settlement_preview(run: Dictionary, profile: Dictionary, field_buildings: D
 
 func archive(run: Dictionary, profile: Dictionary, receipt_id: String, field_buildings: Dictionary = {}) -> Dictionary:
 	if receipt_id.is_empty():
-		return _result(false, "撤离回执缺少编号。")
+		return _result(false, OfficeText.line("撤离回执缺少编号。"))
 	if profile.receipts.has(receipt_id):
 		if profile.receipts[receipt_id].expedition_id != run.get("expedition_id", ""):
-			return _result(false, "撤离回执与当前远征不一致。")
-		return {"ok": true, "already_archived": true, "receipt": profile.receipts[receipt_id], "message": "此回执已归档。"}
+			return _result(false, OfficeText.line("撤离回执与当前远征不一致。"))
+		return {"ok": true, "already_archived": true, "receipt": profile.receipts[receipt_id], "message": OfficeText.line("此回执已归档。")}
 	var preview := settlement_preview(run, profile, field_buildings)
 	var returned: Array = preview.carried
 	var names: Array[String] = []
@@ -243,7 +245,7 @@ func archive(run: Dictionary, profile: Dictionary, receipt_id: String, field_bui
 	var staged: Array[String] = []
 	for item: Dictionary in returned:
 		if profile.warehouse.has(item.id) or profile.staging.has(item.id):
-			return _result(false, "物品归属冲突。")
+			return _result(false, OfficeText.line("物品归属冲突。"))
 	for item: Dictionary in returned:
 		names.append(Content.label(item.content_id))
 		if item.kind in KNOWLEDGE_KINDS and not String(item.source_id).is_empty():
@@ -269,7 +271,7 @@ func archive(run: Dictionary, profile: Dictionary, receipt_id: String, field_bui
 	}
 	profile.receipts[receipt_id] = receipt
 	leave_map(run, profile)
-	return {"ok": true, "already_archived": false, "receipt": receipt, "message": "已带回 %d 件物品。" % names.size()}
+	return {"ok": true, "already_archived": false, "receipt": receipt, "message": OfficeText.line("已带回 %d 件物品。") % names.size()}
 
 
 func leave_map(run: Dictionary, _profile: Dictionary) -> void:
@@ -284,14 +286,14 @@ func end_expedition(run: Dictionary, profile: Dictionary, legacy_choice: String 
 	var choices := legacy_choices(run)
 	if not legacy_choice.is_empty():
 		if not legacy_choice in choices:
-			return _result(false, "请选择本次远征实际获得的一项可传承属性。")
+			return _result(false, OfficeText.line("请选择本次远征实际获得的一项可传承属性。"))
 		profile.legacy_stat = legacy_choice
 	else:
 		profile.pending_legacy_choices = choices
 	run.items.clear()
 	run.equipped.clear()
 	run.drop_sources.clear()
-	return _result(true, "本次远征已结束。")
+	return _result(true, OfficeText.line("本次远征已结束。"))
 
 
 func legacy_choices(run: Dictionary) -> Array[String]:
@@ -315,11 +317,11 @@ func apply_legacy(run: Dictionary, profile: Dictionary) -> void:
 func _select_legacy(profile: Dictionary, stat: String) -> Dictionary:
 	var choices: Array = profile.get("pending_legacy_choices", [])
 	if choices.is_empty() or (not stat.is_empty() and not stat in choices):
-		return _result(false, "没有该传承可供选择。")
+		return _result(false, OfficeText.line("没有该传承可供选择。"))
 	if not stat.is_empty():
 		profile.legacy_stat = stat
 	profile.erase("pending_legacy_choices")
-	return _result(true, "已保留原有传承。" if stat.is_empty() else "已传承 %s I。" % Content.STAT_NAMES[stat])
+	return _result(true, OfficeText.line("已保留原有传承。") if stat.is_empty() else OfficeText.line("已传承 %s I。") % OfficeText.line(Content.STAT_NAMES[stat]))
 
 
 func research_price(run: Dictionary, pool: String) -> int:
@@ -340,13 +342,13 @@ func _buy_research(payload: Dictionary, run: Dictionary, profile: Dictionary) ->
 	var pool := _pool(payload)
 	var delivery := _valid_position(payload.get("base_position", []))
 	if not Content.POOLS.has(pool) or not (delivery or bool(payload.get("base_available", false))):
-		return _result(false, "请靠近一座完好的基地使用研究。")
+		return _result(false, OfficeText.line("请靠近一座完好的基地使用研究。"))
 	var state: Dictionary = run.research.pools[pool]
 	if not state.pending.is_empty():
-		return _result(false, "请先领取本池已付费的研究。")
+		return _result(false, OfficeText.line("请先领取本池已付费的研究。"))
 	var price := research_price(run, pool)
 	if int(run.gold) < price:
-		return _result(false, "金币不足，需要 %d 金。" % price)
+		return _result(false, OfficeText.line("金币不足，需要 %d 金。") % price)
 	var candidates: Array[Dictionary] = []
 	var delivery_needed := false
 	for id: String in Content.POOLS[pool]:
@@ -369,7 +371,7 @@ func _buy_research(payload: Dictionary, run: Dictionary, profile: Dictionary) ->
 				else:
 					delivery_needed = true
 	if candidates.is_empty():
-		return _result(false, "实体研究需要基地附近有可达交付点。" if delivery_needed else "本池研究已完成。")
+		return _result(false, OfficeText.line("实体研究需要基地附近有可达交付点。") if delivery_needed else OfficeText.line("本池研究已完成。"))
 	var rng := int(run.research.rng)
 	var selected: Array = []
 	var directions := {}
@@ -403,14 +405,14 @@ func _buy_research(payload: Dictionary, run: Dictionary, profile: Dictionary) ->
 	state.paid = price
 	run.research.rng = rng
 	_spend(run, "research." + pool, price)
-	return _result(true, "已支付 %d 金。请选择一项研究。" % price)
+	return _result(true, OfficeText.line("已支付 %d 金。请选择一项研究。") % price)
 
 
 func _choose_research(payload: Dictionary, run: Dictionary, _profile: Dictionary) -> Dictionary:
 	var pool := _pool(payload)
 	var id := String(payload.get("id", ""))
 	if not Content.POOLS.has(pool):
-		return _result(false, "研究类别无效。")
+		return _result(false, OfficeText.line("研究类别无效。"))
 	var state: Dictionary = run.research.pools[pool]
 	var choice := {}
 	for candidate: Dictionary in state.pending:
@@ -418,12 +420,12 @@ func _choose_research(payload: Dictionary, run: Dictionary, _profile: Dictionary
 			choice = candidate
 			break
 	if choice.is_empty():
-		return _result(false, "该选项已失效或尚未付费。")
+		return _result(false, OfficeText.line("该选项已失效或尚未付费。"))
 	var delivery_items: Array[String] = []
 	if choice.has("content_id"):
 		var position: Array = payload.get("base_position", [])
 		if not _valid_position(position):
-			return _result(false, "请在有合法交付点的基地领取实体奖励。")
+			return _result(false, OfficeText.line("请在有合法交付点的基地领取实体奖励。"))
 		for index: int in range(int(choice.get("count", 1))):
 			var content_id := String(choice.content_id)
 			var forced_kind := "form" if Content.FORMS.has(content_id) else ""
@@ -431,7 +433,7 @@ func _choose_research(payload: Dictionary, run: Dictionary, _profile: Dictionary
 			delivery_items.append(item.id)
 	else:
 		if not Content.RESEARCH.has(id):
-			return _result(false, "当前版本不支持这项历史研究。")
+			return _result(false, OfficeText.line("当前版本不支持这项历史研究。"))
 		var stat := String(Content.RESEARCH[id].stat)
 		run.stats[stat] = int(run.stats[stat]) + 1
 		if not run.has("earned_stats"):
@@ -446,7 +448,7 @@ func _choose_research(payload: Dictionary, run: Dictionary, _profile: Dictionary
 		state.recent.pop_front()
 	state.pending = []
 	state.erase("paid")
-	var reply := _result(true, "已领取 %s。" % Content.label(id))
+	var reply := _result(true, OfficeText.line("已领取 %s。") % Content.label(id))
 	if not delivery_items.is_empty():
 		reply.delivery_items = delivery_items
 	return reply
@@ -460,32 +462,32 @@ func _craft(payload: Dictionary, run: Dictionary, profile: Dictionary) -> Dictio
 	var base_only := Content.CONSUMABLES.has(id)
 	if Content.FORMS.has(id):
 		if not form_eligible(id, run, profile):
-			return _result(false, "需要 4 份蓝图及指定的当次研究等级。")
+			return _result(false, OfficeText.line("需要 4 份蓝图及指定的当次研究等级。"))
 		kind = "form"
 		price = int(Content.FORMS[id].price)
 	elif kind == "module":
 		var element := "element." + id.get_slice(".", 1)
 		if knowledge_count(element, run, profile) < Content.KNOWLEDGE_REQUIRED:
-			return _result(false, "需要识读 4 份对应元素碎片。")
+			return _result(false, OfficeText.line("需要识读 4 份对应元素碎片。"))
 		price = Content.ELEMENT_PRICE
 	elif base_only:
 		price = int(Content.CONSUMABLES[id])
 		position = payload.get("base_position", [])
 		if not _valid_position(position):
-			return _result(false, "请在有合法交付点的基地制造。")
+			return _result(false, OfficeText.line("请在有合法交付点的基地制造。"))
 	else:
-		return _result(false, "没有此制造项目。")
+		return _result(false, OfficeText.line("没有此制造项目。"))
 	if int(run.gold) < price:
-		return _result(false, "金币不足，需要 %d 金。" % price)
+		return _result(false, OfficeText.line("金币不足，需要 %d 金。") % price)
 	var item := _make_item("", id, "", "bag", kind)
 	var placement := {} if base_only else Pack.first_fit(run.items, "bag", item)
 	if placement.is_empty() and not _valid_position(position):
-		return _result(false, "没有可用的背包空间或合法落点。")
+		return _result(false, OfficeText.line("没有可用的背包空间或合法落点。"))
 	item = _create_item(run, id, kind, "ground", position)
 	if not placement.is_empty():
 		Pack.place(item, "bag", placement)
 	_spend(run, "craft." + id, price)
-	var reply := _result(true, "已制造 %s%s。" % [Content.label(id), "，取自基地交付点" if base_only else ""])
+	var reply := _result(true, OfficeText.line("已制造 %s%s。") % [Content.label(id), OfficeText.line("，取自基地交付点") if base_only else ""])
 	if item.location == "ground":
 		reply.delivery_items = [item.id]
 	return reply
@@ -495,7 +497,7 @@ func _collect_nearby(payload: Dictionary, run: Dictionary, profile: Dictionary) 
 	var candidates: Array[Dictionary] = []
 	var player: Array = run.get("player", [])
 	if not _valid_position(player):
-		return _result(false, "当前没有可拾取位置。")
+		return _result(false, OfficeText.line("当前没有可拾取位置。"))
 	for value: Variant in run.items.values():
 		var item: Dictionary = value
 		if not item.location in ["ground", "container_ground"]:
@@ -508,8 +510,8 @@ func _collect_nearby(payload: Dictionary, run: Dictionary, profile: Dictionary) 
 	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return a.id < b.id if is_equal_approx(a.distance, b.distance) else a.distance < b.distance)
 	if candidates.is_empty():
-		return _result(false, "附近没有可拾取物品。")
-	var failure := _result(false, "背包没有足够的相邻格。")
+		return _result(false, OfficeText.line("附近没有可拾取物品。"))
+	var failure := _result(false, OfficeText.line("背包没有足够的相邻格。"))
 	for entry: Dictionary in candidates:
 		var result := _pickup(get_item(run, entry.id), run, profile)
 		if result.ok:
@@ -520,22 +522,22 @@ func _collect_nearby(payload: Dictionary, run: Dictionary, profile: Dictionary) 
 
 func _pickup(item: Dictionary, run: Dictionary, profile: Dictionary) -> Dictionary:
 	if item.location == "container_ground" and not _container_contents(run, item.id).is_empty():
-		return _result(false, "请先取空地面箱。")
+		return _result(false, OfficeText.line("请先取空地面箱。"))
 	if item.kind == "weapon" and not run.equipped.has("2") and item.content_id != "weapon.pistol":
 		_equip(item, run, profile)
-		return _result(true, "已装备 %s。" % Content.label(item.content_id))
+		return _result(true, OfficeText.line("已装备 %s。") % Content.label(item.content_id))
 	var placement := Pack.first_fit(run.items, "bag", item)
 	if placement.is_empty():
-		return _result(false, "背包装不下 %s。" % Content.label(item.content_id))
+		return _result(false, OfficeText.line("背包装不下 %s。") % Content.label(item.content_id))
 	if item.content_id == "item.smg_ammo":
 		var smg := _owned_weapon(run, "weapon.smg")
 		if smg.is_empty():
-			return _result(false, "需要携带冲锋枪才能领取备弹。")
+			return _result(false, OfficeText.line("需要携带冲锋枪才能领取备弹。"))
 		if int(smg.state.get("reserve", 0)) < 0:
-			return _result(false, "当前冲锋枪已有无限备弹。")
+			return _result(false, OfficeText.line("当前冲锋枪已有无限备弹。"))
 		smg.state.reserve = int(smg.state.reserve) + Content.AMMO_PACK_ROUNDS
 		run.items.erase(item.id)
-		return _result(true, "冲锋枪备弹 +%d。" % Content.AMMO_PACK_ROUNDS)
+		return _result(true, OfficeText.line("冲锋枪备弹 +%d。") % Content.AMMO_PACK_ROUNDS)
 	var redundant: bool = item.kind in ["blueprint", "element"] and not String(item.source_id).is_empty() \
 		and knowledge_count(item.content_id, run, profile, false) >= Content.KNOWLEDGE_REQUIRED \
 		and not profile.knowledge.get(item.content_id, {}).has(item.source_id) \
@@ -545,13 +547,13 @@ func _pickup(item: Dictionary, run: Dictionary, profile: Dictionary) -> Dictiona
 		run.gold = int(run.gold) + Content.REDUNDANT_BLUEPRINT_GOLD
 		run.ledger["income.redundant_blueprint"] = int(run.ledger.get("income.redundant_blueprint", 0)) + Content.REDUNDANT_BLUEPRINT_GOLD
 		run.items.erase(item.id)
-		return _result(true, "永久收藏已完成，重复碎片兑换 %d 金。" % Content.REDUNDANT_BLUEPRINT_GOLD)
+		return _result(true, OfficeText.line("永久收藏已完成，重复碎片兑换 %d 金。") % Content.REDUNDANT_BLUEPRINT_GOLD)
 	Pack.place(item, "bag", placement)
 	if item.kind in KNOWLEDGE_KINDS and not String(item.source_id).is_empty():
 		_register(run.discovered, item.content_id, item.source_id)
 	if item.kind == "weapon_part":
 		_grant_trial(item, run, profile)
-	return {"ok": true, "id": item.id, "message": "已拾取 %s。" % Content.label(item.content_id)}
+	return {"ok": true, "id": item.id, "message": OfficeText.line("已拾取 %s。") % Content.label(item.content_id)}
 
 
 func _grant_trial(component: Dictionary, run: Dictionary, profile: Dictionary) -> void:
@@ -586,66 +588,66 @@ func _move_item(payload: Dictionary, run: Dictionary, profile: Dictionary) -> Di
 	if area == "warehouse" and run.get("phase", "") == "SHELTER":
 		inventory = profile.warehouse
 	elif area != "bag":
-		return _result(false, "请在安全屋整理仓库。")
+		return _result(false, OfficeText.line("请在安全屋整理仓库。"))
 	var item: Dictionary = inventory.get(String(payload.get("id", "")), {})
 	if item.is_empty() or item.location != area:
-		return _result(false, "该区域没有此物品。")
+		return _result(false, OfficeText.line("该区域没有此物品。"))
 	var cell := _grid_from(payload)
 	var rotated := bool(payload.get("rotated", item.get("rotated", false)))
 	if not Pack.can_place(inventory, area, item, cell, rotated):
-		return _result(false, "这些位置不可用或已被占用。")
+		return _result(false, OfficeText.line("这些位置不可用或已被占用。"))
 	Pack.place(item, area, {"grid": [cell.x, cell.y], "rotated": rotated})
-	return _result(true, "已整理物品。")
+	return _result(true, OfficeText.line("已整理物品。"))
 
 
 func _expand_pack(payload: Dictionary, run: Dictionary) -> Dictionary:
 	var item := get_item(run, String(payload.get("id", "")))
 	if item.is_empty() or item.kind != "capacity":
-		return _result(false, "需要一件实体扩容格。")
+		return _result(false, OfficeText.line("需要一件实体扩容格。"))
 	if item.location == "capacity" and bool(payload.get("remove", false)):
 		if not Pack.can_remove_expansion(run.items, item.id):
-			return _result(false, "先移走依赖这格的物品或扩容格。")
+			return _result(false, OfficeText.line("先移走依赖这格的物品或扩容格。"))
 		var placement := Pack.first_fit(run.items, "bag", item, item.id)
 		if placement.is_empty():
-			return _result(false, "背包没有可收回扩容格的位置。")
+			return _result(false, OfficeText.line("背包没有可收回扩容格的位置。"))
 		Pack.place(item, "bag", placement)
-		return _result(true, "已收回扩容格。")
+		return _result(true, OfficeText.line("已收回扩容格。"))
 	var cell := _grid_from(payload)
 	if item.location != "bag" or not Pack.can_expand(run.items, cell):
-		return _result(false, "扩容格必须紧邻背包，最多扩至 18 格。")
+		return _result(false, OfficeText.line("扩容格必须紧邻背包，最多扩至 18 格。"))
 	Pack.place(item, "capacity", {"grid": [cell.x, cell.y], "rotated": false})
-	return _result(true, "新增 1 格背包空间。")
+	return _result(true, OfficeText.line("新增 1 格背包空间。"))
 
 
 func _drop_item(payload: Dictionary, run: Dictionary) -> Dictionary:
 	if String(run.get("phase", "")) != "FIELD":
-		return _result(false, "安全屋物品可存入仓库。")
+		return _result(false, OfficeText.line("安全屋物品可存入仓库。"))
 	var item := get_item(run, String(payload.get("id", "")))
 	if item.is_empty() or item.content_id == "weapon.pistol" or not item.location in CARRIED_LOCATIONS:
-		return _result(false, "没有可丢下的物品。")
+		return _result(false, OfficeText.line("没有可丢下的物品。"))
 	if item.location == "capacity" and not Pack.can_remove_expansion(run.items, item.id):
-		return _result(false, "请先清空这格及相连扩容格。")
+		return _result(false, OfficeText.line("请先清空这格及相连扩容格。"))
 	var position: Array = payload.get("position", run.get("player", []))
 	if not _valid_position(position) or not _near(run.get("player", []), position):
-		return _result(false, "落点不在附近。")
+		return _result(false, OfficeText.line("落点不在附近。"))
 	if item.location == "equipped":
 		_remove_equipment(item.id, run)
 	Pack.move_to(item, "ground", position)
-	return _result(true, "已放下 %s。" % Content.label(item.content_id))
+	return _result(true, OfficeText.line("已放下 %s。") % Content.label(item.content_id))
 
 
 func _place_container(payload: Dictionary, run: Dictionary) -> Dictionary:
 	var item := get_item(run, String(payload.get("id", "")))
 	if String(run.get("phase", "")) != "FIELD" or item.is_empty() or item.kind != "capacity" or item.location != "bag":
-		return _result(false, "请在野外选择一个未安装的扩容格。")
+		return _result(false, OfficeText.line("请在野外选择一个未安装的扩容格。"))
 	var position: Array = payload.get("position", run.get("player", []))
 	if not _valid_position(position) or not _near(run.get("player", []), position):
-		return _result(false, "落点不在附近。")
+		return _result(false, OfficeText.line("落点不在附近。"))
 	for other: Dictionary in run.items.values():
 		if other.location == "container_ground" and _distance_squared(other.position, position) < 1.0:
-			return _result(false, "这里已有一个地面箱。")
+			return _result(false, OfficeText.line("这里已有一个地面箱。"))
 	Pack.move_to(item, "container_ground", position)
-	return _result(true, "已放置地面箱，可存放一件单格实物。")
+	return _result(true, OfficeText.line("已放置地面箱，可存放一件单格实物。"))
 
 
 func _transfer_container(action: String, payload: Dictionary, run: Dictionary) -> Dictionary:
@@ -653,21 +655,21 @@ func _transfer_container(action: String, payload: Dictionary, run: Dictionary) -
 	var item := get_item(run, String(payload.get("id", "")))
 	if container.is_empty() or container.location != "container_ground" or item.is_empty() \
 		or not _near(run.get("player", []), container.position):
-		return _result(false, "请靠近该地面箱。")
+		return _result(false, OfficeText.line("请靠近该地面箱。"))
 	if action == "container_store":
 		if item.location != "bag" or item.kind == "capacity" or Pack.dimensions(item) != Vector2i.ONE \
 			or not _container_contents(run, container.id).is_empty():
-			return _result(false, "地面箱只能存放一件单格非容器物品。")
+			return _result(false, OfficeText.line("地面箱只能存放一件单格非容器物品。"))
 		Pack.move_to(item, "container")
 		item.container_id = container.id
-		return _result(true, "已存进地面箱。")
+		return _result(true, OfficeText.line("已存进地面箱。"))
 	if item.location != "container" or item.container_id != container.id:
-		return _result(false, "该物品不在地面箱里。")
+		return _result(false, OfficeText.line("该物品不在地面箱里。"))
 	var placement := Pack.first_fit(run.items, "bag", item)
 	if placement.is_empty():
-		return _result(false, "背包已满。")
+		return _result(false, OfficeText.line("背包已满。"))
 	Pack.place(item, "bag", placement)
-	return _result(true, "已取回 %s。" % Content.label(item.content_id))
+	return _result(true, OfficeText.line("已取回 %s。") % Content.label(item.content_id))
 
 
 func _container_contents(run: Dictionary, id: String) -> Array[Dictionary]:
@@ -684,22 +686,22 @@ func _shelter_command(action: String, payload: Dictionary, run: Dictionary, prof
 	match action:
 		"item_take":
 			if item.is_empty() or item.location != "warehouse":
-				return _result(false, "请先将暂存实物整理入库。")
+				return _result(false, OfficeText.line("请先将暂存实物整理入库。"))
 			var placement := Pack.first_fit(run.items, "bag", item)
 			if placement.is_empty():
-				return _result(false, "背包装不下这件物品。")
+				return _result(false, OfficeText.line("背包装不下这件物品。"))
 			_rescale_building(item, run)
 			profile.warehouse.erase(id)
 			Pack.place(item, "bag", placement)
 			run.items[id] = item
 		"item_store":
 			if item.is_empty() or item.content_id == "weapon.pistol" or not item.location in ["bag", "equipped", "capacity", "staging"]:
-				return _result(false, "这件物品不能入库。")
+				return _result(false, OfficeText.line("这件物品不能入库。"))
 			if item.location == "capacity" and not Pack.can_remove_expansion(run.items, id):
-				return _result(false, "请先清空扩容格。")
+				return _result(false, OfficeText.line("请先清空扩容格。"))
 			var placement := Pack.first_fit(profile.warehouse, "warehouse", item)
 			if placement.is_empty():
-				return _result(false, "仓库没有合适的空位。")
+				return _result(false, OfficeText.line("仓库没有合适的空位。"))
 			if item.location == "equipped":
 				_remove_equipment(id, run)
 			run.items.erase(id)
@@ -708,28 +710,28 @@ func _shelter_command(action: String, payload: Dictionary, run: Dictionary, prof
 			profile.warehouse[id] = item
 		"item_discard":
 			if not bool(payload.get("confirm", false)) or item.is_empty() or not item.location in ["warehouse", "staging"]:
-				return _result(false, "请确认处置仓库或暂存实物。")
+				return _result(false, OfficeText.line("请确认处置仓库或暂存实物。"))
 			profile.warehouse.erase(id)
 			profile.staging.erase(id)
 		"shelter_heal":
 			if float(run.hp) >= float(run.max_hp) or int(run.gold) < Content.SHELTER_HEAL_COST:
-				return _result(false, "需要受伤且持有 5 金。")
+				return _result(false, OfficeText.line("需要受伤且持有 5 金。"))
 			run.hp = minf(float(run.max_hp), float(run.hp) + float(run.max_hp) * Content.SHELTER_HEAL_FRACTION)
 			_spend(run, "shelter.heal", Content.SHELTER_HEAL_COST)
-			return _result(true, "已治疗。")
+			return _result(true, OfficeText.line("已治疗。"))
 		"shelter_repair":
 			if item.is_empty() or not Content.BUILDING_COSTS.has(item.kind):
-				return _result(false, "请选择一张建筑卡。")
+				return _result(false, OfficeText.line("请选择一张建筑卡。"))
 			var cost := repair_price(item)
 			if cost == 0 or int(run.gold) < cost:
-				return _result(false, "无需整修或金币不足。")
+				return _result(false, OfficeText.line("无需整修或金币不足。"))
 			item.state.hp = item.state.max_hp
 			item.state.high_hp = item.state.get("high_max", 0.0)
 			_spend(run, "shelter.repair", cost)
-			return _result(true, "已整修 %s。" % Content.label(item.content_id))
+			return _result(true, OfficeText.line("已整修 %s。") % Content.label(item.content_id))
 		"shelter_upgrade_weapon":
 			return _research_weapon(run, profile)
-	return _result(true, "已更新物品归属。")
+	return _result(true, OfficeText.line("已更新物品归属。"))
 
 
 func _research_weapon(run: Dictionary, profile: Dictionary) -> Dictionary:
@@ -737,45 +739,45 @@ func _research_weapon(run: Dictionary, profile: Dictionary) -> Dictionary:
 		# The former browser edition stored a permanent entitlement without a
 		# physical weapon. A migrated entitlement may issue one legacy instance.
 		if not bool(profile.get("legacy_smg_claim", false)):
-			return _result(false, "冲锋枪无限备弹已研究。")
+			return _result(false, OfficeText.line("冲锋枪无限备弹已研究。"))
 		if run.equipped.has("2"):
-			return _result(false, "请先腾出副武器位。")
+			return _result(false, OfficeText.line("请先腾出副武器位。"))
 		var legacy := _create_item(run, "weapon.smg", "weapon", "equipped")
 		legacy.state = _weapon_state(Content.SMG_MAGAZINE, -1)
 		_equip(legacy, run, profile)
 		profile.legacy_smg_claim = false
-		return _result(true, "已领取旧版冲锋枪，备弹无限。")
+		return _result(true, OfficeText.line("已领取旧版冲锋枪，备弹无限。"))
 	for part: String in Content.WEAPON_PARTS:
 		if profile.knowledge.get(part, {}).is_empty():
-			return _result(false, "请带回冲锋枪组件 I、II、III。")
+			return _result(false, OfficeText.line("请带回冲锋枪组件 I、II、III。"))
 	profile.unlimited["weapon.smg"] = true
 	for inventory: Dictionary in [run.items, profile.warehouse, profile.staging]:
 		for item: Dictionary in inventory.values():
 			if item.content_id == "weapon.smg":
 				item.state.reserve = -1
-	return _result(true, "冲锋枪无限备弹已研究。仍需装填。")
+	return _result(true, OfficeText.line("冲锋枪无限备弹已研究。仍需装填。"))
 
 
 func _equip_item(id: String, run: Dictionary, profile: Dictionary) -> Dictionary:
 	var item := get_item(run, id)
 	if item.is_empty() or item.kind != "weapon" or item.location != "bag":
-		return _result(false, "请选择背包里的武器。")
+		return _result(false, OfficeText.line("请选择背包里的武器。"))
 	if run.equipped.has("2"):
-		return _result(false, "请先卸下当前副武器。")
+		return _result(false, OfficeText.line("请先卸下当前副武器。"))
 	_equip(item, run, profile)
-	return _result(true, "已装备 %s。" % Content.label(item.content_id))
+	return _result(true, OfficeText.line("已装备 %s。") % Content.label(item.content_id))
 
 
 func _unequip_item(slot: String, run: Dictionary) -> Dictionary:
 	if slot != "2" or not run.equipped.has(slot):
-		return _result(false, "主武器保持装备。")
+		return _result(false, OfficeText.line("主武器保持装备。"))
 	var item := get_item(run, run.equipped[slot])
 	var placement := Pack.first_fit(run.items, "bag", item)
 	if placement.is_empty():
-		return _result(false, "背包装不下副武器。")
+		return _result(false, OfficeText.line("背包装不下副武器。"))
 	_remove_equipment(item.id, run)
 	Pack.place(item, "bag", placement)
-	return _result(true, "副武器已放进背包。")
+	return _result(true, OfficeText.line("副武器已放进背包。"))
 
 
 func _equip(item: Dictionary, run: Dictionary, profile: Dictionary) -> void:

@@ -2311,3 +2311,12 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
+
+Office models and textures for the local playtest
+
+Candidate origin: Companion_Cube, Isometric office (CC BY 4.0 on the source page). Adapted desk, chair, printer and sofa scenes have been resized and restyled. Individual upstream props and textures still require source verification.
+https://sketchfab.com/3d-models/isometric-office-d31464eed8044190911b221648aca432
+
+Candidate origin: SeanNicolas, 60's Office Props (CC BY-NC 4.0 in the source metadata). The adapted filing cabinet's local import record still requires verification.
+https://sketchfab.com/3d-models/60s-office-props-dc00ea320cfa4aad90811080270672db
+

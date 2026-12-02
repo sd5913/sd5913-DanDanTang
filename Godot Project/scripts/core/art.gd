@@ -1,5 +1,7 @@
 extends RefCounted
 
+const OfficeActorDetails := preload("res://scripts/core/office_actor_details.gd")
+
 const INK := Color("#253b46")
 const STEEL := Color("#50717a")
 const CANVAS := Color("#548b82")
@@ -125,7 +127,9 @@ static func explorer() -> Node3D:
 	suit.block(Vector3(0, 0.30, 0.0), Vector3(0.28, 0.29, 0.20), CANVAS, 0.16, 0.94)
 	suit.block(Vector3(0, 0.43, 0.0), Vector3(0.26, 0.08, 0.22), CREAM, 0.16, 0.97)
 	suit.block(Vector3(0, 0.54, -0.014), Vector3(0.22, 0.15, 0.21), LEATHER, 0.17)
-	suit.block(Vector3(0, 0.635, -0.015), Vector3(0.29, 0.15, 0.27), AMBER, 0.21, 0.76)
+	suit.block(Vector3(0, 0.635, -0.015), Vector3(0.29, 0.15, 0.27), CREAM, 0.21, 0.76)
+	suit.block(Vector3(0.026, 0.414, -0.118), Vector3(0.10, 0.061, 0.021), AMBER, 0.12)
+	suit.block(Vector3(0.021, 0.324, -0.110), Vector3(0.045, 0.150, 0.025), Color("#c76067"), 0.13)
 	suit.block(Vector3(0, 0.578, -0.123), Vector3(0.23, 0.065, 0.075), INK, 0.16, 0.95)
 	suit.block(Vector3(-0.066, 0.604, -0.161), Vector3(0.073, 0.035, 0.022), CREAM)
 	suit.block(Vector3(0, 0.314, 0.145), Vector3(0.23, 0.28, 0.175), LEATHER, 0.17, 0.94)
@@ -138,6 +142,7 @@ static func explorer() -> Node3D:
 		foot.name = "LeftFoot" if side < 0.0 else "RightFoot"
 		suit.block(Vector3(side * 0.149, 0.39, -0.044), Vector3(0.080, 0.142, 0.13), CANVAS, 0.12)
 		suit.block(Vector3(side * 0.093, 0.412, -0.151), Vector3(0.076, 0.075, 0.12), CREAM)
+	OfficeActorDetails.append_explorer(suit)
 	mesh_model(actor, suit.mesh())
 	var mount := Node3D.new()
 	mount.name = "WeaponMount"
@@ -211,6 +216,11 @@ static func add_explorer_weapon(mount: Node3D, id: String) -> Node3D:
 	var crown := muzzle.position + Vector3.BACK * 0.018
 	frame.tube(Vector3(0, 0, -0.05), crown, 0.031, STEEL)
 	frame.tube(crown, muzzle.position, 0.036, INK)
+	if not smg:
+		frame.block(Vector3(0, 0.002, -0.082), Vector3(0.084, 0.075, 0.16), Color("#c56554"), 0.23, 0.82)
+		for pod: float in [-0.152, -0.021]:
+			frame.block(Vector3(0, 0.015, pod), Vector3(0.136, 0.080, 0.058), CREAM, 0.20)
+	OfficeActorDetails.append_weapon(frame, id)
 	mesh_model(weapon, frame.mesh())
 	var action := Geometry.new()
 	action.block(Vector3(0, 0.008, -0.064), Vector3(0.087, 0.04, receiver_length), STEEL)

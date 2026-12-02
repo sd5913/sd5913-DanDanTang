@@ -1,5 +1,7 @@
 extends RefCounted
 
+const OfficeText := preload("res://scripts/ui/office_text.gd")
+
 const Controls = preload("res://scripts/core/control_bindings.gd")
 const VERSION := 1
 const PROFILE_KEY := "field_guide"
@@ -28,19 +30,28 @@ static func view(profile: Dictionary, gold: int, tower_cost: int, base_cost: int
 	if profile.get("skip_guide", false): return {}
 	if not done(profile, "ore") and not done(profile, "tower") and gold < tower_cost:
 		if not done(profile, "move") and not done(profile, "mine_hit"):
-			return hint("开路采矿", "%s%s%s%s 移动，%s打碎松土。" % [
+			return hint(OfficeText.line("走出起点"), OfficeText.line("用 %s/%s/%s/%s 移动，接近可拆的家具。") % [
 				Controls.caption(&"move_up"), Controls.caption(&"move_left"), Controls.caption(&"move_down"),
-				Controls.caption(&"move_right"), Controls.caption(&"fire")], -1.0, "move")
-		return hint("开路采矿", "打碎松土赚金币。准星下显示还需几发。", float(gold) / tower_cost, "mine")
+				Controls.caption(&"move_right")], -1.0, "move")
+		return hint(OfficeText.line("家具回收"),
+			OfficeText.line("瞄准可拆的家具，按住 %s 射击。拆除后获得办公预算。") % Controls.caption(&"fire"),
+			float(gold) / tower_cost, "mine")
 	if not done(profile, "tower"):
 		if gold < tower_cost:
-			return hint("筹备第一座塔", "再赚 %d 金就能建塔。继续开采近处松土。" % (tower_cost - gold), float(gold) / tower_cost, "mine")
-		return hint("建立第一道防线", "按 %s 建塔。可见空地或土台，%d 金。" % [Controls.caption(&"build_tower"), tower_cost], 1.0, "tower")
+			return hint(OfficeText.line("筹备打印机塔"),
+				OfficeText.line("还差 %d 预算。继续回收附近的家具。") % (tower_cost - gold),
+				float(gold) / tower_cost, "mine")
+		return hint(OfficeText.line("架设打印机塔"),
+			OfficeText.line("按 %s 预览，在窄口旁点选可建位置。花费 %d 预算。") % [Controls.caption(&"build_tower"), tower_cost],
+			1.0, "tower")
 	if not done(profile, "base"):
 		if gold < base_cost:
-			return hint("准备基地", "再赚 %d 金就能建基地。靠塔防守，继续采矿。" % (base_cost - gold), float(gold) / base_cost, "save_for_base")
-		return hint("建立基地", "按 %s 花 %d 金建在可见空地。靠近后按 %s 使用基地。" % [
-			Controls.caption(&"build_base"), base_cost, Controls.caption(&"interact")], 1.0, "base")
+			return hint(OfficeText.line("筹备摸鱼据点"),
+				OfficeText.line("还差 %d 预算。靠打印机塔掩护，继续回收家具。") % (base_cost - gold),
+				float(gold) / base_cost, "save_for_base")
+		return hint(OfficeText.line("设立摸鱼据点"),
+			OfficeText.line("按 %s 在可见空地建造，花费 %d 预算。靠近后按 %s 打开工坊。") % [
+				Controls.caption(&"build_base"), base_cost, Controls.caption(&"interact")], 1.0, "base")
 	return {}
 
 
@@ -50,26 +61,32 @@ static func hint(title: String, detail: String, progress: float = -1.0, id := ""
 
 static func nudge(id: String) -> String:
 	match id:
-		"move", "mine", "save_for_base": return "贴近棕色松土再开火，瞄准时会显示还需几发。"
-		"tower", "base": return "把准星移到亮处。可建时轮廓为青色，无法建造时可读到原因。"
-		"wall": return "靠近需要封住的入口，脚边标亮的是当下可建墙的位置。"
-		"research": return "打开基地研究页，只有点确认购买才会扣金币。"
-		"refit", "element": return "拖到世界中看预览。中途可取消，无法放置时物品会保留。"
+		"move": return OfficeText.line("沿可见空地接近家具，先从近处开路。")
+		"mine", "save_for_base": return OfficeText.line("从近处可拆家具开始。准星显示还需几发。")
+		"tower", "base": return OfficeText.line("把准星移到可见格。预览会标出是否可建。")
+		"wall": return OfficeText.line("贴近窄口。预览会标出身边可放防御桌的位置。")
+		"research": return OfficeText.line("从摸鱼据点打开设备研究。已付费的候选会保留。")
+		"refit", "element": return OfficeText.line("拖到世界中看预览。中途可取消，无法放置时物品会保留。")
 	return ""
 
 
 static func help_topics() -> Array[Dictionary]:
 	return [
-		{"title": "开路", "detail": "%s%s%s%s 移动 · %s持续开火。不同土层的耐久与预计发数显示在准星下。" % [
+		{"title": OfficeText.line("家具回收"),
+			"detail": OfficeText.line("用 %s/%s/%s/%s 移动，按住 %s 拆家具赚取办公预算。准星显示所需发数。") % [
 			Controls.caption(&"move_up"), Controls.caption(&"move_left"), Controls.caption(&"move_down"),
 			Controls.caption(&"move_right"), Controls.caption(&"fire")]},
-		{"title": "战斗", "detail": "%s／%s 切换武器，%s 装填冲锋枪。围墙挡近身敌人，友军塔仍可隔墙射击。" % [
+		{"title": OfficeText.line("战斗"), "detail": OfficeText.line("%s／%s 切换武器，%s 装填冲锋枪。围墙挡近身敌人，友军塔仍可隔墙射击。") % [
 			Controls.caption(&"weapon_1"), Controls.caption(&"weapon_2"), Controls.caption(&"reload")]},
-		{"title": "布防", "detail": "%s 塔 · %s 墙 · %s 基地。墙与回收须在可见近邻格。" % [
-			Controls.caption(&"build_tower"), Controls.caption(&"build_wall"), Controls.caption(&"build_base")]},
-		{"title": "研究与图纸", "detail": "靠近完好的基地开启研究。先付费再选择已保留的候选，打开和关闭面板不会刷新候选。"},
-		{"title": "背包与卡牌", "detail": "按 %s 打开背包，拖到可见合法目标。松手失败会保留原物，队伍和敌人继续行动。" % Controls.caption(&"backpack")},
-		{"title": "元素", "detail": "在合法塔旁用同类模块正交相接。实际生效的组合会在塔面板显示。"},
-		{"title": "继续与带回", "detail": "毁营后可走北站继续深入。想把发现和物资带回安全屋，在基地呼叫电台，守点后实际登机。"},
+		{"title": OfficeText.line("布防"),
+			"detail": OfficeText.line("打印机塔 %s，防御桌 %s，摸鱼据点 %s。选身边可见格堵窄口或回收设施。") % [
+				Controls.caption(&"build_tower"), Controls.caption(&"build_wall"), Controls.caption(&"build_base")]},
+		{"title": OfficeText.line("设备研究与蓝图"),
+			"detail": OfficeText.line("靠近可见图纸按 %s 拾取。在摸鱼据点的设备研究页付费后选一项，候选会保留。") %
+				Controls.caption(&"interact")},
+		{"title": OfficeText.line("背包与卡牌"), "detail": OfficeText.line("按 %s 打开背包，拖到可见合法目标。松手失败会保留原物，队伍和敌人继续行动。") % Controls.caption(&"backpack")},
+		{"title": OfficeText.line("元素"), "detail": OfficeText.line("在合法塔旁用同类模块正交相接。实际生效的组合会在塔面板显示。")},
+		{"title": OfficeText.line("深入与下班撤离"),
+			"detail": OfficeText.line("摧毁管理部门总部后可走北站。想带回图纸和物资，到摸鱼据点用电台，点信号弹、守点并登机。")},
 	]
 

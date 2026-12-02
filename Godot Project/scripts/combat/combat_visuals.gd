@@ -6,6 +6,7 @@ const Art := preload("res://scripts/core/art.gd")
 const Rules := preload("res://scripts/combat/combat_rules.gd")
 const CombatWorld := preload("res://scripts/world/world.gd")
 const CombatForces := preload("res://scripts/actors/forces.gd")
+const OfficeSkin := preload("res://scripts/combat/office_structure_skin.gd")
 const CombatStructures := preload("res://scripts/combat/structures.gd")
 const ENEMY_COLORS := {"soldier": Color("bc705b"), "medium": Color("d6955d"), "heavy": Color("a85850"),
 	"ranged": Color("ba809e"), "sapper": Color("c7a258"), "boss": Color("a55e59"), "demon": Color("8d6fa6")}
@@ -103,6 +104,7 @@ var label_pool: Array[Label3D] = []
 var box: BoxMesh
 var ring: TorusMesh
 var rubble: ArrayMesh
+var paper_pellet: ArrayMesh
 var flash: ArrayMesh
 var impact_meshes: Dictionary = {}
 var fall_marks: MultiMesh
@@ -165,6 +167,7 @@ func setup(owner) -> void:
 	badges.material_override = Art.scouting_badge_material(Color("#f4a388"))
 	scout_badges = badges.multimesh
 	rubble = rubble_model()
+	paper_pellet = OfficeSkin.paper_pellet()
 	flash = flash_model()
 	impact_meshes = {
 		"body_hit": body_impact_model(0),
@@ -191,44 +194,8 @@ func setup(owner) -> void:
 
 
 func enemy_model(role: String) -> ArrayMesh:
-	var model := Art.Geometry.new()
-	var cloth: Color = ENEMY_COLORS[role]
-	var armor := cloth.darkened(0.35)
-	var visor := Color("e4c7a0")
-	var soldier_width := 0.58
-	if role in ["heavy", "boss"]:
-		soldier_width = 0.77
-	elif role == "demon":
-		soldier_width = 0.69
-	model.block(Vector3(0, 0.48, 0.018), Vector3(soldier_width, 0.43, 0.55), cloth, 0.13, 0.95)
-	model.block(Vector3(0, 0.78, -0.035), Vector3(0.58, 0.35, 0.58), armor, 0.19, 0.72)
-	model.block(Vector3(0, 0.767, -0.334), Vector3(0.42, 0.11, 0.055), visor)
-	for side: float in [-1.0, 1.0]:
-		model.block(Vector3(side * 0.174, 0.148, -0.036), Vector3(0.245, 0.296, 0.49), Art.INK, 0.09)
-	if role == "sapper":
-		model.block(Vector3(-0.32, 0.46, -0.28), Vector3(0.27, 0.30, 0.37), armor, 0.16)
-		model.tube(Vector3(-0.33, 0.50, -0.29), Vector3(-0.33, 0.45, -0.50), 0.14, visor, 5, 0.35)
-		model.block(Vector3(0, 0.947, -0.055), Vector3(0.096, 0.042, 0.28), visor)
-	elif role in ["heavy", "boss"]:
-		for side: float in [-1.0, 1.0]:
-			model.block(Vector3(side * 0.366, 0.57, -0.02), Vector3(0.27, 0.32, 0.62), armor, 0.17, 0.83)
-		if role == "boss":
-			model.block(Vector3(0, 0.90, 0.14), Vector3(0.88, 0.20, 0.51), cloth, 0.22, 0.64)
-			model.tube(Vector3(0, 0.74, -0.23), Vector3(0, 0.72, -0.50), 0.18, visor, 5, 0.70)
-		else:
-			model.block(Vector3(0, 0.947, -0.08), Vector3(0.28, 0.036, 0.093), visor)
-	elif role == "demon":
-		for side: float in [-1.0, 1.0]:
-			model.tube(Vector3(side * 0.28, 0.70, 0.04), Vector3(side * 0.43, 1.0, 0.18), 0.14, cloth, 5, 0.13)
-			model.block(Vector3(side * 0.34, 0.41, -0.29), Vector3(0.27, 0.21, 0.37), Art.INK, 0.18, 0.71)
-	elif role == "ranged":
-		model.tube(Vector3(0.25, 0.54, 0.29), Vector3(0.25, 0.54, -0.50), 0.138, Art.INK, 5)
-		model.block(Vector3(0.31, 0.73, 0.10), Vector3(0.21, 0.34, 0.18), visor, 0.13)
-	else:
-		model.block(Vector3(0.24, 0.42, -0.30), Vector3(0.26, 0.20, 0.40), armor, 0.13)
-		if role == "medium":
-			model.block(Vector3(-0.32, 0.52, -0.25), Vector3(0.28, 0.51, 0.30), visor, 0.19, 0.83)
-	return model.mesh()
+	var uniform: Color = ENEMY_COLORS[role]
+	return OfficeSkin.manager(role, uniform)
 
 
 func make_batch(shape: Mesh, capacity := Rules.LIVING_LIMIT) -> MultiMeshInstance3D:
@@ -448,7 +415,11 @@ func _process(_delta: float) -> void:
 	game.record_phase("fx_visual_us", mark)
 
 
+var occlusion_targets := PackedVector3Array()
+
+
 func render_living() -> void:
+	occlusion_targets.clear()
 	for appearance: EnemyAppearance in appearance_list:
 		appearance.count = 0
 	var tick: int = game.tick
@@ -467,6 +438,7 @@ func render_living() -> void:
 	var previous_badge_count := scout_badges.visible_instance_count
 	for unit: Dictionary in scouted_actors():
 		var point: Vector3 = unit["position"]
+		occlusion_targets.append(point)
 		var appearance: EnemyAppearance = enemy_appearances[unit["kind"]]
 		if camera:
 			# Authorized contacts stay readable when actual terrain covers the body.
@@ -665,13 +637,15 @@ func make_structure(kind: String, type: String, support: String) -> Dictionary:
 			turret = Node3D.new()
 			owner.add_child(turret)
 			turret.position.y = 0.66
-			Art.mesh_model(turret, turret_mesh(type))
+			if type != "form.basic":
+				Art.mesh_model(turret, turret_mesh(type))
 	elif kind == "wall":
 		height = 0.76 if type == "closed" else 0.49
 	elif kind == "base":
 		height = 1.04
 	elif kind == "camp":
 		height = Rules.CAMP_FLAG_OFFSET.y + Rules.CAMP_FLAG_SIZE.y * 0.5 + 0.105
+	OfficeSkin.attach_primary_prop(owner, turret, kind, type, support)
 	var bar := display_box(owner, HEALTH_TINT, Vector3(0, height, 0), Vector3(0.55, 0.043, 0.075))
 	return {"node": owner, "bar": bar, "kind": kind, "type": type, "support": support, "turret": turret,
 		"ports": ports, "muzzles": PackedVector3Array()}
@@ -692,60 +666,12 @@ func turret_mesh(type: String) -> Mesh:
 
 
 func structure_model(kind: String, type: String, support: String) -> ArrayMesh:
+	if kind == "base" or kind == "wall" or (kind == "tower" and type == "form.basic"):
+		return OfficeSkin.building_frame(kind, type, support)
 	var model := Art.Geometry.new()
 	match kind:
 		"tower":
-			var color: Color = TOWER_COLORS.get(type, TOWER_COLORS["form.basic"])
-			if support == "soil":
-				model.block(Vector3(0, 0.057, 0.0), Vector3(0.76, 0.12, 0.76), Art.INK, 0.22, 0.93)
-				model.block(Vector3(0, 0.115, 0.0), Vector3(0.62, 0.055, 0.62), Art.AMBER, 0.19)
-			else:
-				for side: float in [-1.0, 1.0]:
-					model.tube(Vector3(side * 0.28, 0.04, 0.16), Vector3(side * 0.09, 0.43, 0.05), 0.044, Art.STEEL)
-					model.block(Vector3(side * 0.26, 0.036, 0.15), Vector3(0.15, 0.07, 0.18), Art.INK, 0.12)
-				model.tube(Vector3(0, 0.04, -0.24), Vector3(0, 0.43, -0.05), 0.045, Art.STEEL)
-				model.block(Vector3(0, 0.036, -0.24), Vector3(0.15, 0.07, 0.17), Art.INK, 0.12)
-			model.tube(Vector3(0, 0.32, 0), Vector3(0, 0.49, 0), 0.21, Art.INK, 8, 0.85)
-			model.block(Vector3(0, 0.52, 0), Vector3(0.40, 0.13, 0.38), color, 0.20, 0.90)
-			if type == "form.lookout":
-				model.tube(Vector3(0, 0.54, 0), Vector3(0, 0.78, 0), 0.077, Art.CREAM)
-				model.tube(Vector3(0, 0.77, 0.075), Vector3(0, 0.78, -0.085), 0.16, color, 7, 0.86)
-				model.tube(Vector3(0.17, 0.60, 0.09), Vector3(0.17, 0.92, 0.09), 0.016, Art.CREAM)
-			elif type == "form.extractor":
-				model.tube(Vector3(0.11, 0.50, 0.12), Vector3(0.11, 0.83, 0.12), 0.11, color)
-				model.tube(Vector3(-0.12, 0.75, -0.09), Vector3(-0.12, 0.50, -0.09), 0.11, Art.CREAM, 5, 0.39)
-			elif support == "soil":
-				model.block(Vector3(0, 0.66, 0), Vector3(0.32, 0.20, 0.32), color, 0.19, 0.79)
-				match type:
-					"form.shotgun":
-						model.block(Vector3(0, 0.78, 0), Vector3(0.36, 0.07, 0.19), color.lightened(0.23), 0.16)
-					"form.gatling":
-						for rail: int in [-1, 0, 1]:
-							model.block(Vector3(rail * 0.095, 0.78, 0), Vector3(0.045, 0.08, 0.33), Art.CREAM)
-					"form.sniper":
-						model.block(Vector3(0, 0.79, 0), Vector3(0.082, 0.08, 0.48), Art.STEEL, 0.14)
-					_:
-						model.block(Vector3(0, 0.77, 0), Vector3(0.12, 0.035, 0.1), Art.AMBER, 0.15)
-		"wall":
-			var closed := type == "closed"
-			var stripe := Color("acb99e") if type == "open" else Art.AMBER
-			model.block(Vector3(0, 0.057, 0), Vector3(0.95, 0.115, 0.92), Art.INK, 0.12)
-			for side: float in [-1.0, 1.0]:
-				model.block(Vector3(side * 0.378, 0.32 if closed else 0.179, 0), Vector3(0.18, 0.64 if closed else 0.35, 0.82), Art.STEEL, 0.11)
-				model.block(Vector3(side * 0.378, 0.65 if closed else 0.36, 0), Vector3(0.16, 0.04, 0.62), stripe, 0.11)
-			if closed:
-				model.block(Vector3(0, 0.35, 0), Vector3(0.63, 0.50, 0.84), Color("778789"), 0.12, 0.90)
-				model.block(Vector3(0, 0.54, 0), Vector3(0.53, 0.09, 0.86), Art.INK, 0.11)
-				model.block(Vector3(0, 0.60, 0.04), Vector3(0.23, 0.053, 0.105), stripe)
-		"base":
-			model.block(Vector3(0, 0.071, 0), Vector3(0.91, 0.14, 0.86), Art.INK, 0.14)
-			model.block(Vector3(0, 0.34, 0), Vector3(0.75, 0.49, 0.68), Art.CANVAS, 0.17)
-			model.block(Vector3(0, 0.61, 0), Vector3(0.80, 0.15, 0.74), Art.CREAM, 0.17, 0.75)
-			model.block(Vector3(-0.135, 0.33, 0.36), Vector3(0.24, 0.30, 0.045), Art.INK, 0.13)
-			model.block(Vector3(0.17, 0.48, 0.36), Vector3(0.21, 0.12, 0.052), Art.AMBER, 0.13)
-			model.block(Vector3(0.18, 0.50, 0.391), Vector3(0.12, 0.036, 0.022), Art.CREAM, 0.11)
-			model.tube(Vector3(0.25, 0.58, -0.22), Vector3(0.25, 0.99, -0.22), 0.025, Art.INK)
-			model.block(Vector3(0.25, 0.99, -0.22), Vector3(0.053, 0.053, 0.053), Art.AMBER, 0.13)
+			return OfficeSkin.specialist_frame(type, support, TOWER_COLORS.get(type, TOWER_COLORS["form.basic"]))
 		"camp":
 			model.block(Vector3(0, 0.065, 0), Vector3(0.94, 0.13, 0.92), Art.INK, 0.16)
 			model.block(Vector3(0, 0.373, 0), Vector3(0.83, 0.53, 0.85), Color("85534d"), 0.16, 0.88)
@@ -779,18 +705,7 @@ func structure_model(kind: String, type: String, support: String) -> ArrayMesh:
 
 
 func turret_model(type: String) -> ArrayMesh:
-	var model := Art.Geometry.new()
-	var color: Color = TOWER_COLORS.get(type, TOWER_COLORS["form.basic"])
-	var length := 0.49 if type == "form.sniper" else (0.38 if type != "form.shotgun" else 0.26)
-	var width := 0.105 if type == "form.shotgun" else 0.058
-	model.block(Vector3(0, 0.008, length * 0.61), Vector3(0.27, 0.20, length * 0.58), color, 0.17, 0.86)
-	model.tube(Vector3(0, 0, length), Vector3.ZERO, width, Art.STEEL, 6, 0.75)
-	if type in ["form.shotgun", "form.gatling"]:
-		for side: float in [-1.0, 1.0]:
-			model.tube(Vector3(side * 0.063, -0.032, length * 0.81), Vector3(side * 0.063, -0.032, 0.012), 0.041, Art.INK)
-	elif type == "form.sniper":
-		model.tube(Vector3(0, 0.071, length * 0.70), Vector3(0, 0.071, length * 0.35), 0.035, Art.AMBER)
-	return model.mesh()
+	return OfficeSkin.specialist_head(type, TOWER_COLORS.get(type, TOWER_COLORS["form.basic"]))
 
 
 func sync_ports(ports: Node3D, location: Vector3, muzzles: PackedVector3Array, type: String) -> void:
@@ -830,18 +745,7 @@ func flash_model() -> ArrayMesh:
 
 
 func soil_impact_model(destroyed: bool) -> ArrayMesh:
-	var model := Art.Geometry.new()
-	model.block(Vector3(0.0, 0.023, 0.036), Vector3(0.15, 0.09, 0.088), Color("bd9269"), 0.25, 0.68)
-	model.block(Vector3(-0.083, 0.050, 0.095), Vector3(0.051, 0.048, 0.060), Color("d9b183"), 0.18)
-	model.block(Vector3(0.071, 0.009, 0.127), Vector3(0.046, 0.041, 0.049), Color("9f724f"), 0.20)
-	model.block(Vector3(0.019, 0.091, 0.153), Vector3(0.035, 0.040, 0.048), Color("e2bf92"), 0.18)
-	if destroyed:
-		model.block(Vector3(0.032, 0.040, 0.067), Vector3(0.22, 0.13, 0.14), Color("cfaa80"), 0.22, 0.75)
-		model.block(Vector3(-0.160, 0.082, 0.151), Vector3(0.068, 0.050, 0.071), Color("a87955"), 0.16)
-		model.block(Vector3(0.155, 0.046, 0.183), Vector3(0.060, 0.064, 0.055), Color("d9ac77"), 0.18)
-		model.block(Vector3(-0.054, 0.126, 0.225), Vector3(0.062, 0.047, 0.050), Color("e0bd90"), 0.18)
-		model.block(Vector3(0.028, -0.043, 0.214), Vector3(0.051, 0.038, 0.054), Color("ab815c"), 0.15)
-	return model.mesh()
+	return OfficeSkin.filing_debris(destroyed)
 
 
 func spark_impact_model(core: Color, edge: Color, width: float, length: float, angle: float) -> ArrayMesh:
@@ -1057,8 +961,18 @@ func tower_shot(id: String, from: Vector3, to: Vector3, tick: int) -> void:
 			turret.look_at(to, Vector3.BACK if absf(direction.y) > 0.94 else Vector3.UP)
 	if muzzle_flash(from, to, tick):
 		effects.back()["tower_shot"] = true
-	if tracer(from, to, Color(1.0, 0.67, 0.22), tick, 9):
+	var tower: Dictionary = structures.by_id.get(id, {})
+	var is_printer: bool = tower.get("form", "") == "form.basic"
+	var tint := Color("#f6e6a5") if is_printer else Color(1.0, 0.67, 0.22)
+	if tracer(from, to, tint, tick, 9, 0.018 if is_printer else 0.026):
 		effects.back()["tower_shot"] = true
+		if is_printer and effects.size() < MAX_FX:
+			var span := visible_span(from, to)
+			var paper := take_effect(paper_pellet, Color.WHITE, true)
+			var heading := (span[1] - span[0]).normalized()
+			var up := Vector3.BACK if absf(heading.y) > 0.94 else Vector3.UP
+			paper.transform = Transform3D(Basis.looking_at(heading, up), span[1])
+			effects.append({"node": paper, "origin": span[1], "until": tick + 9, "tower_shot": true})
 
 
 func muzzle_flash(from: Vector3, to: Vector3, tick: int, size := 1.0, duration := 6) -> bool:

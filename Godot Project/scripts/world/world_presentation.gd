@@ -1,7 +1,11 @@
 extends Node3D
+
+const OfficeText := preload("res://scripts/ui/office_text.gd")
 ## Static support chunks and small dirty chunks for movable excavation geometry.
 const Layout = preload("res://scripts/world/world_layout.gd")
 const Art = preload("res://scripts/core/art.gd")
+const OfficeTerrainView = preload("res://scripts/world/office_terrain_view.gd")
+const OfficeVeil = preload("res://scripts/world/office_veil.gd")
 const TERRAIN_SHADER = preload("res://scripts/world/terrain.gdshader")
 const SUPPORT_CHUNK := 16
 const EXCAVATION_CHUNK := 8
@@ -84,6 +88,8 @@ var _actual_damage := PackedByteArray()
 var _material := ShaderMaterial.new()
 var _fog_texture: ImageTexture
 var _damage_texture: ImageTexture
+var _office_view: OfficeTerrainView
+var _occlusion: OfficeVeil
 var _soil_chunks: Dictionary = {}
 var _actual_meshes: Dictionary = {}
 var _differing_chunks: Dictionary = {}
@@ -156,6 +162,13 @@ func setup(layout: Layout, terrain: PackedByteArray, hp: PackedFloat64Array, exp
 	_place_landmarks()
 	update_fog(explored, visible_now)
 	_flush_textures()
+	if ProjectSettings.get_setting("estd/presentation/office", false):
+		_material.set_shader_parameter("office_finish", true)
+		_office_view = OfficeTerrainView.new()
+		_office_view.name = "OfficeFloorFixtures"
+		_occlusion = OfficeVeil.new()
+		add_child(_office_view)
+		_office_view.setup(_layout, _material)
 
 
 func _soil_damage(id: int, hp: float) -> int:
@@ -263,11 +276,17 @@ func update_visible_cells(previous:PackedInt32Array,current:PackedInt32Array,exp
 func _set_view_cell(id: int, visibility: int) -> void:
 	var pixel := id * 4
 	_view_pixels[pixel] = visibility
+	if visibility != 255:
+		_view_pixels[pixel + 3] = 0
 	# Red is fog, green encodes the support plane, and blue admits currently visible ground.
 	_view_pixels[pixel + 2] = 255 if visibility == 255 and _kind[id] == Layout.Terrain.GROUND else 0
+	if _office_view != null:
+		_office_view.invalidate()
 
 
 func update_foreground_view(camera: Camera3D, player_position: Vector3, delta: float) -> void:
+	if _office_view != null:
+		_office_view.sync_window(camera, player_position, _memory_kind, _view_pixels)
 	if camera.projection != Camera3D.PROJECTION_ORTHOGONAL:
 		if _relief_focus.is_finite():
 			_relief_focus = Vector3.INF
@@ -280,6 +299,20 @@ func update_foreground_view(camera: Camera3D, player_position: Vector3, delta: f
 			return
 	_relief_focus = focus
 	_material.set_shader_parameter("relief_focus", Vector4(focus.x, focus.y, focus.z, 1.0))
+
+
+func update_office_occlusion(camera: Camera3D, actor_position: Vector3, enemies: PackedVector3Array, delta: float) -> void:
+	if _occlusion == null:
+		return
+	var markers := PackedVector3Array()
+	for node: Node3D in _marker_nodes.values():
+		if node.visible:
+			markers.append(node.position + Vector3.UP * 0.24)
+	var changed := _occlusion.update(camera, actor_position, enemies, markers,
+		_layout, _memory_kind, _view_pixels, delta)
+	for id: int in changed:
+		_view_pixels[id * 4 + 3] = changed[id]
+		_fog_dirty = true
 
 
 func pick_relieved_floor(hit: Vector3, ray_dir: Vector3) -> Vector3:
@@ -540,11 +573,11 @@ func _place_landmarks() -> void:
 		var marker := _make_marker(id, cell)
 		match site.kind:
 			"armory":
-				_cache(marker, Color("#de8b46"), Vector3(0.76, 0.42, 0.62), "武器库")
+				_cache(marker, Color("#de8b46"), Vector3(0.76, 0.42, 0.62), OfficeText.line("武器库"))
 			"vault":
-				_cache(marker, Color("#b285d8"), Vector3(0.78, 0.48, 0.64), "结构库")
+				_cache(marker, Color("#b285d8"), Vector3(0.78, 0.48, 0.64), OfficeText.line("结构库"))
 			"siege_boss":
-				_flag(marker, Color("#e27a61"), "休眠巨兽")
+				_flag(marker, Color("#e27a61"), OfficeText.line("休眠巨兽"))
 			"armory_parts":
 				_cache(marker, Color("#eeb66a"), Vector3(0.49, 0.24, 0.36))
 			"blueprint":
@@ -567,15 +600,15 @@ func _place_landmarks() -> void:
 	gantry.block(Vector3(0, 1.43, 0.16), Vector3(0.83, 0.14, 0.033), Art.INK, 0.10)
 	gantry.tube(Vector3(0.69, 1.47, 0), Vector3(0.69, 1.79, 0), 0.019, Art.CREAM)
 	Art.mesh_model(station, gantry.mesh())
-	_label(station, "北站", 1.77)
+	_label(station, OfficeText.line("北站"), 1.77)
 
 	for route in ["narrow", "ore", "highland"]:
 		var at := _route_start(route)
 		var route_marker := _make_marker("route." + route, at)
 		match route:
-			"narrow": _flag(route_marker, Color("#c9c59d"), "狭口", true)
-			"ore": _flag(route_marker, Color("#dcb56a"), "富矿", true)
-			"highland": _flag(route_marker, Color("#80b4c8"), "高地", true)
+			"narrow": _route_sign(route_marker, Color("#bbbe9c"), OfficeText.line("后勤走廊"))
+			"ore": _route_sign(route_marker, Color("#debc84"), OfficeText.line("档案走廊"))
+			"highland": _route_sign(route_marker, Color("#84c1c5"), OfficeText.line("管理层走廊"))
 
 
 func _route_start(route: String) -> Vector2i:
@@ -607,14 +640,25 @@ func _cache(host: Node3D, color: Color, size: Vector3, tag: String = "") -> void
 		_label(host, tag, size.y + 0.41)
 
 
-func _flag(host: Node3D, color: Color, tag: String, route_sign := false) -> void:
+func _flag(host: Node3D, color: Color, tag: String) -> void:
 	var sign := Art.Geometry.new()
-	var offset := Vector3(-0.36, 0, 0.09) if route_sign else Vector3.ZERO
-	sign.block(Vector3(-0.05, 0.06, 0) + offset, Vector3(0.17, 0.12, 0.17), Art.INK, 0.15)
-	sign.block(Vector3(-0.05, 0.24, 0) + offset, Vector3(0.032, 0.43, 0.033), Art.STEEL)
-	sign.block(Vector3(0, 0.43, 0) + offset, Vector3(0.20, 0.13, 0.059), color, 0.12, 0.87)
+	sign.block(Vector3(-0.05, 0.06, 0), Vector3(0.17, 0.12, 0.17), Art.INK, 0.15)
+	sign.block(Vector3(-0.05, 0.24, 0), Vector3(0.032, 0.43, 0.033), Art.STEEL)
+	sign.block(Vector3(0, 0.43, 0), Vector3(0.20, 0.13, 0.059), color, 0.12, 0.87)
 	Art.mesh_model(host, sign.mesh())
-	_label(host, tag, 0.61 if route_sign else 0.72, offset)
+	_label(host, tag, 0.72)
+
+
+func _route_sign(host: Node3D, color: Color, tag: String) -> void:
+	var sign := Art.Geometry.new()
+	var offset := Vector3(-0.28, 0.0, 0.10)
+	sign.block(offset + Vector3(0.0, 0.045, 0.0), Vector3(0.36, 0.09, 0.30), Art.INK, 0.10)
+	sign.block(offset + Vector3(0.0, 0.13, 0.0), Vector3(0.067, 0.18, 0.08), Art.STEEL)
+	sign.block(offset + Vector3(0.0, 0.23, 0.0), Vector3(0.34, 0.045, 0.22), color.darkened(0.58), 0.08)
+	sign.block(offset + Vector3(0.0, 0.254, -0.06), Vector3(0.28, 0.017, 0.028), color)
+	sign.block(offset + Vector3(-0.044, 0.256, 0.026), Vector3(0.175, 0.016, 0.019), Art.CREAM)
+	Art.mesh_model(host, sign.mesh())
+	_label(host, tag, 0.47, offset)
 
 
 func _label(host: Node3D, tag: String, elevation: float, offset := Vector3.ZERO) -> void:

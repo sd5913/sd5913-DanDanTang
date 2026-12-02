@@ -58,7 +58,7 @@ func _run() -> void:
 	_mouse_button(minimap, false)
 	await process_frame
 	_check(host.actions.is_empty() and host.run.items[host.wall_id].location == "bag"
-		and panel._notice.text == "未放置，物品保留在原位",
+		and panel._notice.text == String(tr("未放置，物品保留在原位")),
 		"physical release on a HUD surface refuses transfer and reports that ownership is unchanged")
 	_mouse_button(centre, true)
 	_mouse_motion(centre + Vector2(27, 1), MOUSE_BUTTON_MASK_LEFT)
@@ -71,11 +71,11 @@ func _run() -> void:
 		"drag release uses the physical card and projected viewport position: %s" % str(host.actions))
 	panel.show_panel("research")
 	await process_frame
-	_check(is_instance_valid(_find_button(panel, "研究 · 50 金")), "research tab shows the actual first price")
+	_check(is_instance_valid(_find_button(panel, String(tr("研究 · %d 金")) % 50)), "research tab shows the actual first price")
 	var research_row: Dictionary = panel._research_rows.tower
 	_check(not research_row.options.visible and host.run.research.pools.tower.pending.is_empty(),
 		"an unpaid pool has no candidate controls on screen")
-	_click(_find_button(panel, "研究 · 50 金").get_global_rect().get_center())
+	_click(_find_button(panel, String(tr("研究 · %d 金")) % 50).get_global_rect().get_center())
 	await process_frame
 	_check(host.run.gold == 70 and not host.run.research.pools.tower.pending.is_empty(), "research purchase uses normal panel action")
 	var pending: Array = host.run.research.pools.tower.pending.duplicate(true)
@@ -129,7 +129,7 @@ func _run() -> void:
 		host.run.stats[stat] = Panels.Content.FORMS[form].requirements[stat]
 	panel.refresh()
 	await process_frame
-	_check(not form_button.disabled and panel._workshop_progress[form].text.begins_with("蓝图 4/4"),
+	_check(not form_button.disabled and panel._workshop_progress[form].text.begins_with(String(tr("蓝图 %d/%d")) % [4, 4]),
 		"archived knowledge and current research update the original recipe and progress text")
 	host.phase = "SHELTER"
 	host.run.phase = "SHELTER"
@@ -157,7 +157,7 @@ func _find_token(node: Node, item_id: String) -> Control:
 
 
 func _find_button(node: Node, caption: String) -> Button:
-	if node is Button and node.text == caption:
+	if node is Button and node.text == String(tr(caption)):
 		return node
 	for child: Node in node.get_children():
 		var found := _find_button(child, caption)
@@ -167,7 +167,7 @@ func _find_button(node: Node, caption: String) -> Button:
 
 
 func _contains_label(node: Node, words: String) -> bool:
-	if node is Label and node.is_visible_in_tree() and words in node.text:
+	if node is Label and node.is_visible_in_tree() and String(tr(words)) in node.text:
 		return true
 	for child: Node in node.get_children():
 		if _contains_label(child, words):

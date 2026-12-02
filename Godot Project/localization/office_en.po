@@ -1,0 +1,2452 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: Slack Off: Office Siege\n"
+"Language: en\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "  Lv.%d → %d"
+msgstr "  Lv. %d → %d"
+
+msgid "  ·  下批驻军 %d/%d"
+msgstr "  ·  Next Wave %d/%d"
+
+msgid "  ·  剩余 %d 秒"
+msgstr "  ·  %d s left"
+
+msgid "  ·  天魔 %d 秒后预警"
+msgstr " · Corporate Audit Team warning in %d s"
+
+msgid "  ·  天魔降临预警"
+msgstr " · Corporate Audit Team incoming"
+
+msgid "  ·  耐久 %.1f / %.1f"
+msgstr "  ·  Durability %.1f / %.1f"
+
+msgid " · 交付物资"
+msgstr " · Deliver Supplies"
+
+msgid " · 可重试或导出恢复档"
+msgstr " · Retry or export a recovery copy"
+
+msgid " · 同批单买 %d 金"
+msgstr " · Buy separately for %d Budget"
+
+msgid " · 在基地旁领取"
+msgstr " · Collect at Outpost"
+
+msgid " · 已研究无限备弹"
+msgstr " · Unlimited reserve ammo unlocked"
+
+msgid " · 拾取获得试用冲锋枪"
+msgstr " · Pick up to get a trial SMG"
+
+msgid " · 拾取补充 %d 发试用弹"
+msgstr " · Pick up to add %d trial rounds"
+
+msgid " · 旧战局请在网页端恢复"
+msgstr " · Recover the old run in the web build"
+
+msgid " · 此来源试用已领"
+msgstr " · Trial reward already claimed from this source"
+
+msgid " · 研究等级未达标"
+msgstr " · Equipment Research level too low"
+
+msgid " · 腾出副武器位可试用"
+msgstr " · Free the secondary weapon slot for a trial"
+
+msgid " 移动。"
+msgstr " to move."
+
+msgid "%.1f 格"
+msgstr "%.1f tiles"
+
+msgid "%d 分 %02d 秒"
+msgstr "%d:%02d"
+
+msgid "%s\n\n仓库 %d 件 · 暂存 %d 件。\n导入会切换当前档案，当前档案可从恢复副本取回。"
+msgstr "%s\n\nStored %d · Staged %d.\nImport switches profiles. You can restore the current one from its recovery copy."
+
+msgid "%s   生命 %s/%s   冷却剩余 %.2f 秒   %s"
+msgstr "%s · HP %s/%s · Cooldown %.2f s · %s"
+
+msgid "%s   生命 %s/%s   有效高地层 %s   %s"
+msgstr "%s · HP %s/%s · Elevated armor %s · %s"
+
+msgid "%s  %d 金"
+msgstr "%s · %d Budget"
+
+msgid "%s  ·  靠近后按 E 拾取"
+msgstr "%s · Approach and press E to pick up"
+
+msgid "%s · %d×%d 格%s"
+msgstr "%s · %d×%d slots%s"
+
+msgid "%s · %s\n当局科技  %s"
+msgstr "%s · %s\nRun Research  %s"
+
+msgid "%s · %s → %s 秒"
+msgstr "%s · %s → %s s"
+
+msgid "%s · %s已生效"
+msgstr "%s · %s active"
+
+msgid "%s · 基础塔 %s → %s %s"
+msgstr "%s · Basic Tower %s → %s %s"
+
+msgid "%s · 尚未生效 · %s"
+msgstr "%s · Inactive · %s"
+
+msgid "%s · 靠近后按 %s 拾取"
+msgstr "%s · Get close and press %s to pick up"
+
+msgid "%s 塔 · %s 墙 · %s 基地。墙与回收须在可见近邻格。"
+msgstr "%s Tower · %s Wall · %s Slacking Outpost. Build walls or salvage on nearby visible tiles."
+
+msgid "%s 移动  ·  %s 使用终端"
+msgstr "%s Move  ·  %s Use Terminal"
+
+msgid "%s%s%s%s 移动 · %s持续开火。不同土层的耐久与预计发数显示在准星下。"
+msgstr "Move with %s%s%s%s. Hold %s to fire. The crosshair shows furniture HP and shots left."
+
+msgid "%s%s%s%s 移动，%s打碎松土。"
+msgstr "Move with %s%s%s%s. Break ordinary furniture with %s."
+
+msgid "%s已交付到地面 · 靠近按 %s 拾取"
+msgstr "%s delivered · Get close and press %s to pick up"
+
+msgid "%s研究还差 %d 级"
+msgstr "%s needs %d more levels"
+
+msgid "%s确认建造 · %s · %d 金"
+msgstr "%s to build · %s · %d Budget"
+
+msgid "%s／%s 切换武器，%s 装填冲锋枪。围墙挡近身敌人，友军塔仍可隔墙射击。"
+msgstr "%s/%s switches weapons. %s reloads the SMG. Walls stop melee enemies. Friendly towers can fire over them."
+
+msgid "*.json ; ESTD 档案"
+msgstr "*.json ; ESTD Archives"
+
+msgid "JSON 档案损坏，原文件已保留。"
+msgstr "JSON save is damaged. Original retained."
+
+msgid "Noto Sans SC 字体许可"
+msgstr "Noto Sans SC Font License"
+
+msgid "Slack Off: Office Siege"
+msgstr "Slack Off: Office Siege"
+
+msgid " 移动。\n"
+msgstr " to move.\n"
+
+msgid "↑ 北"
+msgstr "↑ N"
+
+msgid "∞ · 无需换弹"
+msgstr "∞ · No Reload"
+
+msgid "、"
+msgstr ", "
+
+msgid "不可用的操作。"
+msgstr "Action unavailable."
+
+msgid "与三个同元素模块拼接"
+msgstr "Link with three modules of the same element"
+
+msgid "东"
+msgstr "E"
+
+msgid "两个存档副本均无法校验，原文件已保留。"
+msgstr "Neither save copy passed verification. Original files were kept."
+
+msgid "两个存档副本的提交序号冲突，请保留原件用于恢复。"
+msgstr "The save copies have conflicting revisions. Keep the originals for recovery."
+
+msgid "个人"
+msgstr "Personal"
+
+msgid "中型"
+msgstr "Team Lead"
+
+msgid "中止航班"
+msgstr "Abort Flight"
+
+msgid "主动结束远征"
+msgstr "Run ended voluntarily"
+
+msgid "主武器保持装备。"
+msgstr "Keep your primary weapon equipped."
+
+msgid "交战"
+msgstr "Engaged"
+
+msgid "从摸鱼据点打开设备研究。已付费的候选会保留。"
+msgstr "Open Equipment Research at the Slacking Outpost. Paid choices stay available."
+
+msgid "从目标有限提取金币"
+msgstr "Extracts a limited amount of Budget from targets"
+
+msgid "从近处可拆家具开始。准星显示还需几发。"
+msgstr "Start with nearby breakable furniture. The crosshair shows shots left."
+
+msgid "仓库"
+msgstr "Storage"
+
+msgid "仓库 %d 件 · 暂存 %d 件 · 遗留 %d 件"
+msgstr "Stored %d · Staged %d · Left %d"
+
+msgid "仓库没有合适的空位。"
+msgstr "No suitable slots in storage."
+
+msgid "仓库没有需要整修的设施。"
+msgstr "No stored structures need repair."
+
+msgid "仓库空间不足 · %d 件待整理"
+msgstr "Storage full · %d items to sort"
+
+msgid "休整"
+msgstr "Resting"
+
+msgid "休眠巨兽"
+msgstr "Department Director on Standby"
+
+msgid "传承 "
+msgstr "Legacy "
+
+msgid "传承写入失败，可重试"
+msgstr "Could not save legacy progress. Try again."
+
+msgid "伤害"
+msgstr "damage"
+
+msgid "位置不在当前视野内"
+msgstr "Site is out of sight"
+
+msgid "侦察与恐慌 · 持续 10 秒 / 冷却 30 秒"
+msgstr "Scouting and panic · 10s duration / 30s cooldown"
+
+msgid "保存失败，仍停留在原处"
+msgstr "Save failed. You are still in the same location."
+
+msgid "保存失败，请重试。"
+msgstr "Save failed. Try again."
+
+msgid "保存并返回准备页"
+msgstr "Save & Return"
+
+msgid "信号"
+msgstr "Signal"
+
+msgid "信号弹"
+msgstr "Signal Flare"
+
+msgid "信号弹已不可用"
+msgstr "Signal flare is no longer available"
+
+msgid "信号弹已备好 · 前往标记核心，距此 %d 格"
+msgstr "Take the flare to the marked Clock Out zone, %d tiles away."
+
+msgid "信号弹已备好 · 在核心按 %s 点火"
+msgstr "Press %s at the center of the Clock Out zone to light the signal flare."
+
+msgid "修墙卡"
+msgstr "Barricade Repair Card"
+
+msgid "修复 %s 生命"
+msgstr "Restore %s HP"
+
+msgid "修理卡只用于可见的受损墙"
+msgstr "Repair cards require a visible, damaged barricade"
+
+msgid "催工攻势"
+msgstr "Overtime Wave"
+
+msgid "元素"
+msgstr "Element Modules"
+
+msgid "元素    "
+msgstr "Element    "
+
+msgid "元素碎片"
+msgstr " Element Shard"
+
+msgid "元素补购"
+msgstr "Buy Element Modules"
+
+msgid "元素识读 %d/%d"
+msgstr "Element Knowledge %d/%d"
+
+msgid "先从基地制造并拾取%s信号弹，再到标记的核心。"
+msgstr "Craft and collect a %ssignal flare at the Slacking Outpost. Bring it to the marked Clock Out zone."
+
+msgid "先到基地呼叫，或等待本次航班"
+msgstr "Call from a Slacking Outpost or wait for the current helicopter"
+
+msgid "先拆下元素模块"
+msgstr "Remove the element modules first"
+
+msgid "先探索，再选择投掷点"
+msgstr "Explore before choosing a throw target"
+
+msgid "先移走依赖这格的物品或扩容格。"
+msgstr "Move any items or expansion slots that depend on this slot first."
+
+msgid "入库"
+msgstr "Store"
+
+msgid "关闭面板"
+msgstr "Close Panel"
+
+msgid "再赚 %d 金就能建基地。靠塔防守，继续采矿。"
+msgstr "Earn %d more Budget for a Slacking Outpost. Use your tower for cover while salvaging."
+
+msgid "再赚 %d 金就能建塔。继续开采近处松土。"
+msgstr "Earn %d more Budget for a tower. Break nearby furniture."
+
+msgid "写入失败，仓库操作已撤回"
+msgstr "Save failed. Storage changes were reverted."
+
+msgid "冲锋枪"
+msgstr "SMG"
+
+msgid "冲锋枪备弹"
+msgstr "SMG Reserve Ammo"
+
+msgid "冲锋枪备弹 +%d。"
+msgstr "SMG reserve ammo +%d."
+
+msgid "冲锋枪无限备弹已研究。"
+msgstr "Unlimited SMG reserve ammo is unlocked."
+
+msgid "冲锋枪无限备弹已研究。仍需装填。"
+msgstr "Unlimited SMG reserve ammo unlocked. Reloading is still required."
+
+msgid "冲锋枪组件 I"
+msgstr "SMG Part I"
+
+msgid "冲锋枪组件 II"
+msgstr "SMG Part II"
+
+msgid "冲锋枪组件 III"
+msgstr "SMG Part III"
+
+msgid "冷却中"
+msgstr "On cooldown"
+
+msgid "准备前往下一阶 · 新发现随身保留，本次未归档"
+msgstr "Entering the next floor · New discoveries stay with you until archived"
+
+msgid "准备基地"
+msgstr "Fund a Slacking Outpost"
+
+msgid "减少屏幕震动"
+msgstr "Reduce Screen Shake"
+
+msgid "减少闪烁"
+msgstr "Reduce Flashes"
+
+msgid "出击"
+msgstr "Deploy"
+
+msgid "出击   →"
+msgstr "Deploy →"
+
+msgid "出击后可改造"
+msgstr "Refits available after deployment"
+
+msgid "出击后可补购"
+msgstr "Purchases available after deployment"
+
+msgid "出击后，靠近完好的基地使用研究。"
+msgstr "Deploy and approach an intact Slacking Outpost to use Equipment Research."
+
+msgid "出征"
+msgstr "Marching"
+
+msgid "击倒"
+msgstr " "
+
+msgid "击杀收益"
+msgstr "Kill Income"
+
+msgid "到完好的基地旁使用电台"
+msgstr "Use the radio near an intact Slacking Outpost"
+
+msgid "到有空位的完好基地领取"
+msgstr "Collect at an intact Outpost with room"
+
+msgid "到落点核心使用信号弹"
+msgstr "Use a signal flare at the center of the landing zone"
+
+msgid "到落点登机"
+msgstr "Board at the Landing Zone"
+
+msgid "制造"
+msgstr "Crafting"
+
+msgid "制造 · %d 金"
+msgstr "Craft · %d Budget"
+
+msgid "前往核心并长按 %s · 窗口剩 %d 秒"
+msgstr "Go to the center of the Clock Out zone and hold %s to board. %d s left."
+
+msgid "前线地图、战斗或撤离记录不完整或版本不兼容，原件已保留。"
+msgstr "Floor, combat or Clock Out records are incomplete or incompatible. Original retained."
+
+msgid "前线地图身份与存档不匹配。"
+msgstr "Floor identity does not match the save."
+
+msgid "前线存档"
+msgstr "Field Checkpoint"
+
+msgid "前线检查点已保存"
+msgstr "Office checkpoint saved"
+
+msgid "前线检查点已保存 · 可继续远征"
+msgstr "Office checkpoint saved · You can continue this run"
+
+msgid "副武器位空"
+msgstr "Secondary Slot Empty"
+
+msgid "副武器位空0123456789 /"
+msgstr "Secondary Slot Empty0123456789 /"
+
+msgid "副武器已放进背包。"
+msgstr "Secondary weapon moved to your backpack."
+
+msgid "加特林塔"
+msgstr "High-Speed Copier"
+
+msgid "北"
+msgstr "N"
+
+msgid "北站"
+msgstr "North Station"
+
+msgid "北站 · 按 %s 继续深入，本次不归档"
+msgstr "North Station · Press %s to advance. Discoveries stay unarchived."
+
+msgid "北站关闭 · 先摧毁本图敌营"
+msgstr "North Station closed · Destroy Management HQ on this floor first"
+
+msgid "北站尚未开放 · 请先摧毁本图敌营"
+msgstr "North Station locked · Destroy Management HQ on this floor first"
+
+msgid "北站已到尽头 · 乘直升机带回发现，完成远征"
+msgstr "North Station ends here. Clock Out to bring back your discoveries."
+
+msgid "北站已开放"
+msgstr "North Station Open"
+
+msgid "北站转场记录缺少有效的毁营和晋阶状态。"
+msgstr "North exit transition is missing a valid HQ shutdown or tier advance."
+
+msgid "南"
+msgstr "S"
+
+msgid "卡"
+msgstr " Card"
+
+msgid "卸下"
+msgstr "Unequip"
+
+msgid "原入口受阻 · 天魔将在五秒后由 %d, %d 进入"
+msgstr "Entrance blocked · Corporate Audit Team enters at %d, %d in 5 seconds"
+
+msgid "发现前线存档。继续后将从上次保存的位置行动。"
+msgstr "Office checkpoint found. Continue from your last saved position."
+
+msgid "取入背包"
+msgstr "Take to Backpack"
+
+msgid "取出"
+msgstr "Take"
+
+msgid "受伤"
+msgstr "Took damage"
+
+msgid "可归档增量"
+msgstr "New Knowledge to Archive"
+
+msgid "可投射侦察照明"
+msgstr "Recon flare ready"
+
+msgid "可挖 · %s 阶土层   耐久 %s   单发 %s   预计 %d 发    ·   左键开采  /  T 建塔"
+msgstr "Breakable · Grade %s furniture · HP %s · Damage per shot %s · Est. %d shots · LMB Break / T Build Tower"
+
+msgid "可接入塔的实体模块"
+msgstr "Placeable Tower Module"
+
+msgid "可登机"
+msgstr "Board Now"
+
+msgid "可见地面"
+msgstr "Visible Floor"
+
+msgid "可部署实物"
+msgstr "Deployable Items"
+
+msgid "右键"
+msgstr "RMB"
+
+msgid "同一平台附近没有可连接的塔或模块组已满"
+msgstr "No compatible tower on this level, or its module group is full"
+
+msgid "同一网页回执出现不同的收获记录，原件已保留。"
+msgstr "One web receipt has conflicting recovery records. Original retained."
+
+msgid "同种子再出击"
+msgstr "Retry Same Seed"
+
+msgid "后勤走廊"
+msgstr "Service Hall"
+
+msgid "周围减速场"
+msgstr "Slow Field"
+
+msgid "周围灼烧场"
+msgstr "Burn Field"
+
+msgid "命中后范围伤害"
+msgstr "Area Damage on Hit"
+
+msgid "命中施加减速"
+msgstr "Slow on Hit"
+
+msgid "命中施加灼烧"
+msgstr "Burn on Hit"
+
+msgid "回到最近一次保存的前线"
+msgstr "Resume the last field checkpoint"
+
+msgid "回收"
+msgstr "Furniture Salvage"
+
+msgid "回收目标必须在可接近的可见八邻格"
+msgstr "Salvage needs a visible, reachable adjacent target"
+
+msgid "回收附近设施"
+msgstr "Salvage Nearby Structures"
+
+msgid "围墙"
+msgstr "Barricade"
+
+msgid "围墙受击"
+msgstr "Barricade under attack"
+
+msgid "围墙必须建在可接近的八邻格"
+msgstr "Place barricades on a reachable adjacent tile"
+
+msgid "围墙最大耐久 +10，保留已受损伤"
+msgstr "Barricade max durability +10. Retains existing damage."
+
+msgid "围墙正在回收"
+msgstr "Barricade is being salvaged"
+
+msgid "围墙真实生命已满"
+msgstr "Barricade is at full health"
+
+msgid "围墙突破"
+msgstr "Barricade breached"
+
+msgid "围墙耐久"
+msgstr "Barricade Durability"
+
+msgid "图"
+msgstr " BP"
+
+msgid "土"
+msgstr "Earth"
+
+msgid "土台"
+msgstr "Platform"
+
+msgid "土模块"
+msgstr "Earth Module"
+
+msgid "在合法塔旁用同类模块正交相接。实际生效的组合会在塔面板显示。"
+msgstr "Connect matching modules edge to edge beside a compatible tower. The tower panel shows active combinations."
+
+msgid "在呼叫后的着陆核心使用"
+msgstr "Use in the landing zone center after calling for pickup"
+
+msgid "在场景中选择落点 · 右键取消"
+msgstr "Choose a spot · Right-click to cancel"
+
+msgid "在建造中选择回收，然后拾取原设施。已有损伤会保留。"
+msgstr "Choose Salvage in the build menu, then collect the structure. It keeps any existing damage."
+
+msgid "在役 %d"
+msgstr "Active %d"
+
+msgid "地图存档与当前生成器不兼容。请从档案页检查备份。"
+msgstr "This map save is incompatible with the current generator. Check your backups in Archives."
+
+msgid "地形种子"
+msgstr "Map Seed"
+
+msgid "地形种子 %d   ·   第 %d 阶"
+msgstr "Map seed %d · Floor %d"
+
+msgid "地貌    %s · %s · 当前高地护甲 %s"
+msgstr "Floor    %s · %s · Platform armor %s"
+
+msgid "地面箱"
+msgstr "Floor Crate"
+
+msgid "地面箱为空"
+msgstr "Crate Empty"
+
+msgid "地面箱只能存放一件单格非容器物品。"
+msgstr "A floor crate holds one single-slot item and excludes containers."
+
+msgid "坚守 120 秒 · 离开防区最多 10 秒"
+msgstr "Hold for 120 seconds · Stay outside the zone for no more than 10 seconds at a time"
+
+msgid "基地"
+msgstr "Slacking Outpost"
+
+msgid "基地停产"
+msgstr "Slacking Outpost offline"
+
+msgid "基地制造"
+msgstr "Outpost Crafting"
+
+msgid "基地卡"
+msgstr "Slacking Outpost Card"
+
+msgid "基地受击"
+msgstr "Slacking Outpost under attack"
+
+msgid "基地开始生产"
+msgstr "Outpost Income"
+
+msgid "基地服务"
+msgstr "Slacking Outpost Services"
+
+msgid "基地生产"
+msgstr "Outpost Production"
+
+msgid "基地生产已入账"
+msgstr "Slacking Outpost income credited"
+
+msgid "基地附近没有可达交付点，请腾出空地"
+msgstr "No reachable delivery spot near the Slacking Outpost. Clear some floor."
+
+msgid "基础"
+msgstr "Base"
+
+msgid "基础塔"
+msgstr "Printer Tower"
+
+msgid "塔卡"
+msgstr "Tower Card"
+
+msgid "塔型"
+msgstr "Tower Form"
+
+msgid "塔型改造"
+msgstr "Tower Refits"
+
+msgid "塔射程"
+msgstr "Tower Range"
+
+msgid "塔攻击"
+msgstr "Tower Damage"
+
+msgid "塔攻速"
+msgstr "Tower Fire Rate"
+
+msgid "墙卡"
+msgstr "Barricade Card"
+
+msgid "处置"
+msgstr "Discard"
+
+msgid "处置 %s 后将无法取回。确定处置？"
+msgstr "Discard %s permanently?"
+
+msgid "天魔"
+msgstr "Corporate Audit Team"
+
+msgid "天魔已落地 · 它也会攻击营地部队"
+msgstr "Corporate Audit Team arrived · It also attacks Management HQ troops"
+
+msgid "天魔已降临"
+msgstr "Corporate Audit Team Arrived"
+
+msgid "天魔正在降临 · 留意外围预警"
+msgstr "Corporate Audit Team incoming · Watch the perimeter"
+
+msgid "天魔预警"
+msgstr "Corporate Audit Team Incoming"
+
+msgid "字体许可"
+msgstr "Font License"
+
+msgid "字体许可文件尚未加载。"
+msgstr "Font license file unavailable."
+
+msgid "存仓"
+msgstr "Store"
+
+msgid "存入所选物品"
+msgstr "Store Selected Item"
+
+msgid "存档临时校验失败，已保留最近一次存档。"
+msgstr "Temporary save failed verification. The last save was kept."
+
+msgid "存档写入中断。"
+msgstr "Save was interrupted."
+
+msgid "存档提交失败，已保留最近一次存档。"
+msgstr "Save commit failed. The last save was kept."
+
+msgid "存档数据损坏。"
+msgstr "Save data is damaged."
+
+msgid "存档校验失败。"
+msgstr "Save verification failed."
+
+msgid "存档缺少合法的转场来源。"
+msgstr "Save is missing a valid transition source."
+
+msgid "存档阶段与前线数据不一致。"
+msgstr "Save phase does not match the field data."
+
+msgid "守住基地，第一笔产出会自动入账。靠近后按 %s 可查看工坊。"
+msgstr "Keep the Slacking Outpost standing to earn Office Budget automatically. Approach and press %s for the workshop."
+
+msgid "守住撤离区"
+msgstr "Defend the Landing Zone"
+
+msgid "守点暂停 · 还可在 %d 秒内返回"
+msgstr "Hold paused. Return within %d s."
+
+msgid "安全屋档案已就绪"
+msgstr "Employee Hideout save ready"
+
+msgid "安全屋物品可存入仓库。"
+msgstr "Store items in the Employee Hideout."
+
+msgid "安全撤离 · 第 %d 阶 · 种子 %d\n带回 %d 件：%s。遗留 %d 件。%s"
+msgstr "Clock Out successful · Floor %d · Seed %d\nRecovered %d: %s. Left behind: %d.%s"
+
+msgid "完整原生档案已就绪。导入将切换档案，当前档案会保留恢复副本。"
+msgstr "Native save ready. Import will switch profiles and back up the current one."
+
+msgid "完整档案已导出。"
+msgstr "Full save exported."
+
+msgid "定点投掷 · 有限消耗"
+msgstr "Targeted throw · Limited supply"
+
+msgid "实体建筑卡 · 部署保留损伤"
+msgstr "Deployable card · Retains existing damage"
+
+msgid "实体扩容格 ×1"
+msgstr "1 physical Expansion Slot"
+
+msgid "实体研究需要基地附近有可达交付点。"
+msgstr "Physical research rewards need a reachable delivery spot near the Outpost."
+
+msgid "实战塔型   "
+msgstr "Tower types used: "
+
+msgid "家具回收"
+msgstr "Furniture Salvage"
+
+msgid "富矿"
+msgstr "Furniture Salvage"
+
+msgid "寻找蓝图"
+msgstr "Find Blueprints"
+
+msgid "导入 JSON"
+msgstr "Import JSON"
+
+msgid "导入网页收藏和已确认回执，进入安全屋准备新远征。"
+msgstr "Import web collection and confirmed receipts, then prepare in the Employee Hideout."
+
+msgid "导出失败，原档案仍保留。"
+msgstr "Export failed. The original save was kept."
+
+msgid "导出完整 JSON"
+msgstr "Export Full JSON"
+
+msgid "导出完整档案"
+msgstr "Export Full Archive"
+
+msgid "射击"
+msgstr "Fire"
+
+msgid "射界内没有剩余可提取价值"
+msgstr "Nothing left to extract in range"
+
+msgid "射程 / 格"
+msgstr "Range / tiles"
+
+msgid "尚未归档"
+msgstr "Unarchived"
+
+msgid "山岩 · 不可破坏"
+msgstr "Structure · Indestructible"
+
+msgid "工兵"
+msgstr "Facility Technician"
+
+msgid "左键"
+msgstr "LMB"
+
+msgid "已从最近有效的存档副本恢复。"
+msgstr "Recovered from the latest valid save copy."
+
+msgid "已付费研究记录损坏。"
+msgstr "Paid research records are damaged."
+
+msgid "已传承 %s I。"
+msgstr "Inherited %s I."
+
+msgid "已保存"
+msgstr "Saved"
+
+msgid "已保存。"
+msgstr "Saved."
+
+msgid "已保留原有传承。"
+msgstr "Kept your existing Legacy Perk."
+
+msgid "已制造 %s%s。"
+msgstr "Crafted %s%s."
+
+msgid "已取回 %s。"
+msgstr "Retrieved %s."
+
+msgid "已取消，物品保留在原位"
+msgstr "Canceled · Item stayed in place"
+
+msgid "已存进地面箱。"
+msgstr "Stored in the floor crate."
+
+msgid "已带回 %d 件物品。"
+msgstr "Brought back %d items."
+
+msgid "已带回 · 第 %d 阶"
+msgstr "Recovered · Tier %d"
+
+msgid "已归档"
+msgstr "Archived"
+
+msgid "已拾取 %s。"
+msgstr "Picked up %s."
+
+msgid "已探索，可尝试投掷 · 落点不可见"
+msgstr "Explored · Landing point out of sight"
+
+msgid "已接通 · 前往小地图金圈，使用信号弹"
+msgstr "Radio connected · Use a signal flare at the gold ring on the minimap"
+
+msgid "已支付 %d 金 · %d 个候选"
+msgstr "Paid %d Budget · %d choices"
+
+msgid "已支付 %d 金。请选择一项研究。"
+msgstr "Spent %d Budget. Choose a research upgrade."
+
+msgid "已收回扩容格。"
+msgstr "Expansion Slot reclaimed."
+
+msgid "已放下 %s。"
+msgstr "Dropped %s."
+
+msgid "已放置地面箱，可存放一件单格实物。"
+msgstr "Floor crate placed. It holds one single-slot item."
+
+msgid "已整修 %s。"
+msgstr "Repaired %s."
+
+msgid "已整理物品。"
+msgstr "Item moved."
+
+msgid "已更新物品归属。"
+msgstr "Item ownership updated."
+
+msgid "已有正在进行的远征"
+msgstr "A run is already in progress"
+
+msgid "已永久归档"
+msgstr "Permanently Archived"
+
+msgid "已治疗。"
+msgstr "Healed."
+
+msgid "已用 %d / %d 格"
+msgstr "Used %d / %d"
+
+msgid "已用 0123456789 / 格"
+msgstr "Used 0123456789 / Slots"
+
+msgid "已研究 · 无限备弹"
+msgstr "Unlocked · Unlimited Reserve Ammo"
+
+msgid "已经在回收"
+msgstr "Already being salvaged"
+
+msgid "已装备 %s。"
+msgstr "Equipped %s."
+
+msgid "已跳过新手引导"
+msgstr "Tutorial skipped"
+
+msgid "已返回安全屋。整理补给后可继续第 %d 阶。"
+msgstr "Back at the Employee Hideout. Resupply before continuing on Floor %d."
+
+msgid "已领取 %s。"
+msgstr "Claimed %s."
+
+msgid "已领取旧版冲锋枪，备弹无限。"
+msgstr "Claimed the legacy SMG with unlimited reserve ammo."
+
+msgid "布防"
+msgstr "Build Defenses"
+
+msgid "带回安全屋永久收藏"
+msgstr "Bring back to the Employee Hideout for permanent collection"
+
+msgid "带回安全屋研究"
+msgstr "Bring back to the Employee Hideout for research"
+
+msgid "帮助"
+msgstr "Help"
+
+msgid "平地"
+msgstr "Level"
+
+msgid "建立基地"
+msgstr "Build a Slacking Outpost"
+
+msgid "建立第一道防线"
+msgstr "Build Your First Defense"
+
+msgid "建造"
+msgstr "Build"
+
+msgid "建造 · 回收"
+msgstr "Furniture Salvage"
+
+msgid "建造 · 基地"
+msgstr "Build · Outpost"
+
+msgid "建造 · 塔"
+msgstr "Build · Tower"
+
+msgid "建造 · 墙"
+msgstr "Build · Wall"
+
+msgid "开路"
+msgstr "Clear a Route"
+
+msgid "开路收集，搭建防线，把发现带回安全屋。\n毁营后可在北站继续深入，也可用电台呼叫直升机及时撤离。"
+msgstr "Break furniture, build defenses, and bring supplies back to the Employee Hideout.\nDestroy Management HQ to advance through North Station, or radio for a helicopter to Clock Out."
+
+msgid "开路采矿"
+msgstr "Clear a Route"
+
+msgid "开辟路线"
+msgstr "Clear a Route"
+
+msgid "开采收益"
+msgstr "Furniture Salvage Income"
+
+msgid "开采金币已入账"
+msgstr "Furniture Salvage credited"
+
+msgid "当前冲锋枪已有无限备弹。"
+msgstr "This SMG already has unlimited reserve ammo."
+
+msgid "当前备弹无限"
+msgstr "Unlimited reserve ammo"
+
+msgid "当前档案编号已改变。"
+msgstr "Active profile ID changed."
+
+msgid "当前没有可拾取位置。"
+msgstr "No valid pickup position."
+
+msgid "当前版本不支持这项历史研究。"
+msgstr "This research from an earlier version is unavailable."
+
+msgid "当前版本无法使用此候选"
+msgstr "Unavailable in this version"
+
+msgid "当前远征的塔型研究等级不足"
+msgstr "Tower research level is too low for this run"
+
+msgid "当前远征的蓝图识读或研究不满足该塔型"
+msgstr "This tower needs more blueprint study or Equipment Research"
+
+msgid "形态相同或当前研究未达门槛"
+msgstr "Same tower form or research requirement unmet"
+
+msgid "待发撤离信号"
+msgstr "Awaiting Clock Out Signal"
+
+msgid "待导入档案与预览不一致。"
+msgstr "The selected save does not match the preview."
+
+msgid "待归档回执与此网页档案不一致。"
+msgstr "The pending receipt does not match this web save."
+
+msgid "待归档回执缺少有效的收获记录。"
+msgstr "The pending receipt lacks a valid recovery record."
+
+msgid "待整理 · %d 件"
+msgstr "To Sort · %d items"
+
+msgid "快速装填"
+msgstr "Fast Reload"
+
+msgid "总收入 %d 金   ·   总支出 %d 金"
+msgstr "Earned %d Budget · Spent %d Budget"
+
+msgid "总音量"
+msgstr "Master Volume"
+
+msgid "恢复 %s 点生命"
+msgstr "Restore %s HP"
+
+msgid "恢复围墙最大真实耐久的 50%"
+msgstr "Restores 50% of the barricade's actual max durability"
+
+msgid "恢复真实耐久 %.1f · 高地额度 %.1f"
+msgstr "Durability +%.1f · High-ground buffer +%.1f"
+
+msgid "战场仍在继续"
+msgstr "Field Still Active"
+
+msgid "战斗"
+msgstr "Combat"
+
+msgid "战斗收益已入账"
+msgstr "Combat proceeds credited"
+
+msgid "手枪"
+msgstr "Pistol"
+
+msgid "手枪   ∞ · 无需换弹"
+msgstr "Pistol   ∞ · No Reload"
+
+msgid "打印机塔 %s，防御桌 %s，摸鱼据点 %s。选身边可见格堵窄口或回收设施。"
+msgstr "Printer Tower %s, Barricade %s, Slacking Outpost %s. Use nearby visible tiles to block chokepoints or salvage structures."
+
+msgid "打开基地研究页，只有点确认购买才会扣金币。"
+msgstr "Open Equipment Research at the Slacking Outpost. Budget is spent when you confirm the purchase."
+
+msgid "打开背包"
+msgstr "Open Backpack"
+
+msgid "打开背包 · "
+msgstr "Open Backpack · "
+
+msgid "打开背包可整理箱内物品"
+msgstr "Open your backpack to manage the crate"
+
+msgid "打碎松土赚金币。准星下显示还需几发。"
+msgstr "Break furniture for Office Budget. The crosshair shows shots left."
+
+msgid "扩大可见范围"
+msgstr "Increases viewing range"
+
+msgid "扩大塔的锁定范围"
+msgstr "Increases tower targeting range"
+
+msgid "扩容"
+msgstr "Capacity"
+
+msgid "扩容一格或放地面箱"
+msgstr "Add one backpack slot or place a floor crate"
+
+msgid "扩容格"
+msgstr "Expansion Slot"
+
+msgid "扩容格必须紧邻背包，最多扩至 18 格。"
+msgstr "Attach the Expansion Slot next to your backpack. Max 18 slots."
+
+msgid "找不到指定的档案文件。"
+msgstr "Save file not found."
+
+msgid "把准星移到亮处。可建时轮廓为青色，无法建造时可读到原因。"
+msgstr "Aim in a visible area. Teal means you can build. Blocked sites show why."
+
+msgid "把准星移到可见格。预览会标出是否可建。"
+msgstr "Aim at a visible tile. The preview shows if you can build there."
+
+msgid "把同类模块接在兼容炮塔旁。观察连接预览与生效提示。"
+msgstr "Link matching modules beside a compatible tower. The preview shows connections and when they take effect."
+
+msgid "投掷落点必须已经探索"
+msgstr "Choose an explored landing spot"
+
+msgid "拖到世界中看预览。中途可取消，无法放置时物品会保留。"
+msgstr "Drag into the field to preview. Canceling or failing to place keeps the item."
+
+msgid "拖到可见合法塔上使用"
+msgstr "Drag onto an eligible visible tower"
+
+msgid "拖到相邻空格扩容。也可放在地面作一格储物箱。"
+msgstr "Drag to an empty adjacent slot to expand. Drop it on the floor for a one-slot crate."
+
+msgid "拾取补充 %d 发备弹"
+msgstr "Pick up to add %d reserve rounds"
+
+msgid "拾取附近物资"
+msgstr "Collect Nearby"
+
+msgid "按 %s 在可见空地建造，花费 %d 预算。靠近后按 %s 打开工坊。"
+msgstr "Press %s to build on visible floor (%d Budget). Approach and press %s for the workshop."
+
+msgid "按 %s 建塔。可见空地或土台，%d 金。"
+msgstr "Press %s to build on visible floor or furniture. Costs %d Budget."
+
+msgid "按 %s 打开背包，将改造卡拖到可见的普通塔。"
+msgstr "Press %s to open your backpack. Drag a refit card onto a visible Basic Tower."
+
+msgid "按 %s 打开背包，拖到可见合法目标。松手失败会保留原物，队伍和敌人继续行动。"
+msgstr "Press %s to open your backpack. Drag a card onto a valid visible target. Invalid drops keep the card. The fight continues."
+
+msgid "按 %s 整理背包，战场仍在继续。"
+msgstr "Press %s to manage your backpack. The fight continues."
+
+msgid "按 %s 花 %d 金建在可见空地。靠近后按 %s 使用基地。"
+msgstr "Press %s to spend %d Budget and build on visible floor. Approach and press %s to use the Slacking Outpost."
+
+msgid "按 %s 试摆近身围墙。己方塔可以隔墙开火。"
+msgstr "Press %s to preview a Barricade at a nearby chokepoint. Printer Towers can fire over it."
+
+msgid "按 %s 预览，在窄口旁点选可建位置。花费 %d 预算。"
+msgstr "Press %s to preview, then click a valid spot by a chokepoint. Costs %d Budget."
+
+msgid "捞钱塔"
+msgstr "Budget Shredder"
+
+msgid "提取收益已入账"
+msgstr "Extraction proceeds credited"
+
+msgid "提取效率"
+msgstr "Extraction Efficiency"
+
+msgid "提取：%d"
+msgstr "Extracted: %d"
+
+msgid "提高塔的攻击伤害"
+msgstr "Increases tower damage"
+
+msgid "提高捞钱塔的提取效率"
+msgstr "Increases Budget extraction efficiency"
+
+msgid "搜索"
+msgstr "Searching"
+
+msgid "携带 / 增量"
+msgstr "Carried / New"
+
+msgid "摧毁管理部门总部后可走北站。想带回图纸和物资，到摸鱼据点用电台，点信号弹、守点并登机。"
+msgstr "Destroy Management HQ to open North Station. To bank blueprints and supplies, radio from a Slacking Outpost, light a signal flare, defend the zone and board."
+
+msgid "撤离位置已标记"
+msgstr "Clock Out Zone Marked"
+
+msgid "撤离回执与当前远征不一致。"
+msgstr "The Clock Out receipt doesn't match this run."
+
+msgid "撤离回执和登机状态不一致。"
+msgstr "Clock Out receipt does not match boarding state."
+
+msgid "撤离回执缺少编号。"
+msgstr "The Clock Out receipt is missing its ID."
+
+msgid "撤离防守"
+msgstr "Clock Out · Hold"
+
+msgid "支付后，从本次候选中选择一项。"
+msgstr "Pay, then pick one of this round's options."
+
+msgid "支援兵"
+msgstr "Support Clerk"
+
+msgid "收回扩容格"
+msgstr "Remove Expansion Slot"
+
+msgid "收藏"
+msgstr "Collection"
+
+msgid "收藏或库存记录损坏。"
+msgstr "Collection or inventory records are damaged."
+
+msgid "收藏来源记录损坏。"
+msgstr "Collection provenance records are damaged."
+
+msgid "改造卡需要一座可用的塔"
+msgstr "Select an available tower for this conversion"
+
+msgid "改造现有炮塔"
+msgstr "Refit a Tower"
+
+msgid "攻城巨兽"
+msgstr "Department Director"
+
+msgid "攻城巨兽已经醒来"
+msgstr "Department Director is already awake"
+
+msgid "攻城巨兽苏醒，注意冲撞标记"
+msgstr "Department Director on site. Watch for the charge marker."
+
+msgid "攻城巨兽败退，奖励已掉落"
+msgstr "Department Director defeated. Rewards dropped."
+
+msgid "放下"
+msgstr "Drop"
+
+msgid "放弃本次远征"
+msgstr "Abandon Run"
+
+msgid "放置储物箱"
+msgstr "Place Supply Crate"
+
+msgid "敌方单位"
+msgstr "enemy unit"
+
+msgid "敌营   生命 %s / %s  ·  左键射击"
+msgstr "Management HQ · HP %s/%s · LMB Fire"
+
+msgid "敌营奖励已入账"
+msgstr "Management HQ reward credited"
+
+msgid "敌营已毁，北站解锁"
+msgstr "Management HQ shut down. North exit unlocked."
+
+msgid "敌营进入防卫"
+msgstr "Management HQ is on alert"
+
+msgid "整修"
+msgstr "Restock"
+
+msgid "整修 · %d 金"
+msgstr "Repair · %d Budget"
+
+msgid "整备写入失败，可重试"
+msgstr "Could not save preparations. Try again."
+
+msgid "整备新远征"
+msgstr "Prepare New Run"
+
+msgid "文件在预览后发生变化，请重新预览"
+msgstr "The file changed after preview. Preview it again."
+
+msgid "新"
+msgstr "new "
+
+msgid "新增 1 格背包空间。"
+msgstr "Added 1 backpack slot."
+
+msgid "新归档知识   "
+msgstr "Knowledge archived: "
+
+msgid "方阵"
+msgstr "Square"
+
+msgid "方阵 · "
+msgstr "Square · "
+
+msgid "旋转"
+msgstr "Rotate"
+
+msgid "无"
+msgstr "None"
+
+msgid "无射界内可攻击目标"
+msgstr "No target in firing arc"
+
+msgid "无有效组合"
+msgstr "No active combo"
+
+msgid "无法保留导入原件，导入已暂停。"
+msgstr "Could not retain the import original. Import paused."
+
+msgid "无法写入存档临时文件，已保留最近一次存档。"
+msgstr "Could not write the temporary save. The last save was kept."
+
+msgid "无法启动存档写入，请重试。"
+msgstr "Could not start saving. Try again."
+
+msgid "无法建立当前档案的恢复副本，导入已暂停。"
+msgstr "Could not back up the current save. Import paused."
+
+msgid "无法恢复这份战场记录。档案原件仍可从档案页导出。"
+msgstr "Could not restore this office checkpoint. The original is still available to export from Archives."
+
+msgid "无法打开本机档案目录。"
+msgstr "Could not open the local save folder."
+
+msgid "无法打开档案。"
+msgstr "Could not open the save."
+
+msgid "无法投掷"
+msgstr "Cannot Throw"
+
+msgid "无法识别原生存档。"
+msgstr "Unrecognized native save."
+
+msgid "无法识别此网页档案。"
+msgstr "Unrecognized web save."
+
+msgid "无法读取档案文件。"
+msgstr "Could not read the save file."
+
+msgid "无随身实物"
+msgstr "No Items Carried"
+
+msgid "无需整修或金币不足。"
+msgstr "No repairs needed or insufficient Office Budget."
+
+msgid "旧战局仍保存在导入原件，请用原网页版本继续。"
+msgstr "The original still has the old run. Continue it in the original web build."
+
+msgid "显示与引导"
+msgstr "Display & Guide"
+
+msgid "晋阶保留当次成长与随身物资 · 搭乘直升机才会归档"
+msgstr "Use North Station to keep this run's upgrades and supplies. Clock Out to archive discoveries."
+
+msgid "暂停"
+msgstr "Pause"
+
+msgid "暂停中"
+msgstr "Paused"
+
+msgid "暂存"
+msgstr "Staging"
+
+msgid "暂无可继续的档案"
+msgstr "No save to continue"
+
+msgid "暂无合法落点"
+msgstr "No valid landing zone"
+
+msgid "暂无携带实物"
+msgstr "No Items Carried"
+
+msgid "暂无本机档案。"
+msgstr "No local save yet."
+
+msgid "暂无进行中的航班"
+msgstr "No Clock Out helicopter is active"
+
+msgid "暂无进行中的远征"
+msgstr "No run in progress"
+
+msgid "最大生命和当前生命 +2"
+msgstr "Max and current health +2"
+
+msgid "最终    伤害 %s    射程 %s 格    间隔 %s 秒"
+msgstr "Total    DMG %s    Range %s tiles    Interval %s s"
+
+msgid "有一笔转场正在提交，请先继续并完成结算"
+msgstr "A transition is being saved. Continue the save to complete settlement."
+
+msgid "有部分弹道离开视野"
+msgstr "Part of the arc is outside your view"
+
+msgid "有限穿透"
+msgstr "Limited Piercing"
+
+msgid "木"
+msgstr "Wood"
+
+msgid "木模块"
+msgstr "Wood Module"
+
+msgid "未发生"
+msgstr "None"
+
+msgid "未放置，物品保留在原位"
+msgstr "Item stayed in place"
+
+msgid "未激活 · %d/4 块 · 需要正交连通"
+msgstr "Inactive · %d/4 modules · Link edge to edge"
+
+msgid "未激活 · 需要 2×2 方阵或四格直线"
+msgstr "Inactive · Build a 2×2 square or a line of four"
+
+msgid "未知设置"
+msgstr "Unknown setting"
+
+msgid "未绑定"
+msgstr "Unbound"
+
+msgid "本次带回   "
+msgstr "Recovered: "
+
+msgid "本次战斗已经结束"
+msgstr "Combat has ended"
+
+msgid "本次航班已中止"
+msgstr "Clock Out aborted"
+
+msgid "本次航班已中止 · 回到落点使用新信号弹"
+msgstr "Clock Out aborted · Return to the landing zone with a new flare"
+
+msgid "本次识读"
+msgstr "This Run"
+
+msgid "本次远征已结束。"
+msgstr "This run has ended."
+
+msgid "本次远征结束后可选择传承。"
+msgstr "Choose a Legacy Perk after this run ends."
+
+msgid "本池研究已完成。"
+msgstr "Research in this category is complete."
+
+msgid "来源"
+msgstr "Source"
+
+msgid "松开按键"
+msgstr "Released the key"
+
+msgid "枪手"
+msgstr "Overtime Officer"
+
+msgid "架设打印机塔"
+msgstr "Place a Printer Tower"
+
+msgid "查看随身物品"
+msgstr "Check Your Backpack"
+
+msgid "格"
+msgstr "tiles"
+
+msgid "格子已被占用"
+msgstr "Tile occupied"
+
+msgid "格子必须在当前视野内"
+msgstr "Tile must be currently visible"
+
+msgid "格子里有单位"
+msgstr "A unit occupies this tile"
+
+msgid "档案"
+msgstr "Archive"
+
+msgid "档案只读 · 请先关闭其他游戏窗口，或恢复备份"
+msgstr "Save is read-only · Close other game windows or restore a backup"
+
+msgid "档案只读，无法导入。"
+msgstr "Profile is read-only. Import unavailable."
+
+msgid "档案只读，未进行写入。"
+msgstr "Profile is read-only. Nothing was written."
+
+msgid "档案含无法保存的内容。"
+msgstr "Save contains unsupported data."
+
+msgid "档案存在不一致的物品归属。"
+msgstr "Item ownership is inconsistent in the save."
+
+msgid "档案文件超过大小上限，原件已保留。"
+msgstr "Save exceeds the size limit. Original retained."
+
+msgid "档案编号无效。"
+msgstr "Invalid profile ID."
+
+msgid "档案缺少 %s 数据。"
+msgstr "Save is missing %s data."
+
+msgid "档案缺少战斗数据。"
+msgstr "Save is missing combat data."
+
+msgid "档案缺少进行中的远征。"
+msgstr "Save is missing an active run."
+
+msgid "档案走廊"
+msgstr "Records Hall"
+
+msgid "档案阶段无效。"
+msgstr "Invalid save phase."
+
+msgid "模块需要未占用的位置"
+msgstr "Module requires an empty slot"
+
+msgid "正在保存前线检查点…"
+msgstr "Saving office checkpoint…"
+
+msgid "正在保存北站进度…"
+msgstr "Saving North Station progress…"
+
+msgid "正在保存并退出"
+msgstr "Saving and quitting"
+
+msgid "正在保存转场进度"
+msgstr "Saving transition progress"
+
+msgid "正在保存远征结算…"
+msgstr "Saving run results…"
+
+msgid "正在准备矿区…"
+msgstr "Preparing the office…"
+
+msgid "正在归档撤离物资…"
+msgstr "Saving Clock Out supplies…"
+
+msgid "正在登机"
+msgstr "Boarding"
+
+msgid "正在进入下一片矿区"
+msgstr "Entering the next office floor"
+
+msgid "正在进入下一片矿区…"
+msgstr "Entering the next office area…"
+
+msgid "此前归档的知识与留在安全屋的库存可在整备时使用。"
+msgstr "Archived knowledge and stock at the Employee Hideout remain available for prep."
+
+msgid "此前线地图已结算或阶段无效。"
+msgstr "This floor is settled or its current phase is invalid."
+
+msgid "此前线地图已结算，无法写入旧检查点。"
+msgstr "This floor has been settled. The old checkpoint cannot be written."
+
+msgid "此回执已归档。"
+msgstr "This receipt is already archived."
+
+msgid "此处无法布置"
+msgstr "Cannot place here"
+
+msgid "此处暂无法布置"
+msgstr "Cannot place here yet"
+
+msgid "此档案已导入，保留当前进度。"
+msgstr "Already imported. Current progress was kept."
+
+msgid "此档案正在另一个游戏窗口使用。"
+msgstr "This profile is open in another game window."
+
+msgid "此档案正在另一个窗口使用。"
+msgstr "This save is in use in another window."
+
+msgid "此版本无法打开该存档，原文件已保留。请使用保存它的版本恢复。"
+msgstr "This build cannot open the save. The original was kept. Recover with the version that created it."
+
+msgid "此物品不能在这里使用"
+msgstr "This item cannot be used here"
+
+msgid "步兵"
+msgstr "Office Staff"
+
+msgid "武器库"
+msgstr "Armory"
+
+msgid "毁营后可走北站继续深入。想把发现和物资带回安全屋，在基地呼叫电台，守点后实际登机。"
+msgstr "Destroy Management HQ to advance through North Station. To keep your loot, radio for a helicopter at a Slacking Outpost, defend the landing zone, and board."
+
+msgid "毁营解锁北站 · 也可用基地电台提前撤离"
+msgstr "Destroy Management HQ to open North Station, or use the Slacking Outpost radio to Clock Out."
+
+msgid "每次有效对土命中 +1 伤害"
+msgstr "Damage +1 per valid hit on breakable furniture"
+
+msgid "水"
+msgstr "Water"
+
+msgid "水模块"
+msgstr "Water Module"
+
+msgid "永久 %d/4 · 本次 %d/4"
+msgstr "Permanent %d/4 · This run %d/4"
+
+msgid "永久已收藏"
+msgstr "Permanently Collected"
+
+msgid "永久归档"
+msgstr "Archived"
+
+msgid "永久归档 %d/%d"
+msgstr "Archived %d/%d"
+
+msgid "永久掌握"
+msgstr "Mastered"
+
+msgid "永久收藏已完成，重复碎片兑换 %d 金。"
+msgstr "Collection complete. Duplicate fragment traded for %d Budget."
+
+msgid "永久研究提供无限备弹，交战时仍需装填弹匣。"
+msgstr "Permanent research grants unlimited reserve ammo. Reload as usual."
+
+msgid "没有可丢下的物品。"
+msgstr "No item to drop."
+
+msgid "没有可用的背包空间或合法落点。"
+msgstr "No backpack space or usable ground placement."
+
+msgid "没有可连接的塔"
+msgstr "No tower in link range"
+
+msgid "没有暴露炮口"
+msgstr "Muzzle obstructed"
+
+msgid "没有正在进行的远征"
+msgstr "No active run"
+
+msgid "没有此制造项目。"
+msgstr "This crafting recipe is unavailable."
+
+msgid "没有该传承可供选择。"
+msgstr "This Legacy Perk is unavailable."
+
+msgid "治疗 · %d 金"
+msgstr "Heal · %d Budget"
+
+msgid "沿可见空地接近家具，先从近处开路。"
+msgstr "Move across visible floor and start with nearby furniture."
+
+msgid "深入与下班撤离"
+msgstr "Advance & Clock Out"
+
+msgid "火"
+msgstr "Fire"
+
+msgid "火模块"
+msgstr "Fire Module"
+
+msgid "炸药"
+msgstr "Explosives"
+
+msgid "炸药只能投向已探索区域"
+msgstr "Throw explosives only into explored areas"
+
+msgid "炸药已投掷"
+msgstr "Explosive thrown"
+
+msgid "照明仍在冷却"
+msgstr "Recon flare is on cooldown"
+
+msgid "照明落点超出射程或被遮挡"
+msgstr "Flare target out of range or obstructed"
+
+msgid "爆炸落点"
+msgstr "Blast Target"
+
+msgid "物品归属冲突。"
+msgstr "Item ownership conflict."
+
+msgid "物资已开启 · 背包放不下的物品留在原地"
+msgstr "Supplies opened · Items that do not fit stay on the ground"
+
+msgid "狙击塔"
+msgstr "Long-Range Stapler"
+
+msgid "狭口"
+msgstr "Narrow Passage"
+
+msgid "玩家和炮塔的有效击杀金币 +1"
+msgstr "Budget +1 per qualifying player or tower kill"
+
+msgid "生命"
+msgstr "Health"
+
+msgid "生命 %s / %s"
+msgstr "HP %s / %s"
+
+msgid "生命濒危"
+msgstr "Health critical"
+
+msgid "用 %s/%s/%s/%s 移动，按住 %s 拆家具赚取办公预算。准星显示所需发数。"
+msgstr "Move with %s/%s/%s/%s. Hold %s to salvage furniture for Office Budget. The crosshair shows shots left."
+
+msgid "用 %s/%s/%s/%s 移动，接近可拆的家具。"
+msgstr "Move with %s/%s/%s/%s. Approach breakable furniture."
+
+msgid "电台"
+msgstr "Radio"
+
+msgid "界面缩放"
+msgstr "UI Scale"
+
+msgid "界面缩放只支持 100%、125% 或 150%"
+msgstr "UI scale supports 100%, 125%, or 150%"
+
+msgid "留在前线   "
+msgstr "Left at the office: "
+
+msgid "留在本图 · %d 件"
+msgstr "Left on This Map · %d items"
+
+msgid "登机 %d%%  ·  将带回 %s  ·  留在地图 %d 件物资及已部署设施"
+msgstr "Boarding %d%% · Bringing back %s · Leaving %d items and deployed structures"
+
+msgid "登机中断 · %s，重新长按 %s"
+msgstr "Boarding interrupted · %s. Hold %s again."
+
+msgid "登机并保存后可带回"
+msgstr "Kept After Boarding & Saving"
+
+msgid "登机核心 · 长按 %s %d 秒"
+msgstr "Boarding area · Hold %s for %d s"
+
+msgid "目前无需治疗"
+msgstr "No healing needed"
+
+msgid "目标不在视野内"
+msgstr "Target is out of sight"
+
+msgid "目标必须在当前视野内"
+msgstr "Target must be currently visible"
+
+msgid "直升机已抵达"
+msgstr "Clock Out Helicopter Arrived"
+
+msgid "直升机已抵达 · 到落点长按 %s 登机"
+msgstr "Clock Out helicopter ready · Hold %s at the landing zone"
+
+msgid "直升机抵达前还需守 %d 秒"
+msgstr "Hold for %d more seconds. The helicopter is on its way."
+
+msgid "直线"
+msgstr "Line"
+
+msgid "直线 · "
+msgstr "Line · "
+
+msgid "瞄准可拆的家具，按住 %s 射击。拆除后获得办公预算。"
+msgstr "Aim at breakable furniture and hold %s. Salvage it for Office Budget."
+
+msgid "瞄准炸药落点 · 左键投掷 · 右键取消"
+msgstr "Choose an explosive target · LMB Throw · RMB Cancel"
+
+msgid "瞭望塔"
+msgstr "Watch Switchboard"
+
+msgid "瞭望塔已选中 · 点击射程内的目标地面投射照明"
+msgstr "Watch Switchboard selected · Click an in-range floor tile to scout it"
+
+msgid "研究"
+msgstr "Equipment Research"
+
+msgid "研究 · %d 金"
+msgstr "Research · %d Budget"
+
+msgid "研究与图纸"
+msgstr "Equipment Research & Blueprints"
+
+msgid "研究强化"
+msgstr "Equipment Research"
+
+msgid "研究无限备弹"
+msgstr "Unlock Unlimited Ammo"
+
+msgid "研究类别无效。"
+msgstr "Invalid Equipment Research category."
+
+msgid "破土先锋"
+msgstr "Breach Technician"
+
+msgid "确认导入后会切换档案。当前档案和导入原件均保留恢复副本。"
+msgstr "Confirm to switch profiles. Recovery copies preserve the current profile and the imported file."
+
+msgid "离开核心"
+msgstr "Left the boarding area"
+
+msgid "种子须为整数，或留空随机"
+msgstr "Enter an integer seed or leave it blank for random."
+
+msgid "秒"
+msgstr "s"
+
+msgid "称号 · 破阵者"
+msgstr "Title · Linebreaker"
+
+msgid "移动速度"
+msgstr "Move Speed"
+
+msgid "移动速度 +10% 基础值"
+msgstr "Move speed +10% of base"
+
+msgid "稳住阵地"
+msgstr "Hold the Chokepoint"
+
+msgid "空地"
+msgstr "Open floor"
+
+msgid "空槽"
+msgstr "Empty"
+
+msgid "第 %d 波驻军出征"
+msgstr "Overtime Wave %d has clocked in"
+
+msgid "第 %d 轮催工"
+msgstr "Overtime Wave %d"
+
+msgid "第 %d 阶"
+msgstr "Tier %d"
+
+msgid "第一阶出击准备 · 可从仓库取回装备"
+msgstr "Prepare for Floor 1 · Retrieve gear from storage"
+
+msgid "第三阶北站 · 最终带回需乘直升机"
+msgstr "North Station, Floor 3 · Board a helicopter to recover your loot"
+
+msgid "第三阶已是终点 · 请呼叫直升机带回物资"
+msgstr "Floor 3 is the last floor · Call a helicopter to bring back your loot"
+
+msgid "第三阶敌营已清除"
+msgstr "Floor 3 Management HQ Cleared"
+
+msgid "第三阶远征已完成。"
+msgstr " Floor 3 complete."
+
+msgid "等待与炮塔连接"
+msgstr "Awaiting a tower connection"
+
+msgid "等待保存"
+msgstr "Saving Pending"
+
+msgid "筹备打印机塔"
+msgstr "Fund a Printer Tower"
+
+msgid "筹备摸鱼据点"
+msgstr "Fund a Slacking Outpost"
+
+msgid "筹备第一座塔"
+msgstr "Fund Your First Tower"
+
+msgid "管理层走廊"
+msgstr "Executive Hall"
+
+msgid "管理部门已停工"
+msgstr "Management HQ Shut Down"
+
+msgid "管理部门调度"
+msgstr "Management Dispatch"
+
+msgid "箱内 · "
+msgstr "In Crate · "
+
+msgid "箱子需要放在身边可到达的空地上"
+msgstr "Place the crate on reachable floor nearby"
+
+msgid "经济"
+msgstr "Economy"
+
+msgid "结束本次远征？未带回的物品与本次研究将丢失。"
+msgstr "End this run? Items left behind and research from this run will be lost."
+
+msgid "结束远征"
+msgstr "End Run"
+
+msgid "结构库"
+msgstr "Structure Plans"
+
+msgid "结算待重试"
+msgstr "Settlement needs a retry"
+
+msgid "结算未提交"
+msgstr "Settlement not committed"
+
+msgid "结算等待写入。选择继续存档重试，或在档案中导出恢复副本。"
+msgstr "Settlement pending. Continue to retry or export a recovery copy from Archives."
+
+msgid "继续"
+msgstr "Resume"
+
+msgid "继续与带回"
+msgstr "Advance & Clock Out"
+
+msgid "继续存档"
+msgstr "Continue"
+
+msgid "继续按住 %s · 窗口剩 %d 秒，受伤或离开核心会中断"
+msgstr "Keep holding %s. %d s left. Damage or leaving the boarding area interrupts it."
+
+msgid "缩短基地生产周期"
+msgstr "Shortens the Slacking Outpost production cycle"
+
+msgid "缩短塔的攻击间隔"
+msgstr "Shortens the interval between tower attacks"
+
+msgid "网页实体物品记录损坏。"
+msgstr "Web physical item records are damaged."
+
+msgid "网页归档回执损坏。"
+msgstr "Web archived receipt is damaged."
+
+msgid "网页归档回执编号发生冲突。"
+msgstr "Web archived receipt IDs conflict."
+
+msgid "网页收获记录与归档回执不一致。"
+msgstr "Web recovery record does not match the archived receipt."
+
+msgid "网页收获记录损坏。"
+msgstr "Web recovery record is damaged."
+
+msgid "网页收藏已迁移 · 本次原生远征从第一阶开始"
+msgstr "Web collection migrated · Native run starts at Tier 1"
+
+msgid "网页收藏版本不兼容。"
+msgstr "Web collection version is incompatible."
+
+msgid "网页收藏结构损坏。"
+msgstr "Web collection structure is damaged."
+
+msgid "网页档案或待归档回执损坏。"
+msgstr "Web save or pending receipt is damaged."
+
+msgid "网页档案版本不兼容。"
+msgstr "Web save version is incompatible."
+
+msgid "网页档案结构损坏。"
+msgstr "Web save structure is damaged."
+
+msgid "网页档案缺少已确认的收获记录。"
+msgstr "Web save is missing a confirmed recovery record."
+
+msgid "背包"
+msgstr "Backpack"
+
+msgid "背包与卡牌"
+msgstr "Backpack & Cards"
+
+msgid "背包已满。"
+msgstr "Backpack full."
+
+msgid "背包收藏档案仓库×"
+msgstr "Backpack Collection Archive Storage ×"
+
+msgid "背包没有可收回扩容格的位置。"
+msgstr "No backpack space to reclaim the Expansion Slot."
+
+msgid "背包没有足够的相邻格。"
+msgstr "Your backpack needs more adjacent free slots."
+
+msgid "背包装不下 %s。"
+msgstr "%s won't fit in your backpack."
+
+msgid "背包装不下副武器。"
+msgstr "Your secondary weapon won't fit in your backpack."
+
+msgid "背包装不下这件物品。"
+msgstr "This item won't fit in your backpack."
+
+msgid "背包里没有炸药，可到基地制造"
+msgstr "No explosives in pack. Craft them at a Slacking Outpost."
+
+msgid "腾出基地旁的可达空地"
+msgstr "Clear reachable space by the Outpost"
+
+msgid "航班已中止"
+msgstr "Clock Out Interrupted"
+
+msgid "营地受袭"
+msgstr "HQ Attacked"
+
+msgid "营地防卫"
+msgstr "HQ Defense"
+
+msgid "落点 · %d 格"
+msgstr "Pickup · %d m"
+
+msgid "落点不在附近。"
+msgstr "Placement is too far away."
+
+msgid "落点已标记在小地图"
+msgstr "Landing zone marked on the minimap"
+
+msgid "落点超出炸药的五格投掷范围"
+msgstr "Target is outside the five-tile throw range"
+
+msgid "蓝图"
+msgstr " Blueprint"
+
+msgid "蓝图 %d/%d"
+msgstr "Blueprints %d/%d"
+
+msgid "蓝图或当局研究尚不足"
+msgstr "Blueprint or Equipment Research requirement unmet"
+
+msgid "行动指南"
+msgstr "Field Guide"
+
+msgid "装填中"
+msgstr "Reloading"
+
+msgid "装填时间缩短 5%"
+msgstr "Reload time −5%"
+
+msgid "装备"
+msgstr "Equip"
+
+msgid "西"
+msgstr "W"
+
+msgid "视野"
+msgstr "Vision"
+
+msgid "设备研究与蓝图"
+msgstr "Equipment Research & Blueprints"
+
+msgid "设立摸鱼据点"
+msgstr "Build a Slacking Outpost"
+
+msgid "设置"
+msgstr "Settings"
+
+msgid "该区域没有此物品。"
+msgstr "This item isn't in that area."
+
+msgid "该塔型无法保留模块，请先拆下它们"
+msgstr "This form cannot keep those modules. Remove them first."
+
+msgid "该处核心被占用"
+msgstr "The landing zone is obstructed"
+
+msgid "该文件已存在，请选择新文件名。"
+msgstr "That file exists. Choose a new name."
+
+msgid "该格仍在清理，稍后重试"
+msgstr "This tile is being cleared. Try again shortly."
+
+msgid "该武器槽为空"
+msgstr "This weapon slot is empty"
+
+msgid "该物品不在地面箱里。"
+msgstr "This item isn't in the floor crate."
+
+msgid "该选项已失效或尚未付费。"
+msgstr "This option expired or hasn't been paid for."
+
+msgid "请先保存并返回准备页"
+msgstr "Save and return to the preparation screen first"
+
+msgid "请先出击"
+msgstr "Start a run first"
+
+msgid "请先卸下当前副武器。"
+msgstr "Unequip your current secondary weapon first."
+
+msgid "请先取空地面箱。"
+msgstr "Empty the floor crate first."
+
+msgid "请先将暂存实物整理入库。"
+msgstr "Move staged items into storage first."
+
+msgid "请先整理结算暂存"
+msgstr "Sort the unsettled items first"
+
+msgid "请先清空扩容格。"
+msgstr "Empty the Expansion Slot first."
+
+msgid "请先清空这格及相连扩容格。"
+msgstr "Empty this slot and its connected Expansion Slots first."
+
+msgid "请先继续已保存的前线远征"
+msgstr "Continue the saved office run first"
+
+msgid "请先腾出副武器位。"
+msgstr "Free the secondary weapon slot first."
+
+msgid "请先预览有效的档案文件。"
+msgstr "Preview a valid save file first."
+
+msgid "请先领取本池已付费的研究。"
+msgstr "Claim the paid research in this category first."
+
+msgid "请在安全屋使用仓库终端。"
+msgstr "Use the storage terminal in the Employee Hideout."
+
+msgid "请在安全屋整理仓库。"
+msgstr "Manage storage in the Employee Hideout."
+
+msgid "请在有合法交付点的基地制造。"
+msgstr "Craft at a Slacking Outpost with a usable delivery spot."
+
+msgid "请在有合法交付点的基地领取实体奖励。"
+msgstr "Claim the physical reward at a Slacking Outpost with a usable delivery spot."
+
+msgid "请在野外选择一个未安装的扩容格。"
+msgstr "Select an unattached Expansion Slot in the field."
+
+msgid "请带回冲锋枪组件 I、II、III。"
+msgstr "Bring back SMG Parts I, II, and III."
+
+msgid "请确认处置仓库或暂存实物。"
+msgstr "Confirm disposal of stored or staged items."
+
+msgid "请输入 32 位地形种子"
+msgstr "Enter a 32-bit map seed"
+
+msgid "请选择一张建筑卡。"
+msgstr "Select a deployment card."
+
+msgid "请选择可见地面"
+msgstr "Choose visible ground"
+
+msgid "请选择当前可见的目标"
+msgstr "Choose a visible target"
+
+msgid "请选择有地面支撑的落点"
+msgstr "Choose a supported landing spot"
+
+msgid "请选择本次远征实际获得的一项可传承属性。"
+msgstr "Choose an eligible stat earned during this run."
+
+msgid "请选择档案目录以外的 JSON 文件。"
+msgstr "Choose a JSON file outside the save directory."
+
+msgid "请选择照明落点"
+msgstr "Choose a spot to illuminate"
+
+msgid "请选择背包里的武器。"
+msgstr "Select a weapon in your backpack."
+
+msgid "请选择视野内的瞭望塔"
+msgstr "Select a visible Watch Switchboard"
+
+msgid "请选择附近可见空地"
+msgstr "Choose nearby visible floor"
+
+msgid "请靠近一座完好的基地使用研究。"
+msgstr "Approach a working Slacking Outpost to open Equipment Research."
+
+msgid "请靠近完好的基地"
+msgstr "Approach an intact Slacking Outpost"
+
+msgid "请靠近该地面箱。"
+msgstr "Move closer to the floor crate."
+
+msgid "贴近棕色松土再开火，瞄准时会显示还需几发。"
+msgstr "Approach brown furniture and fire. Aiming shows shots left."
+
+msgid "贴近窄口。预览会标出身边可放防御桌的位置。"
+msgstr "Go to the chokepoint. The preview marks nearby spots for a Barricade."
+
+msgid "走出起点"
+msgstr "Get Moving"
+
+msgid "跳过新手引导"
+msgstr "Skip Tutorial"
+
+msgid "转场与当前远征或地图不匹配。"
+msgstr "Transition does not match the active run or floor."
+
+msgid "转场存档仍待完成，请稍后重试。"
+msgstr "Transition save is pending. Try again shortly."
+
+msgid "转场存档已改变，未提交结算。"
+msgstr "Transition save changed. Nothing was settled."
+
+msgid "转场存档待重试"
+msgstr "Transition save needs a retry"
+
+msgid "转场存档未能开始"
+msgstr "Could not start saving the transition"
+
+msgid "转场档案缺少远征或收藏数据。"
+msgstr "Transition save is missing run or collection data."
+
+msgid "近距离群体爆发"
+msgstr "Close-range burst against groups"
+
+msgid "近距离连续压制"
+msgstr "Sustained close-range suppression"
+
+msgid "返回"
+msgstr "Back"
+
+msgid "返回守点区"
+msgstr "Return to the Clock Out Zone"
+
+msgid "返回安全屋"
+msgstr "Return to Employee Hideout"
+
+msgid "返回安全屋后可以治疗"
+msgstr "Heal at the Employee Hideout"
+
+msgid "还差 %d 预算。继续回收附近的家具。"
+msgstr "You need %d more Budget. Keep salvaging nearby furniture."
+
+msgid "还差 %d 预算。靠打印机塔掩护，继续回收家具。"
+msgstr "You need %d more Budget. Salvage furniture under your Printer Tower's cover."
+
+msgid "这些位置不可用或已被占用。"
+msgstr "Those slots are unavailable or occupied."
+
+msgid "这件物品不能入库。"
+msgstr "This item cannot be stored."
+
+msgid "这件物品需要在当前背包内"
+msgstr "This item must be in your current pack"
+
+msgid "这张卡无法使用在这里"
+msgstr "This card cannot be used here"
+
+msgid "这张建筑卡无法部署"
+msgstr "This deployment card cannot be placed here"
+
+msgid "这是俺拾嘞"
+msgstr "I'm claiming that expense!"
+
+msgid "这次候选已经付费，可回到研究选择。"
+msgstr "Equipment Research is paid for. Return to the tab and choose an upgrade."
+
+msgid "这里已有一个地面箱。"
+msgstr "A floor crate is already here."
+
+msgid "这里是任务区域，需要留出空地"
+msgstr "Keep this objective area clear"
+
+msgid "这里没有可使用的建筑"
+msgstr "No usable structure here"
+
+msgid "这里没有可唤醒的攻城巨兽"
+msgstr "No Department Director to awaken here"
+
+msgid "这里需要可行走的空地"
+msgstr "Requires walkable floor"
+
+msgid "远征复盘"
+msgstr "Debrief"
+
+msgid "远征已开始"
+msgstr "The run has already started"
+
+msgid "远征暂停"
+msgstr "Paused"
+
+msgid "远征状态记录损坏。"
+msgstr "Run state records are damaged."
+
+msgid "远征用时 %d 分 %02d 秒   ·   结余 %d 金"
+msgstr "Run time %d:%02d · %d Budget left"
+
+msgid "远征结束"
+msgstr "Run Complete"
+
+msgid "远征结束 · 第 %d 阶 · 种子 %d\n%s。随身物资遗失 %d 件，仓库保留 %d 件。"
+msgstr "Run ended · Floor %d · Seed %d\n%s. Carried items lost: %d. Items in storage: %d."
+
+msgid "远程兵"
+msgstr "Overtime Officer"
+
+msgid "远程敌人正在瞄准"
+msgstr "Ranged enemy taking aim"
+
+msgid "远距离优先攻击危险敌人"
+msgstr "Targets the most dangerous enemies at long range"
+
+msgid "连接同类元素"
+msgstr "Connect Matching Elements"
+
+msgid "连线治疗"
+msgstr "Linked Healing"
+
+msgid "连通"
+msgstr "Connected"
+
+msgid "选择照明落点   ·   左键施放   右键取消"
+msgstr "Choose a spot to illuminate · LMB Deploy · RMB Cancel"
+
+msgid "选择目标 · %s确认 · %s取消"
+msgstr "Choose a target · %s Confirm · %s Cancel"
+
+msgid "选择研究结果"
+msgstr "Choose an Equipment Upgrade"
+
+msgid "选择落点"
+msgstr "Choose Target"
+
+msgid "选择要导入的档案"
+msgstr "Choose Archive to Import"
+
+msgid "遗失的随身物资   "
+msgstr "Carried items lost: "
+
+msgid "遭"
+msgstr "Downed by "
+
+msgid "部署 "
+msgstr "Deploy "
+
+msgid "采掘伤害"
+msgstr "Salvage Damage"
+
+msgid "采空土格金币 +1"
+msgstr "Budget +1 per piece of furniture destroyed"
+
+msgid "重型"
+msgstr "Demolition Crew"
+
+msgid "重装兵"
+msgstr "Demolition Crew"
+
+msgid "重试上一次结算写入"
+msgstr "Retry saving the last results"
+
+msgid "金"
+msgstr "Budget"
+
+msgid "金币   %d"
+msgstr "Budget %d"
+
+msgid "金币不足，需要 %d 金。"
+msgstr "Insufficient Office Budget. Need %d."
+
+msgid "金币不足，需要 %s 金"
+msgstr "Insufficient Office Budget. Need %s."
+
+msgid "金币已入账"
+msgstr "Office Budget credited"
+
+msgid "金币还差 %d"
+msgstr "Need %d more Budget"
+
+msgid "金方阵 · 溅射半径 %s 格"
+msgstr "Gold square · Splash radius %s tiles"
+
+msgid "金模块"
+msgstr "Gold Module"
+
+msgid "金直线 · 穿透至多 %d 个目标"
+msgstr "Gold line · Pierces up to %d targets"
+
+msgid "长按 %s %d 秒登机 · 窗口剩 %d 秒"
+msgstr "Hold %s for %d s to board. %d s left."
+
+msgid "门口仍有单位，等待清空"
+msgstr "A unit is in the doorway. Wait for it to clear."
+
+msgid "间隔 / 秒"
+msgstr "Interval / s"
+
+msgid "防御"
+msgstr "Defense"
+
+msgid "防御塔受击"
+msgstr "Tower under attack"
+
+msgid "防御塔损毁"
+msgstr "Tower destroyed"
+
+msgid "阵地损失   "
+msgstr "Defenses lost: "
+
+msgid "附近没有可拾取物品。"
+msgstr "No items to pick up nearby."
+
+msgid "附近物资"
+msgstr "Nearby Items"
+
+msgid "附近采掘支援"
+msgstr "Assists nearby Furniture Salvage"
+
+msgid "降低浮字密度"
+msgstr "Fewer Combat Numbers"
+
+msgid "随机"
+msgstr "Random"
+
+msgid "集结"
+msgstr "Muster"
+
+msgid "需携带冲锋枪"
+msgstr "Requires an SMG"
+
+msgid "需要 2×2 方阵或四格直线"
+msgstr "Requires a 2×2 square or a line of four"
+
+msgid "需要 4 份蓝图及指定的当次研究等级。"
+msgstr "Requires 4 studied blueprints and the required Equipment Research level in this run."
+
+msgid "需要一件实体扩容格。"
+msgstr "Requires a physical Expansion Slot."
+
+msgid "需要信号弹 · 基地制造 5 金"
+msgstr "A signal flare is required · Craft one at a Slacking Outpost for 5 Budget"
+
+msgid "需要先提交此远征的转场记录。"
+msgstr "Complete the current run's transition record first."
+
+msgid "需要受伤且持有 5 金。"
+msgstr "You must be injured and have 5 Budget."
+
+msgid "需要可承载的空地或土台"
+msgstr "Requires an open floor or supported platform"
+
+msgid "需要四个同元素模块在同一平台正交连通并接触塔"
+msgstr "Link four same-element modules edge to edge on one level, touching a tower"
+
+msgid "需要归档组件 %d/%d"
+msgstr "Parts Archived %d/%d"
+
+msgid "需要携带冲锋枪才能领取备弹。"
+msgstr "Carry an SMG to collect reserve ammo."
+
+msgid "需要识读 4 份对应元素碎片。"
+msgstr "Study 4 matching Element Shards."
+
+msgid "需要身边可到达的空地"
+msgstr "Requires reachable adjacent floor"
+
+msgid "霰弹塔"
+msgstr "Spread Copier"
+
+msgid "靠近可见围墙才能开关门"
+msgstr "Move near a visible barricade to toggle its gate"
+
+msgid "靠近可见图纸按 %s 拾取。在摸鱼据点的设备研究页付费后选一项，候选会保留。"
+msgstr "Approach a visible blueprint and press %s. Pay at the Slacking Outpost's Equipment Research tab, then choose an upgrade. Options stay available."
+
+msgid "靠近可见模块才能拆下"
+msgstr "Approach a visible module to remove it"
+
+msgid "靠近可见的图纸按 %s 拾取。归档前，它只属于这场远征。"
+msgstr "Approach a visible blueprint and press %s. Clock Out to archive your discoveries."
+
+msgid "靠近基地打开研究。付费后选择一项，本次候选会保留。"
+msgstr "Open Equipment Research at the Slacking Outpost. Spend Office Budget, then choose an upgrade."
+
+msgid "靠近完好的基地"
+msgstr "Approach an intact Outpost"
+
+msgid "靠近完好的基地开启研究。先付费再选择已保留的候选，打开和关闭面板不会刷新候选。"
+msgstr "Approach an intact Slacking Outpost for Equipment Research. Pay, then choose an upgrade. Closing the panel keeps your choices."
+
+msgid "靠近封印才能开启挑战"
+msgstr "Approach the station to start the challenge"
+
+msgid "靠近物资、基地或北站，再按 E"
+msgstr "Approach supplies, a Slacking Outpost, or North Station and press E"
+
+msgid "靠近需要封住的入口，脚边标亮的是当下可建墙的位置。"
+msgstr "Approach the entrance. Highlighted tiles by your feet can take a wall."
+
+msgid "音效音量"
+msgstr "Effects Volume"
+
+msgid "音量值无效"
+msgstr "Invalid volume"
+
+msgid "预计  "
+msgstr "Expected  "
+
+msgid "领取旧版冲锋枪"
+msgstr "Claim Legacy SMG"
+
+msgid "首次破墙 %s"
+msgstr "First Wall Breach: %s"
+
+msgid "高地"
+msgstr "Raised Floor"
+
+msgid "，取自基地交付点"
+msgstr " · Collect at the Outpost delivery spot"
+

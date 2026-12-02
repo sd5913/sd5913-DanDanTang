@@ -1,5 +1,7 @@
 extends RefCounted
 
+const OfficeText := preload("res://scripts/ui/office_text.gd")
+
 const WorldScript := preload("res://scripts/world/world.gd")
 const Rules := preload("res://scripts/combat/combat_rules.gd")
 const Flight := preload("res://scripts/core/evacuation.gd")
@@ -464,7 +466,7 @@ func step_camp(run: Dictionary) -> void:
 			for member: Dictionary in roster:
 				game.record_metric("camp_full_release_" + member["kind"])
 		camp["fifty"] = true
-		game.alert(run, "raid_departed", camp["position"], "第 %d 波驻军出征" % camp["wave_number"])
+		game.alert(run, "raid_departed", camp["position"], OfficeText.line("第 %d 波驻军出征") % camp["wave_number"])
 		return
 	step_scouts(roster, t)
 
@@ -763,7 +765,7 @@ func damage_camp(amount: float, origin: Vector3, run: Dictionary, source: String
 		_world.clear_building(camp["cell"], "camp")
 		set_frenzy(false)
 		run["camp_destroyed"] = true
-		game.alert(run, "camp_destroyed", camp["position"], "敌营已毁，北站解锁")
+		game.alert(run, "camp_destroyed", camp["position"], OfficeText.line("敌营已毁，北站解锁"))
 		game.credit(run, 8.0, "camp")
 		for unit: Dictionary in units.values():
 			if unit["source"] == "camp" and unit["duty"] in ["garrison", "defense", "returning"]:
@@ -813,7 +815,7 @@ func refresh_camp_alarm(contact: Vector3, origin: Vector3, source: String, attac
 			mobilized += 1
 	if mobilized > 0 and game.profile_timing:
 		game.record_metric("camp_defense_mobilized", float(mobilized))
-	game.alert(run, "raid_alerted", camp["position"], "敌营进入防卫")
+	game.alert(run, "raid_alerted", camp["position"], OfficeText.line("敌营进入防卫"))
 
 
 func assign_defender(unit: Dictionary, angry: bool, local: bool = false) -> void:
@@ -949,18 +951,18 @@ func step_waves() -> void:
 
 func activate_boss(cell: Vector2i, run: Dictionary) -> Dictionary:
 	if boss_site.is_empty() or not units.has(boss_site.get("unit", "")) or cell != boss_site["cell"]:
-		return Rules.result(false, "这里没有可唤醒的攻城巨兽")
+		return Rules.result(false, OfficeText.line("这里没有可唤醒的攻城巨兽"))
 	if not _world.is_cell_visible(cell) or not _world.can_reach_near(game.player_point(run), cell):
-		return Rules.result(false, "靠近封印才能开启挑战")
+		return Rules.result(false, OfficeText.line("靠近封印才能开启挑战"))
 	var boss: Dictionary = units[boss_site["unit"]]
 	if not bool(boss["sleeping"]):
-		return Rules.result(false, "攻城巨兽已经醒来")
+		return Rules.result(false, OfficeText.line("攻城巨兽已经醒来"))
 	boss["sleeping"] = false
 	boss["duty"] = "boss"
 	boss["phase"] = "approach"
 	boss["recover_until"] = game.tick + 100
 	remember(boss, game.player_point(run), game.tick)
-	game.alert(run, "boss_awake", boss["position"], "攻城巨兽苏醒，注意冲撞标记")
+	game.alert(run, "boss_awake", boss["position"], OfficeText.line("攻城巨兽苏醒，注意冲撞标记"))
 	return Rules.result(true)
 
 
@@ -1792,7 +1794,7 @@ func try_ranged_attack(unit: Dictionary, target: Dictionary, run: Dictionary) ->
 	unit["swing"]["look_at"] = unit["visible_at"]
 	unit["swing"]["focus_kind"] = target["kind"]
 	if id == "player" and not _world.is_position_visible(unit["position"]):
-		game.alert(run, "ranged_windup", unit["position"], "远程敌人正在瞄准")
+		game.alert(run, "ranged_windup", unit["position"], OfficeText.line("远程敌人正在瞄准"))
 	game.visuals.tracer(from, aim, Color(1.0, 0.32, 0.35), game.tick, int(Rules.ENEMIES["ranged"]["windup"]))
 	game.visuals.pulse(aim, 0.36, Color(1.0, 0.36, 0.33), game.tick, int(Rules.ENEMIES["ranged"]["windup"]))
 	return true
@@ -2151,7 +2153,7 @@ func assign_carriers(run: Dictionary) -> void:
 			unit["carry"] = item["id"]
 			unit["carry_until"] = game.tick + 2200
 			unit["duty"] = "carrying"
-			game.alert(run, "carrying", point, "这是俺拾嘞")
+			game.alert(run, "carrying", point, OfficeText.line("这是俺拾嘞"))
 			available -= 1
 			break
 		if available <= 0:
@@ -2279,7 +2281,7 @@ func damage_enemy(id: String, amount: float, source: String, origin: Vector3, ru
 		boss_site["cleared"] = true
 		if source in ["player", "tower", "fire", "explosive"]:
 			game.drop_fragment(run, unit["position"], "boss.reward", String(unit["id"]))
-			game.alert(run, "boss_defeated", unit["position"], "攻城巨兽败退，奖励已掉落")
+			game.alert(run, "boss_defeated", unit["position"], OfficeText.line("攻城巨兽败退，奖励已掉落"))
 	if waves.has(unit["source"]):
 		var wave: Dictionary = waves[unit["source"]]
 		wave["killed"] = int(wave["killed"]) + 1

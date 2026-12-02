@@ -3,6 +3,7 @@ render_mode unshaded, shadows_disabled;
 
 uniform sampler2D fog_map : filter_nearest, repeat_disable;
 uniform sampler2D damage_map : filter_nearest, repeat_disable;
+uniform sampler2D office_zone_map : filter_nearest, repeat_disable, hint_default_black;
 uniform vec2 grid_dimensions;
 uniform float level_height;
 uniform vec4 relief_focus;
@@ -13,11 +14,15 @@ uniform vec2 relief_depth_feather;
 uniform float relief_depth_limit;
 uniform float relief_source_radius_squared;
 uniform float relief_max_coverage;
+uniform bool office_finish = false;
+uniform vec4 office_fixture_window;
 
 varying vec3 terrain_point;
 varying vec3 face_normal;
+varying flat vec2 office_mesh;
 
 void vertex() {
+	office_mesh = UV2;
 	face_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	terrain_point = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz - face_normal * 0.003;
 }
@@ -120,25 +125,181 @@ vec3 soil_face(vec3 tint, vec2 square, float edge, float grade) {
 	return mix(tint * 0.95, vec3(0.93, 0.65, 0.57), max(upper, lower) * inner * 0.81);
 }
 
+float office_grain(vec2 position) {
+	vec2 aggregate = floor(position * 19.0);
+	return fract(dot(aggregate, vec2(0.139, 0.437))) - 0.5;
+}
+
+vec3 office_floor(float surface, bool top, bool terrace, vec2 square, vec3 normal, float height) {
+	vec3 concrete = terrace ? vec3(0.460, 0.470, 0.450) : vec3(0.485, 0.477, 0.443);
+	if (!top) {
+		// Follow the exposed support face, so trim ends at a flush floor or a ramp.
+		float trim = smoothstep(-0.134, -0.106, height) * (1.0 - smoothstep(-0.040, -0.022, height));
+		return mix(concrete * 0.70, vec3(0.205, 0.289, 0.294), trim * 0.80);
+	}
+	vec2 position = terrain_point.xz;
+	vec2 slab = floor(position * 0.5);
+	float batch = fract(dot(slab, vec2(0.181, 0.411))) - 0.5;
+	vec2 joint_distance = abs(fract(position * 0.5 + 0.5) - 0.5) * 2.0;
+	float joint = min(joint_distance.x, joint_distance.y);
+	float grout = 1.0 - smoothstep(0.006, 0.022, joint);
+	float shoulder = smoothstep(0.018, 0.039, joint) - smoothstep(0.037, 0.057, joint);
+	float trowel = 1.0 - abs(2.0 * fract(dot(position, vec2(0.121, 0.163))) - 1.0);
+	concrete += batch * 0.029 + (trowel - 0.5) * 0.014 + office_grain(position) * 0.019;
+	concrete *= 1.0 - grout * 0.23 + shoulder * 0.067;
+	if (surface == 1.0) {
+		vec2 downhill = normalize(normal.xz);
+		vec2 centered = square - 0.5;
+		float cross_ramp = abs(dot(centered, vec2(-downhill.y, downhill.x)));
+		float along_ramp = dot(centered, downhill);
+		float strip = 1.0 - smoothstep(0.024, 0.052, abs(along_ramp - (0.12 - cross_ramp * 0.77)));
+		concrete = mix(concrete, vec3(0.685, 0.580, 0.355), strip * (1.0 - smoothstep(0.26, 0.31, cross_ramp)));
+	}
+	return concrete;
+}
+
+vec3 office_zone_floor(float zone, vec3 concrete, vec2 square) {
+	vec2 position = terrain_point.xz;
+	float grain = office_grain(position * 1.56);
+	if (zone == 1.0) {
+		// Light stone marks the established circulation spine. Joints stay subservient to actors.
+		return mix(concrete, vec3(0.55, 0.55, 0.52), 0.33) + grain * 0.018;
+	}
+	if (zone == 4.0) {
+		vec2 board = vec2(position.x * 4.0, position.y * 0.5);
+		board.y += mod(floor(board.x), 3.0) * 0.33;
+		float joint = min(fract(board.x), fract(board.y));
+		float finish = mix(0.81, 1.0, smoothstep(0.009, 0.050, joint));
+		return vec3(0.52, 0.413, 0.343) * finish + grain * 0.019;
+	}
+	if (zone == 2.0 || zone == 3.0 || zone == 8.0) {
+		vec3 textile = vec3(0.389, 0.436, 0.419);
+		if (zone == 3.0) {
+			textile = vec3(0.395, 0.455, 0.484);
+		} else if (zone == 8.0) {
+			textile = vec3(0.445, 0.425, 0.379);
+		}
+		float square_seam = smoothstep(0.005, 0.031, min(min(square.x, square.y),
+			min(1.0 - square.x, 1.0 - square.y)));
+		return textile * mix(0.88, 1.0, square_seam) + grain * 0.031;
+	}
+	if (zone == 5.0 || zone == 7.0) {
+		vec2 tiles = fract(position * (zone == 5.0 ? 1.0 : 2.0));
+		float joint = min(min(tiles.x, tiles.y), min(1.0 - tiles.x, 1.0 - tiles.y));
+		vec3 tile = zone == 5.0 ? vec3(0.514, 0.490, 0.430) : vec3(0.429, 0.496, 0.464);
+		return tile * mix(0.82, 1.0, smoothstep(0.009, 0.04, joint)) + grain * 0.024;
+	}
+	if (zone == 9.0) {
+		float ribbed = smoothstep(0.035, 0.30, abs(fract(position.x * 11.0) - 0.5));
+		return mix(vec3(0.35, 0.39, 0.405), vec3(0.39, 0.43, 0.455), ribbed);
+	}
+	if (zone == 6.0) {
+		return mix(concrete, vec3(0.45, 0.49, 0.51), 0.45) + grain * 0.012;
+	}
+	return concrete;
+}
+
+vec3 office_surface_tint(float surface) {
+	if (surface == 2.0) {
+		return vec3(0.58, 0.413, 0.281);
+	}
+	if (surface == 3.0) {
+		return vec3(0.290, 0.429, 0.398);
+	}
+	if (surface == 4.0) {
+		return vec3(0.418, 0.295, 0.323);
+	}
+	if (surface == 5.0) {
+		return vec3(0.248, 0.333, 0.340);
+	}
+	return vec3(0.261, 0.328, 0.363);
+}
+
+float face_height(vec3 point, float support_code) {
+	vec3 plane = support_plane(support_code);
+	return point.y - plane.z - dot(plane.xy, fract(point.xz));
+}
+
+vec3 office_partition(vec3 color, vec2 panel) {
+	vec2 border = min(panel, 1.0 - panel);
+	float rim = min(border.x, border.y);
+	float center = smoothstep(0.10, 0.13, rim);
+	float bevel = smoothstep(0.037, 0.060, rim) - smoothstep(0.086, 0.110, rim);
+	float join = 1.0 - smoothstep(0.013, 0.027, abs(panel.x - 0.5));
+	float tread = smoothstep(0.38, 0.48, fract((panel.x - panel.y * 0.55) * 8.0));
+	float warning = (1.0 - smoothstep(0.068, 0.085, abs(panel.y - 0.5))) * center;
+	float fastener = 1.0 - smoothstep(0.012, 0.027, distance(border, vec2(0.081)));
+	vec3 steel = mix(color * 0.73, color * (0.85 + panel.y * 0.21), center);
+	steel += bevel * vec3(0.095, 0.110, 0.105);
+	steel = mix(steel, vec3(0.68, 0.500, 0.232), warning * tread);
+	steel = mix(steel, vec3(0.185, 0.263, 0.280), join * center * (1.0 - warning));
+	return mix(steel, vec3(0.568, 0.555, 0.484), fastener);
+}
+
+vec3 office_case(float surface, vec2 square, bool top, float side_x, float height) {
+	vec3 paint = office_surface_tint(surface);
+	if (surface == 5.0) {
+		return office_partition(paint, top ? square : vec2(side_x, clamp(height / 1.46, 0.0, 1.0)));
+	}
+	if (surface == 6.0) {
+		float plinth = 1.0 - smoothstep(0.195, 0.255, height);
+		float coping = smoothstep(2.135, 2.235, height);
+		return paint * (top ? 1.12 : 0.93 - plinth * 0.16 + coping * 0.15);
+	}
+	vec2 panel = top ? square : vec2(side_x, fract(max(0.0, height) / 0.33));
+	vec2 border = min(panel, 1.0 - panel);
+	float rim = min(border.x, border.y);
+	float trim = smoothstep(0.020, 0.039, rim) - smoothstep(0.064, 0.079, rim);
+	float inset = smoothstep(0.08, 0.13, rim);
+	return paint * (0.77 + trim * 0.24 + inset * 0.28);
+}
+
+float excavation_fracture(vec2 cut, float damage) {
+	float fracture = abs(cut.x + cut.y * 0.25 - 0.62 + sin(cut.y * 23.0) * 0.058);
+	float split = abs(cut.x - cut.y * 0.71 - 0.25);
+	float crack = (1.0 - smoothstep(0.008, 0.023, fracture)) * smoothstep(0.04, 0.57, damage);
+	crack += (1.0 - smoothstep(0.009, 0.024, split)) * smoothstep(0.32, 0.93, damage) * 0.52;
+	return crack;
+}
+
+bool office_fixture_replaces(float surface, vec2 cell) {
+	// The office mesh batches cover every fog-known soil or permanent cell in this window.
+	// Both top and side geometry are replaced by the same fixture instance.
+	return surface >= 2.0 && surface <= 6.0
+		&& all(greaterThanEqual(cell, office_fixture_window.xy))
+		&& all(lessThan(cell, office_fixture_window.zw));
+}
+
 void fragment() {
 	vec2 square = fract(terrain_point.xz);
-	vec2 sample_at = (floor(terrain_point.xz) + vec2(0.5)) / grid_dimensions;
+	vec2 cell = floor(terrain_point.xz);
+	vec2 sample_at = (cell + vec2(0.5)) / grid_dimensions;
 	vec4 terrain_view = texture(fog_map, sample_at);
 	float fog_level = terrain_view.r;
 	float material_id = floor(COLOR.a * 32.0 + 0.5);
-	float surface = mod(material_id, 8.0);
-	bool terrace = material_id >= 16.0;
-	bool danger_stamp = mod(floor(material_id / 8.0), 2.0) > 0.5;
+	bool fixture = office_finish && office_mesh.x > 1.5;
+	float surface = fixture ? office_mesh.x : mod(material_id, 8.0);
+	bool terrace = !fixture && material_id >= 16.0;
+	bool danger_stamp = !fixture && mod(floor(material_id / 8.0), 2.0) > 0.5;
 	bool is_soil = surface >= 2.0 && surface <= 5.0;
 	float damage = is_soil ? texture(damage_map, sample_at).r : 0.0;
 	// The HP texture hides a removed face immediately while dirty chunks rebuild.
-	if (damage > 0.998) {
+	if (damage > 0.998 || (fixture && fog_level == 0.0)) {
 		discard;
 	}
-	if (relief_focus.w > 0.5 && (is_soil || surface == 6.0)) {
-		float coverage = foreground_coverage(terrain_point, INV_VIEW_MATRIX[2].xyz, terrain_view.g);
-		// Keep the lower wall opaque, with stipple only at the edge of the cut.
-		if (coverage > 0.0 && coverage > ordered_threshold(FRAGCOORD.xy)) {
+	if (is_soil || surface == 6.0) {
+		float coverage = 0.0;
+		if (relief_focus.w > 0.5) {
+			coverage = foreground_coverage(terrain_point, INV_VIEW_MATRIX[2].xyz, terrain_view.g);
+		}
+		if (office_finish && fog_level > 0.99 && surface >= 4.0) {
+			float h = face_height(terrain_point, terrain_view.g);
+			float upper = smoothstep(0.35, 0.64, h);
+			float outline = smoothstep(0.015, 0.055, min(min(square.x, 1.0 - square.x), min(square.y, 1.0 - square.y)));
+			float veil = terrain_view.a * upper * mix(0.38, 0.71, outline);
+			coverage = max(min(coverage, 0.71), veil);
+		}
+		if (coverage > ordered_threshold(FRAGCOORD.xy)) {
 			discard;
 		}
 	}
@@ -154,14 +315,47 @@ void fragment() {
 		vec3 tint = COLOR.rgb;
 		float side_x = abs(normal.x) > 0.5 ? square.y : square.x;
 		float layer = fract(terrain_point.y * 3.25 + (side_x - 0.5) * 0.13);
-		if (is_soil) {
+		if (office_finish && surface != 7.0) {
+			if (!fixture && office_fixture_replaces(surface, cell)) {
+				discard;
+			}
+			if (surface < 2.0) {
+				tint = office_floor(surface, top, terrace, square, normal, face_height(terrain_point, terrain_view.g));
+				float zone = top && surface < 0.5 ? floor(texture(office_zone_map, sample_at).r * 255.0 + 0.5) : 0.0;
+				if (top && surface < 0.5 && zone > 0.5) {
+					tint = office_zone_floor(zone, tint, square);
+				} else if (top && surface < 0.5) {
+					vec3 original_floor = COLOR.rgb;
+					if (original_floor.r > original_floor.g + 0.040) {
+						tint *= vec3(0.89, 0.93, 0.96);
+					} else if (original_floor.b > original_floor.r + 0.044) {
+						vec2 board = vec2(terrain_point.x * 5.0, terrain_point.z * 0.5);
+						board.y += mod(floor(board.x), 3.0) * 0.33;
+						float seam = min(fract(board.x), fract(board.y));
+						tint = vec3(0.49, 0.411, 0.36) * mix(0.82, 1.0, smoothstep(0.01, 0.06, seam));
+					} else if (original_floor.g > original_floor.b + 0.17 && !terrace) {
+						float weave = office_grain(terrain_point.xz * 1.7);
+						tint = vec3(0.388, 0.427, 0.419) + weave * 0.033;
+					}
+				}
+			} else if (fixture) {
+				// The structural mesh already carries its plinth, trim and panel colors.
+				if (office_mesh.y < 1.5) {
+					tint = mix(tint, office_surface_tint(surface), 0.065);
+					finish *= top ? 1.09 : 0.99;
+				}
+			} else {
+				tint = office_case(surface, square, top, side_x, face_height(terrain_point, terrain_view.g));
+			}
+			if (is_soil) {
+				vec2 cut = top ? square : vec2(side_x, fract(terrain_point.y * 0.77));
+				finish *= 1.0 - excavation_fracture(cut, damage) * 0.58;
+			}
+		} else if (is_soil) {
 			float base = top ? 0.98 : 0.82 + 0.08 * smoothstep(0.09, 0.57, layer);
 			float lip = top ? smoothstep(0.015, 0.05, edge) : 1.0;
 			vec2 cut = top ? square : vec2(side_x, fract(terrain_point.y * 0.77));
-			float fracture = abs(cut.x + cut.y * 0.25 - 0.62 + sin(cut.y * 23.0) * 0.058);
-			float split = abs(cut.x - cut.y * 0.71 - 0.25);
-			float crack = (1.0 - smoothstep(0.008, 0.023, fracture)) * smoothstep(0.04, 0.57, damage);
-			crack += (1.0 - smoothstep(0.009, 0.024, split)) * smoothstep(0.32, 0.93, damage) * 0.52;
+			float crack = excavation_fracture(cut, damage);
 			float facet = mix(0.989, 1.011, smoothstep(-0.18, 0.18, square.x - square.y));
 			finish *= base * (top ? facet : 1.0) * mix(0.81, 1.0, lip) * (1.0 - crack * 0.58);
 			if (top) {

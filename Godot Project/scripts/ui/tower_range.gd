@@ -1,5 +1,7 @@
 extends Control
 
+const OfficeText := preload("res://scripts/ui/office_text.gd")
+
 const Content := preload("res://scripts/progression/progression_content.gd")
 const Growth := preload("res://scripts/progression/progression.gd")
 const ACTIVE := Color("#9bebc8")
@@ -83,7 +85,7 @@ func draw_delivery() -> void:
 		return
 	var p: Vector2 = game.camera.unproject_position(at + Vector3.UP * .28)
 	draw_colored_polygon(PackedVector2Array([p - Vector2(0, 8), p + Vector2(6, 0), p + Vector2(0, 8), p - Vector2(6, 0)]), ACTIVE)
-	draw_caption(cell, Content.label(item.content_id) + " · 交付物资", ACTIVE)
+	draw_caption(cell, Content.label(item.content_id) + OfficeText.line(" · 交付物资"), ACTIVE)
 
 
 func draw_tower_range(cell: Vector2i, form: String) -> void:
@@ -102,17 +104,17 @@ func draw_card_preview(cell: Vector2i, card: Dictionary) -> void:
 		var accessible: bool = game.world.is_walkable(cell) and game.world.building_at(cell).is_empty() \
 			and game.accessible_point(game.point(game.run.player), at, Growth.COLLECT_DISTANCE)
 		draw_site(cell, accessible)
-		draw_caption(cell, "放置储物箱" if accessible else "需要身边可到达的空地", ACTIVE if accessible else INVALID)
+		draw_caption(cell, OfficeText.line("放置储物箱") if accessible else OfficeText.line("需要身边可到达的空地"), ACTIVE if accessible else INVALID)
 		return
 	var form := String(card.content_id) if kind == "form" else String(card.get("state", {}).get("form", "form.basic"))
 	if kind in ["form", "tower"] and not game.growth.form_eligible(form, game.run, game.profile):
 		draw_site(cell, false)
-		draw_caption(cell, "蓝图或当局研究尚不足", INVALID)
+		draw_caption(cell, OfficeText.line("蓝图或当局研究尚不足"), INVALID)
 		return
 	var preview: Dictionary = game.combat.structures.card_target_preview(cell, card, game.run)
 	if not preview.get("ok",false):
 		draw_site(cell, false)
-		draw_caption(cell,String(preview.get("reason","没有可连接的塔")),INVALID)
+		draw_caption(cell,String(preview.get("reason",OfficeText.line("没有可连接的塔"))),INVALID)
 		return
 	if kind == "module":
 		draw_modules(cell, preview)
@@ -123,12 +125,12 @@ func draw_card_preview(cell: Vector2i, card: Dictionary) -> void:
 			draw_caption(cell, Content.label(preview.form) + " · " + String(Content.FORMS[form].effect), ACTIVE)
 			draw_tower_range(cell, form)
 		"repair":
-			draw_caption(cell, "修复 %s 生命" % String.num(float(preview.repair_amount), 2), ACTIVE)
+			draw_caption(cell, OfficeText.line("修复 %s 生命") % String.num(float(preview.repair_amount), 2), ACTIVE)
 		"tower":
-			draw_caption(cell, "部署 " + Content.label(form), ACTIVE)
+			draw_caption(cell, OfficeText.line("部署 ") + Content.label(form), ACTIVE)
 			draw_tower_range(cell, form)
 		_:
-			draw_caption(cell, "部署 " + Content.label(card.content_id), ACTIVE)
+			draw_caption(cell, OfficeText.line("部署 ") + Content.label(card.content_id), ACTIVE)
 
 
 func draw_wall_neighbours() -> void:
@@ -171,11 +173,11 @@ func draw_modules(cell: Vector2i, preview: Dictionary) -> void:
 	var mount:Dictionary=game.combat.structures.by_cell[host]
 	var words:=""
 	match shape:
-		"square": words="方阵 · "+Content.module_effect(element,shape)
-		"line": words="直线 · "+Content.module_effect(element,shape)
+		"square": words=OfficeText.line("方阵 · ")+Content.module_effect(element,shape)
+		"line": words=OfficeText.line("直线 · ")+Content.module_effect(element,shape)
 		"connected": words=Content.module_effect(element,shape)
-		"pattern": words="未激活 · 需要 2×2 方阵或四格直线"
-		_: words="未激活 · %d/4 块 · 需要正交连通" % group.size()
+		"pattern": words=OfficeText.line("未激活 · 需要 2×2 方阵或四格直线")
+		_: words=OfficeText.line("未激活 · %d/4 块 · 需要正交连通") % group.size()
 	draw_caption(cell,Content.label(mount.form)+"  "+words,tint)
 
 
@@ -196,7 +198,7 @@ func draw_explosive(cell: Vector2i) -> void:
 	if not game.world.is_cell_visible(cell):
 		return
 	if game.combat.bag_explosive_id(game.run).is_empty():
-		draw_caption(cell, "背包里没有炸药，可到基地制造", INVALID)
+		draw_caption(cell, OfficeText.line("背包里没有炸药，可到基地制造"), INVALID)
 		return
 	var key: Array = [game.run.map_instance_id, cell, game.run.player.duplicate(),
 		game.world.terrain_revision, game.world.visibility_revision]
@@ -205,7 +207,7 @@ func draw_explosive(cell: Vector2i) -> void:
 		cached_blast = game.combat.explosive_preview(cell, game.run)
 	var preview := cached_blast
 	if not preview.get("ok", false):
-		draw_caption(cell, String(preview.get("reason", "无法投掷")), INVALID)
+		draw_caption(cell, String(preview.get("reason", OfficeText.line("无法投掷"))), INVALID)
 		return
 	var path: PackedVector3Array = preview.path
 	var projected := PackedVector2Array([game.camera.unproject_position(path[0])])
@@ -218,7 +220,7 @@ func draw_explosive(cell: Vector2i) -> void:
 	if projected.size() >= 2:
 		draw_polyline(projected, INACTIVE, 2.4, true)
 	if clipped:
-		draw_caption(cell, "有部分弹道离开视野", INACTIVE)
+		draw_caption(cell, OfficeText.line("有部分弹道离开视野"), INACTIVE)
 		return
 	var impact: Vector3 = preview.impact
 	var radius := float(preview.radius)
@@ -235,7 +237,7 @@ func draw_explosive(cell: Vector2i) -> void:
 		draw_multiline(boundary, INVALID, 2.1, true)
 	var at: Vector2 = game.camera.unproject_position(impact)
 	draw_circle(at, 4.0, INVALID)
-	draw_caption(game.world.cell_at(impact), "爆炸落点", INVALID)
+	draw_caption(game.world.cell_at(impact), OfficeText.line("爆炸落点"), INVALID)
 
 
 func visible_segment(from: Vector3, to: Vector3) -> bool:

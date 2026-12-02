@@ -1,5 +1,7 @@
 extends RefCounted
 
+const OfficeText := preload("res://scripts/ui/office_text.gd")
+
 const RESEARCH_ALGORITHM := "lcg32-numerical-recipes-v1"
 const RESEARCH_SALT := 0x52325f52
 const RESEARCH_BASE_PRICE := 50
@@ -74,8 +76,8 @@ const POOL_NAMES := {"tower": "防御", "player": "个人", "economy": "经济"}
 
 static func label(content_id: String) -> String:
 	if RESEARCH.has(content_id):
-		return String(STAT_NAMES.get(RESEARCH[content_id].stat, "扩容"))
-	return String(LABELS.get(content_id, content_id))
+		return OfficeText.line(String(STAT_NAMES.get(RESEARCH[content_id].stat, OfficeText.line("扩容"))))
+	return OfficeText.line(String(LABELS.get(content_id, content_id)))
 
 
 static func kind_for(content_id: String) -> String:
@@ -109,11 +111,11 @@ static func reward_rarity(content_id: String, danger: int) -> int:
 
 static func module_effect(element: String, shape: String) -> String:
 	match element:
-		"gold": return "有限穿透" if shape == "line" else "命中后范围伤害"
-		"fire": return "命中施加灼烧" if shape == "line" else "周围灼烧场"
-		"water": return "命中施加减速" if shape == "line" else "周围减速场"
-		"wood": return "连线治疗"
-		"earth": return "附近采掘支援"
+		"gold": return OfficeText.line("有限穿透") if shape == "line" else OfficeText.line("命中后范围伤害")
+		"fire": return OfficeText.line("命中施加灼烧") if shape == "line" else OfficeText.line("周围灼烧场")
+		"water": return OfficeText.line("命中施加减速") if shape == "line" else OfficeText.line("周围减速场")
+		"wood": return OfficeText.line("连线治疗")
+		"earth": return OfficeText.line("附近采掘支援")
 	return ""
 
 

@@ -10,7 +10,8 @@ config_version=5
 
 [application]
 
-config/name="ESTD · 深层远征"
+config/name="Slack Off: Office Siege"
+config/description="A top-down survival tower defense roguelite set in an absurd corporate world. Destroy office furniture, build defensive outposts, survive escalating employee waves, and clock out with your loot."
 run/main_scene="res://scenes/main.tscn"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="ESTD-Native"
@@ -26,6 +27,10 @@ window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 window/vsync/vsync_mode=0
 
+[estd]
+
+presentation/office=true
+
 [physics]
 
 common/physics_ticks_per_second=100
@@ -37,3 +42,8 @@ common/physics_jitter_fix=0.0
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 environment/defaults/default_clear_color=Color(0.025, 0.045, 0.055, 1)
+
+[internationalization]
+
+locale/fallback="zh"
+locale/translations=PackedStringArray("res://localization/office_zh.po", "res://localization/office_en.po")

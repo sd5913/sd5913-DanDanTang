@@ -765,7 +765,7 @@ func manifest_checks() -> void:
 	var buildings: Dictionary = game.combat.structures.by_id
 	game.selected=paid.cell
 	game.hud.refresh()
-	check(game.hud.inspection_box.visible and game.hud.inspection.title.text=="基础塔",
+	check(game.hud.inspection_box.visible and game.hud.inspection.title.text==String(tr("基础塔")),
 		"hovering the paid tower opens its live attribute panel")
 	var viewed: Dictionary = game.combat.building_summary(paid.cell)
 	var preview_run: Dictionary = game.run.duplicate(true)
@@ -781,9 +781,11 @@ func manifest_checks() -> void:
 		and is_equal_approx(rows[4].text.to_float(),0.025) and is_equal_approx(rows[5].text.to_float(),-0.13)
 		and is_equal_approx(rows[6].text.to_float(),1.0) and is_equal_approx(rows[7].text.to_float(),-5.0),
 		"the panel distinguishes basic, form and research increments from the real combat rules")
+	var support := String(tr("土台")) if viewed.support == "soil" else String(tr("空地"))
+	var expected_terrain := String(tr("地貌    %s · %s · 当前高地护甲 %s")) % [support, String(tr("高地")), "2.5"]
 	check("5.1" in game.hud.inspection.final_values.text and "1.025" in game.hud.inspection.final_values.text
-		and "2.37" in game.hud.inspection.final_values.text and "周围灼烧场" in game.hud.inspection.elements.text
-		and "附近采掘支援" in game.hud.inspection.elements.text and "高地护甲 2.5" in game.hud.inspection.terrain.text,
+		and "2.37" in game.hud.inspection.final_values.text and String(tr("周围灼烧场")) in game.hud.inspection.elements.text
+		and String(tr("附近采掘支援")) in game.hud.inspection.elements.text and game.hud.inspection.terrain.text == expected_terrain,
 		"two elemental effects, terrain layer and final numbers are separately readable")
 	var manifest: Dictionary = game.growth.settlement_preview(game.run, game.profile, buildings)
 	check(manifest.left.size() == 1 and manifest.left[0].id == paid.id and manifest.carried.is_empty(), "directly paid deployed tower is accounted for as left behind")
@@ -798,7 +800,7 @@ func manifest_checks() -> void:
 	for child: Node in game.hud.panels._body.get_children():
 		if child is Label:
 			rendered_names.append(child.text)
-	check("基础塔" in rendered_names, "actual archive panel uses the left-behind deployed tower's displayed name")
+	check(String(tr("基础塔")) in rendered_names, "actual archive panel uses the left-behind deployed tower's displayed name")
 
 	game.profile.knowledge["element.fire"] = {"warehouse-source": true}
 	game.run.discovered["element.fire"] = {"current-first": true, "current-second": true}
@@ -809,7 +811,7 @@ func manifest_checks() -> void:
 		if child is GridContainer:
 			var columns := child.get_children()
 			for i: int in range(0, columns.size() - 3, 4):
-				if columns[i].text == "火":
+				if columns[i].text == String(tr("火")):
 					fire_row.assign([columns[i + 1].text, columns[i + 2].text])
 					break
 	check(fire_row == ["1/4", "2/4"], "collection distinguishes historical sources from two current expedition readings")
@@ -858,7 +860,7 @@ func research_click_stability() -> void:
 		"native release applies the original paid choice exactly once")
 	var enabled_first_price := 0
 	for child: Node in panels.find_children("*", "Button", true, false):
-		if child.text == "研究 · 50 金" and not child.disabled:
+		if child.text == (String(tr("研究 · %d 金")) % 50) and not child.disabled:
 			enabled_first_price += 1
 	check(enabled_first_price == 2, "after release both newly affordable untouched pools refresh")
 
@@ -1225,7 +1227,7 @@ func replay() -> void:
 	check(game.phase == "RESULT" and game.profile.warehouse.has(tower.id) and game.profile.receipts.size() == 1, "death preserves only the archived tower and prior receipt")
 	if not more.is_empty():
 		check(not game.profile.knowledge.get(more.content_id, {}).has(more.source_id), "death does not archive the later unextracted source")
-	check(game.summary.contains("步兵"), "death summary states the recorded cause")
+	check(game.summary.contains(String(tr("步兵"))), "death summary states the recorded cause")
 	if not check(game.perform("prepare_next", {"seed": "12"}).ok and game.phase == "SHELTER", "normal preparation after death opens the next loadout"):
 		return
 	check(game.perform("item_take", {"id": tower.id}).ok and not game.profile.warehouse.has(tower.id), "previously archived building can move uniquely into next loadout")
