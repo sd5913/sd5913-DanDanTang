@@ -4,6 +4,7 @@ const Layout = preload("res://scripts/world/world_layout.gd")
 const Navigation = preload("res://scripts/navigation/grid_navigation.gd")
 const Presentation = preload("res://scripts/world/world_presentation.gd")
 const Rules = preload("res://scripts/combat/combat_rules.gd")
+const NAVIGATION_PENDING := Layout.INVALID
 const SAVE_VERSION := 1
 const FOG_MEMORY_VERSION := 2
 const DEFAULT_VISION := 3.5
@@ -913,10 +914,13 @@ func _column_hit(a: Vector3, delta: Vector3, cell: Vector2i, start: float, end: 
 	return INF
 
 
-func next_step(from: Vector2i, goal: Vector2i, dig_dps: float = 0.0, move_speed: float = 3.0) -> Vector2i:
+func next_step(from: Vector2i, goal: Vector2i, dig_dps: float = 0.0, move_speed: float = 3.0,
+		report_pending: bool = false) -> Vector2i:
 	if not inside(from) or not inside(goal):
 		return from
-	var step := _navigation.next_step(Layout.index(from), Layout.index(goal), dig_dps, move_speed)
+	var step := _navigation.next_step(Layout.index(from), Layout.index(goal), dig_dps, move_speed, report_pending)
+	if step == Navigation.STEP_PENDING:
+		return NAVIGATION_PENDING
 	return Layout.coordinate(step)
 
 

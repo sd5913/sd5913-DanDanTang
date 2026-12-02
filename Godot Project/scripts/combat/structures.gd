@@ -60,6 +60,8 @@ func purchase(kind: String, cell: Vector2i, run: Dictionary) -> Dictionary:
 	var id: String = game.next_id("building")
 	var structure := create_building(kind, cell, id, id, {}, run)
 	game.spend(run, int(definition["cost"]), "building")
+	if kind in ["base", "tower"]:
+		forces.report_paid_region(cell)
 	return {"ok": true, "id": id, "kind": kind, "structure": structure}
 
 

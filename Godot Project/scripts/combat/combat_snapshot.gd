@@ -2,6 +2,7 @@ extends RefCounted
 
 const Rules := preload("res://scripts/combat/combat_rules.gd")
 const Layout := preload("res://scripts/world/world_layout.gd")
+const ExpeditionStrategy := preload("res://scripts/actors/expedition_strategy.gd")
 const VERSION := 1
 const MAX_TICK := 9007199254740991
 
@@ -92,6 +93,8 @@ static func valid_forces(data: Dictionary) -> bool:
 		return false
 	if not ids(camp["raid"], Rules.RAIDER_LIMIT) or not cells(data["rally"]):
 		return false
+	if camp.has("wave_number") and not integer(camp["wave_number"], 0, MAX_TICK):
+		return false
 	var scouts: Variant = camp.get("scouts", [])
 	if not scouts is Array or not ids(scouts, Rules.CAMP_SCOUT_SIZE):
 		return false
@@ -113,7 +116,16 @@ static func valid_forces(data: Dictionary) -> bool:
 	var known_site: Variant = camp.get("known_site", {})
 	if not known_site is Dictionary:
 		return false
-	if not known_site.is_empty() and (not known_site.get("id") is String or known_site["id"].is_empty() or not valid_notice(known_site)):
+	if not known_site.is_empty() and not valid_field_site(known_site):
+		return false
+	var history: Variant = camp.get("site_history", {})
+	if not history is Dictionary:
+		return false
+	for id: Variant in history:
+		if not valid_field_site(history[id]) or history[id]["id"] != id:
+			return false
+	if not valid_expedition_signals(data.get("expedition_signals", {})) \
+			or not integer(data.get("expedition_cursor", -1), -1, ExpeditionStrategy.REGION_COUNT - 1):
 		return false
 	var units: Dictionary = data["units"]
 	if units.size() > Rules.LIVING_LIMIT:
@@ -153,6 +165,42 @@ static func valid_forces(data: Dictionary) -> bool:
 	return true
 
 
+static func valid_expedition_signals(value: Variant) -> bool:
+	if not value is Dictionary or value.size() > ExpeditionStrategy.REGION_COUNT:
+		return false
+	for key: String in value:
+		var region := int(key)
+		var report: Variant = value[key]
+		if str(region) != key or region < 0 or region >= ExpeditionStrategy.REGION_COUNT \
+				or not report is Dictionary or report.size() != 2 \
+				or not integer(report.get("revision"), 1, MAX_TICK) or not report.get("surveyed") is bool:
+			return false
+	return true
+
+
+static func valid_expedition_task(value: Variant) -> bool:
+	if not value is Dictionary or not fields(value, ["region", "revision", "cursor", "deadline", "probe_at", "arrived"], \
+			[], [], [], ["route"], ["entered", "incomplete", "done", "retargeted"]):
+		return false
+	var region := int(value["region"])
+	var route: Array = value["route"]
+	if not integer(region, -1, ExpeditionStrategy.REGION_COUNT - 1) \
+			or not integer(value["revision"], 0, MAX_TICK) \
+			or not integer(value["deadline"], 0, MAX_TICK) or not integer(value["probe_at"], 0, MAX_TICK) \
+			or not integer(value["arrived"], -1, MAX_TICK) or not position(value.get("probe_from")) \
+			or not integer(value["cursor"], 0, route.size()) or not cells(route) \
+			or route.size() > ExpeditionStrategy.MAX_POINTS or (region < 0) != route.is_empty():
+		return false
+	if value.has("gate_retried") and not value["gate_retried"] is bool:
+		return false
+	if not value["done"] and int(value["cursor"]) == route.size():
+		return false
+	for waypoint: Dictionary in route:
+		if ExpeditionStrategy.region_at(Rules.read_cell(waypoint["@cell"])) != region:
+			return false
+	return true
+
+
 static func valid_unit(value: Variant) -> bool:
 	if not value is Dictionary or not fields(value, ["born", "serial", "value", "observed", "visible_at", "noticed", "next_look", "last_strike", "player_hits", "route_index", "patrol_wait", "recover_until", "slow_until", "fire_next", "fire_until", "search_index"],
 		["hp", "max_hp", "base_hp"], ["id", "kind", "source", "squad", "duty", "target", "carry", "siege", "phase"], ["swing"], [], ["sleeping", "boosted", "anger"]):
@@ -180,11 +228,24 @@ static func valid_unit(value: Variant) -> bool:
 		return false
 	if row["duty"] == "defense" and (not row.has("defense_origin") or not row.has("defense_at") or row["source"] != "camp"):
 		return false
+	if row.has("local_defense") and (not row["local_defense"] is bool or row["source"] != "camp" or row["duty"] not in ["defense", "returning"]):
+		return false
 	var velocity: Variant = row.get("last_seen_velocity", [0.0, 0.0])
 	if not velocity is Array or velocity.size() != 2 or not number(velocity[0]) or not number(velocity[1]) \
 			or Vector2(velocity[0], velocity[1]).length_squared() > 49.01:
 		return false
 	if row.has("site_patrol") and (not cells(row["site_patrol"]) or row["site_patrol"].is_empty() or row["site_patrol"].size() > 5):
+		return false
+	if row.has("raid_unchecked") and (not cells(row["raid_unchecked"]) or row["raid_unchecked"].size() > 5):
+		return false
+	for key: String in ["field_site", "last_field_site"]:
+		if row.has(key) and not valid_field_site(row[key]):
+			return false
+	if row.has("retired_site") and not cell(row["retired_site"]):
+		return false
+	if row.has("regional_patrol") and (not cells(row["regional_patrol"]) or row["regional_patrol"].size() > 5):
+		return false
+	if row.has("expedition_task") and not valid_expedition_task(row["expedition_task"]):
 		return false
 	if row.has("charge"):
 		var charge: Variant = row["charge"]
@@ -231,6 +292,14 @@ static func valid_jobs(jobs: Array) -> bool:
 			return false
 		seen[row["id"]] = true
 	return true
+
+
+static func valid_field_site(value: Variant) -> bool:
+	if not value is Dictionary or not value.get("id") is String or value["id"].is_empty() or not valid_notice(value):
+		return false
+	if value.has("cleared_at") and not integer(value["cleared_at"], int(value["seen"]), MAX_TICK):
+		return false
+	return not value.has("released") or (value["released"] is bool and (not value["released"] or value.has("cleared_at")))
 
 
 static func valid_notice(row: Dictionary) -> bool:

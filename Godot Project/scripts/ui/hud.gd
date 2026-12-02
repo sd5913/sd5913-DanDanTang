@@ -14,6 +14,15 @@ const INK := ExpeditionTheme.TEXT
 const DIM := ExpeditionTheme.MUTED
 const AMBER := ExpeditionTheme.FOCUS
 const TEAL := ExpeditionTheme.CONFIRM
+const WAVE_SAMPLE_TICKS := 15
+const WAVE_PHASES := {
+	"gathering": "集结", "marching": "出征", "searching": "搜索",
+	"fighting": "交战", "resting": "休整",
+}
+const CAMP_WARNINGS := {"under_attack": "营地受袭", "defending": "营地防卫"}
+const WAVE_ROLES := {
+	"soldier": "步兵", "medium": "中型", "heavy": "重型", "ranged": "枪手", "sapper": "工兵",
+}
 
 var host: Node
 var root: Control
@@ -90,6 +99,16 @@ var _context_box: PanelContainer
 var _feedback_box: PanelContainer
 var _alert_box: PanelContainer
 var _alert_icon: TextureRect
+var _wave_box: PanelContainer
+var _wave_heading: Label
+var _wave_strength: Label
+var _wave_forecast: Label
+var _wave_progress: ProgressBar
+var _wave_scene_id := 0
+var _wave_sample_tick := -WAVE_SAMPLE_TICKS
+var _wave_destroyed := false
+var _wave_heading_color := INK
+var _top_note_width := 0.0
 var _pointer_surfaces: Array[Control] = []
 var _range_preview: TowerRange
 
@@ -174,6 +193,10 @@ func setup(game: Node, panel_script: Script) -> void:
 	_map_box.resized.connect(_layout_build_picker)
 	_build_choices.minimum_size_changed.connect(_layout_build_picker)
 	inspection_box.visibility_changed.connect(_layout_field_notes)
+	_wave_box.resized.connect(_layout_top_alert, CONNECT_DEFERRED)
+	_wave_box.visibility_changed.connect(_layout_top_alert, CONNECT_DEFERRED)
+	_alert_box.resized.connect(_layout_top_feedback, CONNECT_DEFERRED)
+	_alert_box.visibility_changed.connect(_layout_top_feedback, CONNECT_DEFERRED)
 	apply_options()
 
 
@@ -311,6 +334,7 @@ func _setup_field() -> void:
 	contextual.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_context_box.hide()
 
+	_setup_wave()
 	_alert_box = _field_surface(&"AlertSurface", Vector4(.5, 0, .5, 0))
 	alert_line = _icon_label(_alert_box, "warning", "", INK)
 	_alert_icon = alert_line.get_parent().get_child(0)
@@ -322,6 +346,21 @@ func _setup_field() -> void:
 	feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	feedback.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_feedback_box.hide()
+
+
+func _setup_wave() -> void:
+	_wave_box = area(field, &"QuietSurface", Vector4(.5, 0, .5, 0), Vector4.ZERO)
+	_wave_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var contents := group(_wave_box, true, 4)
+	_wave_heading = label(contents, "", 25, INK)
+	_wave_strength = label(contents, "", 20, INK)
+	_wave_forecast = label(contents, "", ExpeditionTheme.SMALL, DIM)
+	for line: Label in [_wave_heading, _wave_strength, _wave_forecast]:
+		line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_wave_progress = _progress(contents, &"ObjectiveProgress")
+	_wave_progress.custom_minimum_size.y = 4
+	_wave_box.hide()
 
 
 func _inspection_setup() -> void:
@@ -468,7 +507,7 @@ func _layout_field() -> void:
 	var side_width := minf(218.0 * ui_scale, screen.x * .19)
 	var equip_width := minf(514.0 * ui_scale, screen.x * .48)
 	var map_width := minf(182.0 * ui_scale, screen.x * .19)
-	var toast_width := minf(490.0 * ui_scale, maxf(180.0, screen.x - 2.0 * (objective_width + margin + 20.0)))
+	_top_note_width = minf(490.0 * ui_scale, maxf(180.0, screen.x - 2.0 * (objective_width + margin + 20.0)))
 	var bottom_height := 105.0 * ui_scale
 	_place(_objective_box, Vector4(margin, margin, margin + objective_width, margin))
 	_place(_map_box, Vector4(-margin - map_width, margin, -margin, margin))
@@ -476,11 +515,38 @@ func _layout_field() -> void:
 	_place(_life_box, Vector4(margin, -margin - 82.0 * ui_scale, margin + side_width, -margin))
 	_place(_equip_box, Vector4(-equip_width * .5, -margin - bottom_height, equip_width * .5, -margin))
 	_place(_build_box, Vector4(-margin - side_width, -margin - bottom_height, -margin, -margin))
-	_place(_alert_box, Vector4(-toast_width * .5, margin, toast_width * .5, margin))
-	_place(_feedback_box, Vector4(-toast_width * .5, margin + 61.0 * ui_scale, toast_width * .5, margin + 61.0 * ui_scale))
+	var gap := 12.0 * ui_scale
+	var left := margin + objective_width + gap
+	var right := screen.x - margin - map_width - gap
+	var half_screen := screen.x * .5
+	var centered_width := 2.0 * minf(half_screen - left, right - half_screen)
+	var width := minf(560.0 * ui_scale, maxf(0.0, right - left))
+	var center := (left + right) * .5
+	if centered_width >= 280.0 * ui_scale:
+		width = minf(width, centered_width)
+		center = half_screen
+	else:
+		center = clampf(half_screen, left + width * .5, right - width * .5)
+	_place(_wave_box, Vector4(center - half_screen - width * .5, margin, center - half_screen + width * .5, margin))
+	_layout_top_alert()
 	_layout_field_notes()
 	_layout_build_picker()
 	_layout_inventory()
+
+
+func _layout_top_alert() -> void:
+	var top := ExpeditionTheme.SCREEN_MARGIN * ui_scale
+	if _wave_box.is_visible_in_tree():
+		top = _wave_box.get_rect().end.y + 9.0 * ui_scale
+	_place(_alert_box, Vector4(-_top_note_width * .5, top, _top_note_width * .5, top))
+	_layout_top_feedback()
+
+
+func _layout_top_feedback() -> void:
+	var top := _alert_box.get_rect().position.y + 61.0 * ui_scale
+	if _alert_box.is_visible_in_tree():
+		top = maxf(top, _alert_box.get_rect().end.y + 8.0 * ui_scale)
+	_place(_feedback_box, Vector4(-_top_note_width * .5, top, _top_note_width * .5, top))
 
 
 func _layout_field_notes() -> void:
@@ -799,6 +865,7 @@ func refresh() -> void:
 		return
 	var started := Time.get_ticks_usec() if host.capture else 0
 	var run: Dictionary = host.run
+	_refresh_wave(run)
 	_refresh_objective(run)
 	_refresh_gear(run)
 	_refresh_context(run)
@@ -816,6 +883,82 @@ func refresh() -> void:
 		_refresh_build_items()
 	if started:
 		host.capture.last_hud += Time.get_ticks_usec() - started
+
+
+func _refresh_wave(run: Dictionary) -> void:
+	if not is_instance_valid(host.combat) or not is_instance_valid(host.combat.forces):
+		_wave_scene_id = 0
+		_wave_box.hide()
+		return
+	var scene: int = host.combat.get_instance_id()
+	var tick := int(run.get("tick", 0))
+	var destroyed: bool = run.get("camp_destroyed", false)
+	if scene == _wave_scene_id and destroyed == _wave_destroyed and tick >= _wave_sample_tick and tick - _wave_sample_tick < WAVE_SAMPLE_TICKS:
+		return
+	_wave_scene_id = scene
+	_wave_sample_tick = tick
+	_wave_destroyed = destroyed
+	var forces = host.combat.forces
+	var view: Dictionary = forces.wave_hud_state() if forces.has_method("wave_hud_state") else {}
+	var phase := String(view.get("phase", ""))
+	var camp := String(view.get("camp_state", ""))
+	destroyed = destroyed or phase == "destroyed" or camp == "destroyed"
+	_wave_box.visible = destroyed or WAVE_PHASES.has(phase)
+	if not _wave_box.visible:
+		return
+	var active := maxi(0, int(view.get("active", 0)))
+	var heading := "敌营已毁"
+	var strength := "在役 %d" % active if not destroyed or active > 0 else ""
+	var forecast := ""
+	var tone := TEAL
+	var required := maxi(0, int(view.get("required", 0)))
+	_wave_progress.visible = not destroyed and required > 0
+	if destroyed:
+		forecast = _wave_destroyed_events()
+	else:
+		var wave := int(view.get("wave", 0))
+		heading = ("第 %d 波" % wave if wave > 0 else "首波") + " · " + WAVE_PHASES[phase]
+		if CAMP_WARNINGS.has(camp):
+			heading += " · " + CAMP_WARNINGS[camp]
+		tone = ExpeditionTheme.DANGER if camp == "under_attack" else (AMBER if camp == "defending" else INK)
+		var garrison := maxi(0, int(view.get("garrison", 0)))
+		if required > 0:
+			strength += "  ·  下批驻军 %d/%d" % [garrison, required]
+			var progress := clampf(float(garrison) / required, 0.0, 1.0)
+			if _wave_progress.value != progress:
+				_wave_progress.value = progress
+		if phase == "resting":
+			var remaining := maxi(0, int(view.get("rest_ticks", 0)))
+			strength += "  ·  剩余 %d 秒" % ceili(float(remaining) / Engine.physics_ticks_per_second)
+		var roles: Dictionary = view.get("forecast", {})
+		var counts := PackedStringArray()
+		for kind: String in WAVE_ROLES:
+			var amount := int(roles.get(kind, 0))
+			if amount > 0:
+				counts.append("%s %d" % [WAVE_ROLES[kind], amount])
+		if not counts.is_empty():
+			forecast = "预计  " + "   ".join(counts)
+	ExpeditionTheme.update_text(_wave_heading, heading)
+	if tone != _wave_heading_color:
+		_wave_heading_color = tone
+		_wave_heading.add_theme_color_override("font_color", tone)
+	ExpeditionTheme.update_text(_wave_strength, strength)
+	ExpeditionTheme.update_text(_wave_forecast, forecast)
+	_wave_strength.visible = not strength.is_empty()
+	_wave_forecast.visible = not forecast.is_empty()
+
+
+func _wave_destroyed_events() -> String:
+	var state: Dictionary = host.events.s
+	var cues := PackedStringArray()
+	match state.get("demon", "WAIT"):
+		"WARNING", "LANDING": cues.append("天魔预警")
+		"LANDED": cues.append("天魔已降临")
+	match state.get("flight", "IDLE"):
+		"CALLED": cues.append("待发撤离信号")
+		"DEFENDING": cues.append("撤离防守")
+		"BOARDING_WINDOW": cues.append("可登机")
+	return "  ·  ".join(cues)
 
 
 func _refresh_objective(run: Dictionary) -> void:

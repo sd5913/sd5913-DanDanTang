@@ -3,6 +3,7 @@ extends RefCounted
 const WorldScript := preload("res://scripts/world/world.gd")
 const Rules := preload("res://scripts/combat/combat_rules.gd")
 const Flight := preload("res://scripts/core/evacuation.gd")
+const ExpeditionStrategy := preload("res://scripts/actors/expedition_strategy.gd")
 const PLAN_TICKS := 4
 const MAX_MOTION_STEP := 0.0599
 const NO_SIDESTEPS: Array[Basis] = []
@@ -34,6 +35,7 @@ var _occupied_columns: Array[Array] = []
 var camp: Dictionary = {}
 var waves: Dictionary = {}
 var reports: Dictionary = {}
+var strategy := ExpeditionStrategy.new()
 var patrol_routes: Dictionary = {}
 var boss_site: Dictionary = {}
 var rally: Array[Vector2i] = []
@@ -71,6 +73,7 @@ var _sidestep_right: Array[Basis] = [Basis(Vector3.UP, -0.75), Basis(Vector3.UP,
 func setup(owner, run: Dictionary) -> void:
 	game = owner
 	_world = owner.world
+	strategy.setup(_world)
 	_reset_occupied_columns()
 	for traits: Dictionary in Rules.ENEMIES.values():
 		_largest_body = maxf(_largest_body, float(traits["radius"]))
@@ -87,8 +90,8 @@ func setup(owner, run: Dictionary) -> void:
 	camp = {"cell": cell, "position": center, "hp": max_hp, "max_hp": max_hp, "phase": "muster", "start": game.tick,
 		"next_at": game.tick + Rules.FIRST_PRODUCTION, "rest_until": 0, "production_block": "", "serial": 0,
 		"emergency": false, "responded": false, "signal_released": false, "frenzy": false,
-		"fifty": false, "raid": [], "quiet_since": game.tick, "departed": 0, "last_release": 0, "supply_used": 0,
-		"scouts": [], "scout_check_at": game.tick, "known_site": {}, "queue": [], "alarm": {}}
+		"fifty": false, "raid": [], "wave_number": 0, "quiet_since": game.tick, "departed": 0, "last_release": 0, "supply_used": 0,
+		"scouts": [], "scout_check_at": game.tick, "known_site": {}, "site_history": {}, "queue": [], "alarm": {}}
 	register_camp()
 	find_rally()
 	seed_patrols()
@@ -401,6 +404,8 @@ func step(run: Dictionary) -> void:
 	_player_position = game.player_point(run)
 	_step_tick = int(game.tick)
 	_stepping = true
+	if _step_tick % 20 == 0 and camp["phase"] == "fighting":
+		strategy.recheck_terrain(camp["raid"], units, _step_tick)
 	step_camp(run)
 	step_waves()
 	if _step_tick % 20 == 0:
@@ -437,20 +442,7 @@ func step_camp(run: Dictionary) -> void:
 	var t: int = game.tick
 	update_camp_alarm()
 	if camp["phase"] == "fighting":
-		var present := false
-		var engages := false
-		for id: String in camp["raid"]:
-			if not units.has(id):
-				continue
-			present = true
-			var body: Dictionary = units[id]
-			if t - int(body["observed"]) <= Rules.CAMP_QUIET_TICKS or not String(body["siege"]).is_empty() or not (body["swing"] as Dictionary).is_empty():
-				engages = true
-		if engages:
-			camp["quiet_since"] = t
-		if not present or t - int(camp["quiet_since"]) >= Rules.CAMP_QUIET_TICKS:
-			camp["phase"] = "rest"
-			camp["rest_until"] = t + Rules.REST_TICKS
+		update_raid_lifecycle(t)
 	if camp["phase"] == "rest" and t >= int(camp["rest_until"]):
 		camp["phase"] = "muster"
 	var roster := garrison()
@@ -461,25 +453,70 @@ func step_camp(run: Dictionary) -> void:
 	if camp["phase"] == "muster" and roster.size() >= Rules.RAIDER_LIMIT:
 		var route := camp_patrol_route()
 		var goal: Vector3 = _world.center(route[0]) if not route.is_empty() else roster[0]["home"]
-		var known: Dictionary = camp["known_site"]
-		if not known.is_empty():
-			var site_route := site_patrol(_world.cell_at(known["point"]), roster[0]["cell"])
-			if site_route.size() >= 2:
-				route = site_route
-				goal = known["point"]
 		for member: Dictionary in roster:
 			assign_camp_patrol(member, route)
 			if not reports.is_empty() and int(reports["seen"]) + Rules.MEMORY_TICKS > t:
 				remember(member, reports["point"], int(reports["seen"]), String(reports.get("kind", "report")))
 		depart(roster, goal, false, "raid", true)
+		strategy.assign_expedition(roster, t)
 		if game.profile_timing and not game.metrics.has("camp_first_full_release_tick"):
 			game.record_first_metric_tick("camp_first_full_release_tick")
 			for member: Dictionary in roster:
 				game.record_metric("camp_full_release_" + member["kind"])
 		camp["fifty"] = true
-		game.alert(run, "raid_departed", camp["position"], "敌营 50 名驻军出征")
+		game.alert(run, "raid_departed", camp["position"], "第 %d 波驻军出征" % camp["wave_number"])
 		return
 	step_scouts(roster, t)
+
+
+func update_raid_lifecycle(tick: int) -> void:
+	var active := false
+	for id: String in camp["raid"]:
+		var member: Dictionary = units.get(id, {})
+		if member.get("duty") != "raid":
+			continue
+		var surveying := not (member.get("raid_unchecked", []) as Array).is_empty()
+		if strategy.has_assignment(member):
+			surveying = strategy.ongoing(member)
+		if surveying or raid_contact_pending(member, tick):
+			active = true
+			continue
+		retire_raid_member(member)
+	if not active:
+		camp["phase"] = "rest"
+		camp["rest_until"] = tick + Rules.REST_TICKS
+
+
+func retire_raid_member(member: Dictionary) -> void:
+	# Survivors keep their expedition squad identity and patrol their own district.
+	# Only real later reserves may fill the next muster.
+	member["duty"] = "patrol"
+	var task: Dictionary = member.get("expedition_task", {})
+	var route: Array = task.get("route", [])
+	if not route.is_empty():
+		member["site_patrol"] = route
+		var nearest := 0
+		var from: Vector2i = member["cell"]
+		for index: int in range(1, route.size()):
+			if from.distance_squared_to(route[index]) < from.distance_squared_to(route[nearest]):
+				nearest = index
+		member["route_index"] = nearest
+	member.erase("raid_unchecked")
+	member.erase("move_to")
+
+
+func raid_contact_pending(unit: Dictionary, tick: int) -> bool:
+	if raid_fighting(unit, tick):
+		return true
+	if tick - int(unit["observed"]) < Rules.MEMORY_TICKS + SEARCH_TICKS and int(unit["search_index"]) < 8:
+		return true
+	var site: Dictionary = game.structures.by_id.get(unit["siege"], {})
+	return not site.is_empty() and Rules.planar_distance_squared(unit["position"], _world.center(site["cell"])) <= (Rules.VISION_RADIUS + 2.0) ** 2
+
+
+func raid_fighting(unit: Dictionary, tick: int) -> bool:
+	return not (unit["swing"] as Dictionary).is_empty() or unit.has("charge") or bool(unit.get("holds_target", false)) \
+		or (int(unit["visible_at"]) >= 0 and tick - int(unit["visible_at"]) < Rules.VISION_TICKS)
 
 
 func produce_camp_units(roster: Array[Dictionary], tick: int) -> void:
@@ -682,6 +719,8 @@ func depart(roster: Array, point: Vector3, angry: bool, duty: String, advance_ca
 		unit["goal"] = point
 		if duty == "evac":
 			unit["event_goal"] = point
+		elif advance_camp and duty == "raid":
+			unit["raid_unchecked"] = (unit.get("site_patrol", []) as Array).duplicate()
 		unit.erase("alarm")
 		unit.erase("alarm_until")
 		unit["anger"] = angry
@@ -694,6 +733,7 @@ func depart(roster: Array, point: Vector3, angry: bool, duty: String, advance_ca
 	if advance_camp:
 		camp["phase"] = "fighting"
 		camp["raid"] = ids
+		camp["wave_number"] = int(camp["wave_number"]) + 1
 		camp["quiet_since"] = game.tick
 
 
@@ -702,7 +742,7 @@ func release_garrison(target: Vector3) -> int:
 		return 0
 	camp["signal_released"] = true
 	var actual := garrison()
-	depart(actual, target, false, "evac", camp["phase"] == "muster")
+	depart(actual, target, false, "evac", false)
 	report_disturbance(target, target)
 	return actual.size()
 
@@ -728,6 +768,7 @@ func damage_camp(amount: float, origin: Vector3, run: Dictionary, source: String
 		for unit: Dictionary in units.values():
 			if unit["source"] == "camp" and unit["duty"] in ["garrison", "defense", "returning"]:
 				unit["duty"] = "patrol"
+				unit.erase("local_defense")
 				unit["site_patrol"] = camp_patrol_route()
 				unit["goal"] = unit["home"]
 		for item: Dictionary in run.get("items", {}).values():
@@ -765,7 +806,8 @@ func refresh_camp_alarm(contact: Vector3, origin: Vector3, source: String, attac
 	camp["emergency"] = true
 	var mobilized := 0
 	for unit: Dictionary in units.values():
-		if unit["source"] == "camp" and float(unit["hp"]) > 0.0 and unit["duty"] in ["garrison", "returning"] \
+		if unit["source"] == "camp" and float(unit["hp"]) > 0.0 \
+				and (unit["duty"] in ["garrison", "returning"] or bool(unit.get("local_defense", false))) \
 				and _world.camp_contains(unit["cell"]):
 			assign_defender(unit, angry)
 			mobilized += 1
@@ -774,9 +816,16 @@ func refresh_camp_alarm(contact: Vector3, origin: Vector3, source: String, attac
 	game.alert(run, "raid_alerted", camp["position"], "敌营进入防卫")
 
 
-func assign_defender(unit: Dictionary, angry: bool) -> void:
+func assign_defender(unit: Dictionary, angry: bool, local: bool = false) -> void:
 	unit["duty"] = "defense"
-	unit["squad"] = camp["alarm"]["squad"]
+	if local:
+		unit["local_defense"] = true
+		if game.profile_timing:
+			game.record_metric("camp_local_defenders")
+			game.record_first_metric_tick("camp_local_defense_first_tick")
+	else:
+		unit.erase("local_defense")
+		unit["squad"] = camp["alarm"]["squad"]
 	unit["defense_at"] = game.tick
 	unit["defense_origin"] = unit["position"]
 	unit["anger"] = angry
@@ -951,12 +1000,14 @@ func step_unit(unit: Dictionary, run: Dictionary) -> void:
 		if offset_tick % 2 == 0 or not _unboosted_moves_on_even_ticks or bool(unit["anger"]):
 			apply_motion(unit, run)
 		return
+	if unit.has("field_site"):
+		release_cleared_site(unit, t)
 	var self_defense := int(unit["player_hits"]) >= 2 and t - int(unit["last_strike"]) <= Rules.SELF_DEFENSE_TICKS
 	var target: Dictionary = chosen_target(unit, self_defense)
 	var goal: Vector3
 	if target.is_empty():
 		unit["holds_target"] = false
-		if duty in ["defense", "returning"] and camp["alarm"].is_empty():
+		if duty in ["defense", "returning"] and (camp["alarm"].is_empty() or bool(unit.get("local_defense", false))):
 			if return_to_camp(unit):
 				return
 		goal = mission(unit)
@@ -976,6 +1027,7 @@ func observe(unit: Dictionary, run: Dictionary) -> void:
 	var t: int = game.tick
 	var player: Vector3 = _player_position if _stepping else game.player_point(run)
 	var from := aim_position(unit) + Vector3.UP * 0.10
+	var local_defense := bool(unit.get("local_defense", false))
 	if game.structures.feared(unit["position"]):
 		unit["fear_until"] = t + 65
 	var sees: bool = float(run.get("hp", 0.0)) > 0.0 and Rules.planar_distance_squared(player, from) <= Rules.VISION_RADIUS * Rules.VISION_RADIUS and _world.clear_hostile_ray(from, player + Vector3.UP * 0.53)
@@ -993,12 +1045,18 @@ func observe(unit: Dictionary, run: Dictionary) -> void:
 		unit["last_seen_velocity"] = [velocity.x, velocity.z]
 		remember(unit, player, t, "sight")
 		unit["visible_at"] = t
+		if unit["duty"] == "garrison" and camp_alive() and _world.camp_contains(unit["cell"]) and _world.camp_contains(_world.cell_at(player)):
+			local_defense = camp["alarm"].is_empty()
+			assign_defender(unit, false, local_defense)
 		if game.profile_timing and unit["kind"] == "ranged" and from.distance_squared_to(player + Vector3.UP * 0.46) <= Rules.RANGED_RANGE ** 2:
 			game.record_metric("enemy_ranged_sight_ticks", Rules.VISION_TICKS)
-		if unit["duty"] != "garrison" and unit["kind"] != "demon":
+		if not local_defense and unit["duty"] != "garrison" and unit["kind"] != "demon":
 			record_sighting(unit, player, t)
 	elif bool(unit["anger"]) and t - maxi(int(unit["visible_at"]), int(unit["noticed"])) >= Rules.ANGER_BLOCK_TICKS:
 		unit["anger"] = false
+	# An unalarmed guard acts only on its own local player sight.
+	if local_defense:
+		return
 	if unit["kind"] != "demon" and unit["duty"] != "garrison":
 		var notice: Dictionary = squad_notice.get(unit["squad"], {})
 		if not notice.is_empty() and int(notice["seen"]) > int(unit["observed"]):
@@ -1022,6 +1080,8 @@ func observe(unit: Dictionary, run: Dictionary) -> void:
 			unit["rival_point"] = rival["position"]
 			unit["rival_seen"] = t
 	var tracks := t - int(unit["observed"]) < Rules.MEMORY_TICKS
+	if not tracks and unit.has("field_site") and unit["duty"] in ["patrol", "raid"]:
+		observe_field_site(unit, from, t)
 	if tracks or not String(unit["siege"]).is_empty() or unit["duty"] in ["garrison", "carrying", "returning"]:
 		return
 	var distance := INF
@@ -1083,11 +1143,128 @@ func remember_field_site(unit: Dictionary, tick: int) -> void:
 	if building.get("kind", "") not in ["tower", "base"]:
 		return
 	var cell: Vector2i = building["cell"]
+	var site := {"id":building["id"], "point":_world.center(cell), "seen":tick}
+	unit["field_site"] = site
 	unit["site_patrol"] = site_patrol(cell, unit["cell"])
 	unit["route_index"] = 0
+	unit.erase("retired_site")
 	unit.erase("march_exit")
 	if camp_receives_report(unit):
-		camp["known_site"] = {"id": building["id"], "point": _world.center(cell), "seen": tick}
+		var previous: Dictionary = camp["known_site"]
+		if not previous.is_empty() and previous["id"] != site["id"]:
+			camp["site_history"][previous["id"]] = previous.duplicate()
+		camp["known_site"] = site.duplicate()
+
+
+func observe_field_site(unit: Dictionary, from: Vector3, tick: int) -> void:
+	var site: Dictionary = unit["field_site"]
+	if site.get("released", false) or (not String(unit["siege"]).is_empty() and unit["siege"] != site["id"]):
+		return
+	var cell: Vector2i = _world.cell_at(site["point"])
+	var point := _world.center(cell) + Vector3.UP * 0.43
+	var maximum := Rules.VISION_RADIUS ** 2
+	if Rules.planar_distance_squared(from, point) > (Rules.VISION_RADIUS + 1.52) ** 2:
+		return
+	# Check the remembered site and its immediate footprint through real sight.
+	# A visible replacement is evidence of a live site, even when the old ID is gone.
+	for offset: Vector2i in [Vector2i.ZERO, Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+		var candidate := cell + offset
+		var building: Dictionary = game.structures.by_cell.get(candidate, {})
+		var kind: String = building.get("kind", "")
+		if kind not in ["base", "tower"]:
+			continue
+		var aim := structure_aim(unit, building, from, maximum)
+		if from.distance_squared_to(aim) > maximum or not visible_structure(from, aim, candidate, kind):
+			continue
+		if building["id"] != site["id"] or site.has("cleared_at"):
+			unit["siege"] = building["id"]
+			remember_field_site(unit, tick)
+		return
+	if site.has("cleared_at") or from.distance_squared_to(point) > maximum or not _world.clear_hostile_ray(from, point):
+		return
+	if not game.structures.by_cell.get(cell, {}).is_empty():
+		return
+	site["cleared_at"] = tick
+	if unit["siege"] == site["id"]:
+		unit["siege"] = ""
+	if camp_receives_report(unit) and camp["known_site"].get("id") == site["id"]:
+		var known: Dictionary = camp["known_site"]
+		if not known.has("cleared_at"):
+			known["cleared_at"] = tick
+		camp["site_history"][site["id"]] = known.duplicate()
+
+
+func release_cleared_site(unit: Dictionary, tick: int) -> void:
+	var site: Dictionary = unit["field_site"]
+	if site.get("released", false):
+		return
+	var reported: Dictionary = camp["site_history"].get(site["id"], {})
+	var local := int(site.get("cleared_at", -1))
+	var shared := int(reported.get("cleared_at", -1))
+	var cleared := mini(local, shared) if local >= 0 and shared >= 0 else maxi(local, shared)
+	if cleared < 0 or tick < cleared + SEARCH_TICKS:
+		return
+	site["cleared_at"] = cleared
+	site["released"] = true
+	unit["last_field_site"] = site
+	unit.erase("field_site")
+	var cell: Vector2i = _world.cell_at(site["point"])
+	unit["retired_site"] = cell
+	unit.erase("site_patrol")
+	unit["route_index"] = 0
+	if unit["source"] in ["camp", "patrol"]:
+		resume_regional_patrol(unit, cell)
+	if unit["siege"] == site["id"]:
+		unit["siege"] = ""
+	var goal_cell: Vector2i = _world.cell_at(unit["goal"])
+	if absi(goal_cell.x - cell.x) + absi(goal_cell.y - cell.y) <= 1 and not unit.get("holds_target", false):
+		unit.erase("move_to")
+		unit.erase("move_wait")
+
+
+func resume_regional_patrol(unit: Dictionary, retired: Vector2i) -> void:
+	var current: Vector2i = unit["cell"]
+	var from_camp: bool = unit["source"] == "camp"
+	var known: Array = camp_patrol_route() if from_camp else patrol_routes.get(unit["squad"], [])
+	var radius := float(Rules.ENEMIES[unit["kind"]]["radius"]) * TERRAIN_BODY_SCALE
+	var stay_outside := from_camp and not _world.camp_contains(current)
+	var route: Array[Vector2i] = []
+	for candidate: Vector2i in known:
+		if candidate not in route and regional_target_reachable(candidate, current, retired, radius, stay_outside):
+			route.append(candidate)
+			if route.size() == 5:
+				break
+	# A route cut off by recent building needs another point in the same area.
+	if route.size() < 2:
+		var district: Vector2i = current if from_camp else _world.cell_at(unit["home"])
+		if not from_camp and not known.is_empty():
+			district = known[0]
+		var zone: int = _world.zone_at(district)
+		for distance: int in range(1, 4):
+			for direction: Vector2i in Rules.DIRECTIONS:
+				var candidate := current + direction * distance
+				if candidate not in route and _world.inside(candidate) and _world.zone_at(candidate) == zone \
+						and regional_target_reachable(candidate, current, retired, radius, stay_outside):
+					route.append(candidate)
+			if route.size() >= 2:
+				break
+	route.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return current.distance_squared_to(a) < current.distance_squared_to(b))
+	unit["regional_patrol"] = route
+	unit["route_index"] = 0
+	unit["patrol_wait"] = game.tick
+	unit.erase("patrol_check_at")
+	unit.erase("patrol_check_pos")
+
+
+func regional_target_reachable(candidate: Vector2i, current: Vector2i, retired: Vector2i, radius: float, stay_outside: bool) -> bool:
+	if candidate == current or absi(candidate.x - retired.x) + absi(candidate.y - retired.y) <= 1:
+		return false
+	if not _world.is_walkable(candidate) or (stay_outside and _world.camp_contains(candidate)):
+		return false
+	# The ground graph is bidirectional. Reuse the component anchored at this unit.
+	return _world.ground_spawn_reason(_world.center(candidate), radius).is_empty() \
+		and _world.ground_route_exists(candidate, current, radius, 0, false)
 
 
 func site_patrol(cell: Vector2i, fallback: Vector2i) -> Array[Vector2i]:
@@ -1123,6 +1300,14 @@ func record_sighting(unit: Dictionary, point: Vector3, time: int) -> void:
 		squad_notice[group] = {"point": point, "seen": time, "alarm_at": time, "kind": "report"}
 		if chosen.size() >= 2:
 			break
+
+
+func report_paid_region(cell: Vector2i) -> void:
+	if not camp_alive():
+		return
+	var region := ExpeditionStrategy.region_at(cell)
+	strategy.announce(region)
+	strategy.retask_expedition(camp["raid"], units, region, game.tick)
 
 
 func camp_receives_report(unit: Dictionary) -> bool:
@@ -1162,6 +1347,12 @@ func chosen_target(unit: Dictionary, self_defense: bool) -> Dictionary:
 	var age: int = game.tick - int(unit["observed"])
 	var tracks := age < Rules.MEMORY_TICKS
 	var sees: bool = game.tick - int(unit["visible_at"]) < Rules.VISION_TICKS and int(unit["visible_at"]) >= 0
+	if bool(unit.get("local_defense", false)):
+		if sees and _world.camp_contains(unit["cell"]):
+			var sighting: Vector3 = unit["seen_player_position"]
+			if _world.camp_contains(_world.cell_at(sighting)):
+				return {"kind": "player", "id": "player", "point": sighting}
+		return {}
 	if unit["duty"] == "defense":
 		var alarm: Dictionary = camp["alarm"]
 		if alarm.get("source") == "tower":
@@ -1229,12 +1420,17 @@ func mission(unit: Dictionary) -> Vector3:
 		return unit.get("return_to", unit["home"])
 	if unit["kind"] == "boss":
 		return unit["home"]
+	if unit["duty"] == "raid" and unit.has("expedition_task") and not unit.has("field_site"):
+		var destination: Variant = strategy.investigate(unit, game.tick)
+		if destination != null:
+			return destination
 	return patrol_investigation(unit)
 
 
 func return_to_camp(unit: Dictionary) -> bool:
 	if not camp_alive():
 		unit["duty"] = "patrol"
+		unit.erase("local_defense")
 		return false
 	unit["duty"] = "returning"
 	var point: Vector3 = unit.get("return_to", unit["home"])
@@ -1243,6 +1439,7 @@ func return_to_camp(unit: Dictionary) -> bool:
 	if is_reached and _world.camp_contains(unit["cell"]):
 		unit.erase("return_to")
 		unit.erase("move_to")
+		unit.erase("local_defense")
 		if garrison().size() < Rules.RAIDER_LIMIT:
 			unit["duty"] = "garrison"
 			unit["squad"] = "camp.reserve"
@@ -1260,6 +1457,7 @@ func return_to_camp(unit: Dictionary) -> bool:
 			var alternative := find_rally_slot(unit["kind"])
 			if alternative == Rules.DEFAULT_POSE:
 				unit["duty"] = "patrol"
+				unit.erase("local_defense")
 				unit["site_patrol"] = route
 			else:
 				unit["return_to"] = alternative
@@ -1288,15 +1486,25 @@ func patrol_investigation(unit: Dictionary) -> Vector3:
 	var route: Array
 	if unit.has("site_patrol"):
 		route = unit["site_patrol"]
+	elif unit.has("regional_patrol"):
+		route = unit["regional_patrol"]
+		if route.is_empty():
+			return unit["position"]
 	else:
 		route = patrol_routes.get(unit.get("wandering_route", unit["squad"]), [])
+	var excluded: Vector2i = unit.get("retired_site", Rules.NO_CELL)
 	if route.is_empty():
 		var group_count := route_ids.size()
 		if group_count == 0:
-			return unit["home"]
+			return unit["position"] if _world.cell_at(unit["home"]) == excluded else unit["home"]
 		var district: String = route_ids[int(unit["serial"]) % group_count]
 		route = patrol_routes[district]
 	var index := int(unit["route_index"]) % route.size()
+	if route[index] == excluded:
+		index = next_regional_index(route, index, excluded)
+		if index < 0:
+			return unit["position"]
+		unit["route_index"] = index
 	var goal: Vector3 = _world.center(route[index])
 	var pos: Vector3 = unit["position"]
 	var reached := Rules.planar_distance_squared(pos, goal) < 0.36 ** 2
@@ -1307,10 +1515,32 @@ func patrol_investigation(unit: Dictionary) -> Vector3:
 		unit["patrol_check_pos"] = pos
 		unit["patrol_check_at"] = game.tick + PATROL_PROGRESS_TICKS
 	if (reached or stalled) and game.tick >= int(unit["patrol_wait"]):
-		unit["route_index"] = (index + 1) % route.size()
+		if unit["duty"] == "raid" and unit.has("raid_unchecked") and not _world.camp_contains(unit["cell"]):
+			var waypoint: Vector2i = route[index]
+			var unchecked: Array = unit["raid_unchecked"]
+			if waypoint in unchecked and (reached or not raid_can_investigate(unit, waypoint)):
+				unchecked.erase(waypoint)
+		var next := (index + 1) % route.size()
+		if route[next] == excluded:
+			next = next_regional_index(route, next, excluded)
+		unit["route_index"] = next
 		unit["patrol_wait"] = game.tick + 60
 		goal = _world.center(route[int(unit["route_index"])])
 	return goal
+
+
+func raid_can_investigate(unit: Dictionary, cell: Vector2i) -> bool:
+	var traits: Dictionary = Rules.ENEMIES[unit["kind"]]
+	var grade := 4 if float(traits["dig"]) > 0.0 else 0
+	return _world.ground_route_exists(unit["cell"], cell, float(traits["radius"]) * TERRAIN_BODY_SCALE, grade, true)
+
+
+func next_regional_index(route: Array, start: int, excluded: Vector2i) -> int:
+	for offset: int in range(1, route.size()):
+		var candidate := (start + offset) % route.size()
+		if route[candidate] != excluded:
+			return candidate
+	return -1
 
 
 func perform_target(unit: Dictionary, target: Dictionary, run: Dictionary) -> bool:
@@ -1355,6 +1585,8 @@ func perform_target(unit: Dictionary, target: Dictionary, run: Dictionary) -> bo
 func player_contact(unit: Dictionary, run: Dictionary) -> bool:
 	var size := float(Rules.ENEMIES[unit["kind"]]["radius"]) + Rules.PLAYER_RADIUS + Rules.MELEE_HAND_REACH
 	var point: Vector3 = game.player_point(run)
+	if bool(unit.get("local_defense", false)) and not _world.camp_contains(_world.cell_at(point)):
+		return false
 	return reach_body(unit, point, point + Vector3.UP * 0.46, size)
 
 
@@ -1667,21 +1899,30 @@ func plan_motion(unit: Dictionary, goal: Vector3, run: Dictionary, serial: int) 
 	var def: Dictionary = Rules.ENEMIES[unit["kind"]]
 	var dig := float(def["dig"])
 	var dig_dps := dig * 100.0 / float(def["wall_period"])
+	var local_defense: bool = unit["duty"] == "defense" and bool(unit.get("local_defense", false))
 	var next := target
 	if from_cell != target and (maxi(absi(target.x - from_cell.x), absi(target.y - from_cell.y)) > 1 or not _world.can_move(position, goal)):
 		next = path_step(unit, target, dig_dps, float(def["speed"]))
+		if next == WorldScript.NAVIGATION_PENDING:
+			return
 	if next == from_cell and target != from_cell:
+		if local_defense:
+			return
 		var wall := perceived_blocker(unit, target)
 		if not wall.is_empty():
 			unit["siege"] = wall["id"]
 			target = wall["cell"]
 			goal = _world.center(target)
 			next = path_step(unit, target, dig_dps, float(def["speed"]))
+			if next == WorldScript.NAVIGATION_PENDING:
+				return
 		else:
 			unit["move_wait"] = game.tick + 8 + serial % 7
 			return
 	if next == from_cell and target != from_cell:
 		unit["move_wait"] = game.tick + 8 + serial % 7
+		return
+	if local_defense and not _world.camp_contains(next):
 		return
 	var neighbor: Dictionary = game.structures.by_cell.get(next, {})
 	var solid_wall: bool = neighbor.get("kind") == "wall" and neighbor.get("door") == "closed"
@@ -1735,23 +1976,13 @@ func apply_motion(unit: Dictionary, run: Dictionary) -> void:
 
 
 func perceived_blocker(unit: Dictionary, target: Vector2i) -> Dictionary:
-	var revision: int = _world.terrain_revision
-	if blocker_revision != revision or blocker_cache.size() >= MAX_BLOCKER_CACHE:
-		blocker_cache.clear()
-		blocker_revision = revision
-	var position: Vector2i = unit["cell"]
-	var key := Vector4i(position.x, position.y, target.x, target.y)
-	if blocker_cache.has(key):
-		return game.structures.by_id.get(blocker_cache[key], {})
 	var from := aim_position(unit)
 	var direction: Vector3 = _world.center(target) - from
 	direction.y = 0.0
 	var line := direction.normalized()
 	var best := Rules.VISION_RADIUS * Rules.VISION_RADIUS
 	var result: Dictionary = {}
-	for structure: Dictionary in game.structures.by_id.values():
-		if structure["kind"] != "wall" or structure["door"] != "closed":
-			continue
+	for structure: Dictionary in nearby_closed_walls(from):
 		var point: Vector3 = _world.center(structure["cell"])
 		var gap := point - from
 		gap.y = 0.0
@@ -1762,8 +1993,34 @@ func perceived_blocker(unit: Dictionary, target: Vector2i) -> Dictionary:
 			continue
 		best = distance
 		result = structure
-	blocker_cache[key] = String(result.get("id", ""))
 	return result
+
+
+func nearby_closed_walls(from: Vector3) -> Array:
+	var revision: int = _world.terrain_revision
+	if blocker_revision != revision:
+		blocker_cache.clear()
+		blocker_revision = revision
+	var cell := _world.cell_at(from)
+	var cached: Variant = blocker_cache.get(cell)
+	if cached != null:
+		return cached
+	if blocker_cache.size() >= MAX_BLOCKER_CACHE:
+		blocker_cache.clear()
+	var candidates: Array[Dictionary] = []
+	var radius_squared := Rules.VISION_RADIUS * Rules.VISION_RADIUS
+	# Minimum planar distance from the wall center to any point in this tile.
+	# The sector supplies candidates in original structure insertion order.
+	for structure: Dictionary in structures_in_sight_sector(from):
+		if structure["kind"] != "wall" or structure["door"] != "closed":
+			continue
+		var offset := (structure["cell"] as Vector2i) - cell
+		var x := maxf(0.0, float(absi(offset.x)) - 0.5)
+		var z := maxf(0.0, float(absi(offset.y)) - 0.5)
+		if x * x + z * z <= radius_squared:
+			candidates.append(structure)
+	blocker_cache[cell] = candidates
+	return candidates
 
 
 func path_step(unit: Dictionary, target: Vector2i, dig_dps: float, speed: float) -> Vector2i:
@@ -1774,7 +2031,10 @@ func path_step(unit: Dictionary, target: Vector2i, dig_dps: float, speed: float)
 	if known.get("from") == from and known.get("goal") == target and int(known["revision"]) == revision and game.tick < int(known["until"]):
 		return known["next"]
 	var shared_speed := speed if dig_dps > 0.0 else 2.0
-	var next: Vector2i = _world.next_step(from, target, dig_dps, shared_speed)
+	var next: Vector2i = _world.next_step(from, target, dig_dps, shared_speed, true)
+	if next == WorldScript.NAVIGATION_PENDING:
+		# Retry at the normal planning cadence when the shared field has more work.
+		return next
 	path_cache[id] = {"from": from, "goal": target, "next": next, "revision": revision, "until": game.tick + 7 + int(unit["serial"]) % 6}
 	return next
 
@@ -1807,6 +2067,8 @@ func _move_with_sidestep_options(unit: Dictionary, position: Vector3, delta: Vec
 				continue
 		var cell := _world.cell_at(next)
 		if cell != from_cell:
+			if bool(unit.get("local_defense", false)) and unit["duty"] == "defense" and not _world.camp_contains(cell):
+				continue
 			if cell == full_cell:
 				continue
 			if space_left(cell) < required:
@@ -2059,10 +2321,57 @@ func update_run(run: Dictionary) -> void:
 	run["combat_status"] = status_cache
 
 
+func wave_hud_state() -> Dictionary:
+	var number := int(camp.get("wave_number", 0))
+	var phase := "destroyed"
+	var camp_state := "destroyed"
+	var active := 0
+	var reserves := 0
+	var forecast := {}
+	var rest_ticks := 0
+	var tick: int = game.tick
+	var searching := false
+	var fighting := false
+	for id: String in camp.get("raid", []):
+		var member: Dictionary = units.get(id, {})
+		if member.get("duty") != "raid":
+			continue
+		active += 1
+		fighting = fighting or raid_fighting(member, tick)
+		if not searching:
+			searching = (tick - int(member["observed"]) < Rules.MEMORY_TICKS + SEARCH_TICKS and int(member["search_index"]) < 8) \
+				or (strategy.searching(member) if strategy.has_assignment(member) else not _world.camp_contains(member["cell"]))
+	if camp_alive():
+		phase = "gathering"
+		if camp["phase"] == "fighting":
+			phase = "fighting" if fighting else ("searching" if searching else "marching")
+		elif camp["phase"] == "rest":
+			phase = "resting"
+			rest_ticks = maxi(0, ceili(float(camp["rest_until"]) - tick))
+		var defending := false
+		for unit: Dictionary in units.values():
+			if unit["source"] != "camp":
+				continue
+			if unit["duty"] == "garrison":
+				reserves += 1
+				var kind: String = unit["kind"]
+				forecast[kind] = int(forecast.get(kind, 0)) + 1
+			elif unit["duty"] == "defense":
+				defending = true
+		var queued: Array = camp["queue"]
+		for index: int in maxi(0, Rules.RAIDER_LIMIT - reserves):
+			var kind: String = queued[index] if index < queued.size() else next_camp_kind(index)
+			forecast[kind] = int(forecast.get(kind, 0)) + 1
+		camp_state = "defending" if defending else ("under_attack" if not camp["alarm"].is_empty() else "normal")
+	return {"wave": maxi(1, number + int(phase == "gathering")), "phase": phase, "active": active, "garrison": reserves,
+		"required": Rules.RAIDER_LIMIT, "rest_ticks": rest_ticks, "forecast": forecast, "camp_state": camp_state}
+
+
 func state() -> Dictionary:
 	return {"units": units, "camp": camp, "waves": waves, "reports": reports, "routes": patrol_routes, "boss": boss_site,
 		"rally": rally, "squad_notice": squad_notice, "kills": killed, "rng": str(rng.state),
-		"spawn_rules_version": SPAWN_RULES_VERSION, "spawn_migrations": spawn_migrations}
+		"spawn_rules_version": SPAWN_RULES_VERSION, "spawn_migrations": spawn_migrations,
+		"expedition_signals": strategy.signals, "expedition_cursor": strategy.allocation_cursor}
 
 
 func restore(data: Dictionary) -> bool:
@@ -2080,6 +2389,7 @@ func restore(data: Dictionary) -> bool:
 	camp["scouts"] = camp.get("scouts", [])
 	camp["scout_check_at"] = camp.get("scout_check_at", game.tick)
 	camp["known_site"] = camp.get("known_site", {})
+	camp["site_history"] = camp.get("site_history", {})
 	register_camp()
 	var migrations: Array = data.get("spawn_migrations", []).duplicate(true)
 	if not restore_positions(data, migrations):
@@ -2090,11 +2400,14 @@ func restore(data: Dictionary) -> bool:
 		_occupied_columns = previous_columns
 		register_camp()
 		return false
+	restore_legacy_raid()
 	spawn_migrations = migrations
 	waves = data.get("waves", {})
 	reports = data.get("reports", {})
 	patrol_routes = data.get("routes", {})
 	route_ids.assign(patrol_routes.keys())
+	_camp_route_revision = -1
+	restore_legacy_field_sites()
 	boss_site = data.get("boss", {})
 	find_rally()
 	squad_notice = data.get("squad_notice", {})
@@ -2107,9 +2420,73 @@ func restore(data: Dictionary) -> bool:
 	for unit: Dictionary in units.values():
 		if unit["kind"] == "demon":
 			lone_demon = unit["id"]
+	restore_expedition_strategy(data)
 	status_cache.clear()
 	update_run(game.run_ref)
 	return true
+
+
+func restore_expedition_strategy(data: Dictionary) -> void:
+	strategy.restore(data.get("expedition_signals", {}), int(data.get("expedition_cursor", -1)))
+	if data.has("expedition_signals") or not camp_alive():
+		return
+	# Older saves have no signal ledger. A live building from an actual
+	# purchase made on this map can restore its district, without its position.
+	var prefix: String = "%s.building." % String(game.run_ref.get("map_instance_id", "map.local"))
+	for building: Dictionary in game.structures.by_id.values():
+		var id: String = building["id"]
+		if building["kind"] in ["base", "tower"] and int(building["recover_at"]) < 0 \
+				and id == building["source_id"] and id.begins_with(prefix):
+			strategy.announce(ExpeditionStrategy.region_at(building["cell"]))
+	var roster: Array[Dictionary] = []
+	for id: String in camp["raid"]:
+		if units.has(id):
+			roster.append(units[id])
+	strategy.assign_expedition(roster, game.tick)
+
+
+func restore_legacy_raid() -> void:
+	if camp.has("wave_number"):
+		return
+	# Legacy saves marked only whether a full wave ever departed. Signal evac
+	# orders could also occupy the old raid list, without being a full wave.
+	camp["wave_number"] = 1 if bool(camp["fifty"]) else 0
+	var legacy: Array = camp["raid"]
+	var still_expedition: bool = camp["phase"] == "fighting" and bool(camp["fifty"]) and legacy.size() == Rules.RAIDER_LIMIT
+	for id: String in legacy:
+		if units.get(id, {}).get("duty") == "evac":
+			still_expedition = false
+			break
+	for id: String in legacy:
+		var unit: Dictionary = units.get(id, {})
+		if unit.get("duty") != "raid":
+			continue
+		if still_expedition:
+			unit["raid_unchecked"] = (unit.get("site_patrol", []) as Array).duplicate()
+		elif camp["phase"] != "destroyed":
+			retire_raid_member(unit)
+	if not still_expedition and camp["phase"] == "fighting":
+		camp["phase"] = "muster"
+		camp["raid"] = []
+
+
+func restore_legacy_field_sites() -> void:
+	var known: Dictionary = camp["known_site"]
+	var anchor: Vector2i = Rules.NO_CELL if known.is_empty() else _world.cell_at(known["point"])
+	for unit: Dictionary in units.values():
+		if unit["duty"] not in ["patrol", "raid"] or unit["source"] not in ["camp", "patrol"] or unit.has("field_site"):
+			continue
+		if unit.has("last_field_site"):
+			if unit.has("retired_site") and not unit.has("regional_patrol"):
+				resume_regional_patrol(unit, unit["retired_site"])
+			continue
+		if known.is_empty():
+			continue
+		var route: Array = unit.get("site_patrol", [])
+		var local := not route.is_empty() and route.all(func(cell: Vector2i) -> bool:
+			return absi(cell.x - anchor.x) + absi(cell.y - anchor.y) <= 1)
+		if local or unit["siege"] == known["id"]:
+			unit["field_site"] = known.duplicate()
 
 
 func restore_positions(data: Dictionary, migrations: Array) -> bool:

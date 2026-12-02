@@ -4,6 +4,7 @@ const MAX_FIELDS := 18
 const WORK_SLICE := 28
 const REQUEST_TIMEOUT := 100
 const COST_EPSILON := 0.000001
+const STEP_PENDING := -1
 
 const GROUND := 0
 const SOIL := 1
@@ -187,7 +188,7 @@ func touches_frontier(field: DistanceField, id: int) -> bool:
 	return false
 
 
-func next_step(from: int, goal: int, dig_dps: float, speed: float) -> int:
+func next_step(from: int, goal: int, dig_dps: float, speed: float, report_pending: bool = false) -> int:
 	if from == goal or _kind[goal] > SOIL or (_kind[goal] == SOIL and dig_dps <= 0.0):
 		return from
 	for dir in 4:
@@ -213,7 +214,7 @@ func next_step(from: int, goal: int, dig_dps: float, speed: float) -> int:
 	if not field.is_ready(from):
 		field.requests[from] = _tick
 		_active[key] = true
-		return from
+		return STEP_PENDING if report_pending else from
 	var step := field.steps[from]
 	return step if step >= 0 else from
 

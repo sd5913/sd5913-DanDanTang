@@ -40,6 +40,9 @@ switch ($Action) {
         $ruleTests=@('evacuation_test.gd','world/world_suite.gd','navigation/nav_suite.gd','combat/combat_scenarios.gd','combat/camp_recon.gd','combat/encirclement.gd','progression/progression_test.gd','progression/panel_test.gd','progression/growth_integration_test.gd','balance/form_comparison.gd','balance/support_effects.gd','balance/element_effects.gd','balance/custody_edges.gd','acceptance/form_gate_regression.gd')
         $ruleTests += @('combat/player_impacts.gd', 'combat/impact_visual_test.gd', 'combat/impact_audio_test.gd', 'combat/ranged_contact.gd', 'combat/night_ai.gd', 'world/frontier_suite.gd')
         $ruleTests += 'combat/spawn_rejection_equivalence.gd'
+        $ruleTests += @('combat/wall_blocker_cache.gd', 'combat/site_retirement.gd')
+        $ruleTests += 'combat/pending_wall_route.gd'
+        $ruleTests += @('combat/wave_lifecycle.gd', 'combat/expedition_strategy.gd')
         foreach ($file in $ruleTests) {
             Run-Godot @('--headless','--path',$projectRoot,'--script',("res://tests/"+$file))
         }

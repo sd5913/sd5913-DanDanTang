@@ -225,13 +225,11 @@ func sealed_exit() -> void:
 	if not check(not guard.is_empty(), "guard started on the authentic rock-bounded western exit") or not fill_guards(context, 49):
 		free_session(context)
 		return
-	var nearby := position - Vector3(0.25, 0.0, 0.25)
-	context.run.player = Rules.write_position(nearby)
+	position_player(context, Vector2i(36, 122))
 	forces.observe(guard, context.run)
 	check(guard.duty == "garrison" and forces.camp.raid.is_empty() and forces.camp.last_release == 0
-		and guard.visible_at == context.combat.tick,
-		"a legally seen nearby player cannot provoke passive garrison members by proximity or construction")
-	position_player(context, Vector2i(36, 122))
+		and guard.visible_at < context.combat.tick and forces.camp.alarm.is_empty(),
+		"the paid closed wall hides the exterior player without any false garrison response")
 	forces.camp.scout_check_at = int(context.run.tick) + 1500
 	step_camp(context, 1, false)
 	check(forces.garrison().size() == 49 and forces.camp.scouts.is_empty() and guard.position == position,

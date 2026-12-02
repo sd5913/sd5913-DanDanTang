@@ -6,7 +6,7 @@ I want excavating a route to change how both sides can move and fight. I chose t
 
 ## Play on Windows
 
-The current playtest is the native Godot edition for 64-bit Windows, build `ESTD-night01-E6204F434351`. In a Git LFS-enabled checkout, double-click [ESTD.exe](ESTD.exe) at the top of the repository. If the checkout contains only the small LFS pointer, run `git lfs install` and `git lfs pull` from the repository folder to fetch the executable. The game embeds its resources and runs without the Godot editor. The playtest ZIP includes the build ID and the executable's SHA-256 in `build-info.json`. [Third-party notices](THIRD-PARTY-NOTICES.txt)
+The current playtest is the native Godot edition for 64-bit Windows, build `ESTD-behavior02-C937F5FB4B10`. In a Git LFS-enabled checkout, double-click [ESTD.exe](ESTD.exe) at the top of the repository. If the checkout contains only the small LFS pointer, run `git lfs install` and `git lfs pull` from the repository folder to fetch the executable. The game embeds its resources and runs without the Godot editor. The playtest ZIP includes the build ID and the executable's SHA-256 in `build-info.json`. [Third-party notices](THIRD-PARTY-NOTICES.txt)
 
 To run from source, open [the native project](Godot%20Project/project.godot) in Godot 4.7.2 Standard and run the main scene, or export `Godot Project/build/ESTD.exe` using the command below.
 
@@ -17,6 +17,8 @@ The camera reveals nearby visible paths behind high foreground banks and leaves 
 Watch the point of impact when firing. A chip of soil gives a short, dry sound, and the last shot opens the passage with a deeper crack. Rock and solid structures give off pale sparks. You can shoot over your own walls. When a bullet wounds an enemy, a bright burst follows the bullet direction at the point of contact. The struck enemy flinches. A short thud marks the hit, with some sounds spaced out during an SMG burst. You can aim at a visible soldier on guard at the camp entrance. Wounding it alerts the defenders. A kill has its own sound. Reduced Flash keeps the flinch and a small matte mark on the enemy.
 
 A new expedition starts at 2 HP. Continuing an older save preserves its recorded health, equipment and map. When a camp comes under fire, its defenders and newly produced soldiers can fight before the normal fifty-soldier expedition is ready. A closed allied wall gives you cover from enemy shots. Friendly fire can pass through it. Soil grades I to IV have different markings. The fourth-grade bands on either side lead to guarded rewards before the rocky map boundary.
+
+Each soldier judges a closed wall from its own position. If scouts see that a known outpost has been cleared, they search there briefly and return to a reachable patrol route. They must discover any replacement outpost separately.
 
 The starting scouting circle has a radius of 3.5 metres. Nearby terrain, enemies and pickups can be observed across cover. Bullets still strike the first physical obstruction. Outside the circle, explored terrain shows the last observed state. Newly generated maps contain denser seams that can be cut into new routes. Continuing an existing expedition preserves its current map layout and progress.
 
