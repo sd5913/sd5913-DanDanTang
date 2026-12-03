@@ -16,10 +16,10 @@ const BASE_HEIGHT := 0.074
 const BASE_EDGE := Color("#696052")
 const BASE_INSET := Color("#8b7e68")
 const STEEL_DARK := Color("#4f5353")
-const STEEL_EDGE := Color("#777c76")
-const BRASS := Color("#8c7955")
-const PLASTER := Color("#b3b1a3")
-const WALL_CAP := Color("#a6a596")
+const STEEL_EDGE := Color("#9f9c89")
+const BRASS := Color("#bc9960")
+const PLASTER := Color("#bfb7a5")
+const WALL_CAP := Color("#d5c8a9")
 
 
 static func build() -> Array[ArrayMesh]:
@@ -48,9 +48,9 @@ static func _privacy_divider(height: float) -> ArrayMesh:
 	_tile_base(art)
 	var knee := 0.27
 	var cap := height - 0.055
-	var cloth := Color("#aaa08a")
+	var cloth := Color("#c3ad80")
 	# The short return braces the workstation divider without forming an enclosed cabinet.
-	art.block(Vector3(0.35, 0.466, 0.196), Vector3(0.13, 0.69, 0.43), Color("#908470"), 0.05)
+	art.block(Vector3(0.35, 0.466, 0.196), Vector3(0.13, 0.69, 0.43), Color("#9e8e69"), 0.05)
 	art.block(Vector3(0.35, 0.818, 0.196), Vector3(0.16, 0.037, 0.43), STEEL_EDGE)
 	art.block(Vector3(-0.024, (knee + cap) * 0.5, -0.071),
 		Vector3(0.735, cap - knee, 0.126), cloth, 0.055)
@@ -70,7 +70,7 @@ static func _acoustic_divider(height: float) -> ArrayMesh:
 	var panel_bottom := 0.30
 	var panel_top := height - 0.054
 	var frame := Color("#766957")
-	var felt := Color("#a59c91")
+	var felt := Color("#b6a590")
 	# A tall fabric screen with timber ribs, a low splayed foot and a side return.
 	for x: float in [-0.382, 0.366]:
 		art.block(Vector3(x, 0.133, 0.010), Vector3(0.116, 0.118, 0.54), STEEL_DARK, 0.13, 0.82)
@@ -82,11 +82,11 @@ static func _acoustic_divider(height: float) -> ArrayMesh:
 		Vector3(0.742, panel_top - panel_bottom, 0.119), felt, 0.04)
 	art.block(Vector3(-0.009, panel_bottom, -0.061), Vector3(0.824, 0.082, 0.168), frame)
 	art.block(Vector3(-0.009, (panel_top + height) * 0.5, -0.061),
-		Vector3(0.867, height - panel_top, 0.172), Color("#988a74"), 0.04)
+		Vector3(0.867, height - panel_top, 0.172), Color("#c2ae91"), 0.04)
 	for x: float in [-0.27, -0.138, -0.006, 0.126, 0.258]:
 		for side: float in [-1.0, 1.0]:
 			art.block(Vector3(x, 0.716, -0.061 + side * 0.067),
-				Vector3(0.021, 0.646, 0.019), Color("#8d765f"))
+				Vector3(0.021, 0.646, 0.019), Color("#9c8264"))
 	return _surface(art, 3, 1)
 
 
@@ -94,7 +94,7 @@ static func _service_screen(height: float) -> ArrayMesh:
 	var art := Art.Geometry.new()
 	_tile_base(art)
 	var top_rail := height - 0.072
-	var panel := Color("#6f7a79")
+	var panel := Color("#738182")
 	art.block(Vector3(-0.02, 0.160, -0.024), Vector3(0.839, 0.172, 0.346), STEEL_DARK, 0.07, 0.94)
 	art.block(Vector3(-0.045, (0.23 + top_rail) * 0.5, -0.068),
 		Vector3(0.79, top_rail - 0.23, 0.186), panel, 0.05)

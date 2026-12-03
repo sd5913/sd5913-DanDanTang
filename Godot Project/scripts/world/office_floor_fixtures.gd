@@ -335,7 +335,7 @@ static func _wall(height: float, along_x: bool) -> ArrayMesh:
 		upper.block(Vector3(side * 0.19, height - 0.329, 0), Vector3(0.030, 0.022, TILE_SPAN), PLASTER_EDGE)
 		upper.block(Vector3(side * 0.198, height * 0.57, 0.35), Vector3(0.023, 1.02, 0.026),
 			Color("#8d8b7e"))
-	upper.block(Vector3(0, height - 0.05, 0), Vector3(0.488, 0.10, TILE_SPAN), Color("#a6a596"), 0.035)
+	upper.block(Vector3(0, height - 0.05, 0), Vector3(0.488, 0.10, TILE_SPAN), PLASTER_EDGE, 0.035)
 	var fixture := FixtureMesh.new()
 	fixture.append(base.mesh(), Transform3D.IDENTITY, Color.WHITE)
 	var orientation := Basis(Vector3.UP, PI * 0.5) if along_x else Basis.IDENTITY
