@@ -15,6 +15,7 @@ const KEYS := {
 	&"weapon_2": [KEY_2],
 	&"build_tower": [KEY_T],
 	&"build_wall": [KEY_Y],
+	&"rotate_wall": [KEY_Q],
 	&"build_base": [KEY_U],
 	&"throw_explosive": [KEY_G],
 	&"signal": [KEY_F],

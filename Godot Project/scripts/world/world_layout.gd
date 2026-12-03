@@ -7,7 +7,9 @@ const GENERATOR_ID := "estd.godot.terraces"
 const GENERATOR_VERSION := 1
 const DENSE_RECIPE_VERSION := 3
 const FRONTIER_RECIPE_VERSION := 4
-const RECIPE_VERSION := FRONTIER_RECIPE_VERSION
+const OFFICE_RECIPE_VERSION := 5
+const RECIPE_VERSION := OFFICE_RECIPE_VERSION
+const Furniture := preload("res://scripts/world/office_furniture_rules.gd")
 const RANDOM_ID := "lcg32-numerical-recipes"
 const RANDOM_VERSION := 1
 const SOIL_HP := [0.0, 5.0, 30.0, 80.0, 120.0]
@@ -93,6 +95,9 @@ var _east: int
 var _west: int
 var _plain: int
 var _ramp_access := PackedByteArray()
+var _furniture_ids := PackedInt32Array()
+var _furniture_profiles := PackedByteArray()
+var _furniture: Dictionary = {}
 
 
 func _init(seed_value: int, expedition_tier: int, recipe:int=RECIPE_VERSION) -> void:
@@ -127,6 +132,8 @@ func _init(seed_value: int, expedition_tier: int, recipe:int=RECIPE_VERSION) -> 
 	if recipe_version >= FRONTIER_RECIPE_VERSION:
 		_stamp_frontier_barriers()
 		_stamp_seeded_camp()
+	if recipe_version >= OFFICE_RECIPE_VERSION:
+		_stamp_office_furniture()
 	random_states = {
 		"terrain": _terrain.state, "events": _events.state,
 		"encounters": _encounters.state, "extraction": _extraction.state,
@@ -165,6 +172,158 @@ static func obstacle_height(terrain: int, soil_grade: int) -> float:
 		Terrain.SOIL: return 1.13 + float(soil_grade - 1) * 0.11
 		Terrain.ROCK: return 2.28
 	return 0.0
+
+
+func furniture_id_at(id: int) -> int:
+	return _furniture_ids[id] if id >= 0 and id < _furniture_ids.size() else -1
+
+
+func furniture_profile_at(id: int) -> int:
+	return _furniture_profiles[id] if id >= 0 and id < _furniture_profiles.size() else Furniture.Profile.NONE
+
+
+func furniture_ids() -> PackedInt32Array:
+	return _furniture_ids
+
+
+func furniture_descriptor(id: int) -> Dictionary:
+	return _furniture.get(id, {})
+
+
+func soil_maximum(id: int) -> float:
+	var profile := furniture_profile_at(id)
+	if profile >= Furniture.Profile.CHAIR_1 and profile <= Furniture.Profile.CHAIR_3:
+		return Furniture.CHAIR_HP[grade[id]]
+	return SOIL_HP[grade[id]]
+
+
+func obstacle_rise(id: int, terrain: int) -> float:
+	if terrain == kind[id]:
+		var profile := furniture_profile_at(id)
+		if profile != Furniture.Profile.NONE:
+			return Furniture.OBSTACLE_HEIGHTS[profile]
+	return obstacle_height(terrain, grade[id])
+
+
+func _stamp_office_furniture() -> void:
+	_furniture_ids.resize(SIZE)
+	_furniture_ids.fill(-1)
+	_furniture_profiles.resize(SIZE)
+	var protected := PackedByteArray()
+	protected.resize(SIZE)
+	for route: Array in routes.values():
+		for cell: Vector2i in route:
+			protected[index(cell)] = 1
+	var camp_clearance := camp_area.grow(1)
+	for row in range(2, HEIGHT - 2):
+		for col in range(CORE_MIN_COL, CORE_MAX_COL + 1):
+			var cell := Vector2i(col, row)
+			if reserved[index(cell)] > 0 or camp_clearance.has_point(cell) or _near_landing(cell, 2):
+				protected[index(cell)] = 1
+
+	# Keep the room opening in front of the furniture. Place the long edge
+	# alongside ground where the original floor plan leaves room for a pair.
+	for row in range(2, HEIGHT - 2):
+		for col in range(CORE_MIN_COL, CORE_MAX_COL + 1):
+			var anchor := Vector2i(col, row)
+			var id := index(anchor)
+			if not _office_soil_slot(anchor, protected) or _office_pattern(id) % 4 != 0:
+				continue
+			var floor_side := _furniture_open_side(anchor)
+			if floor_side == Vector2i.ZERO:
+				continue
+			var axis := Vector2i.RIGHT if floor_side.x == 0 else Vector2i.DOWN
+			var adjacent := anchor + axis
+			var next_id := index(adjacent)
+			if not _office_soil_slot(adjacent, protected) or grade[next_id] != grade[id] or level[next_id] != level[id]:
+				continue
+			var yaw := 0.0 if axis == Vector2i.RIGHT else PI * 0.5
+			var profile := Furniture.Profile.DESK_1 + grade[id] - 1
+			_add_furniture(anchor, adjacent, profile, yaw)
+			_add_desk_seat(anchor, adjacent, floor_side, protected)
+
+	# Give remaining exposed edges seats and permanent filing storage while
+	# leaving route spines, structural boundaries and frontier terrain intact.
+	var cabinets := int(seed_effective & 1)
+	for row in range(2, HEIGHT - 2):
+		for col in range(CORE_MIN_COL, CORE_MAX_COL + 1):
+			var cell := Vector2i(col, row)
+			var id := index(cell)
+			if (protected[id] != 0 or _furniture_ids[id] >= 0 or slopes[id] != Slope.FLAT
+					or _office_pattern(id) % 4 != 1):
+				continue
+			var side := _furniture_open_side(cell)
+			if side == Vector2i.ZERO:
+				continue
+			if _office_soil_slot(cell, protected):
+				_add_office_chair(cell, side)
+			elif kind[id] == Terrain.ROCK:
+				_add_furniture(cell, cell, Furniture.Profile.CABINET_1 + (cabinets & 1), _office_yaw(side))
+				cabinets += 1
+
+
+func _office_pattern(id: int) -> int:
+	var coordinate_hash := (id + seed_effective * 17 + tier * 337) & 0xffffffff
+	var mixed := (coordinate_hash * 1597334677) & 0xffffffff
+	return int(mixed ^ (mixed >> 16))
+
+
+func _office_soil_slot(cell: Vector2i, protected: PackedByteArray) -> bool:
+	if cell.x < CORE_MIN_COL or cell.x > CORE_MAX_COL or cell.y <= 1 or cell.y >= HEIGHT - 2:
+		return false
+	var id := index(cell)
+	return (protected[id] == 0 and _furniture_ids[id] < 0 and kind[id] == Terrain.SOIL
+		and grade[id] >= 1 and grade[id] <= 3 and slopes[id] == Slope.FLAT)
+
+
+func _furniture_open_side(cell: Vector2i) -> Vector2i:
+	var id := index(cell)
+	for direction: Vector2i in DIRECTIONS:
+		var neighbor := index(cell + direction)
+		if kind[neighbor] == Terrain.GROUND and slopes[neighbor] == Slope.FLAT and level[neighbor] == level[id]:
+			return direction
+	return Vector2i.ZERO
+
+
+func _add_desk_seat(anchor: Vector2i, adjacent: Vector2i, floor_side: Vector2i, protected: PackedByteArray) -> void:
+	var axis := adjacent - anchor
+	var id := index(anchor)
+	for cell: Vector2i in [anchor - axis, adjacent + axis, anchor - floor_side, adjacent - floor_side]:
+		if not _office_soil_slot(cell, protected):
+			continue
+		var seat_id := index(cell)
+		if grade[seat_id] == grade[id] and level[seat_id] == level[id]:
+			_add_office_chair(cell, floor_side)
+			return
+
+
+func _add_office_chair(cell: Vector2i, side: Vector2i) -> void:
+	var soil_grade := int(grade[index(cell)])
+	var facing := -side if soil_grade == 1 else side
+	_add_furniture(cell, cell, Furniture.Profile.CHAIR_1 + soil_grade - 1, _office_yaw(facing))
+
+
+func _office_yaw(side: Vector2i) -> float:
+	return atan2(float(side.x), float(side.y))
+
+
+func _add_furniture(anchor: Vector2i, adjacent: Vector2i, profile: int, yaw: float) -> void:
+	var id := index(anchor)
+	var cells: Array[Vector2i] = [anchor]
+	if adjacent != anchor:
+		cells.append(adjacent)
+	for cell: Vector2i in cells:
+		var part := index(cell)
+		_furniture_ids[part] = id
+		_furniture_profiles[part] = profile
+	cells.make_read_only()
+	var descriptor := {
+		"id": id, "kind": Furniture.NAMES[profile], "cells": cells, "yaw": yaw,
+		"surface_height": Furniture.DESKTOP_HEIGHTS[profile], "grade": grade[id],
+		"max_hp": soil_maximum(id),
+	}
+	descriptor.make_read_only()
+	_furniture[id] = descriptor
 
 
 func _grade_at(row: int) -> int:
@@ -932,6 +1091,12 @@ func _make_fingerprint() -> String:
 				hash_value = _hash_text(hash_value, str([site.entrance, site.breach_cells]))
 		for patrol in patrols:
 			hash_value = _hash_text(hash_value, str(patrol.waypoints))
+	if recipe_version >= OFFICE_RECIPE_VERSION:
+		var ids := _furniture.keys()
+		ids.sort()
+		for id: int in ids:
+			var furniture: Dictionary = _furniture[id]
+			hash_value = _hash_text(hash_value, str([id, _furniture_profiles[id], furniture.cells, furniture.yaw]))
 	return "%08x" % hash_value
 
 

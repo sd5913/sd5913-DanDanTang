@@ -4,14 +4,33 @@ extends RefCounted
 const Art := preload("res://scripts/core/art.gd")
 const OfficeActorDetails := preload("res://scripts/core/office_actor_details.gd")
 const PRINTER := preload("res://assets/isometric_office/stylized/props/printer.tscn")
-const SOFA := preload("res://assets/isometric_office/stylized/props/sofa.tscn")
+# The B-01 reference uses the pack's single-seat upholstery mesh.
+const SOFA := preload("res://assets/isometric_office/props/armchair.tscn")
+const WALL_DESK := preload("res://assets/office_60s/props/wood_office_desk.tscn")
+const DEVICE_PROPS := {
+	"printer": preload("res://assets/isometric_office/props/printer.tscn"),
+	"coffee": preload("res://assets/office_60s/props/coffee_maker.tscn"),
+	"water": preload("res://assets/office_60s/props/water_dispenser.tscn"),
+	"plant": preload("res://assets/office_60s/props/potted_plant.tscn"),
+}
+const WIDE_WALL_SPAN := Vector2(1.96, 0.96)
+const WALL_LINE_HEIGHT := 0.014
+const DEVICE_SPAN := Vector2(0.94, 0.94)
+const BASE_SEAT_SPAN := 0.94
+const BASE_SUPPORT_HEIGHT := 0.12
 const MINT := Color("#65d3b0")
 const DEEP_TEAL := Color("#225452")
 const AMBER := Color("#f4c467")
 const PAPER := Color("#fff4d3")
 
 
-static func building_frame(kind: String, type: String, support: String) -> ArrayMesh:
+# The extent is the cardinal cell delta from the anchor. Zero selects a legacy wall.
+static func building_frame(kind: String, type: String, support: String,
+		extent: Vector2i = Vector2i.ZERO, device_id: String = "") -> ArrayMesh:
+	if kind == "wall" and _is_wide_wall(extent):
+		return _wide_wall_frame(type, extent)
+	if kind == "tower" and not device_id.is_empty():
+		return null
 	var model := Art.Geometry.new()
 	match kind:
 		"tower":
@@ -22,12 +41,8 @@ static func building_frame(kind: String, type: String, support: String) -> Array
 			model.block(Vector3(0, 0.392 if on_soil else 0.45, 0), Vector3(0.60, 0.075, 0.54), MINT, 0.09)
 			model.block(Vector3(0, 0.19, 0.24), Vector3(0.27, 0.055, 0.024), AMBER, 0.10)
 		"base":
-			model.block(Vector3(0, 0.051, 0), Vector3(0.94, 0.10, 0.94), DEEP_TEAL, 0.12)
-			model.block(Vector3(0, 0.105, 0), Vector3(0.89, 0.03, 0.88), MINT, 0.12)
-			model.block(Vector3(0, 0.35, 0.018), Vector3(0.70, 0.46, 0.47), DEEP_TEAL, 0.16)
-			model.block(Vector3(0.32, 0.22, 0.35), Vector3(0.21, 0.21, 0.13), AMBER, 0.09)
-			model.tube(Vector3(0.35, 0.30, 0.35), Vector3(0.35, 0.80, 0.35), 0.018, DEEP_TEAL)
-			model.block(Vector3(0.35, 0.79, 0.35), Vector3(0.065, 0.055, 0.055), MINT, 0.18)
+			model.block(Vector3(0, 0.051, 0), Vector3(BASE_SEAT_SPAN, 0.10, BASE_SEAT_SPAN), DEEP_TEAL, 0.12)
+			model.block(Vector3(0, BASE_SUPPORT_HEIGHT - 0.015, 0), Vector3(0.89, 0.03, 0.88), MINT, 0.12)
 		"wall":
 			var closed := type == "closed"
 			var partial := type == "closing"
@@ -46,13 +61,22 @@ static func building_frame(kind: String, type: String, support: String) -> Array
 	return model.mesh()
 
 
-static func attach_primary_prop(owner: Node3D, turret: Node3D, kind: String, type: String, support: String) -> void:
+# The owner stays at the anchor or the validated device support point.
+# Return the new attachment height relative to the owner; legacy views retain their own height.
+static func attach_primary_prop(owner: Node3D, turret: Node3D, kind: String, type: String, support: String,
+		extent: Vector2i = Vector2i.ZERO, device_id: String = "") -> float:
+	if kind == "wall" and _is_wide_wall(extent):
+		if type != "closed":
+			return WALL_LINE_HEIGHT
+		var yaw := atan2(-float(extent.y), float(extent.x))
+		return _mount_original(owner, WALL_DESK, &"WallFurniture", WIDE_WALL_SPAN, _wall_center(extent), yaw)
+	if kind == "tower" and not device_id.is_empty():
+		var device: PackedScene = DEVICE_PROPS.get(device_id)
+		if device == null:
+			return -1.0
+		return _mount_original(owner, device, &"DeviceFurniture", DEVICE_SPAN, Vector3.ZERO, 0.0)
 	if kind == "base":
-		var sofa := SOFA.instantiate() as Node3D
-		owner.add_child(sofa)
-		sofa.scale = Vector3(0.95, 0.95, 0.45)
-		sofa.rotation.y = PI * 0.5
-		sofa.position = Vector3(-0.024, 0.123, 0)
+		_mount_base_sofa(owner)
 	elif kind == "tower" and type == "form.basic":
 		var printer := PRINTER.instantiate() as Node3D
 		var mount := owner if support == "soil" else turret
@@ -68,6 +92,67 @@ static func attach_primary_prop(owner: Node3D, turret: Node3D, kind: String, typ
 			# Ground-facing ports are still positioned by the native muzzles.
 			guide.block(Vector3(0, 0.55, -0.259), Vector3(0.17, 0.033, 0.13), PAPER, 0.05)
 		Art.mesh_model(mount, guide.mesh())
+	return -1.0
+
+
+static func has_device_prop(device_id: String) -> bool:
+	return DEVICE_PROPS.has(device_id)
+
+
+static func _is_wide_wall(extent: Vector2i) -> bool:
+	return absi(extent.x) + absi(extent.y) == 1
+
+
+static func _wall_center(extent: Vector2i) -> Vector3:
+	return Vector3(extent.x, 0, extent.y) * 0.5
+
+
+static func _wide_wall_frame(type: String, extent: Vector2i) -> ArrayMesh:
+	var model := Art.Geometry.new()
+	var across := Vector3.RIGHT if extent.x == 0 else Vector3.BACK
+	var span := Vector3(0.032, WALL_LINE_HEIGHT, 1.94) if extent.x == 0 else Vector3(1.94, WALL_LINE_HEIGHT, 0.032)
+	var tint := DEEP_TEAL
+	if type == "open":
+		tint = MINT
+	elif type == "closing":
+		tint = AMBER
+	var center := _wall_center(extent) + Vector3.UP * (WALL_LINE_HEIGHT * 0.5)
+	for side: float in [-1.0, 1.0]:
+		model.block(center + across * (0.451 * side), span, tint, 0.10)
+	return model.mesh()
+
+
+static func _mount_original(owner: Node3D, prop: PackedScene, mount_name: StringName, span: Vector2,
+		floor_center: Vector3, yaw: float) -> float:
+	var raw := prop.instantiate() as Node3D
+	var mesh := raw.get_node(^"Mesh") as MeshInstance3D
+	var bounds := (raw.transform * mesh.transform) * mesh.mesh.get_aabb()
+	var fit := minf(1.0, minf(span.x / bounds.size.x, span.y / bounds.size.z))
+	var bottom_center := bounds.get_center()
+	bottom_center.y = bounds.position.y
+	var basis := Basis(Vector3.UP, yaw).scaled(Vector3.ONE * fit)
+	var mount := Node3D.new()
+	mount.name = mount_name
+	mount.transform = Transform3D(basis, floor_center - basis * bottom_center)
+	owner.add_child(mount)
+	mount.add_child(raw)
+	return floor_center.y + bounds.size.y * fit
+
+
+static func _mount_base_sofa(owner: Node3D) -> void:
+	var sofa := SOFA.instantiate() as Node3D
+	var mesh := sofa.get_node("Mesh") as MeshInstance3D
+	var turned := Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3.ZERO)
+	var bounds := (turned * sofa.transform * mesh.transform) * mesh.mesh.get_aabb()
+	var fit := BASE_SEAT_SPAN / maxf(bounds.size.x, bounds.size.z)
+	var bottom_center := bounds.get_center()
+	bottom_center.y = bounds.position.y
+	var mount := Node3D.new()
+	mount.name = "BaseFurniture"
+	mount.transform = Transform3D(turned.basis.scaled(Vector3.ONE * fit),
+		Vector3(0.0, BASE_SUPPORT_HEIGHT, 0.0) - bottom_center * fit)
+	owner.add_child(mount)
+	mount.add_child(sofa)
 
 
 static func paper_pellet() -> ArrayMesh:

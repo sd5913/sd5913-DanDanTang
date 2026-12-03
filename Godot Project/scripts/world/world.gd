@@ -7,6 +7,7 @@ const Rules = preload("res://scripts/combat/combat_rules.gd")
 const NAVIGATION_PENDING := Layout.INVALID
 const SAVE_VERSION := 1
 const FOG_MEMORY_VERSION := 2
+const OFFICE_FOG_MEMORY_VERSION := 3
 const DEFAULT_VISION := 3.5
 const EPSILON := 0.00001
 const SCOUT_DISTANCE_TOLERANCE := 0.00001
@@ -19,6 +20,7 @@ const BLOCK_MOVE := 1
 const BLOCK_RAY := 2
 const PROTECT_SOIL := 4
 const BLOCK_HOSTILE_RAY := 8
+const BUILDING_RAY_HEIGHT := 1.25
 const WALK_SINGLE := 1
 const WALK_EAST := 2
 const WALK_SOUTH := 4
@@ -43,6 +45,8 @@ var _soil := PackedFloat64Array()
 var _floor_center := PackedVector3Array()
 var _floor_height := PackedFloat64Array()
 var _column_top := PackedFloat64Array()
+var _furniture_ids := PackedInt32Array()
+var _furniture_contacts: Dictionary = {}
 var _slope_gradient := PackedVector2Array()
 var _edges := PackedInt32Array()
 var _walk_masks := PackedByteArray()
@@ -51,6 +55,7 @@ var _regions_without_camp := PackedInt32Array()
 var _camp_cell_index := -1
 var _blocking_camps := 0
 var _flags := PackedByteArray()
+var _building_ray_height := PackedFloat64Array()
 var _building_ids: Dictionary = {}
 var _route_cache: Dictionary = {}
 var _route_cache_revision := -1
@@ -63,7 +68,7 @@ var _explored := PackedByteArray()
 var _visible_mask := PackedByteArray()
 var _observed_kind := PackedByteArray()
 var _observed_soil := PackedFloat64Array()
-var _observed_blockers := PackedByteArray()
+var _observed_blockers := PackedFloat64Array()
 var _seen_now := PackedInt32Array()
 var _known_ids := PackedInt32Array()
 var _reveals: Array[Dictionary] = []
@@ -95,13 +100,21 @@ func _install(layout: Layout, soil_changes: Dictionary) -> void:
 	_validation_cache.clear()
 	layout_fingerprint = layout.fingerprint
 	_kind = layout.kind.duplicate()
+	_furniture_ids = layout.furniture_ids()
 	_soil.resize(Layout.SIZE)
 	for id in Layout.SIZE:
-		_soil[id] = Layout.SOIL_HP[layout.grade[id]]
+		_soil[id] = layout.soil_maximum(id)
 	for id: int in soil_changes:
-		_soil[id] = soil_changes[id]
-		if _soil[id] == 0.0:
-			_kind[id] = Layout.Terrain.GROUND
+		var descriptor := layout.furniture_descriptor(id)
+		var cells: Array[Vector2i] = [Layout.coordinate(id)]
+		if not descriptor.is_empty():
+			cells = descriptor.cells
+		var hp := float(soil_changes[id])
+		for cell: Vector2i in cells:
+			var part := Layout.index(cell)
+			_soil[part] = hp
+			if hp == 0.0:
+				_kind[part] = Layout.Terrain.GROUND
 	_floor_center.resize(Layout.SIZE)
 	_floor_height.resize(Layout.SIZE)
 	_column_top.resize(Layout.SIZE)
@@ -112,6 +125,18 @@ func _install(layout: Layout, soil_changes: Dictionary) -> void:
 			_floor_center[id] = Vector3(col + 0.5, floor_y, row + 0.5)
 			_floor_height[id] = floor_y
 			_column_top[id] = floor_y + _terrain_rise(id)
+	_furniture_contacts.clear()
+	for id in _furniture_ids.size():
+		if id != _furniture_ids[id]:
+			continue
+		var descriptor := layout.furniture_descriptor(id)
+		var cells: Array[Vector2i] = descriptor.cells
+		var midpoint := _floor_center[id]
+		if cells.size() == 2:
+			midpoint = midpoint.lerp(_floor_center[Layout.index(cells[1])], 0.5)
+		var boxes := Layout.Furniture.placed_boxes(layout.furniture_profile_at(id), midpoint, descriptor.yaw)
+		boxes.make_read_only()
+		_furniture_contacts[id] = boxes
 	_slope_gradient.resize(Layout.Slope.size())
 	for slope in _slope_gradient.size():
 		var zero := Layout.support_height(0, slope, 0.0, 0.0)
@@ -122,6 +147,8 @@ func _install(layout: Layout, soil_changes: Dictionary) -> void:
 	_blocking_camps = 0
 	_flags.resize(Layout.SIZE)
 	_flags.fill(0)
+	_building_ray_height.resize(Layout.SIZE)
+	_building_ray_height.fill(0.0)
 	_landing = Layout.INVALID
 	_consumed.clear()
 	_setup_edges()
@@ -131,7 +158,7 @@ func _install(layout: Layout, soil_changes: Dictionary) -> void:
 	_region = _build_regions()
 	_camp_cell_index = Layout.index(layout.camp_cell) if Layout.inside(layout.camp_cell) else -1
 	_regions_without_camp = _build_regions(_camp_cell_index) if _camp_cell_index >= 0 else _region
-	_navigation.configure(_edges, _kind, _soil)
+	_navigation.configure(_edges, _kind, _soil, _furniture_ids)
 	_explored.resize(Layout.SIZE)
 	_explored.fill(0)
 	_known_ids.clear()
@@ -142,7 +169,7 @@ func _install(layout: Layout, soil_changes: Dictionary) -> void:
 	_observed_soil.resize(Layout.SIZE)
 	_observed_soil.fill(UNKNOWN_OBSERVED_HP)
 	_observed_blockers.resize(Layout.SIZE)
-	_observed_blockers.fill(0)
+	_observed_blockers.fill(0.0)
 	_seen_now.clear()
 	_reveals.clear()
 	_scout_center = Vector2.INF
@@ -181,12 +208,73 @@ func pick_visible_surface(ray_origin: Vector3, ray_dir: Vector3) -> Vector3:
 	return known
 
 
+func pointer_veil_revision() -> int:
+	if is_instance_valid(_presentation) and _layout.recipe_version >= Layout.OFFICE_RECIPE_VERSION:
+		return _presentation.pointer_veil_revision
+	return 0
+
+
+func pick_pointer_surface(ray_origin: Vector3, ray_dir: Vector3, purpose: String) -> Vector3:
+	var use_veil := is_instance_valid(_presentation) and _layout.recipe_version >= Layout.OFFICE_RECIPE_VERSION
+	var pointer_mask := BLOCK_HOSTILE_RAY if purpose == "interact" else BLOCK_RAY
+	var contact := _pick_surface(ray_origin, ray_dir, true, use_veil, pointer_mask)
+	var cell := cell_at(contact)
+	if not is_cell_visible(cell):
+		return contact
+	# A placement marker refers to the same support as the paid action.
+	# Its grid anchor is independent of whether the ray hits the rim or a leg.
+	match purpose:
+		"build_tower":
+			match floor_support(cell):
+				"soil":
+					return surface_center(cell) if pointer_hits_destructible(contact) else Vector3.INF
+				"ground": return center(cell)
+		"build_wall", "build_base", "ground":
+			if floor_support(cell) == "ground":
+				return center(cell)
+	return contact
+
+
 func spawn_position() -> Vector3:
 	return center(Layout.START)
 
 
 func recipe_version() -> int:
 	return _layout.recipe_version
+
+
+func furniture_at(cell: Vector2i, observed: bool = false) -> Dictionary:
+	if not inside(cell) or _furniture_ids.is_empty():
+		return {}
+	var id := Layout.index(cell)
+	var entity_id := _furniture_ids[id]
+	if entity_id < 0 or (observed and _explored[id] == 0):
+		return {}
+	var kind := _observed_kind[id] if observed else _kind[id]
+	return _layout.furniture_descriptor(entity_id) if kind == _layout.kind[id] else {}
+
+
+func has_furniture_contacts(cell: Vector2i) -> bool:
+	if not inside(cell) or _furniture_ids.is_empty():
+		return false
+	var id := Layout.index(cell)
+	return _furniture_ids[id] >= 0 and _kind[id] == _layout.kind[id]
+
+
+func pointer_hits_destructible(point: Vector3) -> bool:
+	var cell := cell_at(point)
+	if not is_cell_visible(cell) or cell_kind(cell) != "soil":
+		return false
+	if has_furniture_contacts(cell):
+		return _furniture_contains(_furniture_ids[Layout.index(cell)], point)
+	# An exposed patch of support floor is not the divider above it.
+	if is_instance_valid(_presentation) and _presentation.has_pointer_fixture(cell):
+		return point.y > height_at_cell(cell, point) + EPSILON
+	return true
+
+
+func furniture_contact_boxes(anchor_id: int) -> Array:
+	return _furniture_contacts.get(anchor_id, [])
 
 
 func camp_position() -> Vector3:
@@ -278,7 +366,7 @@ func soil_hp(cell: Vector2i) -> float:
 
 
 func soil_max_hp(cell: Vector2i) -> float:
-	return Layout.SOIL_HP[soil_grade(cell)]
+	return _layout.soil_maximum(Layout.index(cell)) if soil_grade(cell) > 0 else 0.0
 
 
 func zone_at(cell: Vector2i) -> int:
@@ -658,11 +746,13 @@ func _terrain_rise(id: int) -> float:
 func _terrain_rise_for(id: int, kind: int) -> float:
 	if kind == Layout.Terrain.WATER:
 		return -Layout.WATER_DEPTH
+	if not _furniture_ids.is_empty() and _furniture_ids[id] >= 0 and kind == _layout.kind[id]:
+		return Layout.Furniture.CONTACT_CENTER_HEIGHTS[_layout.furniture_profile_at(id)]
 	return Layout.obstacle_height(kind, _layout.grade[id])
 
 
 func set_building(cell: Vector2i, id: String, blocks_move: bool = false, blocks_ray: bool = false,
-		protects_soil: bool = false, blocks_hostile_ray: bool = false) -> void:
+		protects_soil: bool = false, blocks_hostile_ray: bool = false, ray_height: float = BUILDING_RAY_HEIGHT) -> void:
 	if not inside(cell) or id.is_empty():
 		return
 	var slot := Layout.index(cell)
@@ -672,15 +762,19 @@ func set_building(cell: Vector2i, id: String, blocks_move: bool = false, blocks_
 	var flags := int(blocks_move) * BLOCK_MOVE | int(blocks_ray) * BLOCK_RAY | int(protects_soil) * PROTECT_SOIL
 	if blocks_hostile_ray:
 		flags |= BLOCK_HOSTILE_RAY
-	if existing == id and _flags[slot] == flags:
+	var contact_height := 0.0
+	if (flags & (BLOCK_RAY | BLOCK_HOSTILE_RAY)) != 0:
+		contact_height = clampf(ray_height, 0.0, BUILDING_RAY_HEIGHT)
+	if existing == id and _flags[slot] == flags and _building_ray_height[slot] == contact_height:
 		return
 	var movement_changed := ((_flags[slot] ^ flags) & BLOCK_MOVE) != 0
 	if id == "camp" and movement_changed:
 		_blocking_camps += 1 if blocks_move else -1
 	_building_ids[slot] = id
 	_flags[slot] = flags
+	_building_ray_height[slot] = contact_height
 	if _visible_mask[slot] != 0:
-		_observed_blockers[slot] = int((flags & BLOCK_RAY) != 0)
+		_observed_blockers[slot] = contact_height if (flags & BLOCK_RAY) != 0 else 0.0
 	terrain_revision += 1
 	if movement_changed:
 		_refresh_walk_masks(cell)
@@ -698,8 +792,9 @@ func clear_building(cell: Vector2i, id: String) -> void:
 		_blocking_camps -= 1
 	_building_ids.erase(slot)
 	_flags[slot] = 0
+	_building_ray_height[slot] = 0.0
 	if _visible_mask[slot] != 0:
-		_observed_blockers[slot] = 0
+		_observed_blockers[slot] = 0.0
 	terrain_revision += 1
 	if was_blocked:
 		_refresh_walk_masks(cell)
@@ -737,6 +832,11 @@ func tower_muzzles(cell: Vector2i) -> PackedVector3Array:
 	if support == "ground":
 		candidates.append(origin + Vector3.UP * 0.66)
 		return candidates
+	var furniture := furniture_at(cell)
+	var desktop := float(furniture.get("surface_height", 0.0))
+	if desktop > 0.0:
+		candidates.append(origin + Vector3.UP * (desktop + 0.66))
+		return candidates
 	for dir: Vector2i in Layout.DIRECTIONS:
 		var adjacent := cell + dir
 		if not is_walkable(adjacent) or not _connected_edge(cell, adjacent):
@@ -746,13 +846,18 @@ func tower_muzzles(cell: Vector2i) -> PackedVector3Array:
 
 
 func dig(cell: Vector2i, amount: float, source: String) -> Dictionary:
-	var id := Layout.index(cell)
+	var id := Layout.index(cell) if inside(cell) else -1
+	var descriptor := furniture_at(cell)
+	var entity_id := int(descriptor.get("id", id))
+	var cells: Array[Vector2i] = [cell]
+	if not descriptor.is_empty():
+		cells = descriptor.cells
 	var result := {
 		"ok": false, "reason": "", "cell": cell, "hp": soil_hp(cell), "max_hp": soil_max_hp(cell),
 		"destroyed": false, "reward": 0, "old_support": floor_support(cell), "new_support": floor_support(cell),
-		"building_id": building_at(cell),
+		"building_id": building_at(cell), "entity_id": entity_id, "cells": cells,
 	}
-	if not inside(cell) or _kind[id] != Layout.Terrain.SOIL:
+	if id < 0 or _kind[id] != Layout.Terrain.SOIL:
 		result.reason = "not_soil"
 		return result
 	if not is_finite(amount) or amount <= 0.0:
@@ -762,34 +867,42 @@ func dig(cell: Vector2i, amount: float, source: String) -> Dictionary:
 	if not is_player and source not in TERRAIN_SOURCE_ENEMY:
 		result.reason = "invalid_source"
 		return result
-	if is_player and (_flags[id] & PROTECT_SOIL) != 0:
-		result.reason = "tower_foundation"
-		return result
+	if is_player:
+		for part: Vector2i in cells:
+			if (_flags[Layout.index(part)] & PROTECT_SOIL) != 0:
+				result.reason = "tower_foundation"
+				return result
 
 	var remaining := snappedf(maxf(0.0, _soil[id] - amount), 0.001)
 	if remaining == _soil[id]:
 		result.reason = "invalid_damage"
 		return result
-	_soil[id] = remaining
-	_soil_changes[id] = remaining
+	_soil_changes[entity_id] = remaining
 	result.ok = true
 	result.hp = remaining
-	if remaining == 0.0:
-		var grade := _layout.grade[id]
-		_kind[id] = Layout.Terrain.GROUND
-		_column_top[id] = _floor_height[id]
+	var destroyed := remaining == 0.0
+	if destroyed:
 		terrain_revision += 1
-		_refresh_walk_masks(cell)
 		result.destroyed = true
 		result.new_support = "ground"
-		result.reward = Layout.SOIL_REWARD[grade] if is_player else 0
-	if _visible_mask[id] != 0:
-		if _observed_kind[id] != _kind[id]:
-			visibility_revision += 1
-		_remember_terrain(id)
-	_navigation.change_cell(id, _kind[id], remaining, (_flags[id] & BLOCK_MOVE) != 0)
-	if is_instance_valid(_presentation):
-		_presentation.soil_changed(cell, _kind[id], remaining)
+		result.reward = Layout.SOIL_REWARD[_layout.grade[id]] if is_player else 0
+	for part: Vector2i in cells:
+		var slot := Layout.index(part)
+		_soil[slot] = remaining
+		if destroyed:
+			_kind[slot] = Layout.Terrain.GROUND
+			_column_top[slot] = _floor_height[slot]
+	for part: Vector2i in cells:
+		var slot := Layout.index(part)
+		if destroyed:
+			_refresh_walk_masks(part)
+		if _visible_mask[slot] != 0:
+			if _observed_kind[slot] != _kind[slot]:
+				visibility_revision += 1
+			_remember_terrain(slot)
+		_navigation.change_cell(slot, _kind[slot], remaining, (_flags[slot] & BLOCK_MOVE) != 0)
+		if is_instance_valid(_presentation):
+			_presentation.soil_changed(part, _kind[slot], remaining)
 	return result
 
 
@@ -823,8 +936,15 @@ func _trace_ray_result(a: Vector3, b: Vector3, ignore_cell: Vector2i, blocking_m
 	var id := Layout.index(cell)
 	var shape := _support(id, point.x - cell.x, point.z - cell.y) + _terrain_rise(id)
 	var kind: String = TERRAIN_NAMES[_kind[id]]
+	var furniture_id := _furniture_ids[id] if not _furniture_ids.is_empty() else -1
+	var has_furniture := furniture_id >= 0 and _kind[id] == _layout.kind[id]
+	# A vertical column can have solid furniture overhead and bare supporting floor.
+	if has_furniture and point.y <= _floor_height[id] + EPSILON \
+			and not _furniture_contains(furniture_id, point):
+		kind = "ground"
 	if id != ignore_id and (_flags[id] & blocking_mask) != 0 and point.y > shape + EPSILON:
-		kind = "building"
+		if not has_furniture or not _furniture_contains(furniture_id, point):
+			kind = "building"
 	return {
 		"cell": cell, "kind": kind, "position": point, "fraction": hit.x,
 		"building_id": _building_ids.get(id, "") if kind == "building" else "",
@@ -840,11 +960,12 @@ func pick_surface(ray_origin: Vector3, ray_dir: Vector3) -> Vector3:
 	return _pick_surface(ray_origin, ray_dir, false)
 
 
-func _pick_surface(ray_origin: Vector3, ray_dir: Vector3, observed: bool) -> Vector3:
+func _pick_surface(ray_origin: Vector3, ray_dir: Vector3, observed: bool, use_veil: bool = false,
+		pointer_mask: int = BLOCK_RAY) -> Vector3:
 	if ray_dir.length_squared() <= EPSILON:
 		return Vector3.INF
 	var end := ray_origin + ray_dir.normalized() * 256.0
-	var trace := _trace_columns(ray_origin, end, -1, observed)
+	var trace := _trace_columns(ray_origin, end, -1, observed, pointer_mask, use_veil)
 	if trace.x == INF:
 		return Vector3.INF
 	var result := ray_origin.lerp(end, trace.x)
@@ -853,7 +974,8 @@ func _pick_surface(ray_origin: Vector3, ray_dir: Vector3, observed: bool) -> Vec
 	return result
 
 
-func _trace_columns(a: Vector3, b: Vector3, ignore_id: int, observed: bool = false, blocking_mask: int = BLOCK_RAY) -> Vector3:
+func _trace_columns(a: Vector3, b: Vector3, ignore_id: int, observed: bool = false, blocking_mask: int = BLOCK_RAY,
+		use_veil: bool = false) -> Vector3:
 	if not a.is_finite() or not b.is_finite():
 		return Vector3.INF
 	var path := b - a
@@ -873,18 +995,25 @@ func _trace_columns(a: Vector3, b: Vector3, ignore_id: int, observed: bool = fal
 	var t := bounds.x
 	while t <= bounds.y and inside(cell):
 		var end := minf(minf(next_x, next_z), bounds.y)
-		var hit := _column_hit(a, path, cell, t, end, ignore_id, observed, blocking_mask)
+		var hit := _pointer_column_hit(a, path, cell, t, end, blocking_mask) if use_veil \
+			else _column_hit(a, path, cell, t, end, ignore_id, observed, blocking_mask)
 		if hit != INF:
 			return Vector3(hit, cell.x, cell.y)
 		if end >= bounds.y:
 			break
 		if absf(next_x - next_z) <= EPSILON:
 			var across := cell + Vector2i(step_x, 0)
-			if inside(across) and _column_hit(a, path, across, end, end, ignore_id, observed, blocking_mask) != INF:
-				return Vector3(end, across.x, across.y)
+			if inside(across):
+				var corner := _pointer_column_hit(a, path, across, end, end, blocking_mask) if use_veil \
+					else _column_hit(a, path, across, end, end, ignore_id, observed, blocking_mask)
+				if corner != INF:
+					return Vector3(end, across.x, across.y)
 			across = cell + Vector2i(0, step_z)
-			if inside(across) and _column_hit(a, path, across, end, end, ignore_id, observed, blocking_mask) != INF:
-				return Vector3(end, across.x, across.y)
+			if inside(across):
+				var corner := _pointer_column_hit(a, path, across, end, end, blocking_mask) if use_veil \
+					else _column_hit(a, path, across, end, end, ignore_id, observed, blocking_mask)
+				if corner != INF:
+					return Vector3(end, across.x, across.y)
 			cell += Vector2i(step_x, step_z)
 			next_x += advance_x
 			next_z += advance_z
@@ -913,18 +1042,52 @@ func _clip_to_map(a: Vector3, path: Vector3) -> Vector2:
 	return bounds
 
 
+func _pointer_column_hit(a: Vector3, delta: Vector3, cell: Vector2i, start: float, end: float,
+		pointer_mask: int) -> float:
+	var id := Layout.index(cell)
+	if _observed_kind[id] in [Layout.Terrain.ROCK, Layout.Terrain.SOIL] and is_cell_visible(cell):
+		if _observed_blockers[id] <= 0.0 and (pointer_mask != BLOCK_HOSTILE_RAY or (_flags[id] & BLOCK_HOSTILE_RAY) == 0):
+			var fixture_hit := _presentation.pointer_fixture_contact(cell, a, delta, start, end)
+			if not is_nan(fixture_hit):
+				var gradient := _slope_gradient[_layout.slopes[id]]
+				var floor_y := _floor_height[id] + Vector2(a.x - cell.x - 0.5, a.z - cell.y - 0.5).dot(gradient)
+				var floor_rise := Vector2(delta.x, delta.z).dot(gradient) - delta.y
+				return minf(fixture_hit, _plane_contact(floor_y - a.y, floor_rise, start, end))
+		var cutoff := _presentation.pointer_veil_cut(cell)
+		if is_finite(cutoff):
+			return _plane_contact(_floor_height[id] + cutoff - a.y, -delta.y, start, end)
+	return _column_hit(a, delta, cell, start, end, -1, true, pointer_mask)
+
+
 func _column_hit(a: Vector3, delta: Vector3, cell: Vector2i, start: float, end: float, ignore: int,
 		observed: bool, blocking_mask: int) -> float:
 	var id := cell.y * width + cell.x
 	var top: float
+	var blocker_height := 0.0
+	var terrain_type := _kind[id]
 	if observed:
 		if _explored[id] == 0:
 			return INF
-		top = _floor_height[id] + _terrain_rise_for(id, _observed_kind[id]) + 1.25 * _observed_blockers[id]
+		terrain_type = _observed_kind[id]
+		blocker_height = _observed_blockers[id]
+		# A closed player door may be selected for interaction above ground.
+		# Looking at it leaves the player's actual ballistics untouched.
+		if blocking_mask == BLOCK_HOSTILE_RAY and _visible_mask[id] != 0 and (_flags[id] & BLOCK_HOSTILE_RAY) != 0:
+			blocker_height = maxf(blocker_height, _building_ray_height[id])
+		top = _floor_height[id] + _terrain_rise_for(id, terrain_type)
 	else:
 		top = _column_top[id]
 		if id != ignore and (_flags[id] & blocking_mask) != 0:
-			top += 1.25
+			blocker_height = _building_ray_height[id]
+	if not _furniture_ids.is_empty() and _furniture_ids[id] >= 0 and terrain_type == _layout.kind[id]:
+		var floor_hit := _plane_contact(_floor_height[id] - a.y, -delta.y, start, end)
+		var contact := _furniture_contact(_furniture_ids[id], a, delta, start, minf(end, floor_hit))
+		if blocker_height > 0.0:
+			var obstruction := AABB(Vector3(cell.x, top, cell.y), Vector3(1.0, blocker_height, 1.0))
+			var building_hit := _box_contact(obstruction, a, delta, start, end)
+			contact = minf(contact, building_hit)
+		return minf(floor_hit, contact)
+	top += blocker_height
 	var slope := _layout.slopes[id]
 	var depth := top - (a.y + delta.y * start)
 	var end_depth := top - (a.y + delta.y * end)
@@ -939,6 +1102,42 @@ func _column_hit(a: Vector3, delta: Vector3, cell: Vector2i, start: float, end: 
 	if end_depth >= -EPSILON and end_depth > depth + EPSILON:
 		return lerpf(start, end, clampf(-depth / (end_depth - depth), 0.0, 1.0))
 	return INF
+
+
+func _plane_contact(depth: float, rise: float, start: float, end: float) -> float:
+	var entry := depth + rise * start
+	var exit := depth + rise * end
+	if entry > EPSILON:
+		return start
+	if exit >= -EPSILON and exit > entry + EPSILON:
+		return lerpf(start, end, clampf(-entry / (exit - entry), 0.0, 1.0))
+	return INF
+
+
+func _furniture_contact(id: int, origin: Vector3, delta: Vector3, start: float, end: float) -> float:
+	var closest := INF
+	for box: AABB in _furniture_contacts[id]:
+		closest = minf(closest, _box_contact(box, origin, delta, start, minf(end, closest)))
+	return closest
+
+
+func _box_contact(box: AABB, origin: Vector3, delta: Vector3, start: float, end: float) -> float:
+	var entry := origin + delta * start
+	if box.has_point(entry):
+		return start
+	if end <= start:
+		return INF
+	var hit: Variant = box.intersects_segment(entry, origin + delta * end)
+	if hit == null:
+		return INF
+	return clampf((Vector3(hit) - origin).dot(delta) / delta.length_squared(), start, end)
+
+
+func _furniture_contains(id: int, point: Vector3) -> bool:
+	for box: AABB in _furniture_contacts[id]:
+		if box.grow(EPSILON).has_point(point):
+			return true
+	return false
 
 
 func next_step(from: Vector2i, goal: Vector2i, dig_dps: float = 0.0, move_speed: float = 3.0,
@@ -1405,7 +1604,7 @@ static func _in_scout_disk(anchor: Vector2, origin: Vector2, radius_squared: flo
 func _remember_terrain(id: int) -> void:
 	_observed_kind[id] = _kind[id]
 	_observed_soil[id] = _soil[id] if _kind[id] == Layout.Terrain.SOIL else UNKNOWN_OBSERVED_HP
-	_observed_blockers[id] = int((_flags[id] & BLOCK_RAY) != 0)
+	_observed_blockers[id] = _building_ray_height[id] if (_flags[id] & BLOCK_RAY) != 0 else 0.0
 
 
 func minimap_updates(known_count:int,previous_visible:PackedInt32Array) -> Dictionary:
@@ -1450,10 +1649,12 @@ func snapshot() -> Dictionary:
 	ids.sort()
 	for id in ids:
 		changes.append([id, _soil_changes[id]])
+	var office := _layout.recipe_version >= Layout.OFFICE_RECIPE_VERSION
 	var fog: Array[Array] = []
 	for id in Layout.SIZE:
 		if _explored[id] != 0:
-			fog.append([id, _observed_kind[id], _observed_soil[id], _observed_blockers[id]])
+			var blocker: Variant = _observed_blockers[id] if office else int(_observed_blockers[id] > 0.0)
+			fog.append([id, _observed_kind[id], _observed_soil[id], blocker])
 	var reveals: Array[Dictionary] = []
 	for reveal in _reveals:
 		var pos: Vector3 = reveal.position
@@ -1463,7 +1664,8 @@ func snapshot() -> Dictionary:
 		"recipe_version": _layout.recipe_version, "fingerprint": layout_fingerprint, "tier": _layout.tier,
 		"requested_seed": _layout.seed_requested, "effective_seed": _layout.seed_effective, "fallback": _layout.used_fallback,
 		"random_algorithm": Layout.RANDOM_ID, "random_version": Layout.RANDOM_VERSION,
-		"random_states": _layout.random_states.duplicate(), "soil": changes, "fog_version": FOG_MEMORY_VERSION,
+		"random_states": _layout.random_states.duplicate(), "soil": changes,
+		"fog_version": OFFICE_FOG_MEMORY_VERSION if office else FOG_MEMORY_VERSION,
 		"fog": fog, "reveals": reveals,
 		"view_tick": _view_tick, "landing": [_landing.x, _landing.y], "consumed": _consumed.keys(),
 	}
@@ -1479,7 +1681,10 @@ static func integral(value:Variant,low:int,high:int) -> bool:
 static func validate_snapshot(data:Dictionary,verify_layout:bool=false) -> bool:
 	if data.get("version")!=SAVE_VERSION or data.get("generator")!=Layout.GENERATOR_ID or data.get("generator_version")!=Layout.GENERATOR_VERSION or not integral(data.get("recipe_version"),1,Layout.RECIPE_VERSION) or data.get("random_version")!=Layout.RANDOM_VERSION or data.get("random_algorithm")!=Layout.RANDOM_ID: return false
 	var fog_version: Variant = data.get("fog_version", 1)
-	if not integral(fog_version, 1, FOG_MEMORY_VERSION):
+	var office := int(data.recipe_version) >= Layout.OFFICE_RECIPE_VERSION
+	var minimum_fog := OFFICE_FOG_MEMORY_VERSION if office else 1
+	var maximum_fog := OFFICE_FOG_MEMORY_VERSION if office else FOG_MEMORY_VERSION
+	if not integral(fog_version, minimum_fog, maximum_fog):
 		return false
 	if not integral(data.get("requested_seed"),-2147483648,4294967295) or not integral(data.get("effective_seed"),0,4294967295) or not integral(data.get("tier"),1,3) or not integral(data.get("view_tick"),0,9007199254740991): return false
 	if not data.get("fingerprint") is String or data.fingerprint.length()!=8 or not data.fingerprint.is_valid_hex_number(false) or not data.get("fallback") is bool: return false
@@ -1498,7 +1703,7 @@ static func validate_snapshot(data:Dictionary,verify_layout:bool=false) -> bool:
 		if not data.get(key) is Array or data[key].size()>Layout.SIZE: return false
 	for key in ["soil","fog"]:
 		var found: Dictionary = {}
-		var row_size := 4 if key == "fog" and int(fog_version) == FOG_MEMORY_VERSION else 2
+		var row_size := 4 if key == "fog" and int(fog_version) >= FOG_MEMORY_VERSION else 2
 		for row in data[key]:
 			if not row is Array or row.size() != row_size or not integral(row[0], 0, Layout.SIZE - 1) \
 					or found.has(int(row[0])):
@@ -1511,7 +1716,7 @@ static func validate_snapshot(data:Dictionary,verify_layout:bool=false) -> bool:
 			else:
 				if not integral(row[1], 0, TERRAIN_NAMES.size() - 1):
 					return false
-				if row_size == 4 and not _valid_observed_state(row):
+				if row_size == 4 and not _valid_observed_state(row, office):
 					return false
 	var landing:Array=data.landing
 	if landing.size()!=2: return false
@@ -1526,6 +1731,7 @@ static func validate_snapshot(data:Dictionary,verify_layout:bool=false) -> bool:
 	if verify_layout:
 		var test_layout:=Layout.new(12 if data.fallback else int(data.requested_seed),int(data.tier),int(data.recipe_version))
 		if data.fingerprint!=test_layout.fingerprint or int(data.effective_seed)!=test_layout.seed_effective or not _validated_soil(data.soil,test_layout).valid: return false
+		if office and not _valid_office_fog(data.fog, test_layout): return false
 		if landing[0]>=0 and not Vector2i(int(landing[0]),int(landing[1])) in test_layout.pads: return false
 		var ids:Dictionary={}
 		for site in test_layout.sites: ids[site.id]=true
@@ -1534,13 +1740,29 @@ static func validate_snapshot(data:Dictionary,verify_layout:bool=false) -> bool:
 	return true
 
 
-static func _valid_observed_state(row: Array) -> bool:
-	if typeof(row[2]) not in [TYPE_FLOAT, TYPE_INT] or not is_finite(float(row[2])) \
-			or not integral(row[3], 0, 1):
+static func _valid_observed_state(row: Array, office: bool) -> bool:
+	if typeof(row[2]) not in [TYPE_FLOAT, TYPE_INT] or not is_finite(float(row[2])):
+		return false
+	if office:
+		if typeof(row[3]) not in [TYPE_FLOAT, TYPE_INT] or not is_finite(float(row[3])) \
+				or row[3] < 0.0 or row[3] > BUILDING_RAY_HEIGHT:
+			return false
+	elif not integral(row[3], 0, 1):
 		return false
 	var remembered_hp := float(row[2])
 	return remembered_hp == UNKNOWN_OBSERVED_HP or (int(row[1]) == Layout.Terrain.SOIL \
 		and remembered_hp > 0.0 and remembered_hp <= Layout.SOIL_HP.max())
+
+
+static func _valid_office_fog(records: Array, layout: Layout) -> bool:
+	for record: Array in records:
+		var id := int(record[0])
+		var terrain := int(record[1])
+		if terrain != layout.kind[id] and (terrain != Layout.Terrain.GROUND or layout.kind[id] != Layout.Terrain.SOIL):
+			return false
+		if terrain == Layout.Terrain.SOIL and float(record[2]) > layout.soil_maximum(id):
+			return false
+	return true
 
 
 func restore(data: Dictionary) -> bool:
@@ -1563,6 +1785,8 @@ func restore(data: Dictionary) -> bool:
 	var changes := _validated_soil(data.get("soil", []), layout)
 	if not bool(changes.get("valid", false)):
 		return false
+	if layout.recipe_version >= Layout.OFFICE_RECIPE_VERSION and not _valid_office_fog(data.fog, layout):
+		return false
 
 	_install(layout, changes["values"])
 	var fog_version := int(data.get("fog_version", 1))
@@ -1571,9 +1795,10 @@ func restore(data: Dictionary) -> bool:
 		_known_ids.append(id)
 		_explored[id] = 1
 		_observed_kind[id] = int(record[1])
-		if fog_version == FOG_MEMORY_VERSION:
+		if fog_version >= FOG_MEMORY_VERSION:
 			_observed_soil[id] = float(record[2])
-			_observed_blockers[id] = int(record[3])
+			var blocker := float(record[3])
+			_observed_blockers[id] = blocker if fog_version == OFFICE_FOG_MEMORY_VERSION else blocker * BUILDING_RAY_HEIGHT
 	_view_tick = maxi(0, int(data.get("view_tick", 0)))
 	for record in data.get("reveals", []):
 		if record is Dictionary and record.get("pos") is Array and record.pos.size() == 3:
@@ -1600,7 +1825,10 @@ static func _validated_soil(records: Variant, layout: Layout) -> Dictionary:
 		var id := int(record[0])
 		var hp := float(record[1])
 		if id < 0 or id >= Layout.SIZE or values.has(id) or layout.kind[id] != Layout.Terrain.SOIL \
-				or not is_finite(hp) or hp < 0.0 or hp > Layout.SOIL_HP[layout.grade[id]]:
+				or not is_finite(hp) or hp < 0.0 or hp > layout.soil_maximum(id):
+			return {"valid": false}
+		var entity_id := layout.furniture_id_at(id)
+		if entity_id >= 0 and entity_id != id:
 			return {"valid": false}
 		values[id] = hp
 	return {"valid": true, "values": values}

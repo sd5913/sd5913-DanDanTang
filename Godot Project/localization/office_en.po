@@ -639,7 +639,7 @@ msgid "基础"
 msgstr "Base"
 
 msgid "基础塔"
-msgstr "Printer Tower"
+msgstr "Basic Tower"
 
 msgid "塔卡"
 msgstr "Tower Card"
@@ -1038,7 +1038,7 @@ msgid "手枪   ∞ · 无需换弹"
 msgstr "Pistol   ∞ · No Reload"
 
 msgid "打印机塔 %s，防御桌 %s，摸鱼据点 %s。选身边可见格堵窄口或回收设施。"
-msgstr "Printer Tower %s, Barricade %s, Slacking Outpost %s. Use nearby visible tiles to block chokepoints or salvage structures."
+msgstr "Tower %s, Barricade %s, Outpost %s. Build or salvage on nearby visible tiles."
 
 msgid "打开基地研究页，只有点确认购买才会扣金币。"
 msgstr "Open Equipment Research at the Slacking Outpost. Budget is spent when you confirm the purchase."
@@ -1122,7 +1122,7 @@ msgid "按 %s 花 %d 金建在可见空地。靠近后按 %s 使用基地。"
 msgstr "Press %s to spend %d Budget and build on visible floor. Approach and press %s to use the Slacking Outpost."
 
 msgid "按 %s 试摆近身围墙。己方塔可以隔墙开火。"
-msgstr "Press %s to preview a Barricade at a nearby chokepoint. Printer Towers can fire over it."
+msgstr "Press %s to preview a Barricade. Your towers can fire over it."
 
 msgid "按 %s 预览，在窄口旁点选可建位置。花费 %d 预算。"
 msgstr "Press %s to preview, then click a valid spot by a chokepoint. Costs %d Budget."
@@ -1419,7 +1419,7 @@ msgid "枪手"
 msgstr "Overtime Officer"
 
 msgid "架设打印机塔"
-msgstr "Place a Printer Tower"
+msgstr "Place a Tower"
 
 msgid "查看随身物品"
 msgstr "Check Your Backpack"
@@ -1812,7 +1812,7 @@ msgid "等待保存"
 msgstr "Saving Pending"
 
 msgid "筹备打印机塔"
-msgstr "Fund a Printer Tower"
+msgstr "Fund a Tower"
 
 msgid "筹备摸鱼据点"
 msgstr "Fund a Slacking Outpost"
@@ -2175,7 +2175,19 @@ msgid "还差 %d 预算。继续回收附近的家具。"
 msgstr "You need %d more Budget. Keep salvaging nearby furniture."
 
 msgid "还差 %d 预算。靠打印机塔掩护，继续回收家具。"
-msgstr "You need %d more Budget. Salvage furniture under your Printer Tower's cover."
+msgstr "You need %d more Budget. Salvage furniture under tower cover."
+
+msgid "盆栽防御塔"
+msgstr "Planter Tower"
+
+msgid "打印机霰弹塔"
+msgstr "Printer Shotgun"
+
+msgid "咖啡机提取塔"
+msgstr "Coffee Extractor"
+
+msgid "饮水机连射塔"
+msgstr "Water Dispenser Gatling"
 
 msgid "这些位置不可用或已被占用。"
 msgstr "Those slots are unavailable or occupied."

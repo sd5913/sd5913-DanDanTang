@@ -765,8 +765,9 @@ func manifest_checks() -> void:
 	var buildings: Dictionary = game.combat.structures.by_id
 	game.selected=paid.cell
 	game.hud.refresh()
-	check(game.hud.inspection_box.visible and game.hud.inspection.title.text==String(tr("基础塔")),
-		"hovering the paid tower opens its live attribute panel")
+	var tower_name := tr("盆栽防御塔") if game.world.recipe_version() >= 5 else tr("基础塔")
+	check(game.hud.inspection_box.visible and game.hud.inspection.title.text == tower_name,
+		"hovering the paid tower opens its live attribute panel with the current recipe's name")
 	var viewed: Dictionary = game.combat.building_summary(paid.cell)
 	var preview_run: Dictionary = game.run.duplicate(true)
 	preview_run.stats={"attack":3,"range":1,"speed":2}

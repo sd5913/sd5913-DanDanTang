@@ -38,6 +38,8 @@ The adapted desks, chairs, sofa and printer are provisionally associated with Co
 
 For this office presentation pass, I used Codex to group existing scenery into readable work areas, adapt enemy and equipment silhouettes, prepare bilingual interface copy and contextual guidance, and test camera picking, saves and rendered Windows play. The ventilation loop is synthesized in engine code. The new equipment shapes and role details use the project's procedural geometry. The existing third-party furniture attribution and local distribution boundary still apply.
 
+I used Codex to adapt the camera and office occlusion, compare the pointer against the rendered mesh, and verify paid placement, keyboard interaction, save compatibility and Windows frame timing. The office assets retain their provisional source and license notices.
+
 ## Development tools
 
 Node.js and npm run browser development and tests. On Windows the .NET SDK compiles the browser launcher for the Windows .NET Framework. The native executable uses the matching Godot Windows export template. Git records changes. Microsoft Edge runs the automated browser regression suite.

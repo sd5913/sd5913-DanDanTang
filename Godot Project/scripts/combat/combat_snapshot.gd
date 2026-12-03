@@ -3,19 +3,20 @@ extends RefCounted
 const Rules := preload("res://scripts/combat/combat_rules.gd")
 const Layout := preload("res://scripts/world/world_layout.gd")
 const ExpeditionStrategy := preload("res://scripts/actors/expedition_strategy.gd")
-const VERSION := 1
+const LEGACY_VERSION := 1
+const VERSION := 2
 const MAX_TICK := 9007199254740991
 
 
 static func validate(value: Variant) -> bool:
-	if not value is Dictionary or not integer(value.get("version"), VERSION, VERSION) or not packed_shape(value):
+	if not value is Dictionary or not integer(value.get("version"), LEGACY_VERSION, VERSION) or not packed_shape(value):
 		return false
 	var data: Dictionary = value
 	if not fields(data, ["serial", "tick", "drop_rng"], [], [], ["structures", "forces", "fallback_weapons"], ["jobs"]):
 		return false
 	if int(data["serial"]) < 0 or int(data["tick"]) < 0 or not integer(data["drop_rng"], 0, 0xffffffff):
 		return false
-	if not valid_structures(data["structures"]) or not valid_forces(data["forces"]) or not valid_jobs(data["jobs"]):
+	if not valid_structures(data["structures"], int(data["version"])) or not valid_forces(data["forces"]) or not valid_jobs(data["jobs"]):
 		return false
 	for id: Variant in data["fallback_weapons"]:
 		var weapon: Variant = data["fallback_weapons"][id]
@@ -26,7 +27,7 @@ static func validate(value: Variant) -> bool:
 	return true
 
 
-static func valid_structures(data: Dictionary) -> bool:
+static func valid_structures(data: Dictionary, version: int = VERSION) -> bool:
 	if not fields(data, [], [], [], ["retired", "extraction"], ["buildings", "modules", "lookout_fields"]):
 		return false
 	if data["buildings"].size() + data["modules"].size() > Layout.SIZE:
@@ -44,6 +45,14 @@ static func valid_structures(data: Dictionary) -> bool:
 			return false
 		if float(row["hp"]) <= 0.0 or float(row["hp"]) > float(row["max_hp"]) or float(row["high_hp"]) < 0.0 or float(row["high_hp"]) > float(row["high_max"]):
 			return false
+		if row.has("extent"):
+			var extent: Variant = row["extent"]
+			if version == LEGACY_VERSION or row["kind"] != "wall" or not valid_extent(extent):
+				return false
+			var second := Rules.read_cell(row["cell"]["@cell"]) + Rules.read_cell(extent)
+			if not Layout.inside(second) or occupied.has(second):
+				return false
+			occupied[second] = true
 		ids[row["id"]] = row
 	var host_groups := {}
 	for value: Variant in data["modules"]:
@@ -67,6 +76,11 @@ static func valid_structures(data: Dictionary) -> bool:
 		if float(field["radius"]) <= 0.0 or float(field["radius"]) > 5.5:
 			return false
 	return valid_cell_keys(data["retired"], TYPE_INT) and valid_cell_keys(data["extraction"], TYPE_BOOL)
+
+
+static func valid_extent(value: Variant) -> bool:
+	return value is Array and value.size() == 2 and integer(value[0], -1, 1) and integer(value[1], -1, 1) \
+		and absi(int(value[0])) + absi(int(value[1])) == 1
 
 
 static func valid_forces(data: Dictionary) -> bool:

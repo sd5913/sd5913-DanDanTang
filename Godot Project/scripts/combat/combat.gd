@@ -56,7 +56,7 @@ func setup(field: Node3D, run: Dictionary) -> void:
 	forces.setup(self, run)
 
 
-func command(action: String, cell: Vector2i, run: Dictionary) -> Dictionary:
+func command(action: String, cell: Vector2i, run: Dictionary, extension := Vector2i.RIGHT) -> Dictionary:
 	if float(run.get("hp", 0.0)) <= 0.0:
 		return Rules.result(false, OfficeText.line("本次战斗已经结束"))
 	match action:
@@ -66,7 +66,7 @@ func command(action: String, cell: Vector2i, run: Dictionary) -> Dictionary:
 		"interact":
 			if not forces.boss_site.is_empty() and cell == forces.boss_site["cell"] and forces.units.has(forces.boss_site.get("unit", "")):
 				return forces.activate_boss(cell, run)
-	return structures.command(action, cell, run)
+	return structures.command(action, cell, run, extension)
 
 
 func use_item(action: String, payload: Dictionary, run: Dictionary, profile: Dictionary) -> Dictionary:
@@ -449,7 +449,7 @@ func player_shot_path(run: Dictionary, picked: Vector3, weapon: String, yaw: flo
 	var target := picked
 	var cell: Vector2i = world.cell_at(target)
 	var soil_pick: bool = mining and world.cell_kind(cell) == "soil"
-	if soil_pick:
+	if soil_pick and (legacy or not world.has_furniture_contacts(cell)):
 		var floor: float = world.center(cell).y if legacy else world.height_at(target)
 		target.y = clampf(target.y, floor + 0.21, floor + 0.49)
 	var pivot := player_point(run) + Vector3.UP * Art.PLAYER_BORE_HEIGHT
@@ -582,7 +582,9 @@ func damage_soil(cell: Vector2i, amount: float, source: String, run: Dictionary,
 		if player_source:
 			credit(run, float(result.get("reward", 0)) + level(run, "mining_reward"), "mining")
 			if roll_drop() < 0.035:
-				drop_fragment(run, point, "form.blueprint", "soil.%d.%d" % [cell.x, cell.y], danger)
+				var footprint: Array = result.get("cells", [cell])
+				var anchor: Vector2i = footprint[0]
+				drop_fragment(run, point, "form.blueprint", "soil.%d.%d" % [anchor.x, anchor.y], danger)
 	elif source == "player" and not from_player_shot:
 		visuals.soil_feedback(cell, point + Vector3.UP * 0.4, tick, false)
 	if source == "player":
@@ -720,6 +722,7 @@ func resolve_blast(point: Vector3, run: Dictionary) -> void:
 	var radius := float(Rules.BLAST["radius"])
 	visuals.pulse(point, radius, Rules.IMPACT_TINT, tick, 28)
 	var center: Vector2i = world.cell_at(point)
+	var damaged_furniture := {}
 	for z: int in range(-2, 3):
 		for x: int in range(-2, 3):
 			var cell := center + Vector2i(x, z)
@@ -728,7 +731,13 @@ func resolve_blast(point: Vector3, run: Dictionary) -> void:
 			var target: Vector3 = world.center(cell)
 			var closest := Vector3(clampf(point.x, target.x - 0.43, target.x + 0.43), target.y + 0.38, clampf(point.z, target.z - 0.43, target.z + 0.43))
 			if point.distance_to(closest) <= radius and structures.reaches_soil(point, cell):
-				damage_soil(cell, float(Rules.BLAST["soil_damage"]), "explosive", run)
+				var furniture: Dictionary = world.furniture_at(cell)
+				var id: int = furniture.get("id", -1)
+				if id >= 0 and damaged_furniture.has(id):
+					continue
+				var result := damage_soil(cell, float(Rules.BLAST["soil_damage"]), "explosive", run)
+				if id >= 0 and result.get("ok", false):
+					damaged_furniture[id] = true
 	for enemy: Dictionary in forces.nearby(point, radius + 0.35):
 		var body: Vector3 = forces.aim_position(enemy)
 		if point.distance_to(body) <= radius and world.clear_ray(point, body):
@@ -757,7 +766,8 @@ func resolve_bolt(job: Dictionary, previous: Vector3, aim: Vector3, block: Dicti
 	var target: Dictionary = structures.by_id.get(id, {})
 	if not target.is_empty():
 		var trace_cell: Vector2i = block.get("cell", Rules.NO_CELL)
-		if (finished and block.is_empty()) or (trace_cell == target["cell"] and block.get("kind") == "building"):
+		var contact: bool = block.get("kind") == "building" and world.building_at(trace_cell) == id
+		if (finished and block.is_empty()) or contact:
 			damage_structure(id, damage, run)
 			return true
 	var enemy: Dictionary = forces.units.get(id, {})
@@ -850,7 +860,8 @@ func snapshot() -> Dictionary:
 
 
 func snapshot_data() -> Dictionary:
-	return {"version": SaveState.VERSION, "serial": serial, "tick": tick, "drop_rng": drop_rng,
+	var version := SaveState.VERSION if structures.has_extended_walls() else SaveState.LEGACY_VERSION
+	return {"version": version, "serial": serial, "tick": tick, "drop_rng": drop_rng,
 		"structures": structures.state(), "forces": forces.state(), "jobs": jobs, "fallback_weapons": fallback_weapons}
 
 
@@ -889,11 +900,15 @@ func compatible_with_world(data: Dictionary) -> bool:
 	if not (camp["position"] as Vector3).is_equal_approx(world.camp_position()):
 		return false
 	for building: Dictionary in data["structures"]["buildings"]:
-		var support: String = world.floor_support(building["cell"])
-		if support not in ["ground", "soil"] or (building["kind"] != "tower" and support != "ground") or (camp["phase"] != "destroyed" and building["cell"] == camp["cell"]):
+		var cells: Array[Vector2i] = structures.cells_for(building)
+		if cells.size() > 1 and (world.recipe_version() < 5 or not world.same_platform(cells[0], cells[1])):
 			return false
-		if world.is_landing_core(building["cell"]):
-			return false
+		for cell: Vector2i in cells:
+			var support: String = world.floor_support(cell)
+			if support not in ["ground", "soil"] or (building["kind"] != "tower" and support != "ground") or (camp["phase"] != "destroyed" and cell == camp["cell"]):
+				return false
+			if world.is_landing_core(cell):
+				return false
 	for module: Dictionary in data["structures"]["modules"]:
 		if String(world.floor_support(module["cell"])) not in ["ground", "soil"] or world.is_landing_core(module["cell"]):
 			return false

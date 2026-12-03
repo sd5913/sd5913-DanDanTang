@@ -4,6 +4,15 @@ render_mode unshaded, shadows_disabled;
 uniform sampler2D fog_map : filter_nearest, repeat_disable;
 uniform sampler2D damage_map : filter_nearest, repeat_disable;
 uniform sampler2D office_zone_map : filter_nearest, repeat_disable, hint_default_black;
+uniform sampler2D office_red_chair_diffuse : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D office_meeting_chair_diffuse : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D office_executive_desk_diffuse : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D office_red_chair_surface : filter_linear_mipmap, repeat_enable;
+uniform sampler2D office_red_chair_normal : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D office_executive_desk_surface : filter_linear_mipmap, repeat_enable;
+uniform vec3 office_red_chair_finish;
+uniform vec2 office_executive_desk_finish;
+uniform sampler2D office_fixture_tiles : filter_nearest, repeat_disable, hint_default_black;
 uniform vec2 grid_dimensions;
 uniform float level_height;
 uniform vec4 relief_focus;
@@ -14,17 +23,25 @@ uniform vec2 relief_depth_feather;
 uniform float relief_depth_limit;
 uniform float relief_source_radius_squared;
 uniform float relief_max_coverage;
+uniform float office_occluder_veil_cut = 0.72;
 uniform bool office_finish = false;
+uniform bool office_exact_furniture = false;
 uniform vec4 office_fixture_window;
 
 varying vec3 terrain_point;
 varying vec3 face_normal;
 varying flat vec2 office_mesh;
+varying vec3 source_tangent;
+varying vec3 source_binormal;
 
 void vertex() {
 	office_mesh = UV2;
 	face_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
-	terrain_point = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz - face_normal * 0.003;
+	source_tangent = mat3(MODEL_MATRIX) * TANGENT;
+	source_binormal = mat3(MODEL_MATRIX) * BINORMAL;
+	// Original furniture uses the actual fragment cell at a shared footprint seam.
+	float cell_bias = office_mesh.y >= 10.0 ? 0.0 : 0.003;
+	terrain_point = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz - face_normal * cell_bias;
 }
 
 // The encoded plane has a base at the tile's origin and a signed rise per world unit.
@@ -262,12 +279,39 @@ float excavation_fracture(vec2 cut, float damage) {
 	return crack;
 }
 
-bool office_fixture_replaces(float surface, vec2 cell) {
-	// The office mesh batches cover every fog-known soil or permanent cell in this window.
-	// Both top and side geometry are replaced by the same fixture instance.
-	return surface >= 2.0 && surface <= 6.0
-		&& all(greaterThanEqual(cell, office_fixture_window.xy))
-		&& all(lessThan(cell, office_fixture_window.zw));
+bool office_fixture_replaces(float surface, vec2 cell, vec2 sample_at) {
+	if (surface < 2.0 || surface > 6.0) {
+		return false;
+	}
+	if (office_exact_furniture) {
+		// Only suppress terrain where a fixture was submitted, including an authorized table half across the window edge.
+		return texture(office_fixture_tiles, sample_at).r > 0.5;
+	}
+	return all(greaterThanEqual(cell, office_fixture_window.xy)) && all(lessThan(cell, office_fixture_window.zw));
+}
+
+vec3 office_asset_light(vec3 albedo, vec3 normal, vec3 camera_back, float roughness, float metallic) {
+	vec3 key = vec3(-0.53, 0.70, 0.47);
+	vec3 bounce = vec3(0.71, 0.26, -0.65);
+	float skylight = 0.38 + 0.23 * (0.5 + 0.5 * normal.y);
+	float diffuse = skylight + 0.46 * max(0.0, dot(normal, key)) + 0.14 * max(0.0, dot(normal, bounce));
+	vec3 half_dir = normalize(key + camera_back);
+	float sheen = smoothstep(mix(0.95, 0.67, roughness), 1.0, dot(normal, half_dir));
+	vec3 reflection = mix(vec3(0.071, 0.078, 0.085), albedo * 0.36, metallic);
+	return albedo * diffuse + 0.09 * sqrt(max(albedo, vec3(0.0))) + reflection * sheen * (1.0 - 0.70 * roughness);
+}
+
+float office_fog_edge(vec2 square, vec2 sample_at) {
+	float feather = 1.0;
+	vec2 edge = min(square, 1.0 - square);
+	vec2 step_to_edge = step(vec2(0.5), square) * 2.0 - 1.0;
+	if (edge.x < 0.065 && texture(fog_map, sample_at + vec2(step_to_edge.x / grid_dimensions.x, 0.0)).r == 0.0) {
+		feather *= mix(0.63, 1.0, smoothstep(0.0, 0.065, edge.x));
+	}
+	if (edge.y < 0.065 && texture(fog_map, sample_at + vec2(0.0, step_to_edge.y / grid_dimensions.y)).r == 0.0) {
+		feather *= mix(0.63, 1.0, smoothstep(0.0, 0.065, edge.y));
+	}
+	return feather;
 }
 
 void fragment() {
@@ -278,6 +322,7 @@ void fragment() {
 	float fog_level = terrain_view.r;
 	float material_id = floor(COLOR.a * 32.0 + 0.5);
 	bool fixture = office_finish && office_mesh.x > 1.5;
+	bool original = fixture && office_mesh.y >= 10.0;
 	float surface = fixture ? office_mesh.x : mod(material_id, 8.0);
 	bool terrace = !fixture && material_id >= 16.0;
 	bool danger_stamp = !fixture && mod(floor(material_id / 8.0), 2.0) > 0.5;
@@ -287,16 +332,21 @@ void fragment() {
 	if (damage > 0.998 || (fixture && fog_level == 0.0)) {
 		discard;
 	}
+	if (original && texture(office_fixture_tiles, sample_at).r < 0.5) {
+		discard;
+	}
 	if (is_soil || surface == 6.0) {
 		float coverage = 0.0;
 		if (relief_focus.w > 0.5) {
 			coverage = foreground_coverage(terrain_point, INV_VIEW_MATRIX[2].xyz, terrain_view.g);
 		}
-		if (office_finish && fog_level > 0.99 && surface >= 4.0) {
+		bool architectural_veil = office_exact_furniture && !original && (surface <= 4.0 || surface == 6.0);
+		if (office_finish && fog_level > 0.99 && (surface >= 4.0 || architectural_veil)) {
 			float h = face_height(terrain_point, terrain_view.g);
-			float upper = smoothstep(0.35, 0.64, h);
 			float outline = smoothstep(0.015, 0.055, min(min(square.x, 1.0 - square.x), min(square.y, 1.0 - square.y)));
-			float veil = terrain_view.a * upper * mix(0.38, 0.71, outline);
+			float upper = architectural_veil ? smoothstep(0.34, office_occluder_veil_cut, h) : smoothstep(0.35, 0.64, h);
+			float maximum = architectural_veil ? mix(0.76, 0.92, outline) : mix(0.38, 0.71, outline);
+			float veil = terrain_view.a * upper * maximum;
 			coverage = max(min(coverage, 0.71), veil);
 		}
 		if (coverage > ordered_threshold(FRAGCOORD.xy)) {
@@ -312,15 +362,20 @@ void fragment() {
 		vec2 edge_distance = min(square, 1.0 - square);
 		float edge = min(edge_distance.x, edge_distance.y);
 		float finish = 1.0;
+		float roughness = 0.72;
+		float metallic = 0.0;
 		vec3 tint = COLOR.rgb;
 		float side_x = abs(normal.x) > 0.5 ? square.y : square.x;
 		float layer = fract(terrain_point.y * 3.25 + (side_x - 0.5) * 0.13);
 		if (office_finish && surface != 7.0) {
-			if (!fixture && office_fixture_replaces(surface, cell)) {
+			if (!fixture && office_fixture_replaces(surface, cell, sample_at)) {
 				discard;
 			}
 			if (surface < 2.0) {
 				tint = office_floor(surface, top, terrace, square, normal, face_height(terrain_point, terrain_view.g));
+				if (top && office_exact_furniture && texture(office_fixture_tiles, sample_at).r > 0.5) {
+					finish *= mix(0.78, 1.0, smoothstep(0.15, 0.68, length(square - vec2(0.5))));
+				}
 				float zone = top && surface < 0.5 ? floor(texture(office_zone_map, sample_at).r * 255.0 + 0.5) : 0.0;
 				if (top && surface < 0.5 && zone > 0.5) {
 					tint = office_zone_floor(zone, tint, square);
@@ -339,8 +394,25 @@ void fragment() {
 					}
 				}
 			} else if (fixture) {
-				// The structural mesh already carries its plinth, trim and panel colors.
-				if (office_mesh.y < 1.5) {
+				// Original furniture keeps the source vertex UV, unmodified diffuse and material colors.
+				if (original) {
+					if (COLOR.a > 0.5 && office_mesh.y < 10.5) {
+						tint *= texture(office_red_chair_diffuse, UV).rgb;
+						vec2 material_sample = texture(office_red_chair_surface, UV).gb;
+						roughness = material_sample.x * office_red_chair_finish.x;
+						metallic = material_sample.y * office_red_chair_finish.y;
+						vec2 slope = (texture(office_red_chair_normal, UV).rg * 2.0 - 1.0) * office_red_chair_finish.z;
+						float normal_height = sqrt(max(0.001, 1.0 - dot(slope, slope)));
+						normal = normalize(normalize(source_tangent) * slope.x + normalize(source_binormal) * slope.y + normal * normal_height);
+					} else if (COLOR.a > 0.5 && office_mesh.y < 11.5) {
+						tint *= texture(office_meeting_chair_diffuse, UV).rgb;
+					} else if (COLOR.a > 0.5 && abs(office_mesh.y - 15.0) < 0.5) {
+						tint *= texture(office_executive_desk_diffuse, UV).rgb;
+						vec2 material_sample = texture(office_executive_desk_surface, UV).gb;
+						roughness = material_sample.x * office_executive_desk_finish.x;
+						metallic = material_sample.y * office_executive_desk_finish.y;
+					}
+				} else if (office_mesh.y < 1.5) {
 					tint = mix(tint, office_surface_tint(surface), 0.065);
 					finish *= top ? 1.09 : 0.99;
 				}
@@ -400,7 +472,11 @@ void fragment() {
 			float stamp = max(sides, base) * (1.0 - smoothstep(0.078, 0.094, width));
 			tint = mix(tint, vec3(0.88, 0.48, 0.30), 0.75 * stamp);
 		}
-		shaded = tint * light * finish;
+		shaded = original ? office_asset_light(tint, normal, INV_VIEW_MATRIX[2].xyz, roughness, metallic) * finish
+			: tint * light * finish;
+	}
+	if (original && fog_level > 0.99) {
+		fog_level *= office_fog_edge(square, sample_at);
 	}
 	ALBEDO = mix(fog_color, shaded, fog_level * (0.51 + 0.49 * fog_level));
 }

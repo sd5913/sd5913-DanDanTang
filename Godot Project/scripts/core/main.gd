@@ -9,6 +9,8 @@ const StoreScript = preload("res://scripts/persistence/store.gd")
 const PanelScript = preload("res://scripts/ui/panels/panels.gd")
 const Interface = preload("res://scripts/ui/hud.gd")
 const Art = preload("res://scripts/core/art.gd")
+const OfficeStructureSkin := preload("res://scripts/combat/office_structure_skin.gd")
+const OfficeDevices := preload("res://scripts/combat/office_device_rules.gd")
 const EventScript = preload("res://scripts/core/evacuation.gd")
 const FrameCapture = preload("res://scripts/core/frame_capture.gd")
 const Content = preload("res://scripts/progression/progression_content.gd")
@@ -21,7 +23,8 @@ const FIELD_AIM_TINT := Color("#e9bf78")
 const PLACE_OK_TINT := Color("#85e1b0")
 const PLACE_BLOCKED_TINT := Color("#e87562")
 const FIELD_VIEW_WIDTH := 16.2
-const FIELD_VIEW_PITCH := 69.0
+const FIELD_VIEW_PITCH := 53.0
+const FIELD_VIEW_YAW := 35.0
 const FIELD_VIEW_HEIGHT := 18.0
 const FIELD_VIEW_OFFSET := Vector3(0.0, FIELD_VIEW_HEIGHT, FIELD_VIEW_HEIGHT / tan(deg_to_rad(FIELD_VIEW_PITCH)))
 const FIELD_VIEW_LOOK_NORTH := Vector3(0.0, 0.0, -0.45)
@@ -48,6 +51,10 @@ var camera:Camera3D
 var actor:Node3D
 var cursor:MeshInstance3D
 var build_ghost: MeshInstance3D
+var base_preview_furniture: Node3D
+var office_preview_furniture: Node3D
+var office_preview_key := ""
+var wall_extension := Vector2i.RIGHT
 var ghost_meshes: Dictionary
 var landing_ring:MeshInstance3D
 var hold_boundary:MeshInstance3D
@@ -76,6 +83,8 @@ var transition_active: bool:
 var rng := RandomNumberGenerator.new()
 var marker_meshes:Dictionary = {}
 var offsets := FIELD_VIEW_OFFSET
+var field_camera_yaw := FIELD_VIEW_YAW
+var field_camera_focus_offset := FIELD_VIEW_LOOK_NORTH
 var _field_camera_follow := FieldCameraFollow.new()
 var capture
 var observer: Node
@@ -98,6 +107,7 @@ var aim_mouse := Vector2.INF
 var aim_camera := Transform3D.IDENTITY
 var aim_view_size := Vector2.ZERO
 var aim_terrain_revision := -1
+var aim_veil_revision := -1
 var aim_mode := ""
 var aim_sight_revision := -1
 var aim_available := false
@@ -245,6 +255,9 @@ func discard_scene(retire_gradually:bool=false) -> void:
 	camera=null
 	cursor=null
 	build_ghost=null
+	base_preview_furniture=null
+	office_preview_furniture=null
+	office_preview_key=""
 	ghost_meshes.clear()
 	last_build_cell=Vector2i(-1,-1)
 	captured_field_cursor=false
@@ -348,16 +361,11 @@ func enter_field(saved:Dictionary={}) -> bool:
 		combat.player_shot_resolved.connect(observer.record_shot)
 	if combat.has_signal("player_soil_hit"): combat.player_soil_hit.connect(guide_soil_hit)
 	camera=Camera3D.new()
-	camera.projection=Camera3D.PROJECTION_ORTHOGONAL
-	camera.keep_aspect=Camera3D.KEEP_WIDTH
-	camera.size=FIELD_VIEW_WIDTH
 	camera.near=0.05
 	camera.far=150
 	session.add_child(camera)
 	camera.current=true
-	var initial_camera_focus := actor.position + FIELD_VIEW_LOOK_NORTH
-	camera.position = initial_camera_focus + offsets
-	camera.look_at(initial_camera_focus, Vector3.UP)
+	configure_field_camera(FIELD_VIEW_PITCH, FIELD_VIEW_YAW, false)
 	cursor=Art.marker(FIELD_AIM_TINT,0.75)
 	cursor.visible=false
 	session.add_child(cursor)
@@ -416,6 +424,12 @@ func setup_build_views() -> void:
 	build_ghost.mesh = ghost_meshes.ground
 	build_ghost.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	build_ghost.material_override = material
+	OfficeStructureSkin.attach_primary_prop(build_ghost, null, "base", "", "ground")
+	base_preview_furniture = build_ghost.get_node("BaseFurniture")
+	for part: MeshInstance3D in base_preview_furniture.find_children("*", "MeshInstance3D", true, false):
+		part.material_override = material
+		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	base_preview_furniture.hide()
 	build_ghost.visible = false
 	session.add_child(build_ghost)
 
@@ -434,7 +448,19 @@ func update_build_views(pointer_in_field: bool) -> void:
 		var key := kind
 		if kind == "tower":
 			key = "soil" if world.floor_support(selected) == "soil" else "ground"
+		base_preview_furniture.visible = key == "base"
 		var mesh: Mesh = ghost_meshes[key]
+		var extent := Vector2i.ZERO
+		if kind == "wall" and world.recipe_version() >= 5 and world.is_cell_visible(selected + wall_extension):
+			extent = wall_extension
+		var device := OfficeDevices.device_for(world, "form.basic") if kind == "tower" else ""
+		if extent != Vector2i.ZERO or not device.is_empty():
+			var support := "soil" if key == "soil" else "ground"
+			var type := "closed" if kind == "wall" else "form.basic"
+			mesh = combat.visuals.structure_mesh(kind, type, support, extent, device)
+			set_office_preview(kind, type, support, extent, device)
+		elif is_instance_valid(office_preview_furniture):
+			office_preview_furniture.hide()
 		if build_ghost.mesh != mesh: build_ghost.mesh = mesh
 		build_ghost.position = world.surface_center(selected) if key == "soil" else world.center(selected)
 		build_ghost.material_override.albedo_color = Color(tint, 0.43)
@@ -448,6 +474,22 @@ func update_build_views(pointer_in_field: bool) -> void:
 				obstructed = true
 				cursor.position = impact + Vector3.UP * 0.045
 		cursor.material_override.albedo_color = PLACE_BLOCKED_TINT if obstructed else FIELD_AIM_TINT
+
+
+func set_office_preview(kind: String, type: String, support: String, extent: Vector2i, device: String) -> void:
+	var key := "%s/%s/%s/%s" % [kind, support, extent, device]
+	if office_preview_key != key or not is_instance_valid(office_preview_furniture):
+		if is_instance_valid(office_preview_furniture):
+			office_preview_furniture.hide()
+			office_preview_furniture.queue_free()
+		office_preview_furniture = Node3D.new()
+		build_ghost.add_child(office_preview_furniture)
+		OfficeStructureSkin.attach_primary_prop(office_preview_furniture, null, kind, type, support, extent, device)
+		for part: MeshInstance3D in office_preview_furniture.find_children("*", "MeshInstance3D", true, false):
+			part.material_override = build_ghost.material_override
+			part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		office_preview_key = key
+	office_preview_furniture.show()
 
 func is_previewing_build() -> bool:
 	return mode.begins_with("build_") and (last_build_cell.x < 0 or selected != last_build_cell)
@@ -687,12 +729,18 @@ func _unhandled_input(event:InputEvent) -> void:
 			hud.open_panel("backpack")
 			Guide.record(profile,"backpack")
 		elif event.is_action_pressed(&"quick_save"): request_field_save()
-		elif event.is_action_pressed(&"interact"): perform("interact")
+		elif event.is_action_pressed(&"interact"):
+			var mouse := get_viewport().get_mouse_position()
+			var contact := pointer_surface(mouse, "interact") if field_pointer_available(mouse) else Vector3.INF
+			var cell: Vector2i = world.cell_at(contact) if contact.is_finite() else selected
+			perform("interact", {"cell": cell})
 		elif event.is_action_pressed(&"reload"): reload_pressed=true
 		elif event.is_action_pressed(&"weapon_1"): perform("weapon_slot",{"slot":1})
 		elif event.is_action_pressed(&"weapon_2"): perform("weapon_slot",{"slot":2})
 		elif event.is_action_pressed(&"build_tower"): select_mode("build_tower")
 		elif event.is_action_pressed(&"build_wall"): select_mode("build_wall")
+		elif event.is_action_pressed(&"rotate_wall") and mode == "build_wall":
+			wall_extension = Vector2i(-wall_extension.y, wall_extension.x)
 		elif event.is_action_pressed(&"build_base"): select_mode("build_base")
 		elif event.is_action_pressed(&"throw_explosive"): select_mode("explosive_target")
 		elif event.is_action_pressed(&"signal"): perform("signal")
@@ -717,10 +765,13 @@ func _unhandled_input(event:InputEvent) -> void:
 func resolve_aim(mouse:Vector2) -> Vector3:
 	return sample_aim(mouse).target
 
+func pointer_surface(screen: Vector2, purpose: String) -> Vector3:
+	return world.pick_pointer_surface(camera.project_ray_origin(screen), camera.project_ray_normal(screen), purpose)
+
 func sample_aim(mouse: Vector2) -> Dictionary:
 	var origin:=camera.project_ray_origin(mouse)
 	var dir:=camera.project_ray_normal(mouse)
-	var hit:Vector3=world.pick_visible_surface(origin,dir)
+	var hit:Vector3=world.pick_pointer_surface(origin,dir,mode)
 	var closest:=origin.distance_to(hit) if hit.is_finite() else 256.0
 	var camp_target := false
 	var target := hit
@@ -750,7 +801,7 @@ func sample_aim(mouse: Vector2) -> Dictionary:
 		var blind_target := origin + dir * ((bore_height - origin.y) / dir.y)
 		target = blind_target if world.inside(world.cell_at(blind_target)) else Vector3.INF
 	return {"target":target, "camp":camp_target, "visible":camp_target or is_visible,
-		"mining":mode=="fire" and not camp_target and is_visible and world.cell_kind(world.cell_at(hit))=="soil"}
+		"mining":mode=="fire" and not camp_target and is_visible and world.pointer_hits_destructible(hit)}
 
 func field_pointer_available(mouse: Vector2) -> bool:
 	return not paused_sim and not hud.panels.visible and not get_viewport().gui_is_dragging() \
@@ -761,15 +812,17 @@ func update_aim(mouse: Vector2) -> void:
 	var view_size := get_viewport().get_visible_rect().size
 	var camera_transform := camera.get_camera_transform()
 	var terrain_revision: int = world.terrain_revision
+	var veil_revision: int = world.pointer_veil_revision()
 	if aim_tick==int(run.tick) and aim_mouse==mouse and aim_camera==camera_transform \
 			and aim_view_size==view_size and aim_mode==mode and aim_sight_revision==sight_revision \
-			and aim_terrain_revision==terrain_revision:
+			and aim_terrain_revision==terrain_revision and aim_veil_revision==veil_revision:
 		return
 	aim_tick=run.tick
 	aim_mouse=mouse
 	aim_camera=camera_transform
 	aim_view_size=view_size
 	aim_terrain_revision=terrain_revision
+	aim_veil_revision=veil_revision
 	aim_mode=mode
 	aim_sight_revision=sight_revision
 	var resolved := sample_aim(mouse)
@@ -795,23 +848,39 @@ func shot_input() -> Dictionary:
 	return {"aim_world":shot_target(), "aim_mining":aim_mining,
 		"aim_yaw":actor.rotation.y, "input_usec":firing_press_us}
 
+func configure_field_camera(pitch: float, yaw: float, perspective: bool) -> void:
+	field_camera_yaw = yaw
+	offsets = Vector3(0.0, FIELD_VIEW_HEIGHT, FIELD_VIEW_HEIGHT / tan(deg_to_rad(pitch))).rotated(Vector3.UP, deg_to_rad(yaw))
+	field_camera_focus_offset = FIELD_VIEW_LOOK_NORTH.rotated(Vector3.UP, deg_to_rad(yaw))
+	camera.keep_aspect = Camera3D.KEEP_WIDTH
+	camera.size = FIELD_VIEW_WIDTH
+	camera.projection = Camera3D.PROJECTION_PERSPECTIVE if perspective else Camera3D.PROJECTION_ORTHOGONAL
+	if perspective:
+		camera.fov = rad_to_deg(2.0 * atan(FIELD_VIEW_WIDTH / (2.0 * offsets.length())))
+	var focus := actor.position + field_camera_focus_offset
+	camera.position = focus + offsets
+	camera.look_at(focus, Vector3.UP)
+	aim_tick = -1
+
+func screen_direction(direction: Vector2) -> Vector3:
+	return Vector3(direction.x, 0.0, direction.y).rotated(Vector3.UP, deg_to_rad(field_camera_yaw))
+
 func update_field_camera(delta: float, mouse: Vector2, pointer_in_field: bool) -> void:
 	var desired := Vector3.ZERO
 	if pointer_in_field:
 		var frame := get_viewport().get_visible_rect()
-		var neutral := frame.get_center()
-		neutral.y += -FIELD_VIEW_LOOK_NORTH.z * frame.size.x / camera.size * camera.basis.z.y
+		var neutral := camera.unproject_position(camera.position - offsets - field_camera_focus_offset)
 		var displacement := (mouse - neutral) / maxf(frame.size.x * 0.5, 1.0)
 		var distance := displacement.length()
 		if distance > 0.12:
 			var strength := smoothstep(0.12, 0.72, distance) * FIELD_LOOK_AHEAD
-			desired = Vector3(displacement.x, 0.0, displacement.y) * (strength / distance)
+			desired = screen_direction(displacement) * (strength / distance)
 	var response := FIELD_LOOK_RESPONSE if pointer_in_field else FIELD_LOOK_RETURN
 	camera_lead = camera_lead.lerp(desired, 1.0 - exp(-response * delta))
 	if camera_lead.distance_squared_to(desired) < 0.000004:
 		camera_lead = desired
 	var camera_base := _field_camera_follow.smooth_follow(actor.position, delta, paused_sim)
-	camera.position = camera_base + FIELD_VIEW_LOOK_NORTH + camera_lead + offsets
+	camera.position = camera_base + field_camera_focus_offset + camera_lead + offsets
 
 func update_actor_aim(pos: Vector3) -> void:
 	var target := shot_target()
@@ -901,9 +970,9 @@ func physics_step() -> void:
 	var pos:=point(run.player)
 	previous_player_position=pos
 	if not dir.is_zero_approx():
-		dir=dir.normalized()*(5.0+0.4*int(run.get("stats",{}).get("movement",0)))*.01
+		var move := screen_direction(dir.normalized()) * (5.0 + 0.4 * int(run.get("stats", {}).get("movement", 0))) * .01
 		var moved := false
-		for change in [Vector3(dir.x,0,0),Vector3(0,0,dir.y)]:
+		for change in [Vector3(move.x,0,0),Vector3(0,0,move.z)]:
 			var next:Vector3=pos+change
 			if world.can_move(pos,next,combat.Rules.PLAYER_RADIUS) and not combat.blocks_movement(pos,next):
 				next.y=world.height_at(next)
@@ -1227,7 +1296,8 @@ func dispatch(action:String,payload:Dictionary) -> Dictionary:
 			if flare.get("ok",false): select_mode("fire")
 			return flare
 		"build_tower","build_wall","build_base","recover","toggle_door","activate_boss","throw_explosive","lookout":
-			return combat.command(action,cell,run)
+			var extension: Vector2i = payload.get("extension", wall_extension)
+			return combat.command(action, cell, run, extension)
 		"weapon_slot":
 			var slot:=int(payload.get("slot",1))
 			var id:String=str(run.get("equipped",{}).get(str(slot),""))
@@ -1278,7 +1348,7 @@ func dispatch(action:String,payload:Dictionary) -> Dictionary:
 		"container_place":
 			if payload.has("screen_position"):
 				var screen:Vector2=payload.screen_position
-				var hit:Vector3=world.pick_visible_surface(camera.project_ray_origin(screen),camera.project_ray_normal(screen))
+				var hit := pointer_surface(screen, "ground")
 				if not hit.is_finite(): return result(false,OfficeText.line("请选择附近可见空地"))
 				cell=world.cell_at(hit)
 			if not world.inside(cell) or not world.is_walkable(cell) or not world.building_at(cell).is_empty() or not accessible_point(pos,world.center(cell),1.8):
@@ -1402,7 +1472,7 @@ func guide_soil_hit(_cell: Vector2i, destroyed: bool) -> void:
 func use_card(action:String,payload:Dictionary,cell:Vector2i) -> Dictionary:
 	if payload.has("screen_position"):
 		var screen:Vector2=payload.screen_position
-		var target:Vector3=world.pick_visible_surface(camera.project_ray_origin(screen),camera.project_ray_normal(screen))
+		var target := pointer_surface(screen, "item")
 		if not target.is_finite(): return result(false,OfficeText.line("请选择可见地面"))
 		cell=world.cell_at(target)
 	var item:Dictionary=run.get("items",{}).get(payload.get("id",payload.get("item_id","")),{})
@@ -1526,12 +1596,17 @@ func build_preview(cell: Vector2i) -> Dictionary:
 	var cost:=int(buildings[kind].cost)
 	if not world.is_cell_visible(cell):
 		return {"ok":false,"message":OfficeText.line("位置不在当前视野内"),"cost":cost}
-	var site:Dictionary=combat.structures.check_site(kind,cell,run,true)
+	var site:Dictionary=combat.structures.check_site(kind,cell,run,true,wall_extension)
 	if not site.ok: return {"ok":false,"message":site.get("message",OfficeText.line("此处无法布置")),"cost":cost}
 	var missing:=cost-int(run.gold)
 	if missing>0: return {"ok":false,"message":OfficeText.line("金币还差 %d") % missing,"cost":cost}
 	var label:=Content.label("building."+kind)
-	return {"ok":true,"message":OfficeText.line("%s确认建造 · %s · %d 金") % [action_caption(&"fire"),label,cost],"cost":cost}
+	if kind == "tower":
+		label = OfficeDevices.label(OfficeDevices.device_for(world, "form.basic"), label)
+	var message := OfficeText.line("%s确认建造 · %s · %d 金") % [action_caption(&"fire"), label, cost]
+	if kind == "wall" and world.recipe_version() >= 5:
+		message += " · %s %s" % [action_caption(&"rotate_wall"), OfficeText.line("旋转")]
+	return {"ok":true,"message":message,"cost":cost}
 
 func context_text(selected_structure:Dictionary) -> String:
 	if not world: return ""
@@ -1553,6 +1628,7 @@ func context_text(selected_structure:Dictionary) -> String:
 		return (OfficeText.line("北站 · 按 %s 继续深入，本次不归档") % action_caption(&"interact")) if run.get("camp_destroyed",false) else OfficeText.line("北站尚未开放 · 请先摧毁本图敌营")
 	if not selected_structure.is_empty():
 		var name_:String=Content.label(selected_structure.get("display_id",selected_structure.get("form","building."+str(selected_structure.get("kind","")))))
+		name_ = OfficeDevices.label(selected_structure.get("device", ""), name_)
 		if selected_structure.get("kind")=="module":
 			var shape:=str(selected_structure.get("shape",""))
 			if shape.is_empty():

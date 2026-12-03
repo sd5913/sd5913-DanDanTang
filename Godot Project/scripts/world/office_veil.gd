@@ -10,6 +10,11 @@ const MAX_SCAN_RISE := 3.6
 const SCAN_STEP := 0.18
 const MARKER_RANGE_SQUARED := 45.0
 const ENEMY_LIMIT := 8
+const FURNITURE_VIEW_LIMIT := 2
+const NEARBY_FURNITURE := [
+	Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT,
+	Vector2i(1, -1), Vector2i(1, 1), Vector2i(-1, 1), Vector2i(-1, -1),
+]
 
 var strength: Dictionary[int, float] = {}
 var _seen_until: Dictionary[int, float] = {}
@@ -25,6 +30,8 @@ func update(camera: Camera3D, viewer: Vector3, enemies: PackedVector3Array, mark
 		_next_sample = _clock + SAMPLE_INTERVAL
 		_cast_visible(camera, viewer, back, 0.16, layout, terrain, fog)
 		_cast_visible(camera, viewer + Vector3.UP * 0.40, back, 0.12, layout, terrain, fog)
+		if layout.recipe_version >= Layout.OFFICE_RECIPE_VERSION:
+			_cast_visible_furniture(camera, viewer, back, layout, terrain, fog)
 		var used := 0
 		for target in enemies:
 			if target.distance_squared_to(viewer) > MARKER_RANGE_SQUARED or not _currently_known(target, fog):
@@ -55,8 +62,28 @@ func update(camera: Camera3D, viewer: Vector3, enemies: PackedVector3Array, mark
 	return changed
 
 
+func _cast_visible_furniture(camera: Camera3D, viewer: Vector3, back: Vector3, layout: Layout,
+		terrain: PackedByteArray, fog: PackedByteArray) -> void:
+	var at := _cell(viewer)
+	var toward_camera := Vector3(back.x, 0.0, back.z).normalized()
+	var used := 0
+	for offset: Vector2i in NEARBY_FURNITURE:
+		var cell := at + offset
+		if not Layout.inside(cell):
+			continue
+		var id := Layout.index(cell)
+		if terrain[id] != Layout.Terrain.SOIL or fog[id * 4] != 255 or layout.furniture_id_at(id) < 0:
+			continue
+		var support := Layout.support_height(layout.level[id], layout.slopes[id], 0.5, 0.5)
+		var target := Vector3(cell.x + 0.5, support + 0.18, cell.y + 0.5) + toward_camera * 0.23
+		_cast_visible(camera, target, back, 0.10, layout, terrain, fog, true)
+		used += 1
+		if used >= FURNITURE_VIEW_LIMIT:
+			break
+
+
 func _cast_visible(camera: Camera3D, target: Vector3, back: Vector3, half_width: float,
-		layout: Layout, terrain: PackedByteArray, fog: PackedByteArray) -> void:
+		layout: Layout, terrain: PackedByteArray, fog: PackedByteArray, architecture_only: bool = false) -> void:
 	var toward_camera := back
 	if camera.projection != Camera3D.PROJECTION_ORTHOGONAL:
 		if camera.is_position_behind(target):
@@ -65,11 +92,11 @@ func _cast_visible(camera: Camera3D, target: Vector3, back: Vector3, half_width:
 	if toward_camera.y <= 0.5:
 		return
 	var rise := toward_camera / toward_camera.y
-	_cast(target, rise, half_width, layout, terrain, fog)
+	_cast(target, rise, half_width, layout, terrain, fog, architecture_only)
 
 
 func _cast(target: Vector3, rise: Vector3, half_width: float, layout: Layout,
-		terrain: PackedByteArray, fog: PackedByteArray) -> void:
+		terrain: PackedByteArray, fog: PackedByteArray, architecture_only: bool) -> void:
 	var anchor_cell := _cell(target)
 	var across := Vector3(rise.z, 0.0, -rise.x).normalized() * half_width
 	if across.is_zero_approx():
@@ -86,12 +113,17 @@ func _cast(target: Vector3, rise: Vector3, half_width: float, layout: Layout,
 				continue
 			var kind := int(terrain[id])
 			var grade := int(layout.grade[id])
-			if kind != Layout.Terrain.ROCK and (kind != Layout.Terrain.SOIL or grade < 3):
+			var native := layout.recipe_version >= Layout.OFFICE_RECIPE_VERSION
+			var exact_furniture := native and layout.furniture_id_at(id) >= 0
+			if architecture_only and exact_furniture:
+				continue
+			var office_partition := native and kind == Layout.Terrain.SOIL and not exact_furniture
+			if kind != Layout.Terrain.ROCK and not office_partition and (kind != Layout.Terrain.SOIL or grade < 3):
 				continue
 			var offset := Vector2(point.x, point.z) - Vector2(cell)
 			var support := Layout.support_height(layout.level[id], layout.slopes[id], offset.x, offset.y)
 			var height := point.y - support
-			if height > 0.36 and height <= Layout.obstacle_height(kind, grade):
+			if height > 0.36 and height <= layout.obstacle_rise(id, kind):
 				_seen_until[id] = _clock + CLEAR_AFTER
 
 

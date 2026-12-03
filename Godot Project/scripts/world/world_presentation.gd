@@ -39,6 +39,8 @@ const RELIEF_DEPTH_LIMIT := 4.6
 const RELIEF_SOURCE_RADIUS_SQUARED := 36.0
 const RELIEF_MAX_COVERAGE := 1.0
 const RELIEF_PICK_COVERAGE := 0.75
+const POINTER_OCCLUDER_CUT := 0.72
+const POINTER_VEIL_THRESHOLD := 192
 
 class ChunkGeometry:
 	var vertices := PackedVector3Array()
@@ -64,6 +66,19 @@ class ChunkGeometry:
 		normals.append_array(fragment.normals)
 		colors.append_array(fragment.colors)
 
+	func box(bounds: AABB) -> void:
+		var bottom := PackedVector3Array()
+		var top := PackedVector3Array()
+		for corner: Vector2 in CORNERS:
+			var base := bounds.position + Vector3(corner.x * bounds.size.x, 0.0, corner.y * bounds.size.z)
+			bottom.append(base)
+			top.append(base + Vector3.UP * bounds.size.y)
+		quad(top[0], top[1], top[2], top[3], Color.WHITE)
+		quad(bottom[3], bottom[2], bottom[1], bottom[0], Color.WHITE)
+		for side in 4:
+			var next := (side + 1) % 4
+			quad(top[side], bottom[side], bottom[next], top[next], Color.WHITE)
+
 	func draw(material: Material, quad_indices: PackedInt32Array) -> ArrayMesh:
 		if vertices.is_empty():
 			return null
@@ -72,7 +87,12 @@ class ChunkGeometry:
 		arrays[Mesh.ARRAY_VERTEX] = vertices
 		arrays[Mesh.ARRAY_NORMAL] = normals
 		arrays[Mesh.ARRAY_COLOR] = colors
-		arrays[Mesh.ARRAY_INDEX] = quad_indices.slice(0, (vertices.size() >> 2) * 6)
+		var quads := vertices.size() >> 2
+		while quad_indices.size() < quads * 6:
+			var first := (quad_indices.size() / 6) * 4
+			for corner: int in [0, 1, 2, 0, 2, 3]:
+				quad_indices.append(first + corner)
+		arrays[Mesh.ARRAY_INDEX] = quad_indices.slice(0, quads * 6)
 		var mesh := ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 		mesh.surface_set_material(0, material)
@@ -98,12 +118,14 @@ var _dirty: Dictionary = {}
 var _obstacle_fragments: Array[ChunkGeometry] = []
 var _quad_indices := PackedInt32Array()
 var _damage_dirty := false
+var _furniture_collision_chunks := {}
 var _fog_dirty := false
 var _relief_focus := Vector3.INF
 var _marker_nodes: Dictionary = {}
 var _marker_cells: Dictionary = {}
 var _consumed: Dictionary = {}
 var frame_capture: Node
+var pointer_veil_revision := 0
 
 
 func setup(layout: Layout, terrain: PackedByteArray, hp: PackedFloat64Array, explored: PackedByteArray,
@@ -113,6 +135,14 @@ func setup(layout: Layout, terrain: PackedByteArray, hp: PackedFloat64Array, exp
 	_kind = terrain.duplicate()
 	_memory_kind = _layout.kind.duplicate()
 	_obstacle_fragments.resize(Layout.SIZE)
+	for id in Layout.SIZE:
+		if _layout.furniture_id_at(id) < 0:
+			continue
+		var cell := Layout.coordinate(id)
+		_furniture_collision_chunks[_chunk_at(cell)] = true
+		for offset: Vector2i in Layout.DIRECTIONS:
+			if Layout.inside(cell + offset):
+				_furniture_collision_chunks[_chunk_at(cell + offset)] = true
 	for quad: int in SUPPORT_CHUNK * SUPPORT_CHUNK * 5:
 		var first := quad * 4
 		for corner: int in [0, 1, 2, 0, 2, 3]:
@@ -148,6 +178,7 @@ func setup(layout: Layout, terrain: PackedByteArray, hp: PackedFloat64Array, exp
 	_material.set_shader_parameter("relief_depth_limit", RELIEF_DEPTH_LIMIT)
 	_material.set_shader_parameter("relief_source_radius_squared", RELIEF_SOURCE_RADIUS_SQUARED)
 	_material.set_shader_parameter("relief_max_coverage", RELIEF_MAX_COVERAGE)
+	_material.set_shader_parameter("office_occluder_veil_cut", POINTER_OCCLUDER_CUT)
 	for row in range(0, Layout.HEIGHT, SUPPORT_CHUNK):
 		for col in range(0, Layout.WIDTH, SUPPORT_CHUNK):
 			var at := Vector2i(col, row)
@@ -172,7 +203,7 @@ func setup(layout: Layout, terrain: PackedByteArray, hp: PackedFloat64Array, exp
 
 
 func _soil_damage(id: int, hp: float) -> int:
-	return roundi(254.0 * (1.0 - clampf(hp / Layout.SOIL_HP[_layout.grade[id]], 0.0, 1.0)))
+	return roundi(254.0 * (1.0 - clampf(hp / _layout.soil_maximum(id), 0.0, 1.0)))
 
 
 func soil_changed(cell: Vector2i, kind: int, hp: float) -> void:
@@ -183,6 +214,7 @@ func soil_changed(cell: Vector2i, kind: int, hp: float) -> void:
 		var differed := _memory_kind[id] != _kind[id]
 		_kind[id] = kind
 		if visible:
+			_write_office_veil(id, 0)
 			_memory_kind[id] = kind
 			_set_view_cell(id, 255)
 			_fog_dirty = true
@@ -208,6 +240,7 @@ func _remember_damage(id: int) -> void:
 func _remember_cell(id: int) -> void:
 	if _memory_kind[id] != _kind[id]:
 		var cell := Vector2i(id % Layout.WIDTH, id / Layout.WIDTH)
+		_write_office_veil(id, 0)
 		_memory_kind[id] = _kind[id]
 		_adjust_difference(cell, -1)
 		_mark_neighborhood(cell, REBUILD_MEMORY)
@@ -275,9 +308,9 @@ func update_visible_cells(previous:PackedInt32Array,current:PackedInt32Array,exp
 
 func _set_view_cell(id: int, visibility: int) -> void:
 	var pixel := id * 4
-	_view_pixels[pixel] = visibility
 	if visibility != 255:
-		_view_pixels[pixel + 3] = 0
+		_write_office_veil(id, 0)
+	_view_pixels[pixel] = visibility
 	# Red is fog, green encodes the support plane, and blue admits currently visible ground.
 	_view_pixels[pixel + 2] = 255 if visibility == 255 and _kind[id] == Layout.Terrain.GROUND else 0
 	if _office_view != null:
@@ -311,8 +344,44 @@ func update_office_occlusion(camera: Camera3D, actor_position: Vector3, enemies:
 	var changed := _occlusion.update(camera, actor_position, enemies, markers,
 		_layout, _memory_kind, _view_pixels, delta)
 	for id: int in changed:
-		_view_pixels[id * 4 + 3] = changed[id]
-		_fog_dirty = true
+		_write_office_veil(id, changed[id])
+
+
+func has_pointer_fixture(cell: Vector2i) -> bool:
+	return _office_view != null and _office_view.has_pointer_fixture(cell)
+
+
+func pointer_fixture_contact(cell: Vector2i, origin: Vector3, delta: Vector3, entry: float, exit: float) -> float:
+	if _office_view == null:
+		return NAN
+	return _office_view.pointer_fixture_contact(cell, origin, delta, entry, exit, pointer_veil_cut(cell))
+
+
+func pointer_veil_cut(cell: Vector2i) -> float:
+	if not Layout.inside(cell):
+		return INF
+	var id := Layout.index(cell)
+	return POINTER_OCCLUDER_CUT if _view_pixels[id * 4 + 3] >= POINTER_VEIL_THRESHOLD and _pointer_occluder(id) else INF
+
+
+func _pointer_occluder(id: int) -> bool:
+	if _layout.recipe_version < Layout.OFFICE_RECIPE_VERSION or _view_pixels[id * 4] != 255 \
+			or _layout.furniture_id_at(id) >= 0:
+		return false
+	var terrain := _memory_kind[id]
+	var grade := _layout.grade[id]
+	return terrain == Layout.Terrain.ROCK or (terrain == Layout.Terrain.SOIL and grade >= 1 and grade <= 3)
+
+
+func _write_office_veil(id: int, alpha: int) -> void:
+	var pixel := id * 4 + 3
+	var previous := int(_view_pixels[pixel])
+	if alpha == previous:
+		return
+	if (previous >= POINTER_VEIL_THRESHOLD) != (alpha >= POINTER_VEIL_THRESHOLD) and _pointer_occluder(id):
+		pointer_veil_revision += 1
+	_view_pixels[pixel] = alpha
+	_fog_dirty = true
 
 
 func pick_relieved_floor(hit: Vector3, ray_dir: Vector3) -> Vector3:
@@ -325,7 +394,7 @@ func pick_relieved_floor(hit: Vector3, ray_dir: Vector3) -> Vector3:
 	if _view_pixels[id * 4] == 0:
 		return Vector3.INF
 	var kind := _memory_kind[id]
-	var shape := Layout.obstacle_height(kind, _layout.grade[id])
+	var shape := _layout.obstacle_rise(id, kind)
 	var xz := Vector2(hit.x, hit.z)
 	var focus := Vector2(_relief_focus.x, _relief_focus.z)
 	if xz.distance_squared_to(focus) >= RELIEF_SOURCE_RADIUS_SQUARED:
@@ -449,12 +518,13 @@ func _refresh_chunk(at: Vector2i, flags: int) -> void:
 	if flags & REBUILD_ACTUAL:
 		var mesh := _mesh_chunk(at, EXCAVATION_CHUNK, true)
 		_actual_meshes[at] = mesh
-		_set_collider(node, mesh)
+		var collision_mesh := _mesh_chunk(at, EXCAVATION_CHUNK, true, false, true) if _furniture_collision_chunks.has(at) else mesh
+		_set_collider(node, collision_mesh)
 	if flags & REBUILD_MEMORY:
 		node.mesh = _mesh_chunk(at, EXCAVATION_CHUNK, true, true) if _differing_chunks.has(at) else _actual_meshes[at]
 
 
-func _mesh_chunk(start: Vector2i, size: int, obstacle: bool, remembered := false) -> ArrayMesh:
+func _mesh_chunk(start: Vector2i, size: int, obstacle: bool, remembered := false, contacts := false) -> ArrayMesh:
 	var buffer := ChunkGeometry.new()
 	var terrain := _memory_kind if remembered else _kind
 	for y in range(start.y, mini(Layout.HEIGHT, start.y + size)):
@@ -465,7 +535,12 @@ func _mesh_chunk(start: Vector2i, size: int, obstacle: bool, remembered := false
 			var solid := kind == Layout.Terrain.SOIL or kind == Layout.Terrain.ROCK
 			if obstacle and not solid:
 				continue
-			if obstacle and not remembered:
+			if contacts and _layout.furniture_id_at(id) >= 0:
+				if _layout.furniture_id_at(id) == id:
+					for bounds: AABB in get_parent().furniture_contact_boxes(id):
+						buffer.box(bounds)
+				continue
+			if obstacle and not remembered and not contacts:
 				var fragment := _obstacle_fragments[id]
 				if fragment == null:
 					fragment = ChunkGeometry.new()
@@ -473,11 +548,12 @@ func _mesh_chunk(start: Vector2i, size: int, obstacle: bool, remembered := false
 					_obstacle_fragments[id] = fragment
 				buffer.append_fragment(fragment)
 			else:
-				_append_cell(buffer, cell, id, kind, obstacle, terrain)
+				_append_cell(buffer, cell, id, kind, obstacle, terrain, contacts)
 	return buffer.draw(_material, _quad_indices)
 
 
-func _append_cell(buffer: ChunkGeometry, cell: Vector2i, id: int, kind: int, obstacle: bool, terrain: PackedByteArray) -> void:
+func _append_cell(buffer: ChunkGeometry, cell: Vector2i, id: int, kind: int, obstacle: bool, terrain: PackedByteArray,
+		contacts := false) -> void:
 	var lift := 0.0
 	if obstacle:
 		lift = Layout.obstacle_height(kind, _layout.grade[id])
@@ -490,11 +566,11 @@ func _append_cell(buffer: ChunkGeometry, cell: Vector2i, id: int, kind: int, obs
 		top.append(at)
 	buffer.quad(top[0], top[1], top[2], top[3], color)
 	for dir in 4:
-		_side(buffer, cell, id, dir, top, color, obstacle, terrain)
+		_side(buffer, cell, id, dir, top, color, obstacle, terrain, contacts)
 
 
 func _side(buffer: ChunkGeometry, cell: Vector2i, id: int, dir: int, top: PackedVector3Array, color: Color,
-		obstacle: bool, terrain: PackedByteArray) -> void:
+		obstacle: bool, terrain: PackedByteArray, contacts := false) -> void:
 	var adjacent: Vector2i = cell + Layout.DIRECTIONS[dir]
 	var a := top[dir]
 	var b := top[(dir + 1) % 4]
@@ -503,7 +579,7 @@ func _side(buffer: ChunkGeometry, cell: Vector2i, id: int, dir: int, top: Packed
 	if Layout.inside(adjacent):
 		var neighbor := Layout.index(adjacent)
 		var neighbor_lift := -Layout.WATER_DEPTH if terrain[neighbor] == Layout.Terrain.WATER else 0.0
-		if obstacle:
+		if obstacle and (not contacts or _layout.furniture_id_at(neighbor) < 0):
 			neighbor_lift += Layout.obstacle_height(terrain[neighbor], _layout.grade[neighbor])
 		bottom_a = _height_at(neighbor, Vector2(a.x - adjacent.x, a.z - adjacent.y)) + neighbor_lift
 		bottom_b = _height_at(neighbor, Vector2(b.x - adjacent.x, b.z - adjacent.y)) + neighbor_lift

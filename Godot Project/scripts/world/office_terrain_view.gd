@@ -3,26 +3,62 @@ extends Node3D
 
 const Layout := preload("res://scripts/world/world_layout.gd")
 const Fixtures := preload("res://scripts/world/office_floor_fixtures.gd")
+const DepthFixtures := preload("res://scripts/world/office_depth_fixtures.gd")
+const PointerMesh := preload("res://scripts/world/office_pointer_mesh.gd")
 const FloorPlan := preload("res://scripts/world/office_floor_plan.gd")
 const WINDOW_MARGIN := Vector2i(11, 11)
 const BATCH_CAPACITY := (WINDOW_MARGIN.x * 2 + 1) * (WINDOW_MARGIN.y * 2 + 1)
+const FURNITURE_RECIPE := 5
 const BATCH_NAMES := [
 	"Workstations", "MeetingFurniture", "ArchiveCabinets", "ReinforcedEquipment",
 	"WallsNorthSouth", "WallsEastWest", "StructuralPillars", "SealedFacade",
 	"PrintFurniture", "PantryFurniture", "ReceptionFurniture",
 	"CompactMeetingFurniture", "CompactITCabinets", "StandardITCabinets",
+	"OriginalRedOfficeChair", "OriginalMeetingChair", "OriginalArmlessChair",
+	"OriginalOfficeDesk", "OriginalMeetingTable", "OriginalExecutiveDesk",
+	"OriginalWideFilingCabinet", "OriginalTallFilingCabinet",
+	"LowOfficePartition", "AcousticOfficePartition", "FacilitiesPartition",
+	"PermanentWallEnd", "PermanentWallStraight", "PermanentWallCorner",
+	"PermanentWallTee", "PermanentWallCross", "PermanentColumn",
 ]
+const REINFORCED_BARRIER := 3
 const WALL_NORTH_SOUTH := 4
 const WALL_EAST_WEST := 5
 const PILLAR := 6
 const FACADE := 7
+const PARTITION_START := 22
+const WALL_END := 25
+const WALL_STRAIGHT := 26
+const WALL_CORNER := 27
+const WALL_TEE := 28
+const WALL_CROSS := 29
+const COLUMN := 30
+const WALL_DIRECTIONS := [Vector2i.DOWN, Vector2i.RIGHT, Vector2i.UP, Vector2i.LEFT]
+# A wall bit represents a known connection in +Z, +X, -Z, -X order.
+const WALL_PLACEMENT := [
+	Vector2i(COLUMN, 0), Vector2i(WALL_END, 0), Vector2i(WALL_END, 1), Vector2i(WALL_CORNER, 0),
+	Vector2i(WALL_END, 2), Vector2i(WALL_STRAIGHT, 0), Vector2i(WALL_CORNER, 1), Vector2i(WALL_TEE, 0),
+	Vector2i(WALL_END, 3), Vector2i(WALL_CORNER, 3), Vector2i(WALL_STRAIGHT, 1), Vector2i(WALL_TEE, 3),
+	Vector2i(WALL_CORNER, 2), Vector2i(WALL_TEE, 2), Vector2i(WALL_TEE, 1), Vector2i(WALL_CROSS, 0),
+]
 
 static var _fixture_meshes: Array[ArrayMesh] = []
+static var _depth_meshes: Array[ArrayMesh] = []
+static var _pointer_meshes: Array[PointerMesh] = []
 
+class PointerPlacement:
+	var mesh: PointerMesh
+	var world_to_mesh: Transform3D
+
+var _pointer_geometry: Dictionary[int, PointerPlacement] = {}
 var _layout: Layout
 var _material: ShaderMaterial
 var _floor_plan: FloorPlan
 var _batches: Array[MultiMesh] = []
+var _furniture_by_cell := PackedInt32Array()
+var _furniture: Array[Dictionary] = []
+var _replacement_texture: ImageTexture
+var _replacement_pixels := PackedByteArray()
 var _window := Rect2i()
 var _stale := true
 
@@ -34,10 +70,34 @@ func setup(layout: Layout, material: ShaderMaterial) -> void:
 	_material.set_shader_parameter("office_zone_map", _floor_plan.make_texture())
 	if _fixture_meshes.is_empty():
 		_fixture_meshes = Fixtures.build()
-	for index in _fixture_meshes.size():
+	var meshes := _fixture_meshes.duplicate()
+	if layout.recipe_version >= FURNITURE_RECIPE:
+		_index_furniture()
+		var originals := Fixtures.fitted_furniture()
+		for original in originals:
+			meshes.append(original.mesh)
+		if _depth_meshes.is_empty():
+			_depth_meshes = DepthFixtures.build()
+			for mesh: ArrayMesh in _depth_meshes:
+				_pointer_meshes.append(PointerMesh.new(mesh))
+		meshes.append_array(_depth_meshes)
+		_material.set_shader_parameter("office_red_chair_diffuse", originals[0].albedo)
+		_material.set_shader_parameter("office_meeting_chair_diffuse", originals[1].albedo)
+		_material.set_shader_parameter("office_executive_desk_diffuse", originals[5].albedo)
+		_material.set_shader_parameter("office_red_chair_surface", originals[0].roughness_metallic)
+		_material.set_shader_parameter("office_red_chair_normal", originals[0].normal_texture)
+		_material.set_shader_parameter("office_red_chair_finish",
+			Vector3(originals[0].roughness, originals[0].metallic, originals[0].normal_scale))
+		_material.set_shader_parameter("office_executive_desk_surface", originals[5].roughness_metallic)
+		_material.set_shader_parameter("office_executive_desk_finish", Vector2(originals[5].roughness, originals[5].metallic))
+		_replacement_pixels.resize(Layout.SIZE)
+		_replacement_texture = ImageTexture.create_from_image(_replacement_image())
+		_material.set_shader_parameter("office_fixture_tiles", _replacement_texture)
+		_material.set_shader_parameter("office_exact_furniture", true)
+	for index in meshes.size():
 		var batch := MultiMesh.new()
 		batch.transform_format = MultiMesh.TRANSFORM_3D
-		batch.mesh = _fixture_meshes[index]
+		batch.mesh = meshes[index]
 		batch.instance_count = BATCH_CAPACITY
 		batch.visible_instance_count = 0
 		# Default transforms for unused slots should not inflate the active draw bounds.
@@ -75,20 +135,90 @@ func sync_window(camera: Camera3D, player_position: Vector3, remembered: PackedB
 	))
 	var use := PackedInt32Array()
 	use.resize(_batches.size())
+	var submitted := {}
+	_pointer_geometry.clear()
+	if _replacement_texture != null:
+		_replacement_pixels.fill(0)
 	for z in range(window.position.y, window.end.y):
 		for x in range(window.position.x, window.end.x):
 			var tile := Vector2i(x, z)
 			var id := z * Layout.WIDTH + x
-			var slot := fixture_batch_at(tile, remembered, fog)
+			var furniture := _furniture_index(id)
+			if furniture >= 0:
+				if not submitted.has(furniture):
+					submitted[furniture] = true
+					_submit_furniture(furniture, remembered, fog, use)
+				continue
+			var placement := _fallback_placement(tile, id, remembered, fog)
+			var slot := placement.x
 			if slot < 0:
 				continue
-			var yaw := 0.0
-			if Fixtures.batch_faces_entrance(slot):
-				yaw = fixture_yaw_at(tile, remembered, fog)
-			_batches[slot].set_instance_transform(use[slot], _cell_transform(x, z, id, yaw))
+			var yaw := _placement_yaw(tile, placement, remembered, fog)
+			var pose := _cell_transform(x, z, id, yaw)
+			_batches[slot].set_instance_transform(use[slot], pose)
 			use[slot] += 1
+			if slot >= PARTITION_START:
+				var pointer := PointerPlacement.new()
+				pointer.mesh = _pointer_meshes[slot - PARTITION_START]
+				pointer.world_to_mesh = pose.affine_inverse()
+				_pointer_geometry[id] = pointer
+			if _replacement_texture != null:
+				_replacement_pixels[id] = 255
+	if _replacement_texture != null:
+		_replacement_texture.update(_replacement_image())
 	for index in _batches.size():
 		_batches[index].visible_instance_count = use[index]
+
+
+func _index_furniture() -> void:
+	_furniture_by_cell.resize(Layout.SIZE)
+	_furniture_by_cell.fill(-1)
+	for anchor in Layout.SIZE:
+		var descriptor: Dictionary = _layout.call("furniture_descriptor", anchor)
+		var kind := String(descriptor.get("kind", ""))
+		if not Fixtures.REAL_FURNITURE_KINDS.has(kind):
+			continue
+		var model := int(Fixtures.REAL_FURNITURE_KINDS[kind])
+		var cells: Array[Vector2i] = descriptor.cells
+		var expected := Layout.Terrain.ROCK if kind.begins_with("cabinet_") else Layout.Terrain.SOIL
+		var center := Vector2.ZERO
+		for cell in cells:
+			_furniture_by_cell[Layout.index(cell)] = _furniture.size()
+			center += Vector2(cell) + Vector2(0.5, 0.5)
+		center /= float(cells.size())
+		var support := Layout.support_height(_layout.level[anchor], _layout.slopes[anchor], 0.5, 0.5)
+		var pose := Transform3D(Basis(Vector3.UP, float(descriptor.yaw)), Vector3(center.x, support, center.y))
+		_furniture.append({"cells": cells, "expected": expected, "model": model, "pose": pose})
+
+
+func _furniture_index(id: int) -> int:
+	return -1 if _furniture_by_cell.is_empty() else _furniture_by_cell[id]
+
+
+func _known_furniture_cell(id: int, expected: int, remembered: PackedByteArray, fog: PackedByteArray) -> bool:
+	return fog[id * 4] != 0 and remembered[id] == expected
+
+
+func _submit_furniture(index: int, remembered: PackedByteArray, fog: PackedByteArray, use: PackedInt32Array) -> void:
+	var entry := _furniture[index]
+	var known_cells: Array[int] = []
+	var in_window := false
+	for cell: Vector2i in entry.cells:
+		var id := Layout.index(cell)
+		if _known_furniture_cell(id, entry.expected, remembered, fog):
+			known_cells.append(id)
+			in_window = in_window or _window.has_point(cell)
+	if not in_window:
+		return
+	for id in known_cells:
+		_replacement_pixels[id] = 255
+	var slot: int = Fixtures.ORIGINAL_BATCH_START + entry.model
+	_batches[slot].set_instance_transform(use[slot], entry.pose)
+	use[slot] += 1
+
+
+func _replacement_image() -> Image:
+	return Image.create_from_data(Layout.WIDTH, Layout.HEIGHT, false, Image.FORMAT_R8, _replacement_pixels)
 
 
 func zone_at(cell: Vector2i) -> int:
@@ -107,10 +237,53 @@ func room_summary() -> Array[Dictionary]:
 	return _floor_plan.room_summary()
 
 
+func _placement_yaw(cell: Vector2i, placement: Vector2i, remembered: PackedByteArray, fog: PackedByteArray) -> float:
+	var slot := placement.x
+	if Fixtures.batch_faces_entrance(slot) or (slot >= PARTITION_START and slot < WALL_END):
+		return fixture_yaw_at(cell, remembered, fog, slot)
+	return float(placement.y) * (PI * 0.5)
+
+
+func has_pointer_fixture(cell: Vector2i) -> bool:
+	return _window.has_point(cell) and _pointer_geometry.has(Layout.index(cell))
+
+
+func pointer_fixture_contact(cell: Vector2i, origin: Vector3, delta: Vector3, entry: float, exit: float,
+		upper_cut: float) -> float:
+	if not _window.has_point(cell):
+		return NAN
+	var pose: PointerPlacement = _pointer_geometry.get(Layout.index(cell))
+	if pose == null:
+		return NAN
+	var local := pose.world_to_mesh
+	return pose.mesh.contact(local * origin, local.basis * delta, entry, exit, upper_cut)
+
+
 func fixture_batch_at(cell: Vector2i, remembered: PackedByteArray, fog: PackedByteArray) -> int:
 	if not Layout.inside(cell) or fog[Layout.index(cell) * 4] == 0:
 		return -1
+	var id := Layout.index(cell)
+	var exact := _furniture_index(id)
+	if exact >= 0:
+		var entry := _furniture[exact]
+		return Fixtures.ORIGINAL_BATCH_START + entry.model if _known_furniture_cell(id, entry.expected, remembered, fog) else -1
+	return _fallback_placement(cell, id, remembered, fog).x
+
+
+func _fallback_placement(cell: Vector2i, id: int, remembered: PackedByteArray, fog: PackedByteArray) -> Vector2i:
+	if fog[id * 4] == 0:
+		return Vector2i(-1, 0)
+	if _replacement_texture != null and remembered[id] == Layout.Terrain.ROCK and _wall_interior(cell):
+		return _wall_placement(cell, remembered, fog)
 	var slot := _batch_for(cell, remembered, fog)
+	if _replacement_texture != null:
+		if slot >= 0 and slot < REINFORCED_BARRIER:
+			return Vector2i(PARTITION_START + slot, 0)
+		return Vector2i(slot, 0)
+	return Vector2i(_legacy_room_batch(cell, slot, remembered, fog), 0)
+
+
+func _legacy_room_batch(cell: Vector2i, slot: int, remembered: PackedByteArray, fog: PackedByteArray) -> int:
 	if slot < 0 or slot > 1:
 		return slot
 	var zone := _room_fixture_zone(cell, remembered, fog)
@@ -126,6 +299,13 @@ func fixture_batch_at(cell: Vector2i, remembered: PackedByteArray, fog: PackedBy
 		_: return slot
 
 
+func fixture_source_at(cell: Vector2i, remembered: PackedByteArray, fog: PackedByteArray) -> String:
+	var index := fixture_batch_at(cell, remembered, fog) - Fixtures.ORIGINAL_BATCH_START
+	if index < 0 or index >= Fixtures.REAL_FURNITURE_SCENES.size():
+		return ""
+	return Fixtures.fitted_furniture()[index].source
+
+
 func _room_fixture_zone(cell: Vector2i, remembered: PackedByteArray, fog: PackedByteArray) -> int:
 	var zone := _floor_plan.zone_at(cell)
 	if zone != FloorPlan.Zone.EXISTING:
@@ -139,9 +319,15 @@ func _room_fixture_zone(cell: Vector2i, remembered: PackedByteArray, fog: Packed
 	return zone
 
 
-func fixture_yaw_at(cell: Vector2i, remembered: PackedByteArray, fog: PackedByteArray) -> float:
+func fixture_yaw_at(cell: Vector2i, remembered: PackedByteArray, fog: PackedByteArray, slot: int = -1) -> float:
 	if not Layout.inside(cell) or fog[Layout.index(cell) * 4] == 0:
 		return 0.0
+	if slot < 0:
+		slot = fixture_batch_at(cell, remembered, fog)
+	if slot >= Fixtures.ORIGINAL_BATCH_START and slot < PARTITION_START:
+		return float(_furniture[_furniture_index(Layout.index(cell))].pose.basis.get_euler().y)
+	if slot >= WALL_END:
+		return float(_wall_placement(cell, remembered, fog).y) * (PI * 0.5)
 	var preferred := _floor_plan.entrance_facing_at(cell)
 	if _known_floor_edge(cell, preferred, remembered, fog):
 		return Fixtures.entrance_yaw(preferred)
@@ -151,15 +337,37 @@ func fixture_yaw_at(cell: Vector2i, remembered: PackedByteArray, fog: PackedByte
 	return 0.0
 
 
+func _wall_interior(cell: Vector2i) -> bool:
+	return cell.x > 0 and cell.x < Layout.WIDTH - 1 and cell.y > 0 and cell.y < Layout.HEIGHT - 1
+
+
+func _wall_placement(cell: Vector2i, remembered: PackedByteArray, fog: PackedByteArray) -> Vector2i:
+	var connections := 0
+	for bit in WALL_DIRECTIONS.size():
+		var towards: Vector2i = WALL_DIRECTIONS[bit]
+		var next := cell + towards
+		if _wall_interior(next) and _known_rock(next, remembered, fog) \
+				and _furniture_index(Layout.index(next)) < 0 and _flush_edge(cell, towards):
+			connections |= 1 << bit
+	return WALL_PLACEMENT[connections]
+
+
 func _known_floor_edge(cell: Vector2i, direction: Vector2i,
 		remembered: PackedByteArray, fog: PackedByteArray) -> bool:
 	var adjacent := cell + direction
 	if direction == Vector2i.ZERO or not Layout.inside(adjacent):
 		return false
-	var from := Layout.index(cell)
 	var next := Layout.index(adjacent)
 	if fog[next * 4] == 0 or remembered[next] != Layout.Terrain.GROUND:
 		return false
+	return _flush_edge(cell, direction)
+
+
+func _flush_edge(cell: Vector2i, direction: Vector2i) -> bool:
+	var from := Layout.index(cell)
+	var next := Layout.index(cell + direction)
+	if _layout.slopes[from] == Layout.Slope.FLAT and _layout.slopes[next] == Layout.Slope.FLAT:
+		return _layout.level[from] == _layout.level[next]
 	var edge := (Vector2(direction) + Vector2.ONE) * 0.5
 	var relative_edge := Vector2.ONE - edge
 	var across := Vector2(-direction.y, direction.x) * 0.5

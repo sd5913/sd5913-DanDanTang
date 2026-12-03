@@ -86,5 +86,11 @@ func draw_map() -> void:
 		var warning := Vector2i(int(event.warning_cell[0]), int(event.warning_cell[1]))
 		if host.world.is_cell_visible(warning):
 			draw_arc(dot(Vector2(warning) + Vector2(0.5, 0.5)), 6, 0, TAU, 10, ExpeditionTheme.DANGER, 2)
-	var pp:Array=host.run.player
-	draw_circle(dot(Vector2(pp[0],pp[2])),4, Color("#d4fff1"))
+	var pp: Array = host.run.player
+	var player_marker := dot(Vector2(pp[0], pp[2]))
+	if not is_zero_approx(float(host.field_camera_yaw)):
+		# The atlas stays north-up. The short ray shows where the screen points.
+		var heading: Vector3 = host.screen_direction(Vector2.UP)
+		var facing := Vector2(heading.x, heading.z)
+		draw_line(player_marker, player_marker + facing * 9.0, ExpeditionTheme.INFO, 1.5, true)
+	draw_circle(player_marker, 4, Color("#d4fff1"))

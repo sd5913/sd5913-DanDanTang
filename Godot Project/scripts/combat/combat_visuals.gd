@@ -554,7 +554,8 @@ func refresh_structure_views() -> void:
 		var cell: Vector2i = structure["cell"]
 		var id: String = structure["id"]
 		shown[id] = true
-		if not world.is_cell_visible(cell):
+		var extent: Vector2i = structure.get("extent", Vector2i.ZERO)
+		if not world.is_cell_visible(cell) or (extent != Vector2i.ZERO and not world.is_cell_visible(cell + extent)):
 			if nodes.has(id):
 				nodes[id]["node"].visible = false
 			continue
@@ -590,25 +591,27 @@ func render_building(structure: Dictionary, location: Vector3) -> void:
 	var type: String = structure["form"] if kind == "tower" else structure["door"]
 	var health := float(structure["hp"]) / float(structure["max_hp"])
 	update_structure(structure["id"], kind, type, location, health,
-		bool(structure["highland"]) and float(structure["high_hp"]) > 0.0, structure["support"], structure["muzzles"])
+		bool(structure["highland"]) and float(structure["high_hp"]) > 0.0, structure["support"], structure["muzzles"],
+		structure.get("extent", Vector2i.ZERO), structure.get("device", ""))
 
 
 func update_structure(id: String, kind: String, type: String, location: Vector3, health: float, highlight: bool,
-		support: String = "", muzzles := PackedVector3Array()) -> void:
+		support: String = "", muzzles := PackedVector3Array(), extent := Vector2i.ZERO, device := "") -> void:
 	var result: Variant = nodes.get(id)
-	if result != null and (result["kind"] != kind or result["type"] != type or result["support"] != support):
+	if result != null and (result["kind"] != kind or result["type"] != type or result["support"] != support
+			or result["extent"] != extent or result["device"] != device):
 		result["node"].queue_free()
 		nodes.erase(id)
 		result = null
 	if result == null:
-		result = make_structure(kind, type, support)
+		result = make_structure(kind, type, support, extent, device)
 		nodes[id] = result
 	var node: Node3D = result["node"]
 	if node.position != location:
 		node.position = location
 	if not node.visible:
 		node.visible = true
-	if kind == "tower" and support == "soil" and result["muzzles"] != muzzles:
+	if kind == "tower" and support == "soil" and result["ports"] != null and result["muzzles"] != muzzles:
 		result["muzzles"] = muzzles
 		sync_ports(result["ports"], location, muzzles, type)
 	if result.get("displayed_health", -1.0) == health and result.get("displayed_highlight") == highlight:
@@ -621,16 +624,20 @@ func update_structure(id: String, kind: String, type: String, location: Vector3,
 	bar.material_override = material(HIGHLAND_TINT if highlight else HEALTH_TINT)
 
 
-func make_structure(kind: String, type: String, support: String) -> Dictionary:
+func make_structure(kind: String, type: String, support: String, extent := Vector2i.ZERO, device := "") -> Dictionary:
 	var owner := Node3D.new()
 	add_child(owner)
-	Art.mesh_model(owner, structure_mesh(kind, type, support))
+	var frame := structure_mesh(kind, type, support, extent, device)
+	if frame != null and frame.get_surface_count() > 0:
+		Art.mesh_model(owner, frame)
 	var turret: Node3D
 	var ports: Node3D
 	var height := 0.74
 	if kind == "tower":
 		height = 0.91
-		if support == "soil":
+		if OfficeSkin.has_device_prop(device):
+			pass
+		elif support == "soil":
 			ports = Node3D.new()
 			owner.add_child(ports)
 		elif type not in ["form.lookout", "form.extractor"]:
@@ -645,16 +652,21 @@ func make_structure(kind: String, type: String, support: String) -> Dictionary:
 		height = 1.04
 	elif kind == "camp":
 		height = Rules.CAMP_FLAG_OFFSET.y + Rules.CAMP_FLAG_SIZE.y * 0.5 + 0.105
-	OfficeSkin.attach_primary_prop(owner, turret, kind, type, support)
-	var bar := display_box(owner, HEALTH_TINT, Vector3(0, height, 0), Vector3(0.55, 0.043, 0.075))
+	var prop_height := OfficeSkin.attach_primary_prop(owner, turret, kind, type, support, extent, device)
+	height = maxf(height, prop_height + 0.07)
+	var bar_center := Vector3(extent.x * 0.5, height, extent.y * 0.5)
+	var bar := display_box(owner, HEALTH_TINT, bar_center, Vector3(0.55, 0.043, 0.075))
 	return {"node": owner, "bar": bar, "kind": kind, "type": type, "support": support, "turret": turret,
-		"ports": ports, "muzzles": PackedVector3Array()}
+		"ports": ports, "muzzles": PackedVector3Array(), "extent": extent, "device": device}
 
 
-func structure_mesh(kind: String, type: String, support: String) -> Mesh:
-	var key := kind + "/" + type + "/" + support
+func structure_mesh(kind: String, type: String, support: String, extent := Vector2i.ZERO, device := "") -> Mesh:
+	var key := kind + "/" + type + "/" + support + "/" + str(extent) + "/" + device
 	if not structure_models.has(key):
-		structure_models[key] = structure_model(kind, type, support)
+		if extent != Vector2i.ZERO or OfficeSkin.has_device_prop(device):
+			structure_models[key] = OfficeSkin.building_frame(kind, type, support, extent, device)
+		else:
+			structure_models[key] = structure_model(kind, type, support)
 	return structure_models[key]
 
 

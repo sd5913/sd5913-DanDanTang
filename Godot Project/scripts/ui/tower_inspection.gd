@@ -4,6 +4,7 @@ const OfficeText := preload("res://scripts/ui/office_text.gd")
 
 const Rules = preload("res://scripts/combat/combat_rules.gd")
 const Content = preload("res://scripts/progression/progression_content.gd")
+const OfficeDevices := preload("res://scripts/combat/office_device_rules.gd")
 
 var title: Label
 var values: Array[Label] = []
@@ -37,7 +38,7 @@ func setup(hud) -> void:
 func show_tower(tower: Dictionary) -> void:
 	var base: Dictionary = Rules.FORMS["form.basic"]
 	var stats: Dictionary = tower.stats
-	title.text = Content.label(tower.form)
+	title.text = OfficeDevices.label(tower.get("device", ""), Content.label(tower.form))
 	var basic := Vector3(base.damage, base.range, base.cooldown)
 	var model := Vector3(stats.base_damage, stats.base_range, stats.base_cooldown)
 	var final := Vector3(stats.damage, stats.range, stats.cooldown)

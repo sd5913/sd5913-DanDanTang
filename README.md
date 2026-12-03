@@ -11,7 +11,7 @@ Slack Off: Office Siege is a single-player, top-down Godot game developed for SD
 ## How an expedition plays
 
 1. **Break through and explore.** Shoot destructible obstacles to open passages and earn gold. Damage stays on partially broken tiles. Solid barriers, elevation, and fog of war make it worth scouting before carving a shortcut. Seeded layouts vary between expeditions, and enemies can use the routes you open.
-2. **Build a defense.** Put up walls and towers to cover entrances and protect outposts. Towers can stand on intact destructible terrain or open ground. A wall can delay a push at a choke point. Leave a usable side route and a patrol may go around it.
+2. **Build a defense.** Put up walls and towers to cover entrances and protect outposts. Compatible towers can stand on intact desktop supports or open ground, depending on their form. A wall can delay a push at a choke point. Leave a usable side route and a patrol may go around it.
 3. **Spend what you earn.** Use gold from mining, kills, and base production to build defenses, craft supplies, or research player, tower, and economy upgrades. Blueprints unlock tower refits, and connected elemental modules add effects such as piercing shots, slows, and repair.
 4. **Respond to the waves.** Roaming enemies and the camp's mustered squads pressure the routes and outposts they can discover. Invest in a position, reinforce it under fire, or leave before it stops paying for itself.
 5. **Clock out or press on.** Call a helicopter, defend the landing zone, and board to bring eligible discoveries and carried items back to the safehouse. You can also destroy the camp and advance through the north station. The safehouse preserves what you've earned for later expeditions.
@@ -22,7 +22,7 @@ I designed excavation to create an opening for both sides. I kept towers usable 
 
 The native Windows playtest supports the expedition loop from a fresh start through construction, research, waves, and helicopter extraction. Existing routes are dressed as work areas, meeting rooms, offices and service corridors. Nearby walls and high furniture fade when they would hide an already visible subject. The battle uses office staff silhouettes and themed equipment, including the Printer Tower, Spread Copier, Watch Switchboard and Budget Shredder. The interface and contextual field guide are available in English and Simplified Chinese.
 
-The default orthographic camera looks down at 69 degrees with a 16.2 m horizontal field of view and damped follow. Individual office asset provenance remains open, so the art build is for local playtesting. Balance, longer performance runs and player feedback remain ongoing. See the [office terminology](Godot%20Project/localization/OFFICE_TERMINOLOGY.md) for the paired English and Chinese labels.
+The orthographic camera uses a 53-degree downward angle, a 35-degree horizontal rotation, and a 16.2 m horizontal field of view. Movement follows the screen, while the north-up minimap shows the camera heading. The pointer follows the visible shape of office partitions and wall sections. Bullets still obey physical cover. Individual office asset provenance remains open, so the art build is for local playtesting. Balance, longer performance runs and player feedback remain ongoing. See the [office terminology](Godot%20Project/localization/OFFICE_TERMINOLOGY.md) for the paired English and Chinese labels.
 
 ## Play on Windows
 
@@ -34,11 +34,11 @@ The build keeps the existing `ESTD.exe` launch path. Read [build information](bu
 
 | Input | Action |
 | --- | --- |
-| WASD | Move |
+| WASD | Move relative to the screen |
 | Hold left mouse button | Shoot at terrain or enemies |
 | T / Y / U, then left-click | Place a tower / wall / base |
 | B or Tab | Open the backpack. Drag carried items onto a valid target. |
-| E | Interact. Hold for three uninterrupted seconds to board during the boarding window. |
+| E | Interact. Point at a nearby barricade to open or close it. Hold for three uninterrupted seconds to board during the boarding window. |
 | R | Reload the SMG |
 | G, then left-click | Throw a carried explosive |
 | F | Light a carried signal flare at the landing site |

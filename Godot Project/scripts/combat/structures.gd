@@ -5,7 +5,9 @@ const OfficeText := preload("res://scripts/ui/office_text.gd")
 const MODULES_PER_GROUP := 4
 
 const Rules := preload("res://scripts/combat/combat_rules.gd")
+const OfficeDevices := preload("res://scripts/combat/office_device_rules.gd")
 const Content := preload("res://scripts/progression/progression_content.gd")
+const OFFICE_WALL_RAY_HEIGHT := 0.816
 const DAMAGE_ALERTS := {"wall": ["wall_under_attack", "围墙受击", "wall_breached", "围墙突破"],
 	"base": ["base_under_attack", "基地受击", "base_lost", "基地停产"],
 	"tower": ["tower_under_attack", "防御塔受击", "tower_lost", "防御塔损毁"]}
@@ -30,10 +32,10 @@ func setup(owner) -> void:
 	forces = owner.forces
 
 
-func command(action: String, cell: Vector2i, run: Dictionary) -> Dictionary:
+func command(action: String, cell: Vector2i, run: Dictionary, extension: Vector2i = Vector2i.RIGHT) -> Dictionary:
 	match action:
 		"build_tower", "tower": return purchase("tower", cell, run)
-		"build_wall", "wall": return purchase("wall", cell, run)
+		"build_wall", "wall": return purchase("wall", cell, run, extension)
 		"build_base", "base": return purchase("base", cell, run)
 		"toggle_door", "door": return toggle_door(cell, run)
 		"recover", "salvage":
@@ -52,22 +54,52 @@ func command(action: String, cell: Vector2i, run: Dictionary) -> Dictionary:
 	return Rules.result(false, OfficeText.line("这里没有可使用的建筑"))
 
 
-func purchase(kind: String, cell: Vector2i, run: Dictionary) -> Dictionary:
+func purchase(kind: String, cell: Vector2i, run: Dictionary, extension: Vector2i = Vector2i.RIGHT) -> Dictionary:
 	var definition: Dictionary = Rules.BUILDINGS[kind]
-	var validation := check_site(kind, cell, run)
+	var validation := check_site(kind, cell, run, false, extension)
 	if not validation["ok"]:
 		return validation
 	if float(run.get("gold", 0.0)) < int(definition["cost"]):
 		return Rules.result(false, OfficeText.line("金币不足，需要 %s 金") % definition["cost"])
 	var id: String = game.next_id("building")
-	var structure := create_building(kind, cell, id, id, {}, run)
+	var structure := create_building(kind, cell, id, id, {}, run, validation["extent"])
 	game.spend(run, int(definition["cost"]), "building")
 	if kind in ["base", "tower"]:
 		forces.report_paid_region(cell)
 	return {"ok": true, "id": id, "kind": kind, "structure": structure}
 
 
-func check_site(kind: String, cell: Vector2i, run: Dictionary, preview: bool = false) -> Dictionary:
+func check_site(kind: String, cell: Vector2i, run: Dictionary, preview: bool = false,
+		extension: Vector2i = Vector2i.RIGHT, form: String = "form.basic") -> Dictionary:
+	var extent := Vector2i.ZERO
+	if kind == "wall" and world.recipe_version() >= FieldWorld.Layout.OFFICE_RECIPE_VERSION:
+		if extension not in Rules.DIRECTIONS:
+			return Rules.result(false, OfficeText.line("此处暂无法布置"))
+		extent = extension
+	return check_footprint(kind, cell, run, preview, extent, form)
+
+
+func check_footprint(kind: String, cell: Vector2i, run: Dictionary, preview: bool, extent: Vector2i,
+		form: String) -> Dictionary:
+	var site := check_cell(kind, cell, run, preview)
+	if not site["ok"]:
+		return site
+	if kind == "tower" and not OfficeDevices.allows(world, cell, form):
+		return Rules.result(false, OfficeText.line("此处暂无法布置"))
+	if extent != Vector2i.ZERO:
+		var second := cell + extent
+		if not world.is_cell_visible(second):
+			return Rules.result(false, OfficeText.line("格子必须在当前视野内"))
+		site = check_cell(kind, second, run, preview)
+		if not site["ok"]:
+			return site
+		if not world.same_platform(cell, second):
+			return Rules.result(false, OfficeText.line("这里需要可行走的空地"))
+	site["extent"] = extent
+	return site
+
+
+func check_cell(kind: String, cell: Vector2i, run: Dictionary, preview: bool) -> Dictionary:
 	if by_cell.has(cell) or modules.has(cell) or forces.campaign_cell(cell):
 		return Rules.result(false, OfficeText.line("格子已被占用"))
 	var placement := placement_check(cell, kind)
@@ -98,7 +130,7 @@ func deploy_card(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dictionar
 		return site
 	var kind: String = site["kind"]
 	var id: String = site["id"]
-	create_building(kind, cell, id, String(card.get("source_id", id)), card.get("state", {}), run)
+	create_building(kind, cell, id, String(card.get("source_id", id)), card.get("state", {}), run, site["extent"])
 	return {"ok": true, "id": id, "kind": kind}
 
 
@@ -107,16 +139,27 @@ func deployment_site(cell: Vector2i, card: Dictionary, run: Dictionary, preview:
 	var id: String = String(card.get("id", ""))
 	if not Rules.BUILDINGS.has(kind) or id.is_empty() or by_id.has(id):
 		return Rules.result(false, OfficeText.line("这张建筑卡无法部署"))
-	var form := String(card.get("state", {}).get("form", "form.basic"))
+	var state: Dictionary = card.get("state", {})
+	var form := String(state.get("form", "form.basic"))
 	if kind == "tower" and not meets_requirements(form, run):
 		return Rules.result(false, OfficeText.line("当前远征的塔型研究等级不足"))
-	var validation := check_site(kind, cell, run, preview)
+	var extent := Vector2i.ZERO
+	if state.has("extent"):
+		var saved: Variant = state["extent"]
+		if kind != "wall" or world.recipe_version() < FieldWorld.Layout.OFFICE_RECIPE_VERSION \
+				or not saved is Array or saved.size() != 2 or saved[0] not in [-1, 0, 1] or saved[1] not in [-1, 0, 1]:
+			return Rules.result(false, OfficeText.line("这张建筑卡无法部署"))
+		extent = Rules.read_cell(saved)
+		if extent not in Rules.DIRECTIONS:
+			return Rules.result(false, OfficeText.line("这张建筑卡无法部署"))
+	var validation := check_footprint(kind, cell, run, preview, extent, form)
 	if not validation["ok"]:
 		return validation
-	return {"ok": true, "id": id, "kind": kind, "cell": cell, "form": form}
+	return {"ok": true, "id": id, "kind": kind, "cell": cell, "form": form, "extent": extent}
 
 
-func create_building(kind: String, cell: Vector2i, id: String, source: String, state: Dictionary, run: Dictionary) -> Dictionary:
+func create_building(kind: String, cell: Vector2i, id: String, source: String, state: Dictionary, run: Dictionary,
+		extent: Vector2i = Vector2i.ZERO) -> Dictionary:
 	var max_hp := max_health(kind, run)
 	var high_max := max_hp * Rules.HIGHLAND_MULTIPLIER
 	var old_hp := float(state.get("max_hp", max_hp))
@@ -134,17 +177,44 @@ func create_building(kind: String, cell: Vector2i, id: String, source: String, s
 	}
 	if kind == "wall" and old_hp != max_hp and not state.is_empty() and state.get("expedition_id", "") == structure["expedition_id"]:
 		structure["hp"] = clampf(max_hp - (old_hp - float(state.get("hp", old_hp))), 0.001, max_hp)
-	by_cell[cell] = structure
+	if kind == "wall" and extent in Rules.DIRECTIONS:
+		structure["extent"] = extent
+	if kind == "tower":
+		refresh_device(structure)
 	by_id[id] = structure
 	register(structure)
 	invalidate_terrain()
 	return structure
 
 
+func cells_for(structure: Dictionary) -> Array[Vector2i]:
+	var anchor: Vector2i = structure["cell"]
+	var extent := Rules.read_cell(structure.get("extent", Vector2i.ZERO))
+	var cells: Array[Vector2i] = [anchor]
+	if extent != Vector2i.ZERO:
+		cells.append(anchor + extent)
+	return cells
+
+
+func wall_cell_for_position(structure: Dictionary, point: Vector3) -> Vector2i:
+	var anchor: Vector2i = structure["cell"]
+	if not structure.has("extent"):
+		return anchor
+	var second := anchor + Rules.read_cell(structure["extent"])
+	if Rules.planar_distance_squared(point, world.center(second)) < Rules.planar_distance_squared(point, world.center(anchor)):
+		return second
+	return anchor
+
+
 func register(structure: Dictionary) -> void:
 	var kind: String = structure["kind"]
 	var closed_wall: bool = kind == "wall" and structure["door"] == "closed"
-	world.set_building(structure["cell"], structure["id"], closed_wall, kind == "base", kind == "tower", closed_wall)
+	for cell: Vector2i in cells_for(structure):
+		by_cell[cell] = structure
+		if structure.has("extent"):
+			world.set_building(cell, structure["id"], closed_wall, false, false, closed_wall, OFFICE_WALL_RAY_HEIGHT)
+		else:
+			world.set_building(cell, structure["id"], closed_wall, kind == "base", kind == "tower", closed_wall)
 
 
 func service_available(cell: Vector2i, run: Dictionary) -> bool:
@@ -217,6 +287,9 @@ func apply_card(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dictionary
 			return {"ok": true, "repaired": repaired}
 		"form":
 			structure["form"] = target["form"]
+			if world.recipe_version() >= FieldWorld.Layout.OFFICE_RECIPE_VERSION:
+				refresh_device(structure)
+				invalidate_terrain()
 			return {"ok": true, "form": target["form"], "id": structure["id"]}
 	return register_module(cell, card, target)
 
@@ -250,6 +323,8 @@ func card_effect_site(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dict
 				return Rules.result(false, OfficeText.line("改造卡需要一座可用的塔"))
 			if structure.get("form") == form or form == "form.basic" or not meets_requirements(form, run):
 				return Rules.result(false, OfficeText.line("形态相同或当前研究未达门槛"))
+			if not OfficeDevices.allows(world, cell, form):
+				return Rules.result(false, OfficeText.line("此处暂无法布置"))
 			if not Rules.FORMS[form]["modules"] and not attached_cells(String(structure["id"])).is_empty():
 				return Rules.result(false, OfficeText.line("该塔型无法保留模块，请先拆下它们"))
 			return {"ok": true, "kind": "form", "cell": cell, "host": structure, "form": form}
@@ -437,14 +512,24 @@ func invalidate_terrain() -> void:
 	last_revision = -1
 
 
+func refresh_device(tower: Dictionary) -> void:
+	var device := OfficeDevices.device_for(world, tower["form"])
+	if device.is_empty():
+		tower.erase("device")
+	else:
+		tower["device"] = device
+
+
 func refresh_terrain() -> void:
 	if last_revision == int(world.terrain_revision):
 		return
 	last_revision = int(world.terrain_revision)
 	for structure: Dictionary in by_id.values():
 		if structure["kind"] == "tower":
-			structure["support"] = world.floor_support(structure["cell"])
-			structure["muzzles"] = world.tower_muzzles(structure["cell"])
+			var cell: Vector2i = structure["cell"]
+			structure["support"] = world.floor_support(cell)
+			refresh_device(structure)
+			structure["muzzles"] = OfficeDevices.muzzles(world, cell, structure["form"])
 			refresh_groups(structure)
 
 
@@ -496,9 +581,10 @@ func update_building(structure: Dictionary, run: Dictionary) -> void:
 		structure["max_hp"] = hp
 		structure["high_max"] = high_max
 	if structure["door"] == "closing" and game.tick >= int(structure["close_at"]):
-		if game.bodies_in_cell(structure["cell"], run):
-			structure["reason"] = OfficeText.line("门口仍有单位，等待清空")
-			return
+		for cell: Vector2i in cells_for(structure):
+			if game.bodies_in_cell(cell, run):
+				structure["reason"] = OfficeText.line("门口仍有单位，等待清空")
+				return
 		structure["door"] = "closed"
 		structure["reason"] = ""
 		register(structure)
@@ -509,13 +595,19 @@ func complete_recoveries(run: Dictionary) -> void:
 		var at := int(structure["recover_at"])
 		if at < 0 or game.tick < at:
 			continue
-		var cell: Vector2i = structure["cell"]
-		if float(run.get("hp", 0.0)) <= 0.0 or not near(cell, run) or not attached_cells(String(structure["id"])).is_empty():
+		var footprint := cells_for(structure)
+		var reachable := false
+		for cell: Vector2i in footprint:
+			if near(cell, run):
+				reachable = true
+				break
+		if float(run.get("hp", 0.0)) <= 0.0 or not reachable or not attached_cells(String(structure["id"])).is_empty():
 			structure["recover_at"] = -1
 			continue
 		remove_building(structure)
 		var card := card_for(structure, game.player_point(run))
-		retired_cells[cell] = game.tick + Rules.REDEPLOY_TICKS
+		for cell: Vector2i in footprint:
+			retired_cells[cell] = game.tick + Rules.REDEPLOY_TICKS
 		game.drop_card(run, card)
 
 
@@ -528,8 +620,14 @@ func card_for(structure: Dictionary, preferred: Vector3 = Rules.DEFAULT_POSE) ->
 		"produce_in": maxi(0, int(structure["produce_at"]) - t), "lookout_in": maxi(0, int(structure["lookout_at"]) - t),
 		"aura_in": maxi(0, int(structure["aura_at"]) - t),
 	}
+	var drop_cell: Vector2i = structure["cell"]
+	if structure.has("extent"):
+		var extent: Vector2i = structure["extent"]
+		state["extent"] = [extent.x, extent.y]
+		if preferred != Rules.DEFAULT_POSE:
+			drop_cell = wall_cell_for_position(structure, preferred)
 	return {"id": structure["id"], "source_id": structure["source_id"], "kind": structure["kind"], "state": state,
-		"content_id": Rules.BUILDINGS[structure["kind"]]["id"], "position": Rules.write_position(game.drop_location(structure["cell"], preferred))}
+		"content_id": Rules.BUILDINGS[structure["kind"]]["id"], "position": Rules.write_position(game.drop_location(drop_cell, preferred))}
 
 
 func damage(id: String, amount: float, run: Dictionary, cause: String = "") -> void:
@@ -567,10 +665,15 @@ func damage(id: String, amount: float, run: Dictionary, cause: String = "") -> v
 
 
 func remove_building(structure: Dictionary) -> void:
-	world.clear_building(structure["cell"], structure["id"])
-	by_cell.erase(structure["cell"])
+	unregister(structure)
 	by_id.erase(structure["id"])
 	invalidate_terrain()
+
+
+func unregister(structure: Dictionary) -> void:
+	for cell: Vector2i in cells_for(structure):
+		world.clear_building(cell, structure["id"])
+		by_cell.erase(cell)
 
 
 func tower_stats(tower: Dictionary, run: Dictionary) -> Dictionary:
@@ -907,14 +1010,32 @@ func feared(point: Vector3) -> bool:
 	return false
 
 
+func has_extended_walls() -> bool:
+	for structure: Dictionary in by_id.values():
+		if structure.has("extent"):
+			return true
+	return false
+
+
 func state() -> Dictionary:
-	return {"buildings": by_id.values(), "modules": modules.values(), "retired": retired_cells,
+	var buildings: Array = by_id.values()
+	for index in buildings.size():
+		var structure: Dictionary = buildings[index]
+		if not structure.has("extent") and not structure.has("device"):
+			continue
+		var encoded := structure.duplicate()
+		encoded.erase("device")
+		if structure.has("extent"):
+			var extent: Vector2i = structure["extent"]
+			encoded["extent"] = [extent.x, extent.y]
+		buildings[index] = encoded
+	return {"buildings": buildings, "modules": modules.values(), "retired": retired_cells,
 		"extraction": excavated_value, "lookout_fields": lookout_fields}
 
 
 func restore(data: Dictionary) -> void:
 	for item: Dictionary in by_id.values():
-		world.clear_building(item["cell"], item["id"])
+		unregister(item)
 	for item: Dictionary in modules.values():
 		world.clear_building(item["cell"], item["id"])
 	by_cell.clear()
@@ -922,7 +1043,8 @@ func restore(data: Dictionary) -> void:
 	modules.clear()
 	for item: Dictionary in data.get("buildings", []):
 		item["muzzles"] = PackedVector3Array()
-		by_cell[item["cell"]] = item
+		if item.has("extent"):
+			item["extent"] = Rules.read_cell(item["extent"])
 		by_id[item["id"]] = item
 		register(item)
 	for item: Dictionary in data.get("modules", []):

@@ -3,6 +3,15 @@ extends RefCounted
 
 const Layout := preload("res://scripts/world/world_layout.gd")
 const Art := preload("res://scripts/core/art.gd")
+const RealAssets := preload("res://scripts/world/office_real_asset.gd")
+const RED_TASK_CHAIR := preload("res://assets/isometric_office/props/red_office_chair.tscn")
+const ORIGINAL_MEETING_CHAIR := preload("res://assets/isometric_office/props/meeting_chair.tscn")
+const ARMLESS_CHAIR := preload("res://assets/office_60s/props/armless_swivel_chair.tscn")
+const ORIGINAL_DESK := preload("res://assets/isometric_office/props/office_desk.tscn")
+const ORIGINAL_MEETING_TABLE := preload("res://assets/isometric_office/props/meeting_table.tscn")
+const EXECUTIVE_DESK := preload("res://assets/isometric_office/props/executive_desk.tscn")
+const WIDE_FILING_CABINET := preload("res://assets/isometric_office/props/filing_cabinet.tscn")
+const TALL_FILING_CABINET := preload("res://assets/office_60s/props/filing_cabinet.tscn")
 const DESK := preload("res://assets/isometric_office/stylized/props/office_desk.tscn")
 const TASK_CHAIR := preload("res://assets/isometric_office/stylized/props/office_chair.tscn")
 const PRINTER := preload("res://assets/isometric_office/stylized/props/printer.tscn")
@@ -21,6 +30,19 @@ const RECEPTION_BATCH := 10
 const COMPACT_MEETING_BATCH := 11
 const COMPACT_IT_BATCH := 12
 const STANDARD_IT_BATCH := 13
+const ORIGINAL_BATCH_START := 14
+const ORIGINAL_TAG_START := 10
+const REAL_FURNITURE_KINDS := {
+	"chair_1": 0, "chair_2": 1, "chair_3": 2,
+	"desk_1": 3, "desk_2": 4, "desk_3": 5,
+	"cabinet_1": 6, "cabinet_2": 7,
+}
+const REAL_FURNITURE_SCENES := [
+	RED_TASK_CHAIR, ORIGINAL_MEETING_CHAIR, ARMLESS_CHAIR,
+	ORIGINAL_DESK, ORIGINAL_MEETING_TABLE, EXECUTIVE_DESK,
+	WIDE_FILING_CABINET, TALL_FILING_CABINET,
+]
+static var _fitted_furniture: Array[RealAssets.FittedModel] = []
 const STRUCTURAL_PLINTH := 0.32
 const TILE_SPAN := 0.994
 const METAL := Color("#485953")
@@ -119,7 +141,7 @@ class FixtureMesh:
 
 
 static func batch_faces_entrance(slot: int) -> bool:
-	return slot < FURNITURE_BATCH_COUNT or (slot >= PRINT_BATCH and slot <= STANDARD_IT_BATCH)
+	return slot < FURNITURE_BATCH_COUNT or (slot >= PRINT_BATCH and slot < ORIGINAL_BATCH_START)
 
 
 static func entrance_yaw(direction: Vector2i) -> float:
@@ -140,6 +162,24 @@ static func build() -> Array[ArrayMesh]:
 		_meeting(1), _it_cabinet(1), _it_cabinet(2),
 	]
 	return meshes
+
+
+static func fitted_furniture() -> Array[RealAssets.FittedModel]:
+	if _fitted_furniture.is_empty():
+		for index in REAL_FURNITURE_SCENES.size():
+			var surface := 6
+			var limits := Vector3(0.96, Layout.obstacle_height(Layout.Terrain.ROCK, 0), 0.96)
+			if index < 3:
+				var grade := index + 1
+				surface = grade + 1
+				limits.y = Layout.obstacle_height(Layout.Terrain.SOIL, grade)
+			elif index < 6:
+				surface = index - 1
+				limits.x = 1.96
+			var fitted := RealAssets.fit(REAL_FURNITURE_SCENES[index], limits, surface, ORIGINAL_TAG_START + index)
+			assert(fitted != null, "The required original furniture scene could not be fitted")
+			_fitted_furniture.append(fitted)
+	return _fitted_furniture
 
 
 static func _desk(detail := DeskDetail.STANDARD) -> ArrayMesh:

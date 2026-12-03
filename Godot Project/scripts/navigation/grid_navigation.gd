@@ -125,6 +125,7 @@ var _reciprocal := PackedByteArray()
 var _kind := PackedByteArray()
 var _soil := PackedFloat64Array()
 var _blocked := PackedByteArray()
+var _furniture_ids := PackedInt32Array()
 var _fields: Dictionary = {}
 var _spares: Array[DistanceField] = []
 var _active: Dictionary = {}
@@ -133,7 +134,8 @@ var _tick := 0
 var _turn := 0
 
 
-func configure(edges: PackedInt32Array, kinds: PackedByteArray, soil: PackedFloat64Array) -> void:
+func configure(edges: PackedInt32Array, kinds: PackedByteArray, soil: PackedFloat64Array,
+		furniture_ids := PackedInt32Array()) -> void:
 	_edges = edges
 	_reciprocal.resize(kinds.size())
 	_reciprocal.fill(1)
@@ -145,6 +147,7 @@ func configure(edges: PackedInt32Array, kinds: PackedByteArray, soil: PackedFloa
 				break
 	_kind = kinds.duplicate()
 	_soil = soil.duplicate()
+	_furniture_ids = furniture_ids
 	_blocked.resize(kinds.size())
 	_blocked.fill(0)
 	_fields.clear()
@@ -300,7 +303,7 @@ func _remove_ready_requests(field: DistanceField) -> void:
 			field.requests.erase(id)
 
 
-func _entry_cost(field: DistanceField, id: int) -> float:
+func _entry_cost(field: DistanceField, id: int, from: int = -1) -> float:
 	if _blocked[id] and field.goal != id:
 		return INF
 	match _kind[id]:
@@ -308,6 +311,9 @@ func _entry_cost(field: DistanceField, id: int) -> float:
 			return field.travel_time
 		SOIL:
 			if field.dig_dps > 0.0:
+				if (from >= 0 and not _furniture_ids.is_empty() and _furniture_ids[id] >= 0
+						and _furniture_ids[id] == _furniture_ids[from]):
+					return field.travel_time
 				return field.travel_time + _soil[id] / field.dig_dps
 	return INF
 
@@ -333,7 +339,7 @@ func _update(field: DistanceField, id: int) -> void:
 			for dir in 4:
 				var neighbor := _edges[edge_base + dir]
 				if neighbor >= 0 and distances[neighbor] != INF:
-					var candidate := distances[neighbor] + _entry_cost(field, neighbor)
+					var candidate := distances[neighbor] + _entry_cost(field, neighbor, id)
 					cost = minf(cost, candidate)
 					if candidate < chosen_cost - COST_EPSILON:
 						chosen_cost = candidate
@@ -353,6 +359,7 @@ func _relax_neighbors(field: DistanceField, id: int) -> void:
 	if edge_cost == INF:
 		return
 	var offer := field.distance[id] + edge_cost
+	var entity_id := _furniture_ids[id] if _kind[id] == SOIL and not _furniture_ids.is_empty() else -1
 	for direction: int in 4:
 		var neighbor := _edges[id * 4 + direction]
 		if neighbor < 0:
@@ -367,8 +374,11 @@ func _relax_neighbors(field: DistanceField, id: int) -> void:
 		var kind := _kind[neighbor]
 		if kind > SOIL or (field.dig_dps <= 0.0 and kind != GROUND):
 			continue
+		var candidate := offer
+		if entity_id >= 0 and _furniture_ids[neighbor] == entity_id:
+			candidate = field.distance[id] + field.travel_time
 		var current := field.rhs[neighbor]
-		if offer == current and field.dig_dps <= 0.0:
+		if candidate == current and field.dig_dps <= 0.0:
 			var selected := field.steps[neighbor]
 			if selected != id:
 				var first := neighbor * 4
@@ -379,16 +389,16 @@ func _relax_neighbors(field: DistanceField, id: int) -> void:
 				if existing == incoming:
 					field.steps[neighbor] = id
 			continue
-		if offer > current + COST_EPSILON:
+		if candidate > current + COST_EPSILON:
 			continue
-		if offer >= current - 2.0 * COST_EPSILON:
+		if candidate >= current - 2.0 * COST_EPSILON:
 			_update(field, neighbor)
 			continue
-		field.rhs[neighbor] = offer
+		field.rhs[neighbor] = candidate
 		field.steps[neighbor] = id
 		var distance := field.distance[neighbor]
-		var consistent := distance == offer or is_equal_approx(distance, offer)
-		field.set_open(neighbor, INF if consistent else minf(distance, offer))
+		var consistent := distance == candidate or is_equal_approx(distance, candidate)
+		field.set_open(neighbor, INF if consistent else minf(distance, candidate))
 
 
 func _update_neighbors(field: DistanceField, id: int) -> void:

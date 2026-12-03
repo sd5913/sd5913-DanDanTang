@@ -47,6 +47,8 @@ var killed: Dictionary = {}
 var path_cache: Dictionary = {}
 var blocker_cache: Dictionary = {}
 var blocker_revision := -1
+var _siege_aim_cache: Dictionary = {}
+var _siege_aim_revision := -1
 var route_ids: Array[String] = []
 var rng := RandomNumberGenerator.new()
 var status_cache: Dictionary = {}
@@ -75,6 +77,7 @@ var _sidestep_right: Array[Basis] = [Basis(Vector3.UP, -0.75), Basis(Vector3.UP,
 func setup(owner, run: Dictionary) -> void:
 	game = owner
 	_world = owner.world
+	_siege_aim_cache.clear()
 	strategy.setup(_world)
 	_reset_occupied_columns()
 	for traits: Dictionary in Rules.ENEMIES.values():
@@ -1096,12 +1099,13 @@ func observe(unit: Dictionary, run: Dictionary) -> void:
 		var x := bcell.x + 0.5 - from.x
 		var z := bcell.y + 0.5 - from.z
 		# A soil tower can expose a muzzle just beyond its tile edge.
-		var broad_radius := Rules.VISION_RADIUS + (0.52 if soil else 0.0001)
+		var extent: Vector2i = building.get("extent", Vector2i.ZERO)
+		var broad_radius := Rules.VISION_RADIUS + (1.0 if extent != Vector2i.ZERO else (0.52 if soil else 0.0001))
 		if x * x + z * z > broad_radius * broad_radius:
 			continue
 		var target := structure_aim(unit, building, from, Rules.VISION_RADIUS * Rules.VISION_RADIUS)
 		var gap := from.distance_squared_to(target)
-		if gap < distance and gap <= Rules.VISION_RADIUS * Rules.VISION_RADIUS and visible_structure(from, target, bcell, String(building["kind"])):
+		if gap < distance and gap <= Rules.VISION_RADIUS * Rules.VISION_RADIUS and visible_structure(from, target, structure_aim_cell(building, target), String(building["kind"])):
 			unit["siege"] = building["id"]
 			distance = gap
 
@@ -1121,7 +1125,8 @@ func structures_in_sight_sector(from: Vector3) -> Array:
 	var candidates: Array[Dictionary] = []
 	# Keep insertion order for the exact closest-target tie behavior.
 	for building: Dictionary in _sight_sources:
-		if bounds.has_point(building["cell"]):
+		var anchor: Vector2i = building["cell"]
+		if bounds.has_point(anchor) or bounds.has_point(anchor + building.get("extent", Vector2i.ZERO)):
 			candidates.append(building)
 	_sight_sectors[sector] = candidates
 	return candidates
@@ -1363,9 +1368,13 @@ func chosen_target(unit: Dictionary, self_defense: bool) -> Dictionary:
 				return {"kind": "structure", "id": tower["id"], "point": alarm["point"], "cell": tower["cell"]}
 	var current: Dictionary = game.structures.by_id.get(unit["siege"], {})
 	if not current.is_empty() and not self_defense:
-		var focus: Vector3 = _world.center(current["cell"])
+		var cell: Vector2i = current["cell"]
+		var extent: Vector2i = current.get("extent", Vector2i.ZERO)
+		if extent != Vector2i.ZERO:
+			cell = siege_aim_cell(unit, current, extent)
+		var focus: Vector3 = _world.center(cell)
 		if Rules.planar_distance_squared(unit["position"], focus) <= (Rules.VISION_RADIUS + 2.0) ** 2:
-			return {"kind": "structure", "id": current["id"], "point": focus, "cell": current["cell"]}
+			return {"kind": "structure", "id": current["id"], "point": focus, "cell": cell}
 	unit["siege"] = ""
 	var rival: Dictionary = units.get(unit.get("rival", ""), {})
 	if not rival.is_empty() and unit.has("rival_point") and game.tick - int(unit.get("rival_seen", -10000)) < Rules.MEMORY_TICKS:
@@ -1566,7 +1575,7 @@ func perform_target(unit: Dictionary, target: Dictionary, run: Dictionary) -> bo
 			if structure.is_empty():
 				return false
 			var aim := structure_aim(unit, structure, from)
-			return from.distance_squared_to(aim) < Rules.RANGED_RANGE ** 2 and visible_structure(from, aim, structure["cell"], structure["kind"])
+			return from.distance_squared_to(aim) < Rules.RANGED_RANGE ** 2 and visible_structure(from, aim, structure_aim_cell(structure, aim), structure["kind"])
 		return from.distance_squared_to(at + Vector3.UP * 0.46) < Rules.RANGED_RANGE ** 2 \
 			and _world.clear_hostile_ray(from, at + Vector3.UP * 0.46)
 	if kind == "player" and player_contact(unit, run):
@@ -1639,12 +1648,20 @@ func structure_contact(unit: Dictionary, id: String) -> bool:
 	var structure: Dictionary = game.structures.by_id.get(id, {})
 	if structure.is_empty() or structure["support"] == "soil":
 		return false
-	var point: Vector3 = _world.center(structure["cell"])
+	var anchor: Vector2i = structure["cell"]
+	if contact_at(unit, structure["kind"], anchor):
+		return true
+	var extent: Vector2i = structure.get("extent", Vector2i.ZERO)
+	return extent != Vector2i.ZERO and contact_at(unit, structure["kind"], anchor + extent)
+
+
+func contact_at(unit: Dictionary, kind: String, cell: Vector2i) -> bool:
+	var point: Vector3 = _world.center(cell)
 	var unit_pos: Vector3 = unit["position"]
 	var radius := float(Rules.ENEMIES[unit["kind"]]["radius"]) + Rules.MELEE_HAND_REACH
-	var edge := 0.46 if structure["kind"] == "wall" else (0.35 if structure["kind"] == "base" else 0.29)
+	var edge := 0.46 if kind == "wall" else (0.35 if kind == "base" else 0.29)
 	var nearest := Vector3(clampf(unit_pos.x, point.x - edge, point.x + edge), point.y, clampf(unit_pos.z, point.z - edge, point.z + edge))
-	return absf(point.y - unit_pos.y) <= 0.40 and Rules.planar_distance_squared(nearest, unit_pos) <= radius * radius and visible_structure(aim_position(unit), nearest + Vector3.UP * 0.42, structure["cell"], structure["kind"])
+	return absf(point.y - unit_pos.y) <= 0.40 and Rules.planar_distance_squared(nearest, unit_pos) <= radius * radius and visible_structure(aim_position(unit), nearest + Vector3.UP * 0.42, cell, kind)
 
 
 func visible_structure(from: Vector3, target: Vector3, cell: Vector2i, kind: String) -> bool:
@@ -1657,6 +1674,18 @@ func visible_structure(from: Vector3, target: Vector3, cell: Vector2i, kind: Str
 
 func structure_aim(unit: Dictionary, structure: Dictionary, from: Vector3, max_distance_squared: float = INF) -> Vector3:
 	var point: Vector3 = _world.center(structure["cell"]) + Vector3.UP * 0.43
+	var extent: Vector2i = structure.get("extent", Vector2i.ZERO)
+	if extent != Vector2i.ZERO:
+		var other: Vector2i = structure["cell"] + extent
+		var side: Vector3 = _world.center(other) + Vector3.UP * 0.43
+		var best := from.distance_squared_to(point)
+		if not visible_structure(from, point, structure["cell"], structure["kind"]):
+			best = INF
+			point = Rules.DEFAULT_POSE
+		var side_gap := from.distance_squared_to(side)
+		if side_gap <= max_distance_squared and side_gap < best and visible_structure(from, side, other, structure["kind"]):
+			return side
+		return point
 	if structure["support"] != "soil":
 		return point
 	if unit["kind"] != "ranged":
@@ -1669,6 +1698,31 @@ func structure_aim(unit: Dictionary, structure: Dictionary, from: Vector3, max_d
 			best = gap
 			seen = muzzle
 	return seen
+
+
+func structure_aim_cell(structure: Dictionary, point: Vector3) -> Vector2i:
+	if point.is_finite() and structure.get("extent", Vector2i.ZERO) != Vector2i.ZERO:
+		return _world.cell_at(point)
+	return structure["cell"]
+
+
+func siege_aim_cell(unit: Dictionary, structure: Dictionary, extent: Vector2i) -> Vector2i:
+	var revision: int = _world.terrain_revision
+	if _siege_aim_revision != revision:
+		_siege_aim_cache.clear()
+		_siege_aim_revision = revision
+	var id: String = unit["id"]
+	var from := aim_position(unit)
+	var anchor: Vector2i = structure["cell"]
+	var known: Variant = _siege_aim_cache.get(id)
+	# Only this unit's previous rays can answer from an unchanged point and terrain revision.
+	if known != null and known["from"] == from and known["target"] == structure["id"] \
+			and known["anchor"] == anchor and known["extent"] == extent:
+		return known["cell"]
+	var seen := structure_aim(unit, structure, from)
+	var cell := _world.cell_at(seen) if seen.is_finite() else anchor
+	_siege_aim_cache[id] = {"from": from, "target": structure["id"], "anchor": anchor, "extent": extent, "cell": cell}
+	return cell
 
 
 func start_attack(unit: Dictionary, kind: String, id: String, point: Vector3, cell: Vector2i = Rules.NO_CELL) -> bool:
@@ -1781,7 +1835,7 @@ func try_ranged_attack(unit: Dictionary, target: Dictionary, run: Dictionary) ->
 	if target["kind"] == "structure":
 		var structure: Dictionary = game.structures.by_id[id]
 		aim = structure_aim(unit, structure, from)
-		if not visible_structure(from, aim, structure["cell"], structure["kind"]):
+		if not visible_structure(from, aim, structure_aim_cell(structure, aim), structure["kind"]):
 			return false
 	elif not _world.clear_hostile_ray(from, aim):
 		return false
@@ -1820,7 +1874,7 @@ func try_major_attack(unit: Dictionary, target: Dictionary, run: Dictionary) -> 
 	var building: Dictionary = game.structures.by_id.get(id, {})
 	var aim := point + Vector3.UP * 0.45
 	if not building.is_empty():
-		if not visible_structure(from, aim, building["cell"], building["kind"]):
+		if not visible_structure(from, aim, structure_aim_cell(building, aim), building["kind"]):
 			return false
 	elif not _world.clear_hostile_ray(from, aim):
 		return false
@@ -1862,9 +1916,11 @@ func resolve_major_attack(unit: Dictionary, swing: Dictionary, wall: float, atta
 	for building: Dictionary in game.structures.by_id.values():
 		if building["support"] == "soil" or (target_id != building["id"] and building["kind"] != "wall"):
 			continue
-		var point: Vector3 = _world.center(building["cell"])
-		if lane_contact(source, end, point, width + 0.35) and visible_structure(from, point + Vector3.UP * 0.43, building["cell"], building["kind"]):
-			game.damage_structure(building["id"], wall, run, String(unit["kind"]))
+		for cell: Vector2i in game.structures.cells_for(building):
+			var point: Vector3 = _world.center(cell)
+			if lane_contact(source, end, point, width + 0.35) and visible_structure(from, point + Vector3.UP * 0.43, cell, building["kind"]):
+				game.damage_structure(building["id"], wall, run, String(unit["kind"]))
+				break
 	var player: Vector3 = game.player_point(run)
 	if lane_contact(source, end, player, width) and _world.clear_hostile_ray(from, player + Vector3.UP * 0.43):
 		game.damage_player(attack, source, run, String(unit["kind"]))
@@ -1985,16 +2041,17 @@ func perceived_blocker(unit: Dictionary, target: Vector2i) -> Dictionary:
 	var best := Rules.VISION_RADIUS * Rules.VISION_RADIUS
 	var result: Dictionary = {}
 	for structure: Dictionary in nearby_closed_walls(from):
-		var point: Vector3 = _world.center(structure["cell"])
-		var gap := point - from
-		gap.y = 0.0
-		var distance := gap.length_squared()
-		var along := gap.dot(line)
-		if distance >= best or along <= 0.0 or distance - along * along > 1.25 \
-				or not visible_structure(from, point + Vector3.UP * 0.40, structure["cell"], "wall"):
-			continue
-		best = distance
-		result = structure
+		for cell: Vector2i in game.structures.cells_for(structure):
+			var point: Vector3 = _world.center(cell)
+			var gap := point - from
+			gap.y = 0.0
+			var distance := gap.length_squared()
+			var along := gap.dot(line)
+			if distance >= best or along <= 0.0 or distance - along * along > 1.25 \
+					or not visible_structure(from, point + Vector3.UP * 0.40, cell, "wall"):
+				continue
+			best = distance
+			result = structure if cell == structure["cell"] else {"id": structure["id"], "cell": cell}
 	return result
 
 
@@ -2016,11 +2073,13 @@ func nearby_closed_walls(from: Vector3) -> Array:
 	for structure: Dictionary in structures_in_sight_sector(from):
 		if structure["kind"] != "wall" or structure["door"] != "closed":
 			continue
-		var offset := (structure["cell"] as Vector2i) - cell
-		var x := maxf(0.0, float(absi(offset.x)) - 0.5)
-		var z := maxf(0.0, float(absi(offset.y)) - 0.5)
-		if x * x + z * z <= radius_squared:
-			candidates.append(structure)
+		for occupied: Vector2i in game.structures.cells_for(structure):
+			var offset := occupied - cell
+			var x := maxf(0.0, float(absi(offset.x)) - 0.5)
+			var z := maxf(0.0, float(absi(offset.y)) - 0.5)
+			if x * x + z * z <= radius_squared:
+				candidates.append(structure)
+				break
 	blocker_cache[cell] = candidates
 	return candidates
 
@@ -2289,6 +2348,7 @@ func damage_enemy(id: String, amount: float, source: String, origin: Vector3, ru
 	unindex(unit)
 	units.erase(id)
 	path_cache.erase(id)
+	_siege_aim_cache.erase(id)
 	if id == lone_demon:
 		lone_demon = ""
 
@@ -2416,6 +2476,7 @@ func restore(data: Dictionary) -> bool:
 	killed = data.get("kills", {})
 	rng.state = int(data.get("rng", "0"))
 	path_cache.clear()
+	_siege_aim_cache.clear()
 	blocker_cache.clear()
 	blocker_revision = -1
 	lone_demon = ""
