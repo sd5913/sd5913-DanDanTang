@@ -10,6 +10,8 @@ const TERRAIN_SHADER = preload("res://scripts/world/terrain.gdshader")
 const SUPPORT_CHUNK := 16
 const EXCAVATION_CHUNK := 8
 const REBUILD_BUDGET := 2
+const OFFICE_LOOKDEV_DEFAULT := 3
+const OFFICE_SHADOW_STAGE := 2
 const TERRAIN_COLLISION_LAYER := 2
 const CORNERS := [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]
 const GROUND_COLOR := Color("#7f845d")
@@ -109,6 +111,7 @@ var _material := ShaderMaterial.new()
 var _fog_texture: ImageTexture
 var _damage_texture: ImageTexture
 var _office_view: OfficeTerrainView
+var _office_camera_back := Vector3.INF
 var _occlusion: OfficeVeil
 var _soil_chunks: Dictionary = {}
 var _actual_meshes: Dictionary = {}
@@ -127,6 +130,7 @@ var _marker_cells: Dictionary = {}
 var _consumed: Dictionary = {}
 var frame_capture: Node
 var pointer_veil_revision := 0
+var lookdev_stage: int = OFFICE_LOOKDEV_DEFAULT
 
 
 func setup(layout: Layout, terrain: PackedByteArray, hp: PackedFloat64Array, explored: PackedByteArray,
@@ -201,6 +205,16 @@ func setup(layout: Layout, terrain: PackedByteArray, hp: PackedFloat64Array, exp
 		_occlusion = OfficeVeil.new()
 		add_child(_office_view)
 		_office_view.setup(_layout, _material)
+		set_office_lookdev_stage(lookdev_stage)
+	else:
+		_material.set_shader_parameter("office_lookdev_stage", 0)
+
+
+func set_office_lookdev_stage(stage: int) -> void:
+	lookdev_stage = clampi(stage, 0, OFFICE_LOOKDEV_DEFAULT)
+	if _office_view != null:
+		_material.set_shader_parameter("office_lookdev_stage", lookdev_stage)
+		_office_view.set_fixture_shadows_enabled(lookdev_stage >= OFFICE_SHADOW_STAGE)
 
 
 func _soil_damage(id: int, hp: float) -> int:
@@ -319,6 +333,10 @@ func _set_view_cell(id: int, visibility: int) -> void:
 
 
 func update_foreground_view(camera: Camera3D, player_position: Vector3, delta: float) -> void:
+	var camera_back := camera.global_basis.z.normalized()
+	if camera_back != _office_camera_back:
+		_office_camera_back = camera_back
+		_material.set_shader_parameter("office_camera_back", camera_back)
 	if _office_view != null:
 		_office_view.sync_window(camera, player_position, _memory_kind, _view_pixels)
 	if camera.projection != Camera3D.PROJECTION_ORTHOGONAL:

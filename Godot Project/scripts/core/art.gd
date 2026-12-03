@@ -13,6 +13,7 @@ const PISTOL_BORE_LENGTH := 0.181
 const SMG_BORE_LENGTH := 0.238
 
 static var baked_material: StandardMaterial3D
+static var lit_material: StandardMaterial3D
 
 
 class Geometry:
@@ -20,10 +21,14 @@ class Geometry:
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var colors := PackedColorArray()
+	var _bake_light: bool
+
+	func _init(bake_light := true) -> void:
+		_bake_light = bake_light
 
 	func triangle(a: Vector3, b: Vector3, c: Vector3, tint: Color) -> void:
 		var normal := (c - a).cross(b - a).normalized()
-		var strength := 0.64 + 0.37 * maxf(0.0, normal.dot(KEY_LIGHT))
+		var strength := 0.64 + 0.37 * maxf(0.0, normal.dot(KEY_LIGHT)) if _bake_light else 1.0
 		var shaded := Color(tint.r * strength, tint.g * strength, tint.b * strength, tint.a)
 		vertices.append(a)
 		vertices.append(b)
@@ -107,14 +112,18 @@ static func box(parent: Node3D, dimensions: Vector3, offset: Vector3, mat: Mater
 	return instance
 
 
-static func mesh_model(parent: Node3D, model: Mesh) -> MeshInstance3D:
+static func mesh_model(parent: Node3D, model: Mesh, receives_light := false) -> MeshInstance3D:
 	if not is_instance_valid(baked_material):
 		baked_material = material(Color.WHITE)
 		baked_material.vertex_color_use_as_albedo = true
 		baked_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	if receives_light and not is_instance_valid(lit_material):
+		lit_material = material(Color.WHITE)
+		lit_material.vertex_color_use_as_albedo = true
+		lit_material.metallic_specular = 0.22
 	var view := MeshInstance3D.new()
 	view.mesh = model
-	view.material_override = baked_material
+	view.material_override = lit_material if receives_light else baked_material
 	view.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(view)
 	return view
@@ -123,7 +132,7 @@ static func mesh_model(parent: Node3D, model: Mesh) -> MeshInstance3D:
 static func explorer() -> Node3D:
 	var actor := Node3D.new()
 	actor.name = "Explorer"
-	var suit := Geometry.new()
+	var suit := Geometry.new(false)
 	suit.block(Vector3(0, 0.30, 0.0), Vector3(0.28, 0.29, 0.20), CANVAS, 0.16, 0.94)
 	suit.block(Vector3(0, 0.43, 0.0), Vector3(0.26, 0.08, 0.22), CREAM, 0.16, 0.97)
 	suit.block(Vector3(0, 0.54, -0.014), Vector3(0.22, 0.15, 0.21), LEATHER, 0.17)
@@ -135,15 +144,16 @@ static func explorer() -> Node3D:
 	suit.block(Vector3(0, 0.314, 0.145), Vector3(0.23, 0.28, 0.175), LEATHER, 0.17, 0.94)
 	suit.block(Vector3(0, 0.274, 0.238), Vector3(0.18, 0.145, 0.025), AMBER, 0.13)
 	for side: float in [-1.0, 1.0]:
-		var leg := Geometry.new()
+		var leg := Geometry.new(false)
 		leg.block(Vector3(side * 0.083, 0.12, 0), Vector3(0.097, 0.16, 0.13), INK)
 		leg.block(Vector3(side * 0.09, 0.039, -0.026), Vector3(0.112, 0.078, 0.185), STEEL, 0.12)
-		var foot := mesh_model(actor, leg.mesh())
+		var foot := mesh_model(actor, leg.mesh(), true)
 		foot.name = "LeftFoot" if side < 0.0 else "RightFoot"
 		suit.block(Vector3(side * 0.149, 0.39, -0.044), Vector3(0.080, 0.142, 0.13), CANVAS, 0.12)
 		suit.block(Vector3(side * 0.093, 0.412, -0.151), Vector3(0.076, 0.075, 0.12), CREAM)
 	OfficeActorDetails.append_explorer(suit)
-	mesh_model(actor, suit.mesh())
+	var body := mesh_model(actor, suit.mesh(), true)
+	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var mount := Node3D.new()
 	mount.name = "WeaponMount"
 	mount.position.y = PLAYER_BORE_HEIGHT
@@ -209,7 +219,7 @@ static func add_explorer_weapon(mount: Node3D, id: String) -> Node3D:
 	muzzle.name = "Muzzle"
 	muzzle.position.z = -weapon_muzzle_length(id)
 	weapon.add_child(muzzle)
-	var frame := Geometry.new()
+	var frame := Geometry.new(false)
 	var receiver_length := 0.21 if smg else 0.14
 	frame.block(Vector3(0, -0.015, -0.045), Vector3(0.095, 0.09, receiver_length), INK, 0.12)
 	frame.block(Vector3(0, -0.087, -0.078), Vector3(0.068, 0.105 if smg else 0.071, 0.063), LEATHER)
@@ -221,11 +231,11 @@ static func add_explorer_weapon(mount: Node3D, id: String) -> Node3D:
 		for pod: float in [-0.152, -0.021]:
 			frame.block(Vector3(0, 0.015, pod), Vector3(0.136, 0.080, 0.058), CREAM, 0.20)
 	OfficeActorDetails.append_weapon(frame, id)
-	mesh_model(weapon, frame.mesh())
-	var action := Geometry.new()
+	mesh_model(weapon, frame.mesh(), true)
+	var action := Geometry.new(false)
 	action.block(Vector3(0, 0.008, -0.064), Vector3(0.087, 0.04, receiver_length), STEEL)
 	action.block(Vector3(0, 0.031, -receiver_length * 0.51), Vector3(0.034, 0.012, 0.033), CREAM if smg else AMBER)
-	mesh_model(weapon, action.mesh()).name = "Slide"
+	mesh_model(weapon, action.mesh(), true).name = "Slide"
 	return weapon
 
 

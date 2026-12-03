@@ -65,6 +65,7 @@ static func _assemble(scene: PackedScene, parts: Array[MeshInstance3D], poses: A
 	var tangents := PackedFloat32Array()
 	var colors := PackedColorArray()
 	var uv := PackedVector2Array()
+	var material_values := PackedFloat32Array()
 	var indices := PackedInt32Array()
 	for part_id in parts.size():
 		var part := parts[part_id]
@@ -102,6 +103,8 @@ static func _assemble(scene: PackedScene, parts: Array[MeshInstance3D], poses: A
 				result.metallic = material.metallic
 			if not _read_mapped_material(result, material, has_uv, has_normals, has_tangents):
 				return null
+			var roughness := material.roughness
+			var metallic := material.metallic
 			for index in face_points.size():
 				points.append(pose * face_points[index])
 				var normal: Vector3 = face_normals[index] if has_normals else Vector3.UP
@@ -127,6 +130,8 @@ static func _assemble(scene: PackedScene, parts: Array[MeshInstance3D], poses: A
 				color.a = 1.0 if textured else 0.0
 				colors.append(color)
 				uv.append(face_uv[index] if has_uv else Vector2.ZERO)
+				material_values.append(roughness)
+				material_values.append(metallic)
 			if face_indices is PackedInt32Array and not face_indices.is_empty():
 				for index: int in face_indices:
 					indices.append(index + base_index)
@@ -144,9 +149,11 @@ static func _assemble(scene: PackedScene, parts: Array[MeshInstance3D], poses: A
 	arrays[Mesh.ARRAY_COLOR] = colors
 	arrays[Mesh.ARRAY_TEX_UV] = uv
 	arrays[Mesh.ARRAY_TEX_UV2] = tags
+	arrays[Mesh.ARRAY_CUSTOM0] = material_values
 	arrays[Mesh.ARRAY_INDEX] = indices
 	result.mesh = ArrayMesh.new()
-	result.mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var material_format := Mesh.ARRAY_CUSTOM_RG_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+	result.mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, material_format)
 	result.source_vertices = points.size()
 	result.source_triangles = floori(float(indices.size()) / 3.0)
 	return result

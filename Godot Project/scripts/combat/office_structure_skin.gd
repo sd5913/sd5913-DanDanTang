@@ -31,7 +31,7 @@ static func building_frame(kind: String, type: String, support: String,
 		return _wide_wall_frame(type, extent)
 	if kind == "tower" and not device_id.is_empty():
 		return null
-	var model := Art.Geometry.new()
+	var model := Art.Geometry.new(false)
 	match kind:
 		"tower":
 			var on_soil := support == "soil"
@@ -108,7 +108,7 @@ static func _wall_center(extent: Vector2i) -> Vector3:
 
 
 static func _wide_wall_frame(type: String, extent: Vector2i) -> ArrayMesh:
-	var model := Art.Geometry.new()
+	var model := Art.Geometry.new(false)
 	var across := Vector3.RIGHT if extent.x == 0 else Vector3.BACK
 	var span := Vector3(0.032, WALL_LINE_HEIGHT, 1.94) if extent.x == 0 else Vector3(1.94, WALL_LINE_HEIGHT, 0.032)
 	var tint := DEEP_TEAL
@@ -177,7 +177,7 @@ static func filing_debris(destroyed: bool) -> ArrayMesh:
 
 
 static func manager(role: String, jacket: Color) -> ArrayMesh:
-	var model := Art.Geometry.new()
+	var model := Art.Geometry.new(false)
 	var width := 0.70 if role in ["heavy", "boss", "demon"] else 0.57
 	var trousers := Color("#392e49")
 	var shirt := Color("#ede2cb")
@@ -202,7 +202,7 @@ static func manager(role: String, jacket: Color) -> ArrayMesh:
 
 
 static func specialist_frame(type: String, support: String, accent: Color) -> ArrayMesh:
-	var model := Art.Geometry.new()
+	var model := Art.Geometry.new(false)
 	var side_mount := support == "soil"
 	var casing := Color("#d5d0b9")
 	var seam := Color("#364248")
@@ -239,7 +239,7 @@ static func specialist_frame(type: String, support: String, accent: Color) -> Ar
 
 
 static func specialist_head(type: String, accent: Color) -> ArrayMesh:
-	var model := Art.Geometry.new()
+	var model := Art.Geometry.new(false)
 	var casing := Color("#d5d0b9")
 	var seam := Color("#364248")
 	match type:

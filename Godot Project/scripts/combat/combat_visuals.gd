@@ -629,7 +629,10 @@ func make_structure(kind: String, type: String, support: String, extent := Vecto
 	add_child(owner)
 	var frame := structure_mesh(kind, type, support, extent, device)
 	if frame != null and frame.get_surface_count() > 0:
-		Art.mesh_model(owner, frame)
+		var lit := kind == "tower" or kind == "wall" or kind == "base"
+		var frame_view := Art.mesh_model(owner, frame, lit)
+		if lit:
+			frame_view.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var turret: Node3D
 	var ports: Node3D
 	var height := 0.74
@@ -645,7 +648,8 @@ func make_structure(kind: String, type: String, support: String, extent := Vecto
 			owner.add_child(turret)
 			turret.position.y = 0.66
 			if type != "form.basic":
-				Art.mesh_model(turret, turret_mesh(type))
+				var head := Art.mesh_model(turret, turret_mesh(type), true)
+				head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	elif kind == "wall":
 		height = 0.76 if type == "closed" else 0.49
 	elif kind == "base":

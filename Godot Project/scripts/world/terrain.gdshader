@@ -1,5 +1,7 @@
 shader_type spatial;
-render_mode unshaded, shadows_disabled;
+render_mode diffuse_burley, specular_schlick_ggx;
+
+#include "res://scripts/world/office_lookdev.gdshaderinc"
 
 uniform sampler2D fog_map : filter_nearest, repeat_disable;
 uniform sampler2D damage_map : filter_nearest, repeat_disable;
@@ -23,19 +25,23 @@ uniform vec2 relief_depth_feather;
 uniform float relief_depth_limit;
 uniform float relief_source_radius_squared;
 uniform float relief_max_coverage;
+uniform vec3 office_camera_back = vec3(0.0, 1.0, 0.0);
 uniform float office_occluder_veil_cut = 0.72;
 uniform bool office_finish = false;
 uniform bool office_exact_furniture = false;
+uniform int office_lookdev_stage = 3;
 uniform vec4 office_fixture_window;
 
 varying vec3 terrain_point;
 varying vec3 face_normal;
 varying flat vec2 office_mesh;
+varying flat vec2 source_material;
 varying vec3 source_tangent;
 varying vec3 source_binormal;
 
 void vertex() {
 	office_mesh = UV2;
+	source_material = CUSTOM0.xy;
 	face_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	source_tangent = mat3(MODEL_MATRIX) * TANGENT;
 	source_binormal = mat3(MODEL_MATRIX) * BINORMAL;
@@ -314,6 +320,26 @@ float office_fog_edge(vec2 square, vec2 sample_at) {
 	return feather;
 }
 
+float visible_contact(vec2 square, vec2 sample_at) {
+	// Only currently visible neighbors can shade this floor.
+	vec2 edge = min(square, 1.0 - square);
+	vec2 direction = step(vec2(0.5), square) * 2.0 - 1.0;
+	float amount = 0.0;
+	if (edge.x < 0.23) {
+		vec4 neighbor = texture(fog_map, sample_at + vec2(direction.x / grid_dimensions.x, 0.0));
+		if (neighbor.r > 0.99 && neighbor.b < 0.5) {
+			amount = 1.0 - smoothstep(0.02, 0.23, edge.x);
+		}
+	}
+	if (edge.y < 0.23) {
+		vec4 neighbor = texture(fog_map, sample_at + vec2(0.0, direction.y / grid_dimensions.y));
+		if (neighbor.r > 0.99 && neighbor.b < 0.5) {
+			amount = max(amount, 1.0 - smoothstep(0.02, 0.23, edge.y));
+		}
+	}
+	return amount;
+}
+
 void fragment() {
 	vec2 square = fract(terrain_point.xz);
 	vec2 cell = floor(terrain_point.xz);
@@ -328,6 +354,8 @@ void fragment() {
 	bool danger_stamp = !fixture && mod(floor(material_id / 8.0), 2.0) > 0.5;
 	bool is_soil = surface >= 2.0 && surface <= 5.0;
 	float damage = is_soil ? texture(damage_map, sample_at).r : 0.0;
+	bool visible_now = fog_level > 0.99;
+	bool receiving_light = office_finish && office_lookdev_stage > 0 && visible_now;
 	// The HP texture hides a removed face immediately while dirty chunks rebuild.
 	if (damage > 0.998 || (fixture && fog_level == 0.0)) {
 		discard;
@@ -335,10 +363,18 @@ void fragment() {
 	if (original && texture(office_fixture_tiles, sample_at).r < 0.5) {
 		discard;
 	}
+	if (fog_level > 0.0 && office_finish && !fixture && office_fixture_replaces(surface, cell, sample_at)) {
+		discard;
+	}
+	// The shadow camera must never turn remembered, hidden or fading geometry into a clue.
+	if (IN_SHADOW_PASS && (office_lookdev_stage < 2 || !visible_now ||
+			surface < 2.0 || surface > 6.0 || terrain_view.a > 0.03)) {
+		discard;
+	}
 	if (is_soil || surface == 6.0) {
 		float coverage = 0.0;
 		if (relief_focus.w > 0.5) {
-			coverage = foreground_coverage(terrain_point, INV_VIEW_MATRIX[2].xyz, terrain_view.g);
+			coverage = foreground_coverage(terrain_point, office_camera_back, terrain_view.g);
 		}
 		bool architectural_veil = office_exact_furniture && !original && (surface <= 4.0 || surface == 6.0);
 		if (office_finish && fog_level > 0.99 && (surface >= 4.0 || architectural_veil)) {
@@ -349,134 +385,165 @@ void fragment() {
 			float veil = terrain_view.a * upper * maximum;
 			coverage = max(min(coverage, 0.71), veil);
 		}
-		if (coverage > ordered_threshold(FRAGCOORD.xy)) {
+		if (coverage > (IN_SHADOW_PASS ? 0.10 : ordered_threshold(FRAGCOORD.xy))) {
 			discard;
 		}
 	}
-	vec3 fog_color = vec3(0.026, 0.043, 0.055);
-	vec3 shaded = fog_color;
-	if (fog_level > 0.0) {
-		vec3 normal = normalize(face_normal);
-		bool top = normal.y > 0.5;
-		float light = 0.64 + 0.37 * max(0.0, dot(normal, vec3(-0.44, 0.77, 0.46)));
-		vec2 edge_distance = min(square, 1.0 - square);
-		float edge = min(edge_distance.x, edge_distance.y);
-		float finish = 1.0;
-		float roughness = 0.72;
-		float metallic = 0.0;
-		vec3 tint = COLOR.rgb;
-		float side_x = abs(normal.x) > 0.5 ? square.y : square.x;
-		float layer = fract(terrain_point.y * 3.25 + (side_x - 0.5) * 0.13);
-		if (office_finish && surface != 7.0) {
-			if (!fixture && office_fixture_replaces(surface, cell, sample_at)) {
-				discard;
-			}
-			if (surface < 2.0) {
-				tint = office_floor(surface, top, terrace, square, normal, face_height(terrain_point, terrain_view.g));
-				if (top && office_exact_furniture && texture(office_fixture_tiles, sample_at).r > 0.5) {
-					finish *= mix(0.78, 1.0, smoothstep(0.15, 0.68, length(square - vec2(0.5))));
+	if (!IN_SHADOW_PASS) {
+		vec3 fog_color = vec3(0.026, 0.043, 0.055);
+		vec3 shaded = fog_color;
+		vec3 lit_tint = vec3(0.0);
+		vec3 lit_normal = normalize(face_normal);
+		float lit_roughness = 1.0;
+		float lit_metallic = 0.0;
+		float contact = 0.0;
+		if (fog_level > 0.0) {
+			vec3 normal = normalize(face_normal);
+			bool top = normal.y > 0.5;
+			float light = 0.64 + 0.37 * max(0.0, dot(normal, vec3(-0.44, 0.77, 0.46)));
+			vec2 edge_distance = min(square, 1.0 - square);
+			float edge = min(edge_distance.x, edge_distance.y);
+			float finish = 1.0;
+			float roughness = 0.72;
+			float metallic = 0.0;
+			vec3 tint = COLOR.rgb;
+			float zone = 0.0;
+			float side_x = abs(normal.x) > 0.5 ? square.y : square.x;
+			float layer = fract(terrain_point.y * 3.25 + (side_x - 0.5) * 0.13);
+			if (office_finish && surface != 7.0) {
+				if ((surface < 0.5 && top) || (receiving_light && office_lookdev_stage >= 3)) {
+					zone = floor(texture(office_zone_map, sample_at).r * 255.0 + 0.5);
 				}
-				float zone = top && surface < 0.5 ? floor(texture(office_zone_map, sample_at).r * 255.0 + 0.5) : 0.0;
-				if (top && surface < 0.5 && zone > 0.5) {
-					tint = office_zone_floor(zone, tint, square);
-				} else if (top && surface < 0.5) {
-					vec3 original_floor = COLOR.rgb;
-					if (original_floor.r > original_floor.g + 0.040) {
-						tint *= vec3(0.89, 0.93, 0.96);
-					} else if (original_floor.b > original_floor.r + 0.044) {
-						vec2 board = vec2(terrain_point.x * 5.0, terrain_point.z * 0.5);
-						board.y += mod(floor(board.x), 3.0) * 0.33;
-						float seam = min(fract(board.x), fract(board.y));
-						tint = vec3(0.49, 0.411, 0.36) * mix(0.82, 1.0, smoothstep(0.01, 0.06, seam));
-					} else if (original_floor.g > original_floor.b + 0.17 && !terrace) {
-						float weave = office_grain(terrain_point.xz * 1.7);
-						tint = vec3(0.388, 0.427, 0.419) + weave * 0.033;
+				if (surface < 2.0) {
+					tint = office_floor(surface, top, terrace, square, normal, face_height(terrain_point, terrain_view.g));
+					if (top && office_exact_furniture && texture(office_fixture_tiles, sample_at).r > 0.5) {
+						finish *= mix(0.78, 1.0, smoothstep(0.15, 0.68, length(square - vec2(0.5))));
 					}
-				}
-			} else if (fixture) {
-				// Original furniture keeps the source vertex UV, unmodified diffuse and material colors.
-				if (original) {
-					if (COLOR.a > 0.5 && office_mesh.y < 10.5) {
-						tint *= texture(office_red_chair_diffuse, UV).rgb;
-						vec2 material_sample = texture(office_red_chair_surface, UV).gb;
-						roughness = material_sample.x * office_red_chair_finish.x;
-						metallic = material_sample.y * office_red_chair_finish.y;
-						vec2 slope = (texture(office_red_chair_normal, UV).rg * 2.0 - 1.0) * office_red_chair_finish.z;
-						float normal_height = sqrt(max(0.001, 1.0 - dot(slope, slope)));
-						normal = normalize(normalize(source_tangent) * slope.x + normalize(source_binormal) * slope.y + normal * normal_height);
-					} else if (COLOR.a > 0.5 && office_mesh.y < 11.5) {
-						tint *= texture(office_meeting_chair_diffuse, UV).rgb;
-					} else if (COLOR.a > 0.5 && abs(office_mesh.y - 15.0) < 0.5) {
-						tint *= texture(office_executive_desk_diffuse, UV).rgb;
-						vec2 material_sample = texture(office_executive_desk_surface, UV).gb;
-						roughness = material_sample.x * office_executive_desk_finish.x;
-						metallic = material_sample.y * office_executive_desk_finish.y;
+					if (top && surface < 0.5 && zone > 0.5) {
+						tint = office_zone_floor(zone, tint, square);
+					} else if (top && surface < 0.5) {
+						vec3 original_floor = COLOR.rgb;
+						if (original_floor.r > original_floor.g + 0.040) {
+							tint *= vec3(0.89, 0.93, 0.96);
+						} else if (original_floor.b > original_floor.r + 0.044) {
+							vec2 board = vec2(terrain_point.x * 5.0, terrain_point.z * 0.5);
+							board.y += mod(floor(board.x), 3.0) * 0.33;
+							float seam = min(fract(board.x), fract(board.y));
+							tint = vec3(0.49, 0.411, 0.36) * mix(0.82, 1.0, smoothstep(0.01, 0.06, seam));
+						} else if (original_floor.g > original_floor.b + 0.17 && !terrace) {
+							float weave = office_grain(terrain_point.xz * 1.7);
+							tint = vec3(0.388, 0.427, 0.419) + weave * 0.033;
+						}
 					}
-				} else if (office_mesh.y < 1.5) {
-					tint = mix(tint, office_surface_tint(surface), 0.065);
-					finish *= top ? 1.09 : 0.99;
+				} else if (fixture) {
+					// Original furniture keeps the source vertex UV, unmodified diffuse and material colors.
+					if (original) {
+						if (receiving_light) {
+							roughness = source_material.x;
+							metallic = source_material.y;
+						}
+						if (COLOR.a > 0.5 && office_mesh.y < 10.5) {
+							tint *= texture(office_red_chair_diffuse, UV).rgb;
+							vec2 material_sample = texture(office_red_chair_surface, UV).gb;
+							roughness = material_sample.x * office_red_chair_finish.x;
+							metallic = material_sample.y * office_red_chair_finish.y;
+							vec2 slope = (texture(office_red_chair_normal, UV).rg * 2.0 - 1.0) * office_red_chair_finish.z;
+							float normal_height = sqrt(max(0.001, 1.0 - dot(slope, slope)));
+							normal = normalize(normalize(source_tangent) * slope.x + normalize(source_binormal) * slope.y + normal * normal_height);
+						} else if (COLOR.a > 0.5 && office_mesh.y < 11.5) {
+							tint *= texture(office_meeting_chair_diffuse, UV).rgb;
+						} else if (COLOR.a > 0.5 && abs(office_mesh.y - 15.0) < 0.5) {
+							tint *= texture(office_executive_desk_diffuse, UV).rgb;
+							vec2 material_sample = texture(office_executive_desk_surface, UV).gb;
+							roughness = material_sample.x * office_executive_desk_finish.x;
+							metallic = material_sample.y * office_executive_desk_finish.y;
+						}
+					} else if (office_mesh.y < 1.5) {
+						tint = mix(tint, office_surface_tint(surface), 0.065);
+						finish *= top ? 1.09 : 0.99;
+					}
+				} else {
+					tint = office_case(surface, square, top, side_x, face_height(terrain_point, terrain_view.g));
 				}
-			} else {
-				tint = office_case(surface, square, top, side_x, face_height(terrain_point, terrain_view.g));
-			}
-			if (is_soil) {
+				if (is_soil) {
+					vec2 cut = top ? square : vec2(side_x, fract(terrain_point.y * 0.77));
+					finish *= 1.0 - excavation_fracture(cut, damage) * 0.58;
+				}
+			} else if (is_soil) {
+				float base = top ? 0.98 : 0.82 + 0.08 * smoothstep(0.09, 0.57, layer);
+				float lip = top ? smoothstep(0.015, 0.05, edge) : 1.0;
 				vec2 cut = top ? square : vec2(side_x, fract(terrain_point.y * 0.77));
-				finish *= 1.0 - excavation_fracture(cut, damage) * 0.58;
+				float crack = excavation_fracture(cut, damage);
+				float facet = mix(0.989, 1.011, smoothstep(-0.18, 0.18, square.x - square.y));
+				finish *= base * (top ? facet : 1.0) * mix(0.81, 1.0, lip) * (1.0 - crack * 0.58);
+				if (top) {
+					tint = soil_face(tint, square, edge, surface - 1.0);
+				}
+			} else if (surface == 6.0) {
+				vec2 rock = top ? square : vec2(side_x, terrain_point.y);
+				float slab = rock.x + rock.y * 0.62;
+				float face = smoothstep(0.42, 0.46, slab) * (1.0 - smoothstep(0.94, 0.98, slab));
+				float ridge = 1.0 - smoothstep(0.016, 0.055, abs(slab - 0.47));
+				float fracture = smoothstep(0.24, 0.27, rock.y - rock.x * 0.31);
+				finish *= top ? 0.59 + face * (0.30 + 0.30 * fracture) + 0.43 * ridge : 0.72 + 0.13 * layer + 0.12 * face;
+			} else if (surface == 1.0 && top) {
+				vec2 downhill = normalize(normal.xz);
+				vec2 around = square - 0.5;
+				float cross_ramp = abs(dot(around, vec2(-downhill.y, downhill.x)));
+				float along_ramp = dot(around, downhill);
+				float arrow = 1.0 - smoothstep(0.026, 0.052, abs(along_ramp - (0.11 - cross_ramp * 0.72)));
+				finish += 0.27 * arrow * (1.0 - smoothstep(0.20, 0.24, cross_ramp));
+			} else if (surface == 7.0 && top) {
+				float ripples = abs(fract(terrain_point.z * 1.72 + terrain_point.x * 0.16) - 0.5);
+				float crest = 1.0 - smoothstep(0.016, 0.062, ripples);
+				tint = mix(tint * 0.94, tint * vec3(1.05, 1.16, 1.18), crest);
+			} else if (!top) {
+				finish *= 0.75 + 0.10 * smoothstep(0.14, 0.50, layer);
+			} else {
+				// Broad moss patches continue across excavated and natural ground.
+				float sweep = 1.0 - abs(fract(dot(terrain_point.xz, vec2(0.19, 0.27))) * 2.0 - 1.0);
+				float cross_sweep = 1.0 - abs(fract(dot(terrain_point.xz, vec2(-0.29, 0.11))) * 2.0 - 1.0);
+				float moss = smoothstep(0.27, 0.77, sweep * cross_sweep);
+				tint *= mix(vec3(1.040, 1.003, 0.952), vec3(0.912, 1.047, 0.908), moss);
+				if (terrace) {
+					float slate = smoothstep(0.4, 0.8, sweep * 0.67 + cross_sweep * 0.33);
+					tint *= mix(vec3(0.94, 0.97, 1.03), vec3(1.12, 1.15, 1.17), slate);
+				}
 			}
-		} else if (is_soil) {
-			float base = top ? 0.98 : 0.82 + 0.08 * smoothstep(0.09, 0.57, layer);
-			float lip = top ? smoothstep(0.015, 0.05, edge) : 1.0;
-			vec2 cut = top ? square : vec2(side_x, fract(terrain_point.y * 0.77));
-			float crack = excavation_fracture(cut, damage);
-			float facet = mix(0.989, 1.011, smoothstep(-0.18, 0.18, square.x - square.y));
-			finish *= base * (top ? facet : 1.0) * mix(0.81, 1.0, lip) * (1.0 - crack * 0.58);
-			if (top) {
-				tint = soil_face(tint, square, edge, surface - 1.0);
+			if (danger_stamp && top && surface != 7.0) {
+				vec2 mark = square - vec2(0.28, 0.26);
+				float width = abs(mark.x);
+				float sides = 1.0 - smoothstep(0.008, 0.019, abs(mark.y - (width * 1.43 - 0.07)));
+				float base = 1.0 - smoothstep(0.009, 0.019, abs(mark.y - 0.057));
+				float stamp = max(sides, base) * (1.0 - smoothstep(0.078, 0.094, width));
+				tint = mix(tint, vec3(0.88, 0.48, 0.30), 0.75 * stamp);
 			}
-		} else if (surface == 6.0) {
-			vec2 rock = top ? square : vec2(side_x, terrain_point.y);
-			float slab = rock.x + rock.y * 0.62;
-			float face = smoothstep(0.42, 0.46, slab) * (1.0 - smoothstep(0.94, 0.98, slab));
-			float ridge = 1.0 - smoothstep(0.016, 0.055, abs(slab - 0.47));
-			float fracture = smoothstep(0.24, 0.27, rock.y - rock.x * 0.31);
-			finish *= top ? 0.59 + face * (0.30 + 0.30 * fracture) + 0.43 * ridge : 0.72 + 0.13 * layer + 0.12 * face;
-		} else if (surface == 1.0 && top) {
-			vec2 downhill = normalize(normal.xz);
-			vec2 around = square - 0.5;
-			float cross_ramp = abs(dot(around, vec2(-downhill.y, downhill.x)));
-			float along_ramp = dot(around, downhill);
-			float arrow = 1.0 - smoothstep(0.026, 0.052, abs(along_ramp - (0.11 - cross_ramp * 0.72)));
-			finish += 0.27 * arrow * (1.0 - smoothstep(0.20, 0.24, cross_ramp));
-		} else if (surface == 7.0 && top) {
-			float ripples = abs(fract(terrain_point.z * 1.72 + terrain_point.x * 0.16) - 0.5);
-			float crest = 1.0 - smoothstep(0.016, 0.062, ripples);
-			tint = mix(tint * 0.94, tint * vec3(1.05, 1.16, 1.18), crest);
-		} else if (!top) {
-			finish *= 0.75 + 0.10 * smoothstep(0.14, 0.50, layer);
-		} else {
-			// Broad moss patches continue across excavated and natural ground.
-			float sweep = 1.0 - abs(fract(dot(terrain_point.xz, vec2(0.19, 0.27))) * 2.0 - 1.0);
-			float cross_sweep = 1.0 - abs(fract(dot(terrain_point.xz, vec2(-0.29, 0.11))) * 2.0 - 1.0);
-			float moss = smoothstep(0.27, 0.77, sweep * cross_sweep);
-			tint *= mix(vec3(1.040, 1.003, 0.952), vec3(0.912, 1.047, 0.908), moss);
-			if (terrace) {
-				float slate = smoothstep(0.4, 0.8, sweep * 0.67 + cross_sweep * 0.33);
-				tint *= mix(vec3(0.94, 0.97, 1.03), vec3(1.12, 1.15, 1.17), slate);
+			if (receiving_light) {
+				if (office_lookdev_stage >= 3) {
+					tint *= office_look_zone_tint(zone);
+					if (surface < 0.5 && top) {
+						contact = visible_contact(square, sample_at);
+					}
+				}
+				lit_tint = tint * finish;
+				lit_normal = normal;
+				lit_roughness = office_look_roughness(surface, original, roughness, zone);
+				lit_metallic = office_look_metallic(surface, original, metallic);
+			} else {
+				shaded = original ? office_asset_light(tint, normal, office_camera_back, roughness, metallic) * finish
+					: tint * light * finish;
 			}
 		}
-		if (danger_stamp && top && surface != 7.0) {
-			vec2 mark = square - vec2(0.28, 0.26);
-			float width = abs(mark.x);
-			float sides = 1.0 - smoothstep(0.008, 0.019, abs(mark.y - (width * 1.43 - 0.07)));
-			float base = 1.0 - smoothstep(0.009, 0.019, abs(mark.y - 0.057));
-			float stamp = max(sides, base) * (1.0 - smoothstep(0.078, 0.094, width));
-			tint = mix(tint, vec3(0.88, 0.48, 0.30), 0.75 * stamp);
+		if (original && fog_level > 0.99) {
+			fog_level *= office_fog_edge(square, sample_at);
 		}
-		shaded = original ? office_asset_light(tint, normal, INV_VIEW_MATRIX[2].xyz, roughness, metallic) * finish
-			: tint * light * finish;
+		float reveal = fog_level * (0.51 + 0.49 * fog_level);
+		ALBEDO = lit_tint * reveal;
+		NORMAL = normalize((VIEW_MATRIX * vec4(lit_normal, 0.0)).xyz);
+		ROUGHNESS = lit_roughness;
+		METALLIC = lit_metallic;
+		SPECULAR = receiving_light ? 0.42 * reveal : 0.0;
+		AO = office_look_contact_ao(contact);
+		EMISSION = mix(fog_color, receiving_light ? vec3(0.0) : shaded, reveal);
 	}
-	if (original && fog_level > 0.99) {
-		fog_level *= office_fog_edge(square, sample_at);
-	}
-	ALBEDO = mix(fog_color, shaded, fog_level * (0.51 + 0.49 * fog_level));
 }

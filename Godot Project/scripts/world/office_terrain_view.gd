@@ -55,6 +55,7 @@ var _layout: Layout
 var _material: ShaderMaterial
 var _floor_plan: FloorPlan
 var _batches: Array[MultiMesh] = []
+var _fixture_instances: Array[MultiMeshInstance3D] = []
 var _furniture_by_cell := PackedInt32Array()
 var _furniture: Array[Dictionary] = []
 var _replacement_texture: ImageTexture
@@ -109,6 +110,15 @@ func setup(layout: Layout, material: ShaderMaterial) -> void:
 		instances.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(instances)
 		_batches.append(batch)
+		_fixture_instances.append(instances)
+
+
+func set_fixture_shadows_enabled(enabled: bool) -> void:
+	# These batches contain only soil or rock obstructions and exact furniture.
+	var setting := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if enabled \
+		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for instances in _fixture_instances:
+		instances.cast_shadow = setting
 
 
 func invalidate() -> void:
