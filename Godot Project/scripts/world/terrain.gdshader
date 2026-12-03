@@ -320,24 +320,30 @@ float office_fog_edge(vec2 square, vec2 sample_at) {
 	return feather;
 }
 
-float visible_contact(vec2 square, vec2 sample_at) {
-	// Only currently visible neighbors can shade this floor.
+vec2 visible_floor_edge(vec2 square, vec2 sample_at) {
+	// Reuse the contact samples to shade only inward from an unknown boundary.
 	vec2 edge = min(square, 1.0 - square);
 	vec2 direction = step(vec2(0.5), square) * 2.0 - 1.0;
 	float amount = 0.0;
+	float feather = 1.0;
 	if (edge.x < 0.23) {
 		vec4 neighbor = texture(fog_map, sample_at + vec2(direction.x / grid_dimensions.x, 0.0));
 		if (neighbor.r > 0.99 && neighbor.b < 0.5) {
-			amount = 1.0 - smoothstep(0.02, 0.23, edge.x);
+			amount = (1.0 - smoothstep(0.02, 0.23, edge.x)) * (1.0 - smoothstep(0.03, 0.35, neighbor.a));
+		} else if (neighbor.r == 0.0) {
+			feather = mix(0.76, 1.0, smoothstep(0.0, 0.11, edge.x));
 		}
 	}
 	if (edge.y < 0.23) {
 		vec4 neighbor = texture(fog_map, sample_at + vec2(0.0, direction.y / grid_dimensions.y));
 		if (neighbor.r > 0.99 && neighbor.b < 0.5) {
-			amount = max(amount, 1.0 - smoothstep(0.02, 0.23, edge.y));
+			float contact = (1.0 - smoothstep(0.02, 0.23, edge.y)) * (1.0 - smoothstep(0.03, 0.35, neighbor.a));
+			amount = max(amount, contact);
+		} else if (neighbor.r == 0.0) {
+			feather = min(feather, mix(0.76, 1.0, smoothstep(0.0, 0.11, edge.y)));
 		}
 	}
-	return amount;
+	return vec2(amount, feather);
 }
 
 void fragment() {
@@ -396,7 +402,8 @@ void fragment() {
 		vec3 lit_normal = normalize(face_normal);
 		float lit_roughness = 1.0;
 		float lit_metallic = 0.0;
-		float contact = 0.0;
+		float lit_specular = 0.0;
+		vec2 floor_edge = vec2(0.0, 1.0);
 		if (fog_level > 0.0) {
 			vec3 normal = normalize(face_normal);
 			bool top = normal.y > 0.5;
@@ -522,13 +529,15 @@ void fragment() {
 				if (office_lookdev_stage >= 3) {
 					tint *= office_look_zone_tint(zone);
 					if (surface < 0.5 && top) {
-						contact = visible_contact(square, sample_at);
+						floor_edge = visible_floor_edge(square, sample_at);
 					}
 				}
 				lit_tint = tint * finish;
 				lit_normal = normal;
-				lit_roughness = office_look_roughness(surface, original, roughness, zone);
+				float fixture_tag = fixture ? office_mesh.y : 0.0;
+				lit_roughness = office_look_roughness(surface, fixture_tag, roughness, zone);
 				lit_metallic = office_look_metallic(surface, original, metallic);
+				lit_specular = surface == 7.0 ? 0.42 : office_look_specular(surface, fixture_tag, lit_metallic, lit_roughness);
 			} else {
 				shaded = original ? office_asset_light(tint, normal, office_camera_back, roughness, metallic) * finish
 					: tint * light * finish;
@@ -537,13 +546,14 @@ void fragment() {
 		if (original && fog_level > 0.99) {
 			fog_level *= office_fog_edge(square, sample_at);
 		}
+		fog_level *= floor_edge.y;
 		float reveal = fog_level * (0.51 + 0.49 * fog_level);
 		ALBEDO = lit_tint * reveal;
 		NORMAL = normalize((VIEW_MATRIX * vec4(lit_normal, 0.0)).xyz);
 		ROUGHNESS = lit_roughness;
 		METALLIC = lit_metallic;
-		SPECULAR = receiving_light ? 0.42 * reveal : 0.0;
-		AO = office_look_contact_ao(contact);
+		SPECULAR = lit_specular * reveal;
+		AO = office_look_contact_ao(floor_edge.x);
 		EMISSION = mix(fog_color, receiving_light ? vec3(0.0) : shaded, reveal);
 	}
 }
