@@ -40,6 +40,8 @@ For this office presentation pass, I used Codex to group existing scenery into r
 
 I used Codex to adapt the camera and office occlusion, compare the pointer against the rendered mesh, and verify paid placement, keyboard interaction, save compatibility and Windows frame timing. The office assets retain their provisional source and license notices.
 
+I used Codex for the English localization pass, UI language switching and automated checks of saved reports, Windows controls and UI scaling.
+
 ## Development tools
 
 Node.js and npm run browser development and tests. On Windows the .NET SDK compiles the browser launcher for the Windows .NET Framework. The native executable uses the matching Godot Windows export template. Git records changes. Microsoft Edge runs the automated browser regression suite.
