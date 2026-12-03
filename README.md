@@ -32,6 +32,8 @@ The orthographic camera uses a 53-degree downward angle, a 35-degree horizontal 
 
 The build keeps the existing `ESTD.exe` launch path. Read [build information](build-info.json) for the Windows build ID and SHA-256, and [third-party notices](THIRD-PARTY-NOTICES.txt) for its bundled licenses.
 
+Choose **English** or **简体中文** in the upper-right corner of the main menu. During an expedition, press **Esc** to switch languages in the pause menu. The interface updates immediately and remembers your choice the next time you open the game.
+
 | Input | Action |
 | --- | --- |
 | WASD | Move relative to the screen |
