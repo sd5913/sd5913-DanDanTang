@@ -42,6 +42,8 @@ I used Codex to adapt the camera and office occlusion, compare the pointer again
 
 I used Codex for the English localization pass, UI language switching and automated checks of saved reports, Windows controls and UI scaling.
 
+I used Codex to adapt the existing office materials, implement fog-aware lighting and shadows, and compare Windows renders and frame timing. The original office meshes and textures retain their existing attributions.
+
 ## Development tools
 
 Node.js and npm run browser development and tests. On Windows the .NET SDK compiles the browser launcher for the Windows .NET Framework. The native executable uses the matching Godot Windows export template. Git records changes. Microsoft Edge runs the automated browser regression suite.

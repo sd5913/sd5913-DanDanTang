@@ -1,13 +1,14 @@
 {
-	"build_id": "slack-off-office-siege-CF2156F9D13F",
-	"description": "A top-down survival tower defense roguelite set in an absurd corporate world. Destroy office furniture, build defensive outposts, survive escalating employee waves, and clock out with your loot.",
-	"engine": "Godot 4.7.2-stable (official)",
-	"files": [
-		"ESTD.exe",
-		"THIRD-PARTY-NOTICES.txt",
-		"build-info.json"
-	],
-	"sha256": "CF2156F9D13F19738F8161025E3FE915FDEB7BC78CDF80BE1E60236BCD67AA86",
-	"target": "Windows x86_64",
-	"title": "Slack Off: Office Siege"
+  "build_id": "slack-off-office-siege-B4BFACE8D0EE",
+  "description": "A top-down survival tower defense roguelite set in an absurd corporate world. Destroy office furniture, build defensive outposts, survive escalating employee waves, and clock out with your loot.",
+  "engine": "Godot 4.7.2-stable (official)",
+  "files": [
+    "ESTD.exe",
+    "THIRD-PARTY-NOTICES.txt",
+    "build-info.json"
+  ],
+  "sha256": "B4BFACE8D0EEEDF1CC02CFD0B602574B7F8EA5BB4EC230D6C673BE010A663FA1",
+  "target": "Windows x86_64",
+  "title": "Slack Off: Office Siege",
+  "source_revision": "e2e974548dfc1e8ddcacdc224d0c97b5b1c385bb"
 }

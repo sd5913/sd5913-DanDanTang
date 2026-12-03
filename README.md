@@ -24,6 +24,8 @@ The native Windows playtest supports the expedition loop from a fresh start thro
 
 The orthographic camera uses a 53-degree downward angle, a 35-degree horizontal rotation, and a 16.2 m horizontal field of view. Movement follows the screen, while the north-up minimap shows the camera heading. The pointer follows the visible shape of office partitions and wall sections. Bullets still obey physical cover. Individual office asset provenance remains open, so the art build is for local playtesting. Balance, longer performance runs and player feedback remain ongoing. See the [office terminology](Godot%20Project/localization/OFFICE_TERMINOLOGY.md) for the paired English and Chinese labels.
 
+Office surfaces now respond to a directional light. Visible furniture and defenses cast shadows, and contact shading helps anchor objects to the floor. Executive offices and break rooms use warmer surfaces, while archives and equipment rooms use cooler tones. The lighting follows the player's explored and currently visible areas.
+
 ## Play on Windows
 
 1. Clone the [SD5913 repository](https://github.com/sd5913/sd5913-DanDanTang).
