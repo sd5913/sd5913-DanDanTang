@@ -38,3 +38,38 @@ Read cells left to right, top to bottom:
 22. map.svg
 23. save.svg
 24. lock.svg
+
+Tower, weapon and card icon set - creation notice
+
+These 13 vector drawings were newly drawn for this task using programmatic SVG
+primitives. They are not traced from, extracted from, or supplied by the reference
+games. No third-party icons, fonts, textures, filters, or external SVG resources
+are included. The drawings are implementation-ready drafts; test their final
+display size, contrast, tint, and rendering in the target Godot build.
+
+This notice records provenance only. It does not assert CC0 status, transfer
+copyright, or grant a separate third-party licence.
+
+Icon specification: 64 x 64 viewBox; transparent background; #F4EBD2 ink;
+4.5-unit rounded strokes; no text; no linked images; no filters.
+
+towers/ read left to right:
+01. tower_basic.svg
+02. tower_shotgun.svg
+03. tower_sniper.svg
+04. tower_lookout.svg
+05. tower_gatling.svg
+06. tower_extractor.svg
+07. wall.svg
+
+weapons/ read left to right:
+08. blueprint.svg
+09. smg.svg
+10. sniper.svg
+11. shotgun.svg
+12. machine_gun.svg
+13. repair_card.svg
+
+Form names follow the game content ids: form.basic, form.shotgun, form.sniper,
+form.lookout, form.gatling, form.extractor. The extractor tower is the in-game
+"捞钱" form and the repair card covers the building-repair card.
