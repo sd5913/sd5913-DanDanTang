@@ -99,7 +99,10 @@ func _draw() -> void:
 		var icon := ExpeditionTheme.icon(stations[i].icon)
 		if icon:
 			draw_texture_rect(icon, Rect2(at - Vector2(13, 14), Vector2(26, 26)), false, tint)
-		draw_string(face,at-Vector2(95,36),OfficeText.line(stations[i].label),HORIZONTAL_ALIGNMENT_CENTER,190,point_size,tint)
+		var label := OfficeText.line(stations[i].label)
+		if stations[i].action == "shelter_research" and OfficeText.locale() == OfficeText.ENGLISH:
+			label = String(TranslationServer.translate(stations[i].label, &"relief_sign"))
+		draw_string(face, at - Vector2(95, 36), label, HORIZONTAL_ALIGNMENT_CENTER, 190, point_size, tint)
 	var character:=explorer*size
 	draw_circle(character+Vector2(2,3),10,Color("#293639"))
 	draw_rect(Rect2(character-Vector2(7,12),Vector2(14,18)),Color("#69a7a6"))

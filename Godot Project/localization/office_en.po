@@ -1137,7 +1137,7 @@ msgid "按 %s 试摆近身围墙。己方塔可以隔墙开火。"
 msgstr "Press %s to preview a barricade. Your towers can fire over it."
 
 msgid "按 %s 预览，在窄口旁点选可建位置。花费 %d 预算。"
-msgstr "Press %s to preview a barricade, then click a valid spot near a chokepoint. Costs %d Budget."
+msgstr "Press %s to preview a tower, then click a valid spot near a chokepoint. Costs %d Budget."
 
 msgid "捞钱塔"
 msgstr "Budget Shredder"
@@ -1744,6 +1744,10 @@ msgstr "Watch Switchboard selected · Choose a floor tile in range to scout"
 
 msgid "研究"
 msgstr "Equipment Research"
+
+msgctxt "relief_sign"
+msgid "研究"
+msgstr "Research"
 
 msgid "研究 · %d 金"
 msgstr "Research · %d Budget"
