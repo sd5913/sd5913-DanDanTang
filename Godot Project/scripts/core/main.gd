@@ -354,9 +354,9 @@ func enter_field(saved:Dictionary={}) -> bool:
 	world=WorldScript.new()
 	session.add_child(world)
 	if saved.is_empty():
-		world.setup(int(run.map_seed),int(run.tier))
+		world.setup(int(run.map_seed),int(run.tier),WorldScript.Layout.RECIPE_VERSION,capture)
 		run.player=coords(world.spawn_position())
-	elif not world.restore(saved.world):
+	elif not world.restore(saved.world,capture):
 		discard_scene()
 		phase="SHELTER"
 		summary=OfficeText.line("地图存档与当前生成器不兼容。请从档案页检查备份。")
@@ -377,6 +377,7 @@ func enter_field(saved:Dictionary={}) -> bool:
 		summary=OfficeText.line("无法恢复这份战场记录。档案原件仍可从档案页导出。")
 		hud.sync()
 		return false
+	if capture: capture.mark("combat ready")
 	for key in run.get("consumed_sites",{}): world.set_poi_consumed(key,true)
 	actor=Art.explorer()
 	session.add_child(actor)
@@ -416,7 +417,9 @@ func enter_field(saved:Dictionary={}) -> bool:
 	combat.structures.refresh_terrain()
 	if DisplayServer.get_name()!="headless":
 		var scene_markers: Array[MeshInstance3D] = [cursor, landing_ring, hold_boundary, build_ghost]
+		if capture: capture.mark("effect warmup begin")
 		combat.visuals.prepare_effects(scene_markers)
+		if capture: capture.mark("effect warmup end")
 		warming_frames=2
 		hud.notify(OfficeText.line("正在准备矿区…"))
 	hud.map.reset()

@@ -101,30 +101,51 @@ func _cast(target: Vector3, rise: Vector3, half_width: float, layout: Layout,
 	var across := Vector3(rise.z, 0.0, -rise.x).normalized() * half_width
 	if across.is_zero_approx():
 		return
+	var native := layout.recipe_version >= Layout.OFFICE_RECIPE_VERSION
+	var seen_until := _clock + CLEAR_AFTER
 	for side: float in [-1.0, 0.0, 1.0]:
 		var origin := target + across * side
+		var previous_cell := anchor_cell
+		var check_height := false
+		var cell_id := -1
+		var cell_origin := Vector2.ZERO
+		var elevation := 0
+		var slope := 0
+		var obstacle := 0.0
 		for step in range(1, ceili(MAX_SCAN_RISE / SCAN_STEP) + 1):
 			var point := origin + rise * (float(step) * SCAN_STEP)
 			var cell := _cell(point)
-			if cell == anchor_cell or not Layout.inside(cell):
+			if cell != previous_cell:
+				previous_cell = cell
+				check_height = false
+				if cell == anchor_cell or not Layout.inside(cell):
+					continue
+				cell_id = Layout.index(cell)
+				if fog[cell_id * 4] != 255:
+					continue
+				var kind := int(terrain[cell_id])
+				var grade := int(layout.grade[cell_id])
+				var exact_furniture := native and layout.furniture_id_at(cell_id) >= 0
+				if architecture_only and exact_furniture:
+					continue
+				var office_partition := native and kind == Layout.Terrain.SOIL and not exact_furniture
+				if kind != Layout.Terrain.ROCK and not office_partition and (kind != Layout.Terrain.SOIL or grade < 3):
+					continue
+				cell_origin = Vector2(cell)
+				elevation = layout.level[cell_id]
+				slope = layout.slopes[cell_id]
+				obstacle = layout.obstacle_rise(cell_id, kind)
+				check_height = true
+			if not check_height:
 				continue
-			var id := Layout.index(cell)
-			if fog[id * 4] != 255:
-				continue
-			var kind := int(terrain[id])
-			var grade := int(layout.grade[id])
-			var native := layout.recipe_version >= Layout.OFFICE_RECIPE_VERSION
-			var exact_furniture := native and layout.furniture_id_at(id) >= 0
-			if architecture_only and exact_furniture:
-				continue
-			var office_partition := native and kind == Layout.Terrain.SOIL and not exact_furniture
-			if kind != Layout.Terrain.ROCK and not office_partition and (kind != Layout.Terrain.SOIL or grade < 3):
-				continue
-			var offset := Vector2(point.x, point.z) - Vector2(cell)
-			var support := Layout.support_height(layout.level[id], layout.slopes[id], offset.x, offset.y)
+			var offset := Vector2(point.x, point.z) - cell_origin
+			var support := Layout.support_height(elevation, slope, offset.x, offset.y)
 			var height := point.y - support
-			if height > 0.36 and height <= layout.obstacle_rise(id, kind):
-				_seen_until[id] = _clock + CLEAR_AFTER
+			if height > 0.36 and height <= obstacle:
+				_seen_until[cell_id] = seen_until
+				# Later samples in this cell can only write the same expiry.
+				check_height = false
+
 
 
 func _currently_known(point: Vector3, fog: PackedByteArray) -> bool:

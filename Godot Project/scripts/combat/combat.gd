@@ -33,6 +33,8 @@ var jobs: Array[Dictionary] = []
 var fallback_weapons: Dictionary = {}
 var options: Dictionary = {}
 var profile_timing: bool = false
+var profile_workload_detail := false
+var profile_tower_fires: Dictionary[String, int] = {}
 var largest_player_hit_radius := PLAYER_HIT_PADDING
 var metrics: Dictionary = {"demon_vs_enemy_hits": 0, "enemy_vs_demon_hits": 0, "demon_hit_player_or_building": 0}
 

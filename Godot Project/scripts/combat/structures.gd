@@ -726,6 +726,10 @@ func step_tower(tower: Dictionary, run: Dictionary, heals: Dictionary) -> void:
 	tower["reason"] = OfficeText.line("射击")
 	tower["ready_at"] = game.tick + int(stats["cooldown"])
 	game.record_metric("tower_shots")
+	if game.profile_timing and game.profile_workload_detail:
+		var tower_id: String = tower["id"]
+		if not game.profile_tower_fires.has(tower_id):
+			game.profile_tower_fires[tower_id] = int(game.tick)
 	game.record_run_event(run, "turret_forms_used", tower["form"])
 	strike(tower, primary, float(stats["damage"]), float(stats["range"]), run)
 

@@ -6,6 +6,8 @@ const Fixtures := preload("res://scripts/world/office_floor_fixtures.gd")
 const DepthFixtures := preload("res://scripts/world/office_depth_fixtures.gd")
 const PointerMesh := preload("res://scripts/world/office_pointer_mesh.gd")
 const FloorPlan := preload("res://scripts/world/office_floor_plan.gd")
+const RoomDressing := preload("res://scripts/world/office_room_dressing.gd")
+const DRESSING_VEIL_THRESHOLD := RoomDressing.VEIL_HIDE_ALPHA
 const WINDOW_MARGIN := Vector2i(11, 11)
 const BATCH_CAPACITY := (WINDOW_MARGIN.x * 2 + 1) * (WINDOW_MARGIN.y * 2 + 1)
 const FURNITURE_RECIPE := 5
@@ -54,6 +56,7 @@ var _pointer_geometry: Dictionary[int, PointerPlacement] = {}
 var _layout: Layout
 var _material: ShaderMaterial
 var _floor_plan: FloorPlan
+var _dressing: RoomDressing
 var _batches: Array[MultiMesh] = []
 var _fixture_instances: Array[MultiMeshInstance3D] = []
 var _furniture_by_cell := PackedInt32Array()
@@ -69,6 +72,11 @@ func setup(layout: Layout, material: ShaderMaterial) -> void:
 	_material = material
 	_floor_plan = FloorPlan.new(layout)
 	_material.set_shader_parameter("office_zone_map", _floor_plan.make_texture())
+	if layout.recipe_version >= Layout.OFFICE_ROOM_RECIPE_VERSION:
+		_dressing = RoomDressing.new()
+		_dressing.name = "OriginalOfficeRoomProps"
+		add_child(_dressing)
+		_dressing.setup(layout, layout.office_room_plan().placements)
 	if _fixture_meshes.is_empty():
 		_fixture_meshes = Fixtures.build()
 	var meshes := _fixture_meshes.duplicate()
@@ -140,6 +148,8 @@ func sync_window(camera: Camera3D, player_position: Vector3, remembered: PackedB
 		return
 	_stale = false
 	_window = window
+	if _dressing != null:
+		_dressing.sync(window, remembered, fog)
 	_material.set_shader_parameter("office_fixture_window", Vector4(
 		_window.position.x, _window.position.y, _window.end.x, _window.end.y
 	))
@@ -245,6 +255,15 @@ func entrance_facing_at(cell: Vector2i) -> Vector2i:
 
 func room_summary() -> Array[Dictionary]:
 	return _floor_plan.room_summary()
+
+
+func sync_dressing_veil(id: int, remembered: PackedByteArray, fog: PackedByteArray) -> void:
+	if _dressing != null:
+		_dressing.sync_veil(id, remembered, fog)
+
+
+func dressing_at(cell: Vector2i) -> Dictionary:
+	return _dressing.dressing_at(cell) if _dressing != null else {}
 
 
 func _placement_yaw(cell: Vector2i, placement: Vector2i, remembered: PackedByteArray, fog: PackedByteArray) -> float:

@@ -231,6 +231,9 @@ func soil_changed(cell: Vector2i, kind: int, hp: float) -> void:
 		if visible:
 			_write_office_veil(id, 0)
 			_memory_kind[id] = kind
+			if _office_view != null:
+				_office_view.invalidate()
+				_office_view.sync_dressing_veil(id, _memory_kind, _view_pixels)
 			_set_view_cell(id, 255)
 			_fog_dirty = true
 		var differs := _memory_kind[id] != kind
@@ -257,6 +260,9 @@ func _remember_cell(id: int) -> void:
 		var cell := Vector2i(id % Layout.WIDTH, id / Layout.WIDTH)
 		_write_office_veil(id, 0)
 		_memory_kind[id] = _kind[id]
+		if _office_view != null:
+			_office_view.invalidate()
+			_office_view.sync_dressing_veil(id, _memory_kind, _view_pixels)
 		_adjust_difference(cell, -1)
 		_mark_neighborhood(cell, REBUILD_MEMORY)
 	_remember_damage(id)
@@ -323,13 +329,19 @@ func update_visible_cells(previous:PackedInt32Array,current:PackedInt32Array,exp
 
 func _set_view_cell(id: int, visibility: int) -> void:
 	var pixel := id * 4
+	var previous := int(_view_pixels[pixel])
+	var knowledge_changed := (previous != 0) != (visibility != 0)
 	if visibility != 255:
 		_write_office_veil(id, 0)
 	_view_pixels[pixel] = visibility
 	# Red is fog, green encodes the support plane, and blue admits currently visible ground.
 	_view_pixels[pixel + 2] = 255 if visibility == 255 and _kind[id] == Layout.Terrain.GROUND else 0
+	# Office batches use known/unknown and remembered terrain kind. Fog intensity uses its own texture.
 	if _office_view != null:
-		_office_view.invalidate()
+		if knowledge_changed:
+			_office_view.invalidate()
+		if (previous == 255) != (visibility == 255):
+			_office_view.sync_dressing_veil(id, _memory_kind, _view_pixels)
 
 
 func update_foreground_view(camera: Camera3D, player_position: Vector3, delta: float) -> void:
@@ -366,6 +378,16 @@ func update_office_occlusion(camera: Camera3D, actor_position: Vector3, enemies:
 		_write_office_veil(id, changed[id])
 
 
+func profile_visible_veil_cells() -> int:
+	var count := 0
+	if _occlusion != null:
+		for id: int in _occlusion.strength:
+			var pixel := id * 4
+			if _view_pixels[pixel] == 255 and _view_pixels[pixel + 3] > 0:
+				count += 1
+	return count
+
+
 func has_pointer_fixture(cell: Vector2i) -> bool:
 	return _office_view != null and _office_view.has_pointer_fixture(cell)
 
@@ -400,6 +422,8 @@ func _write_office_veil(id: int, alpha: int) -> void:
 	if (previous >= POINTER_VEIL_THRESHOLD) != (alpha >= POINTER_VEIL_THRESHOLD) and _pointer_occluder(id):
 		pointer_veil_revision += 1
 	_view_pixels[pixel] = alpha
+	if _office_view != null and (previous >= OfficeTerrainView.DRESSING_VEIL_THRESHOLD) != (alpha >= OfficeTerrainView.DRESSING_VEIL_THRESHOLD):
+		_office_view.sync_dressing_veil(id, _memory_kind, _view_pixels)
 	_fog_dirty = true
 
 

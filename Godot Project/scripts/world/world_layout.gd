@@ -8,8 +8,10 @@ const GENERATOR_VERSION := 1
 const DENSE_RECIPE_VERSION := 3
 const FRONTIER_RECIPE_VERSION := 4
 const OFFICE_RECIPE_VERSION := 5
-const RECIPE_VERSION := OFFICE_RECIPE_VERSION
+const OFFICE_ROOM_RECIPE_VERSION := 6
+const RECIPE_VERSION := OFFICE_ROOM_RECIPE_VERSION
 const Furniture := preload("res://scripts/world/office_furniture_rules.gd")
+const OfficeArrangement := preload("res://scripts/world/office_room_arrangement.gd")
 const RANDOM_ID := "lcg32-numerical-recipes"
 const RANDOM_VERSION := 1
 const SOIL_HP := [0.0, 5.0, 30.0, 80.0, 120.0]
@@ -98,6 +100,7 @@ var _ramp_access := PackedByteArray()
 var _furniture_ids := PackedInt32Array()
 var _furniture_profiles := PackedByteArray()
 var _furniture: Dictionary = {}
+var _office_room_plan: Dictionary = {}
 
 
 func _init(seed_value: int, expedition_tier: int, recipe:int=RECIPE_VERSION) -> void:
@@ -190,6 +193,10 @@ func furniture_descriptor(id: int) -> Dictionary:
 	return _furniture.get(id, {})
 
 
+func office_room_plan() -> Dictionary:
+	return _office_room_plan
+
+
 func soil_maximum(id: int) -> float:
 	var profile := furniture_profile_at(id)
 	if profile >= Furniture.Profile.CHAIR_1 and profile <= Furniture.Profile.CHAIR_3:
@@ -220,6 +227,9 @@ func _stamp_office_furniture() -> void:
 			var cell := Vector2i(col, row)
 			if reserved[index(cell)] > 0 or camp_clearance.has_point(cell) or _near_landing(cell, 2):
 				protected[index(cell)] = 1
+	if recipe_version >= OFFICE_ROOM_RECIPE_VERSION:
+		_stamp_office_rooms(protected)
+		return
 
 	# Keep the room opening in front of the furniture. Place the long edge
 	# alongside ground where the original floor plan leaves room for a pair.
@@ -260,6 +270,23 @@ func _stamp_office_furniture() -> void:
 			elif kind[id] == Terrain.ROCK:
 				_add_furniture(cell, cell, Furniture.Profile.CABINET_1 + (cabinets & 1), _office_yaw(side))
 				cabinets += 1
+
+
+func _stamp_office_rooms(protected: PackedByteArray) -> void:
+	for site in sites:
+		var entrance: Vector2i = site.get("entrance", INVALID)
+		if inside(entrance):
+			protected[index(entrance)] = 1
+		for cell: Vector2i in site.get("breach_cells", []):
+			if inside(cell):
+				protected[index(cell)] = 1
+	for route in [camp_gate, camp_approach]:
+		for cell: Vector2i in route:
+			protected[index(cell)] = 1
+	# The plan reads Layout's terrain. Load it after the layout type is ready.
+	var floor_plan: Script = load("res://scripts/world/office_floor_plan.gd")
+	_office_room_plan = floor_plan.new(self, {}, protected).prepared()
+	OfficeArrangement.populate(self, _office_room_plan.placements, _office_room_plan.zones, protected)
 
 
 func _office_pattern(id: int) -> int:

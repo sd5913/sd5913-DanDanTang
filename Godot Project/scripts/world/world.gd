@@ -79,8 +79,10 @@ var _scout_candidate_revision := -1
 var _view_tick := 0
 
 
-func setup(seed_value: int, tier: int, recipe: int = Layout.RECIPE_VERSION) -> void:
-	_install(Layout.new(seed_value, tier, recipe), {})
+func setup(seed_value: int, tier: int, recipe: int = Layout.RECIPE_VERSION, load_capture: Node = null) -> void:
+	var layout := Layout.new(seed_value, tier, recipe)
+	if load_capture: load_capture.mark("layout ready")
+	_install(layout, {})
 	var validation := layout_validation()
 	if not validation.valid:
 		var fallback := Layout.new(12, tier, recipe)
@@ -92,7 +94,9 @@ func setup(seed_value: int, tier: int, recipe: int = Layout.RECIPE_VERSION) -> v
 			push_error("Both requested world and deterministic fallback failed layout validation. %s / %s" %
 				[validation, layout_validation()])
 	tick_visibility(spawn_position(), DEFAULT_VISION, 0)
+	if load_capture: load_capture.mark("world rules ready")
 	_build_presentation()
+	if load_capture: load_capture.mark("world presentation ready")
 
 
 func _install(layout: Layout, soil_changes: Dictionary) -> void:
@@ -1765,7 +1769,7 @@ static func _valid_office_fog(records: Array, layout: Layout) -> bool:
 	return true
 
 
-func restore(data: Dictionary) -> bool:
+func restore(data: Dictionary, load_capture: Node = null) -> bool:
 	if not validate_snapshot(data): return false
 	if int(data.get("version", 0)) != SAVE_VERSION or data.get("generator") != Layout.GENERATOR_ID \
 			or int(data.get("generator_version", 0)) != Layout.GENERATOR_VERSION \
@@ -1777,6 +1781,7 @@ func restore(data: Dictionary) -> bool:
 	var requested := int(data.get("requested_seed", 0))
 	var fallback := bool(data.get("fallback", false))
 	var layout := Layout.new(12 if fallback else requested, tier,int(data.recipe_version))
+	if load_capture: load_capture.mark("layout ready")
 	layout.seed_requested = requested
 	layout.used_fallback = fallback
 	layout.fallback_reason = String(data.get("fallback_reason", ""))
@@ -1811,7 +1816,9 @@ func restore(data: Dictionary) -> bool:
 	for id in data.get("consumed", []):
 		if id is String:
 			_consumed[id] = true
+	if load_capture: load_capture.mark("world rules ready")
 	_build_presentation()
+	if load_capture: load_capture.mark("world presentation ready")
 	return true
 
 

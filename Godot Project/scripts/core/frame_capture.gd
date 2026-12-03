@@ -2,6 +2,7 @@ extends Node
 
 var host:Node
 var target: String
+var workload_detail := "--frame-capture-workload-detail" in OS.get_cmdline_user_args()
 var stamps:=PackedInt64Array()
 var frames:=PackedInt32Array()
 var segments:=PackedByteArray()
@@ -77,6 +78,7 @@ func begin_rule_step() -> int:
 	var combat_id: int = host.combat.get_instance_id()
 	if rule_combat_id != combat_id:
 		rule_combat_id = combat_id
+		if workload_detail: host.combat.profile_workload_detail = true
 		for phase in RULE_PHASE_COUNT:
 			rule_phase_totals[phase] = int(host.combat.metrics.get(COMBAT_PHASES[phase], 0))
 	return Time.get_ticks_usec()
@@ -140,6 +142,35 @@ func engine_intervals(previous:int,now:int) -> Dictionary:
 	return {"ordered":true,"physics_steps":frame_steps,"previous_sampler_us":last_capture_end-previous,
 		"before_tree_us":tree_begin-last_capture_end,"physics_tree_us":idle_at-tree_begin,
 		"idle_tree_us":draw_at-idle_at,"draw_us":now-draw_at}
+
+func record_workload_sample(tick: int, stamp: int) -> void:
+	var by_kind: Dictionary[String, int] = {}
+	for structure: Dictionary in host.combat.structures.by_id.values():
+		var kind: String = structure["kind"]
+		by_kind[kind] = int(by_kind.get(kind, 0)) + 1
+	var terrain: Node = host.world.get_node_or_null("Terrain")
+	var visible_veil: int = terrain.profile_visible_veil_cells() if terrain != null else 0
+	var camera := host.get_viewport().get_camera_3d()
+	var view := host.get_viewport().get_visible_rect()
+	var onscreen_scouted := 0
+	if camera != null:
+		for point: Vector3 in host.combat.visuals.occlusion_targets:
+			var center := point + Vector3.UP * 0.45
+			if not camera.is_position_behind(center) and view.has_point(camera.unproject_position(center)):
+				onscreen_scouted += 1
+	var attacks_by_target: Dictionary[String, int] = {}
+	for unit: Dictionary in host.combat.forces.units.values():
+		var swing: Dictionary = unit["swing"]
+		if float(unit["hp"]) > 0.0 and not swing.is_empty():
+			var kind: String = swing["kind"]
+			attacks_by_target[kind] = int(attacks_by_target.get(kind, 0)) + 1
+	annotations.append({"operation": "frame workload sample", "time_us": stamp, "tick": tick,
+		"map": host.run.get("map_instance_id", ""), "structures_by_kind": by_kind,
+		"visible_veil_cells": visible_veil, "terrain_present": terrain != null,
+		"onscreen_scouted_actor_centers": onscreen_scouted, "active_windups_by_target": attacks_by_target,
+		"tower_first_fire_tick_by_id": host.combat.profile_tower_fires.duplicate()})
+	host.combat.profile_tower_fires.clear()
+
 
 func grow_buffers(capacity:int) -> void:
 	stamps.resize(capacity)
@@ -214,6 +245,7 @@ func record_drawn_frame() -> void:
 		var submitted_bodies := 0
 		for appearance in host.combat.visuals.appearance_list:
 			submitted_bodies += int(appearance.count)
+		if workload_detail: record_workload_sample(last_sample_tick, stamps[count])
 		annotations.append({"time_us":stamps[count],"tick":last_sample_tick,"map":host.run.get("map_instance_id",""),
 			"wall_seconds":Time.get_unix_time_from_system(),"clock_us":Time.get_ticks_usec(),
 			"metrics":host.combat.metrics_snapshot(),"status":host.run.get("combat_status",{}).duplicate(true),
@@ -237,9 +269,17 @@ func _exit_tree() -> void:
 		RenderingServer.frame_post_draw.disconnect(record_drawn_frame)
 	flush()
 
-func mark(label:String) -> void:
-	annotations.append({"time_us":Time.get_ticks_usec(),"phase":host.phase,
-		"map":host.run.get("map_instance_id",""),"tick":host.run.get("tick",0),"operation":label})
+func mark(label: String) -> void:
+	var entry := {"time_us": Time.get_ticks_usec(), "phase": host.phase,
+		"map": host.run.get("map_instance_id", ""), "tick": host.run.get("tick", 0), "operation": label}
+	if label == "playable map":
+		var viewport := host.get_viewport()
+		var pixels := Vector2i(viewport.get_texture().get_size())
+		var logical := viewport.get_visible_rect().size
+		entry["viewport_texture_px"] = [pixels.x, pixels.y]
+		entry["viewport_logical_size"] = [logical.x, logical.y]
+		entry["physics_ticks_per_second"] = Engine.physics_ticks_per_second
+	annotations.append(entry)
 
 func flush() -> void:
 	if target.is_empty() or count<2: return
