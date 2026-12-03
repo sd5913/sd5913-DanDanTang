@@ -21,10 +21,10 @@ func setup(hud) -> void:
 	grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	grid.add_theme_constant_override("h_separation", 23)
 	add_child(grid)
-	for heading: String in [OfficeText.line("来源"), OfficeText.line("伤害"), OfficeText.line("射程 / 格"), OfficeText.line("间隔 / 秒")]:
-		hud.label(grid, heading, 17, hud.DIM)
-	for row: String in [OfficeText.line("基础"), OfficeText.line("研究"), OfficeText.line("塔型")]:
-		hud.label(grid, row, 18)
+	for heading: String in ["来源", "伤害", "射程 / 格", "间隔 / 秒"]:
+		hud.locale_label(grid, heading, 17, hud.DIM)
+	for row: String in ["基础", "研究", "塔型"]:
+		hud.locale_label(grid, row, 18)
 		for col: int in 3:
 			var value: Label = hud.label(grid, "", 18)
 			value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT

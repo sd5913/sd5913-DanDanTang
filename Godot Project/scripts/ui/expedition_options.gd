@@ -18,7 +18,7 @@ var _volume_timer: Timer
 func setup(hud: CanvasLayer, host: Node) -> void:
 	_host = host
 	var layout: BoxContainer = hud.group(self, false, 12)
-	var scale_title: Label = hud.label(layout, OfficeText.line("界面缩放"), 22)
+	var scale_title: Label = hud.locale_label(layout, "界面缩放", 22)
 	scale_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var choices := ButtonGroup.new()
 	for scale: float in SCALES:
@@ -32,12 +32,13 @@ func setup(hud: CanvasLayer, host: Node) -> void:
 	_volume_timer.wait_time = .22
 	add_child(_volume_timer)
 	_volume_timer.timeout.connect(flush_changes)
-	for audio: Array in [[OfficeText.line("总音量"), "master_volume"], [OfficeText.line("音效音量"), "sfx_volume"]]:
+	for audio: Array in [["总音量", "master_volume"], ["音效音量", "sfx_volume"]]:
 		_add_volume(hud, audio[0], audio[1])
-	for option: Array in [["low_flash", OfficeText.line("减少闪烁")], ["low_shake", OfficeText.line("减少屏幕震动")],
-			["sparse_text", OfficeText.line("降低浮字密度")], ["skip_guide", OfficeText.line("跳过新手引导")]]:
+	for option: Array in [["low_flash", "减少闪烁"], ["low_shake", "减少屏幕震动"],
+			["sparse_text", "降低浮字密度"], ["skip_guide", "跳过新手引导"]]:
 		var check := CheckButton.new()
-		check.text = option[1]
+		var source := String(option[1])
+		hud.bind_locale_text(check, &"text", func() -> String: return OfficeText.line(source))
 		check.custom_minimum_size.y = 47.0
 		add_child(check)
 		_toggles[option[0]] = check
@@ -73,7 +74,7 @@ func flush_changes() -> void:
 func _add_volume(hud: CanvasLayer, title: String, key: String) -> void:
 	var group: VBoxContainer = hud.group(self, true, 4)
 	var heading: BoxContainer = hud.group(group, false, 10)
-	var name: Label = hud.label(heading, title, 22)
+	var name: Label = hud.locale_label(heading, title, 22)
 	name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_volume_labels[key] = hud.label(heading, "100%", 20, ExpeditionTheme.MUTED)
 	var slider := HSlider.new()
@@ -82,7 +83,7 @@ func _add_volume(hud: CanvasLayer, title: String, key: String) -> void:
 	slider.step = 5.0
 	slider.value = 100.0
 	slider.custom_minimum_size.y = 38.0
-	slider.tooltip_text = title
+	hud.bind_locale_text(slider, &"tooltip_text", func() -> String: return OfficeText.line(title))
 	group.add_child(slider)
 	_volume_sliders[key] = slider
 	slider.drag_started.connect(_volume_started.bind(key))

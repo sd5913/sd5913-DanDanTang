@@ -98,6 +98,8 @@ var guide_threat_until := -1
 var lookout_source:=Vector2i(-1,-1)
 var alert_until := -1
 var alert_priority := 0
+var _active_alert := {}
+var _language_path := "user://language.cfg"
 var tones:Dictionary={}
 var qa_profile := false
 var warming_frames := 0
@@ -142,11 +144,14 @@ func _ready() -> void:
 			var tag:String=arg.trim_prefix("--test-profile=")
 			if tag.is_valid_identifier() and tag.length()<=72:
 				storage=StoreScript.new("user://qa/"+tag)
+				_language_path = "user://qa/%s/language.cfg" % tag
 				qa_profile=true
 			else:
 				push_error("Invalid test profile name")
 				get_tree().quit(2)
 				return
+	TranslationServer.set_locale(OfficeText.load_preference(_language_path, OS.get_locale()))
+	OfficeText.prepare_display()
 	var lock:Dictionary=storage.open_profile()
 	writable=lock.get("ok",false) and lock.get("writable",true)
 	if not writable:
@@ -225,12 +230,40 @@ func help_topics() -> Array[Dictionary]:
 func shelter_text() -> String:
 	if not pending.is_empty() or str(resume_data.get("phase","")).ends_with("_COMMIT_PENDING"):
 		return OfficeText.line("结算等待写入。选择继续存档重试，或在档案中导出恢复副本。")
-	if not summary.is_empty(): return summary
+	if not summary.is_empty(): return OfficeText.history(summary)
 	if not resume_data.is_empty() and resume_data.get("phase","") not in ["SHELTER","RESULT"]:
 		return OfficeText.line("发现前线存档。继续后将从上次保存的位置行动。")
 	if run.get("expedition_id","")!="" and phase!="RESULT":
 		return OfficeText.line("已返回安全屋。整理补给后可继续第 %d 阶。") % int(run.get("tier",1))
 	return OfficeText.line("开路收集，搭建防线，把发现带回安全屋。\n毁营后可在北站继续深入，也可用电台呼叫直升机及时撤离。")
+
+
+func set_player_locale(requested: String) -> void:
+	var selected := OfficeText.supported_locale(requested)
+	if selected.is_empty():
+		return
+	var changed := OfficeText.locale() != selected
+	TranslationServer.set_locale(selected)
+	if changed and is_instance_valid(hud) and hud.is_node_ready():
+		hud.refresh_locale()
+		relocalize_active_alert()
+		if is_instance_valid(world):
+			var terrain: Node = world.get_node_or_null("Terrain")
+			if terrain != null:
+				terrain.refresh_locale()
+	if OfficeText.save_preference(_language_path, selected) != OK and is_instance_valid(hud) and hud.is_node_ready():
+		hud.notify(OfficeText.line("语言设置未能保存。"))
+
+
+func relocalize_active_alert() -> void:
+	if _active_alert.is_empty():
+		hud.alert_line.text = ""
+		return
+	var bearing := OfficeText.display(str(_active_alert.direction))
+	var count := int(_active_alert.count)
+	hud.alert_line.text = OfficeText.display(str(_active_alert.text)) \
+		+ ("" if bearing.is_empty() else "  ·  " + bearing) + (" ×%d" % count if count > 1 else "")
+
 
 func fresh_run(seed_value:int) -> void:
 	run={"expedition_id":uid("expedition"),"seed":seed_value,"tier":1,"map_serial":0,
@@ -307,6 +340,7 @@ func enter_field(saved:Dictionary={}) -> bool:
 		run.erase("last_damage_source")
 	alert_until=-1
 	alert_priority=0
+	_active_alert.clear()
 	hud.alert_line.text=""
 	hud.panels.hide()
 	phase="FIELD"
@@ -669,7 +703,8 @@ func prepare_transition_outcome(target:String) -> Dictionary:
 			next_phase="RESULT"
 			var causes:Dictionary={"soldier":OfficeText.line("步兵"),"heavy":OfficeText.line("重装兵"),"ranged":OfficeText.line("远程兵"),"medic":OfficeText.line("支援兵"),"boss":OfficeText.line("攻城巨兽"),"demon":OfficeText.line("天魔"),"pioneer":OfficeText.line("破土先锋")}
 			var cause:String=causes.get(run.get("last_damage_source",""),OfficeText.line("敌方单位"))
-			new_run.summary=OfficeText.line("远征结束 · 第 %d 阶 · 种子 %d\n%s。随身物资遗失 %d 件，仓库保留 %d 件。") % [run.tier,run.seed,new_run.get("end_reason",OfficeText.line("遭")+cause+OfficeText.line("击倒")),field_items.size(),new_profile.warehouse.size()]
+			var end_reason := String(new_run.get("end_reason", OfficeText.line("被 %s 击倒") % cause))
+			new_run.summary=OfficeText.line("远征结束 · 第 %d 阶 · 种子 %d\n%s。随身物资遗失 %d 件，仓库保留 %d 件。") % [run.tier,run.seed,end_reason,field_items.size(),new_profile.warehouse.size()]
 	if not outcome.get("ok",true):
 		return outcome
 	if next_phase in ["SHELTER","RESULT"]:
@@ -1006,12 +1041,13 @@ func physics_step() -> void:
 	if run.tick>=alert_until and alert_priority>0:
 		hud.alert_line.text=""
 		alert_priority=0
+		_active_alert.clear()
 	var alert:Dictionary=combat.pop_alert(alert_priority+1 if alert_priority>0 else 0)
 	if not alert.is_empty():
 		alert_priority=int(alert.priority)
 		alert_until=run.tick+200
-		var bearing := "" if str(alert.direction).is_empty() else "  ·  " + str(alert.direction)
-		hud.alert_line.text=str(alert.text)+bearing+(" ×%d"%int(alert.count) if int(alert.count)>1 else "")
+		_active_alert = alert
+		relocalize_active_alert()
 		if alert.kind in ["wall_under_attack", "tower_under_attack", "raid_departed", "raid_alerted", "ranged_windup"]:
 			guide_threat_until = run.tick + 800
 	if float(run.hp)<previous_hp:
@@ -1033,7 +1069,7 @@ func physics_step() -> void:
 	var effects:Array[String]=events.step(run.tick,dist,wounded,run.hp>0,held)
 	if previous_board>0 and int(events.s.board)==0 and events.s.flight=="BOARDING_WINDOW" and run.hp>0:
 		var reason:=OfficeText.line("受伤") if wounded else (OfficeText.line("离开核心") if dist>EventScript.BOARD_RADIUS else OfficeText.line("松开按键"))
-		hud.notify(OfficeText.line("登机中断 · %s，重新长按 %s") % [reason,action_caption(&"interact")])
+		hud.notify(OfficeText.format("登机中断 · %s，重新长按 %s", [reason, action_caption(&"interact")]))
 	for effect in effects:
 		if capture: capture.mark("event "+effect)
 		match effect:
@@ -1632,12 +1668,12 @@ func context_text(selected_structure:Dictionary) -> String:
 		if selected_structure.get("kind")=="module":
 			var shape:=str(selected_structure.get("shape",""))
 			if shape.is_empty():
-				return OfficeText.line("%s · 尚未生效 · %s") % [name_,selected_structure.get("reason",OfficeText.line("等待与炮塔连接"))]
+				return OfficeText.line("%s · 尚未生效 · %s") % [name_, OfficeText.display(String(selected_structure.get("reason",OfficeText.line("等待与炮塔连接"))))]
 			var shape_name:=str({"square":OfficeText.line("方阵"),"line":OfficeText.line("直线"),"connected":OfficeText.line("连通")}.get(shape,shape))
 			return OfficeText.line("%s · %s已生效") % [name_,shape_name]
 		if selected_structure.has("stats"):
-			return OfficeText.line("%s   生命 %s/%s   冷却剩余 %.2f 秒   %s") % [name_,str(selected_structure.hp),str(selected_structure.max_hp),float(selected_structure.cooldown_remaining)*.01,selected_structure.get("reason","")]
-		return OfficeText.line("%s   生命 %s/%s   有效高地层 %s   %s") % [name_,str(selected_structure.get("hp",0)),str(selected_structure.get("max_hp",0)),str(selected_structure.get("active_high_hp",0)),selected_structure.get("reason","")]
+			return OfficeText.line("%s   生命 %s/%s   冷却剩余 %.2f 秒   %s") % [name_,str(selected_structure.hp),str(selected_structure.max_hp),float(selected_structure.cooldown_remaining)*.01,OfficeText.display(String(selected_structure.get("reason","")))]
+		return OfficeText.line("%s   生命 %s/%s   有效高地层 %s   %s") % [name_,str(selected_structure.get("hp",0)),str(selected_structure.get("max_hp",0)),str(selected_structure.get("active_high_hp",0)),OfficeText.display(String(selected_structure.get("reason","")))]
 	for item in run.items.values():
 		if item.location in ["ground","container_ground"]:
 			var item_point := point(item.position)

@@ -26,6 +26,8 @@ const WAVE_ROLES := {
 	"soldier": "步兵", "medium": "中型", "heavy": "重型", "ranged": "枪手", "sapper": "工兵",
 }
 
+const LOCALE_BINDINGS := &"office_locale_bindings"
+
 var host: Node
 var root: Control
 var home: Control
@@ -59,6 +61,11 @@ var _preferences: ExpeditionOptions
 var _help_box: PanelContainer
 var _help_current: Label
 var _topic_labels: Array[Label] = []
+var _topic_titles: Array[Label] = []
+var _home_relief: Relief
+var _home_language_box: PanelContainer
+var _language_pickers: Array[OptionButton] = []
+var _notice_message: Dictionary = {}
 var _license_box: PanelContainer
 var _license_text: Label
 var _modal_backdrop: ColorRect
@@ -141,6 +148,64 @@ func button(parent: Control, words: String, action: Callable, strong := false, i
 	return result
 
 
+func bind_locale_text(control: Node, property: StringName, content: Callable) -> void:
+	var properties: Dictionary = control.get_meta(LOCALE_BINDINGS, {})
+	properties[property] = content
+	control.set_meta(LOCALE_BINDINGS, properties)
+	control.set(property, content.call())
+
+
+func locale_label(parent: Control, source: String, font_size: int, tint := INK) -> Label:
+	var control := label(parent, "", font_size, tint)
+	bind_locale_text(control, &"text", func() -> String: return OfficeText.line(source))
+	return control
+
+
+func _locale_button(parent: Control, source: String, action: Callable, strong := false, icon_id := "") -> Button:
+	var control := button(parent, "", action, strong, icon_id)
+	bind_locale_text(control, &"text", func() -> String: return OfficeText.line(source))
+	return control
+
+
+func _refresh_locale_bindings(node: Node) -> void:
+	var properties: Dictionary = node.get_meta(LOCALE_BINDINGS, {})
+	for property: StringName in properties:
+		var content: Callable = properties[property]
+		node.set(property, content.call())
+	for child in node.get_children():
+		_refresh_locale_bindings(child)
+
+
+func _add_language_picker(parent: Control, picker_name: StringName) -> void:
+	var row := group(parent, false, 10)
+	var heading := locale_label(row, "语言", 20, DIM)
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var picker := OptionButton.new()
+	picker.name = picker_name
+	picker.allow_reselect = true
+	picker.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	picker.custom_minimum_size = Vector2(138, 42)
+	ExpeditionTheme.size_text(picker, 20, ui_scale)
+	picker.add_item("简体中文")
+	picker.set_item_metadata(0, "zh_CN")
+	picker.add_item("English")
+	picker.set_item_metadata(1, "en")
+	row.add_child(picker)
+	_language_pickers.append(picker)
+	_sync_language_picker(picker)
+	picker.item_selected.connect(func(index: int) -> void:
+		host.set_player_locale(String(picker.get_item_metadata(index))))
+
+
+func _sync_language_picker(picker: OptionButton) -> void:
+	picker.select(1 if OfficeText.locale() == "en" else 0)
+
+
+func _layout_home_language() -> void:
+	var margin := ExpeditionTheme.SCREEN_MARGIN * ui_scale
+	_place(_home_language_box, Vector4(-margin - 228.0 * ui_scale, margin, -margin, margin + 58.0 * ui_scale))
+
+
 func group(parent: Control, vertical: bool, spacing: int) -> BoxContainer:
 	var box: BoxContainer = VBoxContainer.new() if vertical else HBoxContainer.new()
 	box.add_theme_constant_override("separation", spacing)
@@ -207,11 +272,11 @@ func _setup_home() -> void:
 	back.color = ExpeditionTheme.BACKGROUND
 	home.add_child(back)
 	back.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var art := Relief.new()
-	home.add_child(art)
-	art.setup(host)
-	art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	art.anchor_left = 0.49
+	_home_relief = Relief.new()
+	home.add_child(_home_relief)
+	_home_relief.setup(host)
+	_home_relief.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_home_relief.anchor_left = 0.49
 	var banner := area(home, &"IntranetSurface", Vector4(.065, .12, .50, .88), Vector4.ZERO)
 	home_box = _scroll_contents(banner, 14)
 	var notice := PanelContainer.new()
@@ -224,29 +289,32 @@ func _setup_home() -> void:
 	home_status = label(notice_body, "", 24, ExpeditionTheme.NOTICE_DETAIL)
 	home_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var seed_row := group(home_box, false, 14)
-	label(seed_row, OfficeText.line("地形种子"), 20, DIM)
+	locale_label(seed_row, "地形种子", 20, DIM)
 	seed_edit = LineEdit.new()
-	seed_edit.placeholder_text = OfficeText.line("随机")
+	bind_locale_text(seed_edit, &"placeholder_text", func() -> String: return OfficeText.line("随机"))
 	seed_edit.custom_minimum_size = Vector2(190, 44)
 	seed_row.add_child(seed_edit)
-	_deploy_button = button(home_box, OfficeText.line("出击   →"), func(): host.perform("deploy", {"seed": seed_edit.text}), true)
-	_resume_button = button(home_box, OfficeText.line("继续存档"), func(): host.perform("resume", {}), true, "save")
+	_deploy_button = _locale_button(home_box, "出击   →", func(): host.perform("deploy", {"seed": seed_edit.text}), true)
+	_resume_button = _locale_button(home_box, "继续存档", func(): host.perform("resume", {}), true, "save")
 	var divider := HSeparator.new()
 	divider.theme_type_variation = &"IntranetRule"
 	divider.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	home_box.add_child(divider)
 	var services := flow(home_box)
-	for pair in [[OfficeText.line("仓库"), "warehouse", "backpack"], [OfficeText.line("整修"), "maintenance", "repair"], [OfficeText.line("研究"), "shelter_research", "research"],
-			[OfficeText.line("收藏"), "collection", "blueprint"], [OfficeText.line("档案"), "archive", "save"]]:
-		button(services, pair[0], open_panel.bind(pair[1]), false, pair[2])
+	for pair in [["仓库", "warehouse", "backpack"], ["整修", "maintenance", "repair"], ["研究", "shelter_research", "research"],
+			["收藏", "collection", "blueprint"], ["档案", "archive", "save"]]:
+		_locale_button(services, pair[0], open_panel.bind(pair[1]), false, pair[2])
 	var options := flow(home_box)
-	report_button = button(options, OfficeText.line("远征复盘"), _show_report)
-	_end_button = button(options, OfficeText.line("结束远征"), ask_abandon)
-	button(options, OfficeText.line("行动指南"), _show_help)
-	button(options, OfficeText.line("设置"), show_settings)
-	retry_button = button(home_box, OfficeText.line("同种子再出击"), func(): host.perform("deploy", {"seed": str(host.run.get("seed", 0))}))
-	prepare_button = button(home_box, OfficeText.line("整备新远征"), func(): host.perform("prepare_next", {"seed": seed_edit.text}))
+	report_button = _locale_button(options, "远征复盘", _show_report)
+	_end_button = _locale_button(options, "结束远征", ask_abandon)
+	_locale_button(options, "行动指南", _show_help)
+	_locale_button(options, "设置", show_settings)
+	retry_button = _locale_button(home_box, "同种子再出击", func(): host.perform("deploy", {"seed": str(host.run.get("seed", 0))}))
+	prepare_button = _locale_button(home_box, "整备新远征", func(): host.perform("prepare_next", {"seed": seed_edit.text}))
 	legacy_row = flow(home_box)
+	_home_language_box = area(home, &"HudSurface", Vector4(1, 0, 1, 0), Vector4.ZERO)
+	_home_language_box.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_add_language_picker(_home_language_box, &"HomeLanguage")
 
 
 func _setup_field() -> void:
@@ -273,7 +341,7 @@ func _setup_field() -> void:
 	_objective_route.hide()
 	_objective_stage = label(objective_meta, "", ExpeditionTheme.SMALL, AMBER)
 	_objective_stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var help := button(objective_meta, OfficeText.line("帮助"), _show_help)
+	var help := _locale_button(objective_meta, "帮助", _show_help)
 	help.custom_minimum_size.y = 41
 	objective = label(objective_group, "", 26)
 	objective.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -281,15 +349,16 @@ func _setup_field() -> void:
 	_objective_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_objective_progress = _progress(objective_group, &"ObjectiveProgress")
 	_field_actions = flow(objective_group)
-	_service_button = button(_field_actions, OfficeText.line("基地服务"), open_panel.bind("workshop"), false, "research")
-	_radio_button = button(_field_actions, OfficeText.line("电台"), func(): host.perform("radio", {}), false, "radio")
-	_signal_button = button(_field_actions, OfficeText.line("信号"), func(): host.perform("signal", {}), true)
-	_signal_button.tooltip_text = host.action_caption(&"signal")
-	_abort_button = button(_field_actions, OfficeText.line("中止航班"), func(): host.perform("abort_flight", {}))
+	_service_button = _locale_button(_field_actions, "基地服务", open_panel.bind("workshop"), false, "research")
+	_radio_button = _locale_button(_field_actions, "电台", func(): host.perform("radio", {}), false, "radio")
+	_signal_button = _locale_button(_field_actions, "信号", func(): host.perform("signal", {}), true)
+	bind_locale_text(_signal_button, &"tooltip_text", func() -> String: return host.action_caption(&"signal"))
+	_abort_button = _locale_button(_field_actions, "中止航班", func(): host.perform("abort_flight", {}))
 
 	_map_box = _field_surface(&"HudSurface", Vector4(1, 0, 1, 0))
 	var map_group := group(_map_box, true, 4)
-	var compass := _icon_label(map_group, "map", OfficeText.line("↑ 北"), DIM)
+	var compass := _icon_label(map_group, "map", "", DIM)
+	bind_locale_text(compass, &"text", func() -> String: return OfficeText.line("↑ 北"))
 	compass.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	map = Atlas.new()
 	map.host = host
@@ -313,28 +382,31 @@ func _setup_field() -> void:
 		var weapon := button(slots, "", _switch_weapon.bind(slot))
 		weapon.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_weapons.append(weapon)
-	var bag := button(slots, OfficeText.line("背包"), open_panel.bind("backpack"), false, "backpack")
-	bag.tooltip_text = OfficeText.line("打开背包 · ") + host.action_caption(&"backpack")
+	var bag := _locale_button(slots, "背包", open_panel.bind("backpack"), false, "backpack")
+	bind_locale_text(bag, &"tooltip_text", func() -> String: return OfficeText.line("打开背包 · ") + host.action_caption(&"backpack"))
 
 	_build_box = _field_surface(&"HudSurface", Vector4(1, 1, 1, 1))
 	var building := group(_build_box, true, 6)
 	_gold = _icon_label(building, "coin", "", AMBER)
 	var access := group(building, false, 8)
-	_build_button = button(access, OfficeText.line("建造"), _toggle_build_picker, false, "tower")
+	_build_button = _locale_button(access, "建造", _toggle_build_picker, false, "tower")
 	_build_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var pause := button(access, OfficeText.line("暂停"), func(): host.perform("pause", {}))
-	pause.tooltip_text = host.action_caption(&"cancel_action")
+	var pause := _locale_button(access, "暂停", func(): host.perform("pause", {}))
+	bind_locale_text(pause, &"tooltip_text", func() -> String: return host.action_caption(&"cancel_action"))
 
 	_build_picker = _field_surface(&"HudSurface", Vector4(1, 1, 1, 1))
 	_build_choices = _scroll_contents(_build_picker, 8)
 	_build_scroll = _build_choices.get_parent() as ScrollContainer
-	for entry: Array in [["tower", OfficeText.line("基础塔")], ["wall", OfficeText.line("围墙")], ["base", OfficeText.line("基地")]]:
+	for entry: Array in [["tower", "基础塔"], ["wall", "围墙"], ["base", "基地"]]:
 		var kind := String(entry[0])
 		var mode := "build_" + kind
-		var choice := button(_build_choices, OfficeText.line("%s  %d 金") % [entry[1], Rules.BUILDINGS[kind].cost], _choose_build.bind(mode), false, kind)
-		choice.tooltip_text = host.action_caption(StringName(mode))
-	button(_build_choices, OfficeText.line("回收"), _choose_build.bind("recover"), false, "reclaim")
-	_build_subtitle = label(_build_choices, OfficeText.line("可部署实物"), ExpeditionTheme.SMALL, DIM)
+		var title := String(entry[1])
+		var choice := button(_build_choices, "", _choose_build.bind(mode), false, kind)
+		bind_locale_text(choice, &"text", func() -> String:
+			return OfficeText.line("%s  %d 金") % [OfficeText.line(title), Rules.BUILDINGS[kind].cost])
+		bind_locale_text(choice, &"tooltip_text", func() -> String: return host.action_caption(StringName(mode)))
+	_locale_button(_build_choices, "回收", _choose_build.bind("recover"), false, "reclaim")
+	_build_subtitle = locale_label(_build_choices, "可部署实物", ExpeditionTheme.SMALL, DIM)
 	_build_subtitle.hide()
 	_build_items = group(_build_choices, true, 5)
 	_build_items.hide()
@@ -365,7 +437,7 @@ func _setup_wave() -> void:
 	_wave_box = area(field, &"DispatchSurface", Vector4(.5, 0, .5, 0), Vector4.ZERO)
 	_wave_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var contents := group(_wave_box, true, 3)
-	var source := label(contents, OfficeText.line("管理部门调度"), ExpeditionTheme.SMALL, ExpeditionTheme.DISPATCH_INK)
+	var source := locale_label(contents, "管理部门调度", ExpeditionTheme.SMALL, ExpeditionTheme.DISPATCH_INK)
 	_wave_heading = label(contents, "", 26, INK)
 	_wave_strength = label(contents, "", 20, INK)
 	_wave_forecast = label(contents, "", ExpeditionTheme.SMALL, DIM)
@@ -394,15 +466,18 @@ func _setup_overlays() -> void:
 	pause_box = area(root, &"IntranetSurface", Vector4(.35, .20, .65, .80), Vector4.ZERO)
 	var actions := group(pause_box, true, 15)
 	actions.alignment = BoxContainer.ALIGNMENT_CENTER
-	label(actions, OfficeText.line("远征暂停"), 40)
-	button(actions, OfficeText.line("继续"), func(): host.perform("pause", {}), true)
-	button(actions, OfficeText.line("保存并返回准备页"), func(): host.perform("save_exit", {}), false, "save")
-	button(actions, OfficeText.line("显示与引导"), show_settings)
-	button(actions, OfficeText.line("放弃本次远征"), ask_abandon)
+	locale_label(actions, "远征暂停", 40)
+	_locale_button(actions, "继续", func(): host.perform("pause", {}), true)
+	_locale_button(actions, "保存并返回准备页", func(): host.perform("save_exit", {}), false, "save")
+	_add_language_picker(actions, &"PauseLanguage")
+	_locale_button(actions, "显示与引导", show_settings)
+	_locale_button(actions, "放弃本次远征", ask_abandon)
 	pause_box.hide()
 	confirm_box = ConfirmationDialog.new()
 	root.add_child(confirm_box)
-	confirm_box.dialog_text = OfficeText.line("结束本次远征？未带回的物品与本次研究将丢失。")
+	bind_locale_text(confirm_box, &"dialog_text", func() -> String: return OfficeText.line("结束本次远征？未带回的物品与本次研究将丢失。"))
+	bind_locale_text(confirm_box, &"ok_button_text", func() -> String: return OfficeText.line("确定"))
+	bind_locale_text(confirm_box, &"cancel_button_text", func() -> String: return OfficeText.line("取消"))
 	confirm_box.confirmed.connect(func(): host.perform("abandon", {}))
 	_modal_backdrop = ColorRect.new()
 	_modal_backdrop.color = Color(ExpeditionTheme.BACKGROUND, .62)
@@ -411,12 +486,13 @@ func _setup_overlays() -> void:
 	_modal_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_modal_backdrop.hide()
 	settings_box = area(root, &"IntranetSurface", Vector4(.28, .11, .72, .89), Vector4.ZERO)
-	var settings := _overlay_contents(settings_box, OfficeText.line("设置"), "settings")
+	var settings := _overlay_contents(settings_box, "设置", "settings")
+	_add_language_picker(settings, &"SettingsLanguage")
 	_preferences = ExpeditionOptions.new()
 	settings.add_child(_preferences)
 	_preferences.setup(self, host)
 	report_box = area(root, &"IntranetSurface", Vector4(.22, .12, .78, .88), Vector4.ZERO)
-	var report := _overlay_contents(report_box, OfficeText.line("远征复盘"), "report")
+	var report := _overlay_contents(report_box, "远征复盘", "report")
 	report_text = label(report, "", 25)
 	report_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_setup_help()
@@ -445,16 +521,16 @@ func _scroll_contents(parent: Control, spacing: int) -> VBoxContainer:
 func _overlay_contents(panel: PanelContainer, title: String, id: String) -> VBoxContainer:
 	var layout := group(panel, true, 12)
 	var header := group(layout, false, 10)
-	var heading := label(header, title, 35)
+	var heading := locale_label(header, title, 35)
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	button(header, OfficeText.line("返回"), _hide_overlay.bind(panel, id))
+	_locale_button(header, "返回", _hide_overlay.bind(panel, id))
 	panel.hide()
 	return _scroll_contents(layout, 14)
 
 
 func _setup_help() -> void:
 	_help_box = area(root, &"HudSurface", Vector4(.22, .09, .78, .91), Vector4.ZERO)
-	var contents := _overlay_contents(_help_box, OfficeText.line("行动指南"), "help")
+	var contents := _overlay_contents(_help_box, "行动指南", "help")
 	_help_current = label(contents, "", 23, AMBER)
 	_help_current.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	for topic: Dictionary in host.help_topics():
@@ -462,13 +538,13 @@ func _setup_help() -> void:
 		card.theme_type_variation = &"QuietSurface"
 		contents.add_child(card)
 		var entry := group(card, true, 7)
-		label(entry, topic.title, 24, TEAL)
+		_topic_titles.append(label(entry, String(topic.title), 24, TEAL))
 		var detail := label(entry, topic.detail, 22, DIM)
 		detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_topic_labels.append(detail)
-	button(contents, OfficeText.line("字体许可"), _show_license)
+	_locale_button(contents, "字体许可", _show_license)
 	_license_box = area(root, &"HudSurface", Vector4(.18, .09, .82, .91), Vector4.ZERO)
-	var license_contents := _overlay_contents(_license_box, OfficeText.line("Noto Sans SC 字体许可"), "license")
+	var license_contents := _overlay_contents(_license_box, "Noto Sans SC 字体许可", "license")
 	_license_text = label(license_contents, "", 19)
 	_license_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
@@ -643,7 +719,9 @@ func _refresh_build_items() -> void:
 		_build_items.remove_child(child)
 		child.queue_free()
 	for card: Dictionary in cards:
-		button(_build_items, Content.label(card.content_id), _place_card.bind(card.id), false, String(card.kind))
+		var content_id := String(card.content_id)
+		var choice := button(_build_items, "", _place_card.bind(card.id), false, String(card.kind))
+		bind_locale_text(choice, &"text", func() -> String: return Content.label(content_id))
 	_build_subtitle.visible = not cards.is_empty()
 	_build_items.visible = not cards.is_empty()
 	_layout_build_picker()
@@ -655,19 +733,24 @@ func _place_card(id: String) -> void:
 
 
 func _show_report() -> void:
-	report_text.text = host.run.get("debrief", "")
+	report_text.text = OfficeText.history(String(host.run.get("debrief", "")))
 	_show_overlay(report_box, "report")
 
 
 func _show_help() -> void:
+	_refresh_help_text()
+	_show_overlay(_help_box, "help")
+
+
+func _refresh_help_text() -> void:
 	var topics: Array[Dictionary] = host.help_topics()
 	for index: int in mini(topics.size(), _topic_labels.size()):
+		ExpeditionTheme.update_text(_topic_titles[index], String(topics[index].title))
 		ExpeditionTheme.update_text(_topic_labels[index], String(topics[index].detail))
 	_help_current.visible = host.phase == "FIELD"
 	if _help_current.visible:
 		var mission: Dictionary = host.objective_view()
 		ExpeditionTheme.update_text(_help_current, "%s\n%s" % [mission.title, mission.detail])
-	_show_overlay(_help_box, "help")
 
 
 func _show_license() -> void:
@@ -712,6 +795,7 @@ func apply_options() -> void:
 		ExpeditionTheme.resize_text_tree(root, ui_scale)
 		panels.apply_scale(ui_scale)
 		_layout_field()
+		_layout_home_language()
 	_preferences.sync_options(prefs)
 	if prefs.get("low_flash", false):
 		danger.hide()
@@ -786,7 +870,8 @@ func _hits(control: Control, pos: Vector2) -> bool:
 
 
 func notify(message: String) -> void:
-	ExpeditionTheme.update_text(feedback, message)
+	_notice_message = OfficeText.describe(message)
+	ExpeditionTheme.update_text(feedback, OfficeText.render(_notice_message))
 	_feedback_box.visible = not message.is_empty()
 	notice_left = 4.0
 
@@ -796,10 +881,12 @@ func show_delivery(item_id: String) -> void:
 	if item.get("location", "") != "ground":
 		return
 	_range_preview.show_delivery(item_id)
-	notify(OfficeText.line("%s已交付到地面 · 靠近按 %s 拾取") % [Content.label(item.content_id), host.action_caption(&"interact")])
+	notify(OfficeText.format("%s已交付到地面 · 靠近按 %s 拾取",
+		[Content.label(item.content_id), host.action_caption(&"interact")]))
 
 
 func clear_notice() -> void:
+	_notice_message.clear()
 	ExpeditionTheme.update_text(feedback, "")
 	_feedback_box.hide()
 	notice_left = 0.0
@@ -817,12 +904,16 @@ func show_commit_progress(target: String) -> void:
 	_license_box.hide()
 	_modal_backdrop.hide()
 	clear_notice()
-	match target:
-		"EXTRACT_COMMIT_PENDING": commit_label.text = OfficeText.line("正在归档撤离物资…")
-		"TRANSIT_COMMIT_PENDING": commit_label.text = OfficeText.line("正在保存北站进度…")
-		"ARRIVAL": commit_label.text = OfficeText.line("正在进入下一片矿区…")
-		_: commit_label.text = OfficeText.line("正在保存远征结算…")
+	commit_label.text = _commit_text(target)
 	commit_overlay.show()
+
+
+func _commit_text(target: String) -> String:
+	match target:
+		"EXTRACT_COMMIT_PENDING": return OfficeText.line("正在归档撤离物资…")
+		"TRANSIT_COMMIT_PENDING": return OfficeText.line("正在保存北站进度…")
+		"ARRIVAL": return OfficeText.line("正在进入下一片矿区…")
+		_: return OfficeText.line("正在保存远征结算…")
 
 
 func sync() -> void:
@@ -841,23 +932,7 @@ func sync() -> void:
 		_resume_button.visible = has_checkpoint
 		_deploy_button.visible = not has_checkpoint
 		_end_button.visible = not retrying and host.phase != "RESULT" and (has_checkpoint or not host.run.is_empty())
-		if not retrying:
-			_resume_button.tooltip_text = OfficeText.line("回到最近一次保存的前线")
-		else:
-			_resume_button.tooltip_text = OfficeText.line("重试上一次结算写入")
-		var status := ""
-		if retrying:
-			status = OfficeText.line("等待保存")
-		elif host.phase == "RESULT":
-			status = OfficeText.line("远征结束")
-		elif has_checkpoint:
-			status = OfficeText.line("前线存档")
-		elif host.run.get("debrief", "") != "":
-			status = OfficeText.line("返回安全屋")
-		var detail: String = host.shelter_text()
-		if not status.is_empty():
-			detail = status + "\n" + detail
-		ExpeditionTheme.update_text(home_status, detail)
+		_update_home_text(retrying, has_checkpoint)
 		retry_button.visible = host.phase == "RESULT" and host.run.has("seed")
 		report_button.visible = not host.run.get("debrief", "").is_empty()
 		prepare_button.visible = host.phase == "RESULT" or (host.phase == "SHELTER" and host.run.is_empty() and host.profile.get("warehouse", {}).size() > 0)
@@ -866,12 +941,57 @@ func sync() -> void:
 			child.queue_free()
 		if host.phase == "RESULT":
 			for key: String in host.profile.get("pending_legacy_choices", []):
-				button(legacy_row, OfficeText.line("传承 ") + OfficeText.line(str(Content.STAT_NAMES.get(key, key))), func(): host.perform("legacy_select", {"stat": key}))
+				var choice := button(legacy_row, "", func(): host.perform("legacy_select", {"stat": key}))
+				bind_locale_text(choice, &"text", func() -> String:
+					return OfficeText.line("传承 ") + OfficeText.line(str(Content.STAT_NAMES.get(key, key))))
 	apply_options()
 	panels.prepare_backpack()
 	if not in_field or host.paused_sim:
 		panels.hide()
 		_build_picker.hide()
+	refresh()
+
+
+func _update_home_text(retrying: bool, has_checkpoint: bool) -> void:
+	_resume_button.tooltip_text = OfficeText.line("重试上一次结算写入") if retrying \
+		else OfficeText.line("回到最近一次保存的前线")
+	var status := ""
+	if retrying:
+		status = OfficeText.line("等待保存")
+	elif host.phase == "RESULT":
+		status = OfficeText.line("远征结束")
+	elif has_checkpoint:
+		status = OfficeText.line("前线存档")
+	elif host.run.get("debrief", "") != "":
+		status = OfficeText.line("返回安全屋")
+	var detail: String = host.shelter_text()
+	if not status.is_empty():
+		detail = status + "\n" + detail
+	ExpeditionTheme.update_text(home_status, detail)
+
+
+func refresh_locale() -> void:
+	if not is_instance_valid(root):
+		return
+	_refresh_locale_bindings(root)
+	for picker in _language_pickers:
+		_sync_language_picker(picker)
+	_home_relief.queue_redraw()
+	_refresh_help_text()
+	if home.visible:
+		var saved: String = String(host.resume_data.get("phase", ""))
+		var retrying: bool = not String(host.pending).is_empty() or saved.ends_with("_COMMIT_PENDING")
+		_update_home_text(retrying, retrying or saved in ["FIELD", "ARRIVAL"])
+	if report_box.visible:
+		report_text.text = OfficeText.history(String(host.run.get("debrief", "")))
+	if _license_box.visible and not FileAccess.file_exists("res://assets/ui/fonts/OFL.txt"):
+		_license_text.text = OfficeText.line("字体许可文件尚未加载。")
+	if commit_overlay.visible:
+		commit_label.text = _commit_text(String(host.pending))
+	if notice_left > 0.0:
+		ExpeditionTheme.update_text(feedback, OfficeText.render(_notice_message))
+	panels.refresh_locale()
+	_wave_sample_tick = -WAVE_SAMPLE_TICKS
 	refresh()
 
 

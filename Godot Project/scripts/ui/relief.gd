@@ -7,10 +7,10 @@ const ExpeditionTheme := preload("res://scripts/ui/expedition_theme.gd")
 var host:Node
 var explorer:=Vector2(.58,.64)
 var stations:=[
-	{"position":Vector2(.20,.60),"label":OfficeText.line("仓库"),"action":"warehouse","icon":"backpack"},
-	{"position":Vector2(.39,.60),"label":OfficeText.line("整修"),"action":"maintenance","icon":"repair"},
-	{"position":Vector2(.58,.60),"label":OfficeText.line("研究"),"action":"shelter_research","icon":"research"},
-	{"position":Vector2(.77,.60),"label":OfficeText.line("出击"),"action":"deploy","icon":"map"}]
+	{"position":Vector2(.20,.60),"label":"仓库","action":"warehouse","icon":"backpack"},
+	{"position":Vector2(.39,.60),"label":"整修","action":"maintenance","icon":"repair"},
+	{"position":Vector2(.58,.60),"label":"研究","action":"shelter_research","icon":"research"},
+	{"position":Vector2(.77,.60),"label":"出击","action":"deploy","icon":"map"}]
 var closest:=-1
 
 func setup(game:Node) -> void:
@@ -99,7 +99,7 @@ func _draw() -> void:
 		var icon := ExpeditionTheme.icon(stations[i].icon)
 		if icon:
 			draw_texture_rect(icon, Rect2(at - Vector2(13, 14), Vector2(26, 26)), false, tint)
-		draw_string(face,at-Vector2(95,36),stations[i].label,HORIZONTAL_ALIGNMENT_CENTER,190,point_size,tint)
+		draw_string(face,at-Vector2(95,36),OfficeText.line(stations[i].label),HORIZONTAL_ALIGNMENT_CENTER,190,point_size,tint)
 	var character:=explorer*size
 	draw_circle(character+Vector2(2,3),10,Color("#293639"))
 	draw_rect(Rect2(character-Vector2(7,12),Vector2(14,18)),Color("#69a7a6"))
@@ -107,5 +107,5 @@ func _draw() -> void:
 	var interact: String = host.action_caption(&"interact")
 	var move: String = "%s%s%s%s" % [host.action_caption(&"move_up"), host.action_caption(&"move_left"),
 		host.action_caption(&"move_down"), host.action_caption(&"move_right")]
-	var tip := OfficeText.line("%s 移动  ·  %s 使用终端") % [move, interact] if closest < 0 else "%s  %s" % [interact, stations[closest].label]
+	var tip := OfficeText.line("%s 移动  ·  %s 使用终端") % [move, interact] if closest < 0 else "%s  %s" % [interact, OfficeText.line(stations[closest].label)]
 	draw_string(face, Vector2(room.position.x, room.end.y + 40), tip, HORIZONTAL_ALIGNMENT_LEFT, -1, point_size, ExpeditionTheme.TEXT)

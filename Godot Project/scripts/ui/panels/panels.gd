@@ -46,6 +46,10 @@ var _workshop_progress: Dictionary = {}
 var _workshop_price_cap := 0
 var _workshop_signature := ""
 var _notice: Label
+var _notice_message: Dictionary = {}
+var _confirm_message: Dictionary = {}
+var _locale_updates: Array[Callable] = []
+var _locale_restore_pending := false
 var _active := ""
 var _selected := ""
 var _armed := ""
@@ -86,11 +90,11 @@ func setup(p_host: Node) -> void:
 	_title = _label(header, "", 30, TEAL)
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var close := _button(header, "×", _hide_panel)
-	close.tooltip_text = OfficeText.line("关闭面板")
+	_bind_locale_text(close, &"tooltip_text", func() -> String: return OfficeText.line("关闭面板"))
 	_tabs = HFlowContainer.new()
 	column.add_child(_tabs)
 	for id: String in PANEL_NAMES:
-		var tab := _button(_tabs, PANEL_NAMES[id], _switch_tab.bind(id))
+		var tab := _button(_tabs, OfficeText.line(PANEL_NAMES[id]), _switch_tab.bind(id))
 		tab.name = id
 	_notice = _label(column, "", 18, AMBER)
 	_notice.hide()
@@ -123,6 +127,8 @@ func setup(p_host: Node) -> void:
 	_confirm = ConfirmationDialog.new()
 	_confirm.confirmed.connect(_confirm_action)
 	add_child(_confirm)
+	_bind_locale_text(_confirm, &"ok_button_text", func() -> String: return OfficeText.line("确定"))
+	_bind_locale_text(_confirm, &"cancel_button_text", func() -> String: return OfficeText.line("取消"))
 	visibility_changed.connect(_visibility)
 	resized.connect(_layout)
 	_layout()
@@ -138,7 +144,7 @@ func show_panel(id: String) -> void:
 	_active = id
 	_layout()
 	_notice.hide()
-	_title.text = PANEL_NAMES[id]
+	_title.text = OfficeText.line(PANEL_NAMES[id])
 	var allowed := ["backpack", "warehouse", "maintenance", "shelter_research", "collection", "archive"]
 	if host.phase == "FIELD":
 		allowed = ["workshop", "research", "collection"] if id in ["research", "workshop"] else ["backpack", "collection", "archive"]
@@ -304,6 +310,26 @@ func _hide_panel() -> void:
 		host.capture.mark("ui close " + _active)
 
 
+func refresh_locale() -> void:
+	for update in _locale_updates:
+		update.call()
+	if not _active.is_empty():
+		_title.text = OfficeText.line(PANEL_NAMES[_active])
+	for tab: Button in _tabs.get_children():
+		tab.text = OfficeText.line(PANEL_NAMES[String(tab.name)])
+	if _notice.visible:
+		_notice.text = OfficeText.render(_notice_message)
+	if _dialog.visible:
+		_update_file_dialog_text(_dialog.file_mode == FileDialog.FILE_MODE_OPEN_FILE)
+	if _confirm.visible:
+		_confirm.dialog_text = OfficeText.render(_confirm_message)
+	_bag_signature = ""
+	_bag_ground_signature = ""
+	_locale_restore_pending = visible
+	_refresh_force = true
+	_rebuild_if_changed()
+
+
 func _queue_refresh(force: bool) -> void:
 	_refresh_force = _refresh_force or force
 	if not _queued:
@@ -322,6 +348,7 @@ func _rebuild_if_changed() -> void:
 	if _active == "backpack":
 		prepare_backpack()
 		_refresh_force = false
+		_locale_restore_pending = false
 		return
 	var signature := _state_signature()
 	if _active == "research":
@@ -332,6 +359,7 @@ func _rebuild_if_changed() -> void:
 			_research_signature = signature
 			_update_research()
 		_refresh_force = false
+		_locale_restore_pending = false
 		return
 	_research.hide()
 	if _active == "workshop":
@@ -341,6 +369,7 @@ func _rebuild_if_changed() -> void:
 			_workshop_signature = signature
 			_update_workshop()
 		_refresh_force = false
+		_locale_restore_pending = false
 		return
 	_workshop.hide()
 	_body.show()
@@ -348,6 +377,9 @@ func _rebuild_if_changed() -> void:
 		return
 	_refresh_force = false
 	_signature = signature
+	var old_scroll := _scroll.scroll_vertical if _locale_restore_pending else -1
+	var focus_path: Array = _body_focus_path() if _locale_restore_pending else []
+	_locale_restore_pending = false
 	for child: Node in _body.get_children():
 		_body.remove_child(child)
 		child.queue_free()
@@ -357,6 +389,35 @@ func _rebuild_if_changed() -> void:
 		"archive": _build_archive()
 		"maintenance": _build_maintenance()
 		"shelter_research": _build_shelter_research()
+	if old_scroll >= 0:
+		_restore_locale_position.call_deferred(_active, old_scroll, focus_path)
+
+
+func _body_focus_path() -> Array[int]:
+	var focus := get_viewport().gui_get_focus_owner()
+	var path: Array[int] = []
+	if focus == null or not _body.is_ancestor_of(focus):
+		return path
+	var node: Node = focus
+	while node != _body:
+		path.push_front(node.get_index())
+		node = node.get_parent()
+	return path
+
+
+func _restore_locale_position(panel: String, scroll: int, focus_path: Array) -> void:
+	if panel != _active or not visible:
+		return
+	_scroll.scroll_vertical = scroll
+	if focus_path.is_empty() or get_viewport().gui_get_focus_owner() != null:
+		return
+	var node: Node = _body
+	for index: int in focus_path:
+		if index >= node.get_child_count():
+			return
+		node = node.get_child(index)
+	if node is Control and node.is_visible_in_tree():
+		node.grab_focus()
 
 
 func _state_signature() -> String:
@@ -449,23 +510,26 @@ func _setup_backpack() -> void:
 	_bag_detail = _label(_backpack, "", 20)
 	_bag_actions = HFlowContainer.new()
 	_backpack.add_child(_bag_actions)
-	for action: Array in [["rotate", OfficeText.line("旋转")], ["arm", OfficeText.line("选择落点")], ["equip", OfficeText.line("装备")],
-			["unequip", OfficeText.line("卸下")], ["contract", OfficeText.line("收回扩容格")], ["store", OfficeText.line("存仓")], ["drop", OfficeText.line("放下")]]:
+	for action: Array in [["rotate", "旋转"], ["arm", "选择落点"], ["equip", "装备"],
+			["unequip", "卸下"], ["contract", "收回扩容格"], ["store", "存仓"], ["drop", "放下"]]:
 		var kind := String(action[0])
-		_bag_buttons[kind] = _button(_bag_actions, String(action[1]), _backpack_action.bind(kind), kind == "arm")
-	_bag_expansion_hint = _label(_backpack, OfficeText.line("拖到相邻空格扩容。也可放在地面作一格储物箱。"), 18, DIM)
+		var source := String(action[1])
+		var control := _button(_bag_actions, "", _backpack_action.bind(kind), kind == "arm")
+		_bind_locale_text(control, &"text", func() -> String: return OfficeText.line(source))
+		_bag_buttons[kind] = control
+	_bag_expansion_hint = _locale_label(_backpack, "拖到相邻空格扩容。也可放在地面作一格储物箱。", 18, DIM)
 	var context_scroll := ScrollContainer.new()
 	context_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_context_window.add_child(context_scroll)
 	_bag_ground = _column(context_scroll, 8)
 	_bag_ground.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_bag_field_hint = _label(_backpack, OfficeText.line("战场仍在继续"), ExpeditionTheme.SMALL, DIM)
+	_bag_field_hint = _locale_label(_backpack, "战场仍在继续", ExpeditionTheme.SMALL, DIM)
 	_prepare_backpack_text()
 
 
 func _prepare_backpack_text() -> void:
 	_mark_backpack("text prepare begin")
-	ExpeditionTheme.prepare_label_glyphs(_title, PANEL_NAMES.backpack)
+	ExpeditionTheme.prepare_label_glyphs(_title, OfficeText.line(PANEL_NAMES.backpack))
 	ExpeditionTheme.prepare_label_glyphs(_tabs.get_node("backpack"), OfficeText.line("背包收藏档案仓库×"))
 	ExpeditionTheme.prepare_label_glyphs(_bag_weapons[0], OfficeText.line("手枪   ∞ · 无需换弹"))
 	ExpeditionTheme.prepare_label_glyphs(_bag_weapons[1], OfficeText.line("副武器位空0123456789 /"))
@@ -703,11 +767,11 @@ func _present_grid_token(token: ItemToken, item: Dictionary, edge: float) -> voi
 
 
 func _build_research() -> void:
-	_research_empty = _label(_research, OfficeText.line("出击后，靠近完好的基地使用研究。"), 22, DIM)
+	_research_empty = _locale_label(_research, "出击后，靠近完好的基地使用研究。", 22, DIM)
 	for pool: String in Content.POOLS:
 		var section := _card(_research)
 		var row := _row(section)
-		var name := _label(row, OfficeText.line(Content.POOL_NAMES[pool]), 24, TEAL)
+		var name := _locale_label(row, Content.POOL_NAMES[pool], 24, TEAL)
 		name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var purchase := _button(row, "", _dispatch.bind("research_buy", {"pool": pool}), true)
 		var status := _label(section, "", 19, DIM)
@@ -842,15 +906,15 @@ func _base_has_delivery(near: bool) -> bool:
 
 
 func _build_workshop() -> void:
-	_section(_workshop, OfficeText.line("基地制造"))
+	_locale_section(_workshop, "基地制造")
 	for id: String in Content.CONSUMABLES:
 		_craft_row(id, int(Content.CONSUMABLES[id]))
-	_section(_workshop, OfficeText.line("塔型改造"))
+	_locale_section(_workshop, "塔型改造")
 	for id: String in Content.FORMS:
-		var manufacture := _craft_row(id, int(Content.FORMS[id].price), OfficeText.line(String(Content.FORMS[id].effect)))
+		var manufacture := _craft_row(id, int(Content.FORMS[id].price), String(Content.FORMS[id].effect))
 		_workshop_progress[id] = _workshop_rows[id].info
 		manufacture.tooltip_text = OfficeText.line(String(Content.FORMS[id].effect))
-	_section(_workshop, OfficeText.line("元素补购"))
+	_locale_section(_workshop, "元素补购")
 	for element: String in Content.ELEMENTS:
 		_craft_row("module." + element.get_slice(".", 1), Content.ELEMENT_PRICE)
 	_update_workshop()
@@ -895,11 +959,13 @@ func _update_workshop() -> void:
 func _craft_row(id: String, price: int, effect: String = "") -> Button:
 	var contents := _card(_workshop)
 	var row := _row(contents)
-	var title := _label(row, Content.label(id), 20)
+	var title := _label(row, "", 20)
+	_bind_locale_text(title, &"text", func() -> String: return Content.label(id))
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var manufacture := _button(row, OfficeText.line("制造 · %d 金") % price, _dispatch.bind("craft", {"id": id}))
+	var manufacture := _button(row, "", _dispatch.bind("craft", {"id": id}))
+	_bind_locale_text(manufacture, &"text", func() -> String: return OfficeText.line("制造 · %d 金") % price)
 	if not effect.is_empty():
-		_label(contents, effect, 19, DIM)
+		_locale_label(contents, effect, 19, DIM)
 	var info := _label(contents, "", 18, DIM)
 	info.visible = not effect.is_empty()
 	var place := _label(contents, "", 18, DIM)
@@ -1116,7 +1182,9 @@ func _build_archive() -> void:
 		var receipt: Dictionary = host.profile.get("receipts", {}).get(receipt_id, {})
 		if not receipt.is_empty():
 			_section(_body, OfficeText.line("已带回 · 第 %d 阶") % int(receipt.tier))
-			var returned: Array = receipt.get("returned", [])
+			var returned := PackedStringArray()
+			for raw_label in receipt.get("returned", []):
+				returned.append(OfficeText.display(str(raw_label)))
 			_label(_body, OfficeText.line("、").join(returned) if not returned.is_empty() else OfficeText.line("无随身实物"), 20)
 			_label(_body, OfficeText.line("仓库 %d 件 · 暂存 %d 件 · 遗留 %d 件") % [
 				receipt.get("stored", []).size(), receipt.get("staged", []).size(), int(receipt.get("left_count", 0))], 19, DIM)
@@ -1275,10 +1343,19 @@ func _short_label(item: Dictionary) -> String:
 
 func _open_file(importing: bool) -> void:
 	_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE if importing else FileDialog.FILE_MODE_SAVE_FILE
-	_dialog.title = OfficeText.line("选择要导入的档案") if importing else OfficeText.line("导出完整档案")
+	_update_file_dialog_text(importing)
 	_dialog.current_dir = OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS)
 	_dialog.current_file = "" if importing else "ESTD-%s.json" % Time.get_datetime_string_from_system().replace(":", "-")
 	_dialog.popup_centered(Vector2i(850, 520))
+
+
+func _update_file_dialog_text(importing: bool) -> void:
+	_dialog.title = OfficeText.line("选择要导入的档案") if importing else OfficeText.line("导出完整档案")
+	_dialog.ok_button_text = OfficeText.line("打开") if importing else OfficeText.line("保存")
+	_dialog.cancel_button_text = OfficeText.line("取消")
+	var file := _dialog.current_file
+	_dialog.filters = PackedStringArray([OfficeText.line("*.json ; ESTD 档案")])
+	_dialog.current_file = file
 
 
 func _file_selected(path: String) -> void:
@@ -1288,19 +1365,20 @@ func _file_selected(path: String) -> void:
 	var reply := _dispatch("archive_import", {"path": path, "confirm": false})
 	if not reply.get("ok", false):
 		return
-	var summary := OfficeText.line("%s\n\n仓库 %d 件 · 暂存 %d 件。\n导入会切换当前档案，当前档案可从恢复副本取回。") % [
-		reply.get("message", ""), int(reply.get("warehouse_count", 0)), int(reply.get("staging_count", 0))]
+	var summary := OfficeText.format("%s\n\n仓库 %d 件 · 暂存 %d 件。\n导入会切换当前档案，当前档案可从恢复副本取回。",
+		[OfficeText.display(String(reply.get("message", ""))), int(reply.get("warehouse_count", 0)), int(reply.get("staging_count", 0))])
 	_ask(summary, _dispatch.bind("archive_import", {"path": path, "digest": reply.get("digest", ""), "confirm": true}))
 
 
 func _confirm_discard(item: Dictionary) -> void:
-	_ask(OfficeText.line("处置 %s 后将无法取回。确定处置？") % Content.label(item.content_id),
+	_ask(OfficeText.format("处置 %s 后将无法取回。确定处置？", [Content.label(item.content_id)]),
 		_dispatch.bind("item_discard", {"id": item.id, "confirm": true}))
 
 
 func _ask(message: String, action: Callable) -> void:
 	_confirmation = action
-	_confirm.dialog_text = message
+	_confirm_message = OfficeText.describe(message)
+	_confirm.dialog_text = OfficeText.render(_confirm_message)
 	_confirm.popup_centered()
 
 
@@ -1321,7 +1399,8 @@ func _dispatch(action: String, payload: Dictionary) -> Dictionary:
 
 
 func _show_notice(message: String) -> void:
-	_notice.text = message
+	_notice_message = OfficeText.describe(message)
+	_notice.text = OfficeText.render(_notice_message)
 	_notice.show()
 
 
@@ -1329,6 +1408,24 @@ func _style_button(control: Button, strong: bool, point_size: int) -> void:
 	ExpeditionTheme.size_text(control, point_size, _ui_scale)
 	control.theme_type_variation = &"PrimaryButton" if strong else &"Button"
 	control.focus_mode = Control.FOCUS_CLICK
+
+
+func _bind_locale_text(control: Node, property: StringName, content: Callable) -> void:
+	var update := func() -> void: control.set(property, content.call())
+	_locale_updates.append(update)
+	update.call()
+
+
+func _locale_label(parent: Control, source: String, point_size: int, hue: Color = INK) -> Label:
+	var control := _label(parent, "", point_size, hue)
+	_bind_locale_text(control, &"text", func() -> String: return OfficeText.line(source))
+	return control
+
+
+func _locale_section(parent: Control, source: String) -> void:
+	var row := _row(parent)
+	var title := _locale_label(row, source, 22, TEAL)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 
 func _label(parent: Control, words: String, point_size: int, hue: Color = INK) -> Label:

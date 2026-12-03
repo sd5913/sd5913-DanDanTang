@@ -122,6 +122,7 @@ var _furniture_collision_chunks := {}
 var _fog_dirty := false
 var _relief_focus := Vector3.INF
 var _marker_nodes: Dictionary = {}
+var _localized_labels: Array[Label3D] = []
 var _marker_cells: Dictionary = {}
 var _consumed: Dictionary = {}
 var frame_capture: Node
@@ -649,11 +650,11 @@ func _place_landmarks() -> void:
 		var marker := _make_marker(id, cell)
 		match site.kind:
 			"armory":
-				_cache(marker, Color("#de8b46"), Vector3(0.76, 0.42, 0.62), OfficeText.line("武器库"))
+				_cache(marker, Color("#de8b46"), Vector3(0.76, 0.42, 0.62), "武器库")
 			"vault":
-				_cache(marker, Color("#b285d8"), Vector3(0.78, 0.48, 0.64), OfficeText.line("结构库"))
+				_cache(marker, Color("#b285d8"), Vector3(0.78, 0.48, 0.64), "结构库")
 			"siege_boss":
-				_flag(marker, Color("#e27a61"), OfficeText.line("休眠巨兽"))
+				_flag(marker, Color("#e27a61"), "休眠巨兽")
 			"armory_parts":
 				_cache(marker, Color("#eeb66a"), Vector3(0.49, 0.24, 0.36))
 			"blueprint":
@@ -676,15 +677,15 @@ func _place_landmarks() -> void:
 	gantry.block(Vector3(0, 1.43, 0.16), Vector3(0.83, 0.14, 0.033), Art.INK, 0.10)
 	gantry.tube(Vector3(0.69, 1.47, 0), Vector3(0.69, 1.79, 0), 0.019, Art.CREAM)
 	Art.mesh_model(station, gantry.mesh())
-	_label(station, OfficeText.line("北站"), 1.77)
+	_label(station, "北站", 1.77)
 
 	for route in ["narrow", "ore", "highland"]:
 		var at := _route_start(route)
 		var route_marker := _make_marker("route." + route, at)
 		match route:
-			"narrow": _route_sign(route_marker, Color("#bbbe9c"), OfficeText.line("后勤走廊"))
-			"ore": _route_sign(route_marker, Color("#debc84"), OfficeText.line("档案走廊"))
-			"highland": _route_sign(route_marker, Color("#84c1c5"), OfficeText.line("管理层走廊"))
+			"narrow": _route_sign(route_marker, Color("#bbbe9c"), "后勤走廊")
+			"ore": _route_sign(route_marker, Color("#debc84"), "档案走廊")
+			"highland": _route_sign(route_marker, Color("#84c1c5"), "管理层走廊")
 
 
 func _route_start(route: String) -> Vector2i:
@@ -737,9 +738,18 @@ func _route_sign(host: Node3D, color: Color, tag: String) -> void:
 	_label(host, tag, 0.47, offset)
 
 
+func refresh_locale() -> void:
+	for label in _localized_labels:
+		if is_instance_valid(label):
+			label.text = OfficeText.line(String(label.get_meta("office_text_source")))
+
+
 func _label(host: Node3D, tag: String, elevation: float, offset := Vector3.ZERO) -> void:
 	var label := Label3D.new()
-	label.text = tag
+	label.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	label.text = OfficeText.line(tag)
+	label.set_meta("office_text_source", tag)
+	_localized_labels.append(label)
 	label.position = offset + Vector3.UP * elevation
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.font_size = 22

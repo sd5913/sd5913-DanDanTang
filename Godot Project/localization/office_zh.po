@@ -5,6 +5,30 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
+msgid "语言"
+msgstr "语言"
+
+msgid "语言设置未能保存。"
+msgstr "无法保存语言设置。"
+
+msgid "被 %s 击倒"
+msgstr "被%s击倒"
+
+msgid "确定"
+msgstr "确定"
+
+msgid "取消"
+msgstr "取消"
+
+msgid "打开"
+msgstr "打开"
+
+msgid "保存"
+msgstr "保存"
+
+msgid "打印机塔"
+msgstr "打印机塔"
+
 msgid "  Lv.%d → %d"
 msgstr "  等级 %d → %d"
 

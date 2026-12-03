@@ -1,33 +1,59 @@
 # Office terminology
 
-Slack Off: Office Siege is the official English title. The Simplified Chinese title is 摸鱼保卫战. Stable IDs and archived wording stay associated with the versions that introduced them.
+The official title is Slack Off: Office Siege. The Simplified Chinese title is 摸鱼保卫战. Player-facing English uses US spelling and direct instructions. Menus, enemy announcements, and results carry the workplace humor.
+
+## Menus and results
 
 | English | Simplified Chinese | Meaning in play |
 | --- | --- | --- |
+| Clock In | 出击 | Enter the field for a new run |
+| Continue | 继续存档 | Resume the saved field checkpoint |
+| Coffee Break | 远征暂停 | Pause screen title |
+| Clock Out | 下班撤离 | Call for a helicopter, defend the landing zone, and board |
+| Clocked Out! | 安全撤离 | Successful extraction and settlement |
+| Overtime Won. | 远征结束 | A run ended without extraction |
+| Employee Hideout | 员工藏身处 | Preparation, storage, and permanent progress |
+| Equipment Research | 设备研究 | Paid upgrades at a working Slacker HQ |
+| Furniture Salvage | 家具回收 | Break furniture to earn Office Budget |
+| Office Budget | 办公预算 | Spendable run currency. Compact labels use Budget. |
+
+Pause and Resume are the controls for entering and leaving a Coffee Break. Deploy is used for equipment placement. The landing zone is the marked area used during Clock Out.
+
+## Buildings and office roles
+
+| English | Simplified Chinese | Meaning in play |
+| --- | --- | --- |
+| Slacker HQ | 摸鱼据点 | Player-built base for production, crafting, research, and radio calls |
+| Barricade | 防御桌 | Player-built wall with an openable gate |
 | Management HQ | 管理部门总部 | Enemy camp and source of overtime waves |
-| Overtime Wave | 催工攻势 | A deployed enemy wave |
 | Management Dispatch | 管理部门调度 | Live wave status in the field HUD |
-| Office Budget | 办公预算 | Spendable expedition currency |
-| Slacking Outpost | 摸鱼据点 | The player's base and field service point |
-| Equipment Research | 设备研究 | Paid research at a working outpost |
-| Clock Out | 下班撤离 | Call, defend and board extraction |
-| Employee Hideout | 员工藏身处 | Preparation, storage and permanent progress |
-| Service Hall | 后勤走廊 | Office wayfinding on an existing passage |
-| Records Hall | 档案走廊 | Wayfinding toward records and storage |
-| Executive Hall | 管理层走廊 | Wayfinding in deeper office areas |
-| Printer Tower | 打印机塔 | Baseline tower |
-| Spread Copier | 散射复印机 | Spread fire |
-| High-Speed Copier | 高速复印机 | Sustained rapid fire |
-| Long-Range Stapler | 远程订书机 | Long-range precision fire |
-| Watch Switchboard | 值班电话台 | Scouting through the Lookout form |
-| Budget Shredder | 预算碎纸机 | Extraction and income form |
-| Barricade | 防御桌 | Player-built wall with a passable open state |
+| Overtime Wave | 催工攻势 | An enemy wave sent out by Management HQ |
+| Corporate Compliance | 总部审计组 | Late third-party threat. Its legacy source key also appears as 天魔. |
 | Office Staff | 加班员工 | Ordinary enemy |
 | Team Lead | 催工组长 | Medium close-range enemy |
 | Overtime Officer | 催工专员 | Ranged enemy |
 | Demolition Crew | 强拆员 | Heavy enemy |
 | Facility Technician | 设施维修员 | Sapper |
 | Department Director | 部门总监 | Field boss |
-| Corporate Audit Team | 总部审计组 | Late third-party threat |
+| North Station | 北站 | Progression from one tier to the next |
+| Service Hall | 后勤走廊 | Office wayfinding on an existing passage |
+| Records Hall | 档案走廊 | Wayfinding toward records and storage |
+| Executive Hall | 管理层走廊 | Wayfinding in deeper office areas |
 
-Weapon and input instructions keep the functional names Pistol and SMG.
+## Tower forms and equipment
+
+| English | Simplified Chinese | Meaning in play |
+| --- | --- | --- |
+| Basic Tower | 基础塔 | Generic reference to the starting tower form |
+| Printer Tower | 打印机塔 | Historical name displayed on older receipts |
+| Planter Tower | 盆栽防御塔 | Basic form in the current office maps |
+| Shotgun Printer | 打印机霰弹塔 | Shotgun form in the current office maps |
+| Coffee Maker Extractor | 咖啡机提取塔 | Extractor form in the current office maps |
+| Gatling Water Cooler | 饮水机连射塔 | Gatling form in the current office maps |
+| Spread Copier | 散射复印机 | Legacy Shotgun form label |
+| Budget Shredder | 预算碎纸机 | Legacy Extractor form label |
+| High-Speed Copier | 高速复印机 | Legacy Gatling form label |
+| Long-Range Stapler | 远程订书机 | Sniper form |
+| Watch Switchboard | 值班电话台 | Lookout form |
+
+Pistol and SMG are the functional weapon names. Tier identifies progression, and tiles measure distance and placement. Stable IDs and archived wording stay with the versions that introduced them.

@@ -1,6 +1,257 @@
 extends RefCounted
-## Translate an authored display template before filling in values.
+## The registered PO resources are the source for both languages.
+## Display descriptors allow an already-visible message to be rendered again.
+
+const History := preload("res://scripts/ui/office_history_en.gd")
+const CHINESE := "zh_CN"
+const ENGLISH := "en"
+const PREFERENCE_SECTION := "interface"
+const PREFERENCE_KEY := "locale"
+const LIVE_FORMAT_LIMIT := 128
+const MAX_NESTING := 5
+const TOKEN_PATTERN := "%%|%[-+0# ]*[0-9]*(?:\\.[0-9]+)?[dsif]"
+const LIST_PREFIXES := [
+	"阵地损失   ", "实战塔型   ", "遗失的随身物资   ", "本次带回   ", "新归档知识   ", "留在前线   ",
+]
+const SUFFIXES := [" · 旧战局请在网页端恢复", " · 可重试或导出恢复档"]
+const EXTRACTION := "安全撤离 · 第 %d 阶 · 种子 %d\n带回 %d 件：%s。遗留 %d 件。%s"
+const KNOCKED_OUT := "被 %s 击倒"
+
+static var _prepared := false
+static var _aliases := {}
+static var _start_templates := {}
+static var _end_templates := {}
+static var _prefixes: Array[Dictionary] = []
+static var _suffixes: Array[Dictionary] = []
+static var _live_formats := {}
+static var _tokens := RegEx.create_from_string(TOKEN_PATTERN)
 
 
 static func line(source: String) -> String:
 	return String(TranslationServer.translate(source))
+
+
+static func default_locale(system_locale: String) -> String:
+	return CHINESE if system_locale.to_lower().replace("-", "_").get_slice("_", 0) == "zh" else ENGLISH
+
+
+static func locale() -> String:
+	return default_locale(TranslationServer.get_locale())
+
+
+static func supported_locale(requested: String) -> String:
+	match requested:
+		"zh", CHINESE: return CHINESE
+		ENGLISH: return ENGLISH
+		_: return ""
+
+
+static func load_preference(path: String, system_locale: String) -> String:
+	var settings := ConfigFile.new()
+	if FileAccess.file_exists(path) and settings.load(path) == OK:
+		var saved := supported_locale(str(settings.get_value(PREFERENCE_SECTION, PREFERENCE_KEY, "")))
+		if not saved.is_empty():
+			return saved
+	return default_locale(system_locale)
+
+
+static func save_preference(path: String, selected: String) -> Error:
+	var settings := ConfigFile.new()
+	settings.set_value(PREFERENCE_SECTION, PREFERENCE_KEY, selected)
+	return settings.save(path)
+
+
+static func format(source: String, arguments: Array) -> String:
+	var text := line(source) % arguments
+	_live_formats.erase(text)
+	if _live_formats.size() >= LIVE_FORMAT_LIMIT:
+		_live_formats.erase(_live_formats.keys()[0])
+	_live_formats[text] = {"source": source, "args": arguments.duplicate()}
+	return text
+
+
+static func describe(text: String) -> Dictionary:
+	if text.is_empty():
+		return {"literal": ""}
+	if _live_formats.has(text):
+		return _live_formats[text]
+	prepare_display()
+	if _aliases.has(text):
+		return {"source": _aliases[text]}
+	var first := _start_templates.get(text.left(1), []) as Array
+	var last := _end_templates.get(text.right(1), []) as Array
+	var matched := _match_format(text, first)
+	if matched.is_empty():
+		matched = _match_format(text, last)
+	if not matched.is_empty():
+		return matched
+	for prefix in _prefixes:
+		if text.begins_with(prefix.text) and text.length() > prefix.text.length():
+			return {"source": prefix.source, "tail": text.substr(prefix.text.length())}
+	for suffix in _suffixes:
+		if text.ends_with(suffix.text) and text.length() > suffix.text.length():
+			return {"source": suffix.source, "lead": text.left(text.length() - suffix.text.length())}
+	return {"literal": text}
+
+
+static func render(message: Dictionary, depth: int = 0) -> String:
+	if message.has("literal"):
+		return String(message.literal)
+	var source := String(message.get("source", ""))
+	var text := line(source)
+	if depth >= MAX_NESTING:
+		return text
+	if message.has("tail"):
+		return text + _display_list(message.tail, depth + 1)
+	if message.has("lead"):
+		return _render_value(message.lead, depth + 1) + text
+	var arguments: Array = []
+	for value in message.get("args", []):
+		var index := arguments.size()
+		if value is String:
+			if source == EXTRACTION and index == 3:
+				value = _display_list(value, depth + 1)
+			else:
+				value = _render_value(value, depth + 1)
+		arguments.append(value)
+	return text % arguments if not arguments.is_empty() else text
+
+
+static func display(text: String) -> String:
+	return render(describe(text))
+
+
+static func history(text: String) -> String:
+	if text.is_empty():
+		return text
+	var paragraphs := text.split("\n\n")
+	for index in paragraphs.size():
+		var paragraph := paragraphs[index]
+		var message := describe(paragraph)
+		if not message.has("literal"):
+			paragraphs[index] = render(message)
+			continue
+		var rows := paragraph.split("\n")
+		for row in rows.size():
+			rows[row] = display(rows[row])
+		paragraphs[index] = "\n".join(rows)
+	return "\n\n".join(paragraphs)
+
+
+static func prepare_display() -> void:
+	if _prepared:
+		return
+	_prepared = true
+	var english := load("res://localization/office_en.po") as Translation
+	var chinese := load("res://localization/office_zh.po") as Translation
+	var keys := chinese.get_message_list()
+	# Recognize authored keys before translations that happen to equal a different key.
+	for key in keys:
+		if not key.is_empty():
+			_aliases[key] = key
+	for key in keys:
+		if key.is_empty():
+			continue
+		var versions: Array[String] = [key]
+		for text: String in [String(chinese.get_message(key)), String(english.get_message(key)), History.ALIASES.get(key, "")]:
+			if not text.is_empty() and not versions.has(text):
+				versions.append(text)
+		for text in versions:
+			if not _aliases.has(text):
+				_aliases[text] = key
+			if key in LIST_PREFIXES:
+				_prefixes.append({"source": key, "text": text})
+			if key in SUFFIXES:
+				_suffixes.append({"source": key, "text": text})
+			_register_template(key, text)
+	_register_defeat_fragments(chinese, english)
+
+
+static func _register_defeat_fragments(chinese: Translation, english: Translation) -> void:
+	for catalog in [chinese, english]:
+		var prefix := String(catalog.get_message("遭"))
+		var suffix := String(catalog.get_message("击倒"))
+		if not prefix.is_empty() and not suffix.is_empty():
+			_register_template(KNOCKED_OUT, prefix + "%s" + suffix)
+	_register_template(KNOCKED_OUT, "遭%s击倒")
+	_register_template(KNOCKED_OUT, String(History.ALIASES.get("遭", "")) + "%s" + String(History.ALIASES.get("击倒", "")))
+
+
+static func _register_template(source: String, shown: String) -> void:
+	var kinds: Array[String] = []
+	var pattern := "\\A"
+	var cursor := 0
+	var leading := ""
+	var trailing := ""
+	for token in _tokens.search_all(shown):
+		var mark := token.get_string()
+		var segment := shown.substr(cursor, token.get_start() - cursor)
+		if cursor == 0:
+			leading = segment
+		pattern += _escape_regex(segment)
+		cursor = token.get_end()
+		if mark == "%%":
+			pattern += "%"
+			continue
+		var kind := mark.right(1)
+		kinds.append(kind)
+		match kind:
+			"d", "i": pattern += "([+\\-]?[0-9]+)"
+			"f": pattern += "([+\\-]?[0-9]+(?:\\.[0-9]+)?)"
+			_: pattern += "(.*?)"
+	if kinds.is_empty():
+		return
+	trailing = shown.substr(cursor)
+	# A bare placeholder cannot identify a message or distinguish arbitrary old text.
+	if leading.strip_edges().is_empty() and trailing.strip_edges().is_empty():
+		return
+	var entry := {"source": source, "kinds": kinds, "regex": RegEx.create_from_string(pattern + _escape_regex(trailing) + "\\z")}
+	var table := _start_templates if not leading.is_empty() else _end_templates
+	var bucket := shown.left(1) if not leading.is_empty() else shown.right(1)
+	if not table.has(bucket):
+		table[bucket] = []
+	table[bucket].append(entry)
+
+
+static func _match_format(text: String, entries: Array) -> Dictionary:
+	for entry: Dictionary in entries:
+		var matched: RegExMatch = entry.regex.search(text)
+		if matched == null:
+			continue
+		var arguments: Array = []
+		for index in entry.kinds.size():
+			var value := matched.get_string(index + 1)
+			match entry.kinds[index]:
+				"d", "i": arguments.append(int(value))
+				"f": arguments.append(float(value))
+				_: arguments.append(value)
+		return {"source": entry.source, "args": arguments}
+	return {}
+
+
+static func _display_list(text: String, depth: int) -> String:
+	var separator := "、" if text.contains("、") else ", "
+	var parts := text.split(separator)
+	for index in parts.size():
+		var value := parts[index]
+		var count_at := value.rfind(" ×")
+		if count_at >= 0 and value.substr(count_at + 2).is_valid_int():
+			parts[index] = _render_value(value.left(count_at), depth) + value.substr(count_at)
+		else:
+			parts[index] = _render_value(value, depth)
+	return line("、").join(parts)
+
+
+static func _render_value(text: String, depth: int) -> String:
+	if depth >= MAX_NESTING:
+		return text
+	return render(describe(text), depth)
+
+
+static func _escape_regex(text: String) -> String:
+	var escaped := ""
+	for character in text:
+		if character in "\\.^$|?*+()[]{}":
+			escaped += "\\"
+		escaped += character
+	return escaped
