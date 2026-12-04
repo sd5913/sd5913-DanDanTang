@@ -117,11 +117,19 @@ static func render(message: Dictionary, depth: int = 0) -> String:
 	return text % arguments if not arguments.is_empty() else text
 
 
+static func in_locale(source: String, target_locale: String) -> String:
+	var catalog := TranslationServer.get_translation_object(target_locale)
+	if catalog != null:
+		var translated := String(catalog.get_message(source))
+		if not translated.is_empty():
+			return translated
+	return source
+
 static func display(text: String) -> String:
 	return render(describe(text))
 
 
-static func history(text: String) -> String:
+static func history(text: String, hide_item: Callable = Callable()) -> String:
 	if text.is_empty():
 		return text
 	var paragraphs := text.split("\n\n")
@@ -129,14 +137,42 @@ static func history(text: String) -> String:
 		var paragraph := paragraphs[index]
 		var message := describe(paragraph)
 		if not message.has("literal"):
-			paragraphs[index] = render(message)
+			paragraphs[index] = _render_history(message, hide_item)
 			continue
 		var rows := paragraph.split("\n")
 		for row in rows.size():
-			rows[row] = display(rows[row])
+			rows[row] = _render_history(describe(rows[row]), hide_item)
 		paragraphs[index] = "\n".join(rows)
 	return "\n\n".join(paragraphs)
 
+
+static func _render_history(message: Dictionary, hide_item: Callable) -> String:
+	if not hide_item.is_valid():
+		return render(message)
+	var source: String = message.get("source", "")
+	if source == EXTRACTION and message.get("args", []).size() == 6:
+		var args: Array = message.args.duplicate()
+		var filtered := _filter_history_items(args[3], hide_item)
+		if filtered != args[3]:
+			args[2] = 0 if filtered.is_empty() else filtered.split("、").size()
+			args[3] = line("无") if filtered.is_empty() else filtered
+		return render({"source": source, "args": args})
+	if source in LIST_PREFIXES and message.has("tail"):
+		var tail := _filter_history_items(message.tail, hide_item)
+		return render({"source": source, "tail": line("无") if tail.is_empty() else tail})
+	return render(message)
+
+
+static func _filter_history_items(text: String, hide_item: Callable) -> String:
+	var separator := "、" if text.contains("、") else ", "
+	var parts := text.split(separator)
+	var visible: Array[String] = []
+	for value: String in parts:
+		var count_at := value.rfind(" ×")
+		var label := value.left(count_at) if count_at >= 0 and value.substr(count_at + 2).is_valid_int() else value
+		if not hide_item.call(label.strip_edges()):
+			visible.append(value)
+	return text if visible.size() == parts.size() else "、".join(visible)
 
 static func prepare_display() -> void:
 	if _prepared:

@@ -1,5 +1,7 @@
 extends Node3D
 ## Single-surface 3D world and the authoritative facts that collision, aiming and fog share.
+const Content := preload("res://scripts/progression/progression_content.gd")
+
 const Layout = preload("res://scripts/world/world_layout.gd")
 const Navigation = preload("res://scripts/navigation/grid_navigation.gd")
 const Presentation = preload("res://scripts/world/world_presentation.gd")
@@ -815,7 +817,7 @@ func placement_reason(cell: Vector2i, kind: String) -> String:
 	if not is_cell_visible(cell):
 		return "not_visible"
 	var id := Layout.index(cell)
-	if _layout.reserved[id] > 0 or _inside_landing(cell):
+	if (_layout.reserved[id] > 0 and not _dormant_site_cell(cell)) or _inside_landing(cell):
 		return "reserved"
 	if _building_ids.has(id):
 		return "occupied"
@@ -826,6 +828,16 @@ func placement_reason(cell: Vector2i, kind: String) -> String:
 		return "needs_ground"
 	return ""
 
+
+func _dormant_site_cell(cell: Vector2i) -> bool:
+	if Content.ELEMENTS_ENABLED:
+		return false
+	# Keep the generated reservation and fingerprint. Only the obsolete
+	# interaction marker's own cell stops being reserved for player placement.
+	for site: Dictionary in _layout.sites:
+		if site.cell == cell:
+			return not Content.site_available(site)
+	return false
 
 func tower_muzzles(cell: Vector2i) -> PackedVector3Array:
 	var candidates := PackedVector3Array()
@@ -1625,7 +1637,7 @@ func minimap_updates(known_count:int,previous_visible:PackedInt32Array) -> Dicti
 func known_landmarks() -> Array[Dictionary]:
 	var markers:Array[Dictionary]=[]
 	for site in _layout.sites:
-		if is_explored(site.cell): markers.append({"id":site.id,"kind":site.kind,"cell":site.cell,"zone":site.zone})
+		if Content.site_available(site) and is_explored(site.cell): markers.append({"id":site.id,"kind":site.kind,"cell":site.cell,"zone":site.zone})
 	if is_explored(Layout.NORTH_STATION): markers.append({"id":"north","kind":"north","cell":Layout.NORTH_STATION,"zone":3})
 	markers.append({"id":"start","kind":"start","cell":Layout.START,"zone":1})
 	return markers

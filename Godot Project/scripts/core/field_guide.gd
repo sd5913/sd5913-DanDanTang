@@ -1,5 +1,7 @@
 extends RefCounted
 
+const Content := preload("res://scripts/progression/progression_content.gd")
+
 const OfficeText := preload("res://scripts/ui/office_text.gd")
 
 const Controls = preload("res://scripts/core/control_bindings.gd")
@@ -71,7 +73,7 @@ static func nudge(id: String) -> String:
 
 
 static func help_topics() -> Array[Dictionary]:
-	return [
+	var topics: Array[Dictionary] = [
 		{"title": OfficeText.line("家具回收"),
 			"detail": OfficeText.line("用 %s/%s/%s/%s 移动，按住 %s 拆家具赚取办公预算。准星显示所需发数。") % [
 			Controls.caption(&"move_up"), Controls.caption(&"move_left"), Controls.caption(&"move_down"),
@@ -85,8 +87,11 @@ static func help_topics() -> Array[Dictionary]:
 			"detail": OfficeText.line("靠近可见图纸按 %s 拾取。在摸鱼据点的设备研究页付费后选一项，候选会保留。") %
 				Controls.caption(&"interact")},
 		{"title": OfficeText.line("背包与卡牌"), "detail": OfficeText.line("按 %s 打开背包，拖到可见合法目标。松手失败会保留原物，队伍和敌人继续行动。") % Controls.caption(&"backpack")},
-		{"title": OfficeText.line("元素"), "detail": OfficeText.line("在合法塔旁用同类模块正交相接。实际生效的组合会在塔面板显示。")},
 		{"title": OfficeText.line("深入与下班撤离"),
 			"detail": OfficeText.line("摧毁管理部门总部后可走北站。想带回图纸和物资，到摸鱼据点用电台，点信号弹、守点并登机。")},
 	]
+	if Content.ELEMENTS_ENABLED:
+		topics.insert(topics.size() - 1,
+			{"title": OfficeText.line("元素"), "detail": OfficeText.line("在合法塔旁用同类模块正交相接。实际生效的组合会在塔面板显示。")})
+	return topics
 

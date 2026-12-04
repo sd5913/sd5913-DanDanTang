@@ -32,6 +32,8 @@ func setup(run: Dictionary, profile: Dictionary) -> void:
 	for pool: String in Content.POOLS:
 		if not run.research.pools.has(pool):
 			run.research.pools[pool] = {"purchases": 0, "pending": [], "recent": []}
+	park_dormant_inventory(run, profile)
+	refund_dormant_research(run)
 	if not run.has("max_hp"):
 		run.max_hp = Content.STARTING_HP + 2.0 * int(run.stats.health)
 	if not run.has("hp"):
@@ -47,6 +49,75 @@ func setup(run: Dictionary, profile: Dictionary) -> void:
 		run.items[id] = pistol
 		run.equipped["1"] = id
 
+
+# Existing staging keeps these owned items out of both grids while preserving
+# their original item IDs, sources and state. Unclaimed drops stay on their map.
+func park_dormant_inventory(run: Dictionary, profile: Dictionary) -> void:
+	if Content.ELEMENTS_ENABLED:
+		return
+	var warehouse: Dictionary = profile.get("warehouse", {})
+	var items: Dictionary = run.get("items", {})
+	for id: String in warehouse.keys():
+		if not Content.item_available(warehouse[id]):
+			park_dormant_item(warehouse, id, profile)
+	for id: String in items.keys():
+		if items[id].location in ["bag", "container"] and not Content.item_available(items[id]):
+			park_dormant_item(items, id, profile)
+
+
+func park_dormant_item(items: Dictionary, id: String, profile: Dictionary) -> void:
+	var item: Dictionary = items[id]
+	var previous := {"location": item.location}
+	for key: String in ["grid", "position", "container_id"]:
+		if item.has(key):
+			previous[key] = item[key]
+	item.state["dormant_custody"] = previous
+	Pack.move_to(item, "staging")
+	profile.staging[id] = item
+	items.erase(id)
+
+
+func park_dormant_deployments(run: Dictionary, profile: Dictionary, installed: Array = []) -> void:
+	if Content.ELEMENTS_ENABLED:
+		return
+	for module: Dictionary in installed:
+		var id: String = module["id"]
+		var item: Dictionary = run.items.get(id, profile.staging.get(id, {}))
+		if item.is_empty():
+			item = _make_item(id, "module." + String(module["element"]), String(module["source_id"]), "deployed")
+			run.items[id] = item
+		var cell: Vector2i = module["cell"]
+		item.state["dormant_attachment"] = {
+			"host": module["host"], "cell": [cell.x, cell.y], "map_instance_id": run.get("map_instance_id", ""),
+		}
+	for id: String in run.items.keys():
+		if run.items[id].location == "deployed" and not Content.item_available(run.items[id]):
+			park_dormant_item(run.items, id, profile)
+
+
+func visible_staging(profile: Dictionary) -> Array:
+	return profile.get("staging", {}).values().filter(Content.item_available)
+
+func visible_research_choices(pending: Array) -> Array:
+	return pending.filter(func(choice: Dictionary) -> bool: return Content.content_available(choice.id))
+
+
+func refund_dormant_research(run: Dictionary) -> void:
+	if Content.ELEMENTS_ENABLED:
+		return
+	for pool: String in run.get("research", {}).get("pools", {}):
+		var state: Dictionary = run.research.pools[pool]
+		if state.pending.is_empty() or not visible_research_choices(state.pending).is_empty():
+			continue
+		var paid := int(state.get("paid", 0))
+		if paid > 0:
+			var category := "research." + pool
+			run.gold = int(run.gold) + paid
+			if run.ledger.has(category):
+				run.ledger[category] = maxi(0, int(run.ledger[category]) - paid)
+			state.purchases = maxi(0, int(state.purchases) - 1)
+		state.pending.clear()
+		state.erase("paid")
 
 func command(action: String, payload: Dictionary, run: Dictionary, profile: Dictionary) -> Dictionary:
 	match action:
@@ -73,7 +144,8 @@ func command(action: String, payload: Dictionary, run: Dictionary, profile: Dict
 
 
 func get_item(run: Dictionary, id: String) -> Dictionary:
-	return run.get("items", {}).get(id, {})
+	var item: Dictionary = run.get("items", {}).get(id, {})
+	return item if Content.item_available(item) else {}
 
 
 func item_available(run: Dictionary, id: String) -> bool:
@@ -100,7 +172,7 @@ func add_drop(run: Dictionary, spec: Dictionary) -> Dictionary:
 	var id := String(spec.get("id", ""))
 	var kind := String(spec.get("kind", Content.kind_for(content_id)))
 	var position: Array = spec.get("position", [])
-	if content_id.is_empty() or kind.is_empty() or not _valid_position(position):
+	if content_id.is_empty() or kind.is_empty() or not Content.content_available(content_id) or not _valid_position(position):
 		return {}
 	if not id.is_empty() and run.items.has(id):
 		var deployed: Dictionary = run.items[id]
@@ -215,7 +287,7 @@ func settlement_preview(run: Dictionary, profile: Dictionary, field_buildings: D
 	var archived := {}
 	for value: Variant in run.items.values():
 		var item: Dictionary = value
-		if item.content_id == "weapon.pistol":
+		if item.content_id == "weapon.pistol" or not Content.item_available(item):
 			continue
 		if item.location in CARRIED_LOCATIONS:
 			carried.append(item)
@@ -238,6 +310,8 @@ func archive(run: Dictionary, profile: Dictionary, receipt_id: String, field_bui
 		if profile.receipts[receipt_id].expedition_id != run.get("expedition_id", ""):
 			return _result(false, OfficeText.line("撤离回执与当前远征不一致。"))
 		return {"ok": true, "already_archived": true, "receipt": profile.receipts[receipt_id], "message": OfficeText.line("此回执已归档。")}
+	park_dormant_inventory(run, profile)
+	park_dormant_deployments(run, profile)
 	var preview := settlement_preview(run, profile, field_buildings)
 	var returned: Array = preview.carried
 	var names: Array[String] = []
@@ -274,7 +348,9 @@ func archive(run: Dictionary, profile: Dictionary, receipt_id: String, field_bui
 	return {"ok": true, "already_archived": false, "receipt": receipt, "message": OfficeText.line("已带回 %d 件物品。") % names.size()}
 
 
-func leave_map(run: Dictionary, _profile: Dictionary) -> void:
+func leave_map(run: Dictionary, profile: Dictionary) -> void:
+	park_dormant_inventory(run, profile)
+	park_dormant_deployments(run, profile)
 	for id: String in run.items.keys():
 		if not run.items[id].location in CARRIED_LOCATIONS:
 			run.items.erase(id)
@@ -290,6 +366,8 @@ func end_expedition(run: Dictionary, profile: Dictionary, legacy_choice: String 
 		profile.legacy_stat = legacy_choice
 	else:
 		profile.pending_legacy_choices = choices
+	park_dormant_inventory(run, profile)
+	park_dormant_deployments(run, profile)
 	run.items.clear()
 	run.equipped.clear()
 	run.drop_sources.clear()
@@ -343,6 +421,7 @@ func _buy_research(payload: Dictionary, run: Dictionary, profile: Dictionary) ->
 	var delivery := _valid_position(payload.get("base_position", []))
 	if not Content.POOLS.has(pool) or not (delivery or bool(payload.get("base_available", false))):
 		return _result(false, OfficeText.line("请靠近一座完好的基地使用研究。"))
+	refund_dormant_research(run)
 	var state: Dictionary = run.research.pools[pool]
 	if not state.pending.is_empty():
 		return _result(false, OfficeText.line("请先领取本池已付费的研究。"))
@@ -361,7 +440,7 @@ func _buy_research(payload: Dictionary, run: Dictionary, profile: Dictionary) ->
 					delivery_needed = true
 		elif int(run.stats[definition.stat]) < int(definition.cap):
 			candidates.append({"id": id, "direction": definition.direction})
-	if pool == "tower" and Content.ELEMENT_PRICE * Content.ELEMENT_PACK_COUNT >= price:
+	if Content.ELEMENTS_ENABLED and pool == "tower" and Content.ELEMENT_PRICE * Content.ELEMENT_PACK_COUNT >= price:
 		for element: String in Content.ELEMENTS:
 			if knowledge_count(element, run, profile) >= Content.KNOWLEDGE_REQUIRED:
 				if delivery:
@@ -415,7 +494,7 @@ func _choose_research(payload: Dictionary, run: Dictionary, _profile: Dictionary
 		return _result(false, OfficeText.line("研究类别无效。"))
 	var state: Dictionary = run.research.pools[pool]
 	var choice := {}
-	for candidate: Dictionary in state.pending:
+	for candidate: Dictionary in visible_research_choices(state.pending):
 		if candidate.id == id:
 			choice = candidate
 			break
@@ -465,7 +544,7 @@ func _craft(payload: Dictionary, run: Dictionary, profile: Dictionary) -> Dictio
 			return _result(false, OfficeText.line("需要 4 份蓝图及指定的当次研究等级。"))
 		kind = "form"
 		price = int(Content.FORMS[id].price)
-	elif kind == "module":
+	elif kind == "module" and Content.ELEMENTS_ENABLED:
 		var element := "element." + id.get_slice(".", 1)
 		if knowledge_count(element, run, profile) < Content.KNOWLEDGE_REQUIRED:
 			return _result(false, OfficeText.line("需要识读 4 份对应元素碎片。"))
@@ -500,7 +579,7 @@ func _collect_nearby(payload: Dictionary, run: Dictionary, profile: Dictionary) 
 		return _result(false, OfficeText.line("当前没有可拾取位置。"))
 	for value: Variant in run.items.values():
 		var item: Dictionary = value
-		if not item.location in ["ground", "container_ground"]:
+		if not item.location in ["ground", "container_ground"] or not Content.item_available(item):
 			continue
 		if payload.has("item_ids") and not item.id in payload.item_ids:
 			continue
@@ -675,7 +754,7 @@ func _transfer_container(action: String, payload: Dictionary, run: Dictionary) -
 func _container_contents(run: Dictionary, id: String) -> Array[Dictionary]:
 	var contents: Array[Dictionary] = []
 	for item: Dictionary in run.items.values():
-		if item.location == "container" and item.get("container_id", "") == id:
+		if item.location == "container" and item.get("container_id", "") == id and Content.item_available(item):
 			contents.append(item)
 	return contents
 
@@ -683,6 +762,8 @@ func _container_contents(run: Dictionary, id: String) -> Array[Dictionary]:
 func _shelter_command(action: String, payload: Dictionary, run: Dictionary, profile: Dictionary) -> Dictionary:
 	var id := String(payload.get("id", ""))
 	var item := _shelter_item(id, run, profile)
+	if not Content.item_available(item):
+		item = {}
 	match action:
 		"item_take":
 			if item.is_empty() or item.location != "warehouse":

@@ -20,6 +20,7 @@ var game
 var by_cell: Dictionary = {}
 var by_id: Dictionary = {}
 var modules: Dictionary = {}
+var dormant_modules: Array[Dictionary] = []
 var retired_cells: Dictionary = {}
 var excavated_value: Dictionary = {}
 var lookout_fields: Array = []
@@ -340,6 +341,8 @@ func install_module(cell: Vector2i, card: Dictionary) -> Dictionary:
 
 
 func register_module(cell: Vector2i, card: Dictionary, site: Dictionary) -> Dictionary:
+	if not Content.ELEMENTS_ENABLED:
+		return Rules.result(false, OfficeText.line("不可用的操作。"))
 	var host: Dictionary = site["host"]
 	var id := String(card.get("id", ""))
 	modules[cell] = {"id": id, "source_id": String(card.get("source_id", id)), "element": site["element"], "host": host["id"], "cell": cell}
@@ -368,6 +371,8 @@ func module_preview(cell: Vector2i, site: Dictionary) -> Dictionary:
 
 
 func module_site(cell: Vector2i, card: Dictionary) -> Dictionary:
+	if not Content.ELEMENTS_ENABLED:
+		return Rules.result(false, OfficeText.line("不可用的操作。"))
 	var id := String(card.get("id", ""))
 	var label := String(card.get("content_id", "")).trim_prefix("module.").trim_prefix("element.")
 	if id.is_empty() or label not in Rules.ELEMENTS or by_cell.has(cell) or modules.has(cell) or forces.campaign_cell(cell):
@@ -423,6 +428,8 @@ func shares_module_platform(origin: Vector2i, target: Vector2i) -> bool:
 
 
 func detach_module(cell: Vector2i, run: Dictionary) -> Dictionary:
+	if not Content.ELEMENTS_ENABLED:
+		return Rules.result(false, OfficeText.line("不可用的操作。"))
 	if not modules.has(cell) or not near(cell, run):
 		return Rules.result(false, OfficeText.line("靠近可见模块才能拆下"))
 	var module: Dictionary = modules[cell]
@@ -463,6 +470,10 @@ func refresh_groups(tower: Dictionary) -> void:
 	game.record_metric("group_checks")
 	var active: Dictionary = {}
 	var inactive: Dictionary = {}
+	if not Content.ELEMENTS_ENABLED:
+		tower["groups"] = active
+		tower["group_errors"] = inactive
+		return
 	var origin: Vector2i = tower["cell"]
 	var groups := groups_for(String(tower["id"]))
 	for element: String in groups:
@@ -697,9 +708,9 @@ func step_tower(tower: Dictionary, run: Dictionary, heals: Dictionary) -> void:
 		tower["reason"] = OfficeText.line("没有暴露炮口")
 		return
 	var groups: Dictionary = tower["groups"]
-	if groups.has("wood"):
+	if Content.ELEMENTS_ENABLED and groups.has("wood"):
 		gather_wood_heals(tower, run, heals)
-	if groups.get("fire") == "square" or groups.get("water") == "square":
+	if Content.ELEMENTS_ENABLED and (groups.get("fire") == "square" or groups.get("water") == "square"):
 		if game.tick >= int(tower["aura_at"]):
 			apply_auras(tower)
 			tower["aura_at"] = game.tick + Rules.AURA_INTERVAL
@@ -842,7 +853,7 @@ func strike(tower: Dictionary, primary: Dictionary, damage: float, attack_range:
 	var impact: Vector3 = primary["point"]
 	var id: String = primary["id"]
 	var groups: Dictionary = tower["groups"]
-	var gold: String = groups.get("gold", "")
+	var gold: String = groups.get("gold", "") if Content.ELEMENTS_ENABLED else ""
 	var hit: Dictionary = {id: damage}
 	var shotgun: bool = tower["form"] == "form.shotgun"
 	var end := impact
@@ -876,7 +887,8 @@ func strike(tower: Dictionary, primary: Dictionary, damage: float, attack_range:
 			forces.damage_camp(float(hit[target]), from, run, "tower", tower["id"])
 		else:
 			forces.damage_enemy(target, float(hit[target]), "tower", from, run, tower["id"])
-			forces.apply_elements(target, groups.get("fire") == "line", groups.get("water") == "line")
+			if Content.ELEMENTS_ENABLED:
+				forces.apply_elements(target, groups.get("fire") == "line", groups.get("water") == "line")
 
 
 func apply_auras(tower: Dictionary) -> void:
@@ -925,6 +937,8 @@ func append_heal(candidates: Array, tower: Dictionary, id: String, hp: float, ma
 
 
 func mining_support(cell: Vector2i, origin: Vector3) -> float:
+	if not Content.ELEMENTS_ENABLED:
+		return 0.0
 	refresh_terrain()
 	for tower: Dictionary in by_id.values():
 		if tower["kind"] != "tower" or not tower["groups"].has("earth") or int(tower["recover_at"]) >= 0:
@@ -1033,7 +1047,7 @@ func state() -> Dictionary:
 			var extent: Vector2i = structure["extent"]
 			encoded["extent"] = [extent.x, extent.y]
 		buildings[index] = encoded
-	return {"buildings": buildings, "modules": modules.values(), "retired": retired_cells,
+	return {"buildings": buildings, "modules": modules.values() + dormant_modules, "retired": retired_cells,
 		"extraction": excavated_value, "lookout_fields": lookout_fields}
 
 
@@ -1045,6 +1059,7 @@ func restore(data: Dictionary) -> void:
 	by_cell.clear()
 	by_id.clear()
 	modules.clear()
+	dormant_modules.clear()
 	for item: Dictionary in data.get("buildings", []):
 		item["muzzles"] = PackedVector3Array()
 		if item.has("extent"):
@@ -1052,8 +1067,14 @@ func restore(data: Dictionary) -> void:
 		by_id[item["id"]] = item
 		register(item)
 	for item: Dictionary in data.get("modules", []):
-		modules[item["cell"]] = item
-		world.set_building(item["cell"], item["id"])
+		var cell: Vector2i = item["cell"]
+		var host: Dictionary = by_id.get(item["host"], {})
+		if not Content.ELEMENTS_ENABLED or host.get("kind") != "tower" or not Rules.FORMS[host["form"]]["modules"] \
+				or by_cell.has(cell) or not world.floor_support(cell) in ["ground", "soil"] or world.is_landing_core(cell):
+			dormant_modules.append(item)
+			continue
+		modules[cell] = item
+		world.set_building(cell, item["id"])
 	retired_cells = data.get("retired", {})
 	excavated_value = data.get("extraction", {})
 	lookout_fields = data.get("lookout_fields", [])

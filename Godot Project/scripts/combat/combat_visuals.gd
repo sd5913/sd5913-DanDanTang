@@ -2,6 +2,8 @@ extends Node3D
 
 signal sound_requested(id: String)
 
+const Content := preload("res://scripts/progression/progression_content.gd")
+
 const Art := preload("res://scripts/core/art.gd")
 const Rules := preload("res://scripts/combat/combat_rules.gd")
 const CombatWorld := preload("res://scripts/world/world.gd")
@@ -343,9 +345,10 @@ func prepare_structure_meshes() -> void:
 		structure_mesh("wall", door, "ground")
 	structure_mesh("base", "closed", "ground")
 	structure_mesh("camp", "camp", "")
-	for element: String in ELEMENT_COLORS:
-		for status: String in ["pending", "active"]:
-			structure_mesh("module", element, status)
+	if Content.ELEMENTS_ENABLED:
+		for element: String in ELEMENT_COLORS:
+			for status: String in ["pending", "active"]:
+				structure_mesh("module", element, status)
 
 
 func new_effect() -> MeshInstance3D:
@@ -520,8 +523,9 @@ func status_color(unit: Dictionary, tick: int, swing: Dictionary, point: Vector3
 	if unit["phase"] == "charge" or not swing.is_empty(): return STATUS_WINDUP
 	if unit["anger"]: return STATUS_ANGER
 	if unit["boosted"]: return STATUS_FRENZY
-	if int(unit["fire_until"]) >= tick: return STATUS_FIRE
-	if int(unit["slow_until"]) > tick: return STATUS_SLOW
+	if Content.ELEMENTS_ENABLED:
+		if int(unit["fire_until"]) >= tick: return STATUS_FIRE
+		if int(unit["slow_until"]) > tick: return STATUS_SLOW
 	if int(unit.get("fear_until", 0)) > tick or (lookout_active and structures.feared(point)): return STATUS_FEAR
 	if unit["duty"] == "carrying": return STATUS_CARRY
 	return Color.TRANSPARENT

@@ -18,6 +18,7 @@ const SHELTER_HEAL_FRACTION := 0.25
 const REPAIR_FRACTION := 0.5
 const LEGACY_STATS := ["mining", "movement", "health", "wall"]
 const WEAPON_PARTS := ["blueprint.smg.i", "blueprint.smg.ii", "blueprint.smg.iii"]
+const ELEMENTS_ENABLED := false
 const ELEMENTS := ["element.gold", "element.wood", "element.water", "element.fire", "element.earth"]
 const FORMS := {
 	"form.shotgun": {"requirements": {"attack": 3}, "price": 10, "effect": "近距离群体爆发"},
@@ -73,6 +74,36 @@ const LABELS := {
 }
 const POOL_NAMES := {"tower": "防御", "player": "个人", "economy": "经济"}
 
+
+static func content_available(content_id: String) -> bool:
+	return ELEMENTS_ENABLED or not (content_id in ELEMENTS \
+		or (content_id.begins_with("module.") and "element." + content_id.trim_prefix("module.") in ELEMENTS))
+
+
+static func item_available(item: Dictionary) -> bool:
+	return not item.is_empty() and content_available(String(item.get("content_id", "")))
+
+
+static func site_available(site: Dictionary) -> bool:
+	if ELEMENTS_ENABLED or site.get("kind") not in ["element", "modules"]:
+		return true
+	for reward: String in site.get("reward_ids", []):
+		if content_available(reward):
+			return true
+	return false
+
+static func legacy_element_label(text: String) -> bool:
+	if ELEMENTS_ENABLED:
+		return false
+	if text == "Gold":
+		return true
+	for id: String in ELEMENTS:
+		var key: String = LABELS[id]
+		var module_key: String = LABELS["module." + id.get_slice(".", 1)]
+		for candidate: String in [key, module_key]:
+			if text in [candidate, OfficeText.in_locale(candidate, "en"), OfficeText.in_locale(candidate, "zh_CN")]:
+				return true
+	return false
 
 static func label(content_id: String) -> String:
 	if RESEARCH.has(content_id):

@@ -2,6 +2,8 @@ extends Node3D
 
 const OfficeText := preload("res://scripts/ui/office_text.gd")
 ## Static support chunks and small dirty chunks for movable excavation geometry.
+const Content := preload("res://scripts/progression/progression_content.gd")
+
 const Layout = preload("res://scripts/world/world_layout.gd")
 const Art = preload("res://scripts/core/art.gd")
 const OfficeTerrainView = preload("res://scripts/world/office_terrain_view.gd")
@@ -687,6 +689,8 @@ func _color_at(cell: Vector2i, id: int, kind: int, obstacle: bool) -> Color:
 
 func _place_landmarks() -> void:
 	for site in _layout.sites:
+		if not Content.site_available(site):
+			continue
 		var id: String = site.id
 		var cell: Vector2i = site.cell
 		var marker := _make_marker(id, cell)

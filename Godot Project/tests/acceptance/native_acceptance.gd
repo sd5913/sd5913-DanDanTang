@@ -1,5 +1,6 @@
 extends SceneTree
 
+const Content = preload("res://scripts/progression/progression_content.gd")
 const Main = preload("res://scenes/main.tscn")
 const Flight = preload("res://scripts/core/evacuation.gd")
 const Store = preload("res://scripts/persistence/store.gd")
@@ -785,9 +786,14 @@ func manifest_checks() -> void:
 	var support := String(tr("土台")) if viewed.support == "soil" else String(tr("空地"))
 	var expected_terrain := String(tr("地貌    %s · %s · 当前高地护甲 %s")) % [support, String(tr("高地")), "2.5"]
 	check("5.1" in game.hud.inspection.final_values.text and "1.025" in game.hud.inspection.final_values.text
-		and "2.37" in game.hud.inspection.final_values.text and String(tr("周围灼烧场")) in game.hud.inspection.elements.text
-		and String(tr("附近采掘支援")) in game.hud.inspection.elements.text and game.hud.inspection.terrain.text == expected_terrain,
-		"two elemental effects, terrain layer and final numbers are separately readable")
+		and "2.37" in game.hud.inspection.final_values.text and game.hud.inspection.terrain.text == expected_terrain,
+		"terrain layer and the final tower numbers remain separately readable")
+	if Content.ELEMENTS_ENABLED:
+		check(String(tr("周围灼烧场")) in game.hud.inspection.elements.text
+			and String(tr("附近采掘支援")) in game.hud.inspection.elements.text,
+			"two active elemental effects are separately readable")
+	else:
+		check(game.hud.inspection.elements == null, "saved group data creates no element label or empty row")
 	var manifest: Dictionary = game.growth.settlement_preview(game.run, game.profile, buildings)
 	check(manifest.left.size() == 1 and manifest.left[0].id == paid.id and manifest.carried.is_empty(), "directly paid deployed tower is accounted for as left behind")
 	var run_copy: Dictionary = game.run.duplicate(true)
@@ -815,7 +821,11 @@ func manifest_checks() -> void:
 				if columns[i].text == String(tr("火")):
 					fire_row.assign([columns[i + 1].text, columns[i + 2].text])
 					break
-	check(fire_row == ["1/4", "2/4"], "collection distinguishes historical sources from two current expedition readings")
+	if Content.ELEMENTS_ENABLED:
+		check(fire_row == ["1/4", "2/4"], "collection distinguishes historical sources from two current expedition readings")
+	else:
+		check(fire_row.is_empty() and game.growth.knowledge_count("element.fire", game.run, game.profile) == 3,
+			"the collection omits elemental knowledge and keeps all three existing sources")
 
 
 func research_click_stability() -> void:

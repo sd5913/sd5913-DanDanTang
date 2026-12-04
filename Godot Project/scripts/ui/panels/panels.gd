@@ -613,7 +613,7 @@ func _nearby_contents(items: Dictionary) -> Array[Dictionary]:
 	if host.phase != "FIELD":
 		return nearby
 	for item: Dictionary in items.values():
-		if item.location not in ["ground", "container_ground"] or not _nearby(item.position):
+		if not Content.item_available(item) or item.location not in ["ground", "container_ground"] or not _nearby(item.position):
 			continue
 		if host.has_method("accessible_point") and not host.accessible_point(host.point(host.run.player), host.point(item.position), Growth.COLLECT_DISTANCE):
 			continue
@@ -622,7 +622,7 @@ func _nearby_contents(items: Dictionary) -> Array[Dictionary]:
 			continue
 		var inside := {}
 		for contents: Dictionary in items.values():
-			if contents.get("container_id", "") == item.id:
+			if contents.get("container_id", "") == item.id and Content.item_available(contents):
 				inside = contents
 				break
 		nearby.append({"id": item.id, "inside": inside})
@@ -693,7 +693,7 @@ func _sync_grid(surface: GridTarget, items: Dictionary) -> void:
 	surface.set_slots(cells, extent, edge, _ui_scale)
 	var count := 0
 	for item: Dictionary in items.values():
-		if item.location not in [area, "capacity"] or (item.location == "capacity" and area != "bag"):
+		if not Content.item_available(item) or item.location not in [area, "capacity"] or (item.location == "capacity" and area != "bag"):
 			continue
 		var token := _add_grid_token(surface) if count == surface.tokens.size() else surface.tokens[count]
 		_present_grid_token(token, item, edge)
@@ -801,7 +801,7 @@ func _update_research() -> void:
 		if not field:
 			continue
 		var state: Dictionary = research.pools[pool]
-		var pending: Array = state.pending
+		var pending := _growth.visible_research_choices(state.pending)
 		var price := _growth.research_price(run, pool)
 		var deficiency := maxi(0, price - int(run.gold))
 		var buying := pending.is_empty()
@@ -914,9 +914,10 @@ func _build_workshop() -> void:
 		var manufacture := _craft_row(id, int(Content.FORMS[id].price), String(Content.FORMS[id].effect))
 		_workshop_progress[id] = _workshop_rows[id].info
 		manufacture.tooltip_text = OfficeText.line(String(Content.FORMS[id].effect))
-	_locale_section(_workshop, "元素补购")
-	for element: String in Content.ELEMENTS:
-		_craft_row("module." + element.get_slice(".", 1), Content.ELEMENT_PRICE)
+	if Content.ELEMENTS_ENABLED:
+		_locale_section(_workshop, "元素补购")
+		for element: String in Content.ELEMENTS:
+			_craft_row("module." + element.get_slice(".", 1), Content.ELEMENT_PRICE)
 	_update_workshop()
 
 
@@ -948,12 +949,13 @@ func _update_workshop() -> void:
 		ExpeditionTheme.update_text(progress, OfficeText.line("%s · %s\n当局科技  %s") % [knowledge, mastery, "  ".join(requirements)])
 		var reason := OfficeText.line("出击后可改造") if not field else (knowledge if known < Content.KNOWLEDGE_REQUIRED else research_block)
 		_set_craft_available(_workshop_rows[id], reason, gold, locations.get(id, ""))
-	for element: String in Content.ELEMENTS:
-		var known := _growth.knowledge_count(element, run, profile)
-		var id := "module." + element.get_slice(".", 1)
-		var entry: Dictionary = _workshop_rows[id]
-		var reason := OfficeText.line("出击后可补购") if not field else (OfficeText.line("元素识读 %d/%d") % [known, Content.KNOWLEDGE_REQUIRED] if known < Content.KNOWLEDGE_REQUIRED else "")
-		_set_craft_available(entry, reason, gold, locations.get(id, ""))
+	if Content.ELEMENTS_ENABLED:
+		for element: String in Content.ELEMENTS:
+			var known := _growth.knowledge_count(element, run, profile)
+			var id := "module." + element.get_slice(".", 1)
+			var entry: Dictionary = _workshop_rows[id]
+			var reason := OfficeText.line("出击后可补购") if not field else (OfficeText.line("元素识读 %d/%d") % [known, Content.KNOWLEDGE_REQUIRED] if known < Content.KNOWLEDGE_REQUIRED else "")
+			_set_craft_available(entry, reason, gold, locations.get(id, ""))
 
 
 func _craft_row(id: String, price: int, effect: String = "") -> Button:
@@ -998,7 +1000,7 @@ func _inventory_locations() -> Dictionary:
 			var location := String(item.location)
 			if not owned_locations.has(location):
 				continue
-			if not Content.CONSUMABLES.has(id) and not Content.FORMS.has(id) and not id.begins_with("module."):
+			if not Content.item_available(item) or (not Content.CONSUMABLES.has(id) and not Content.FORMS.has(id) and not id.begins_with("module.")):
 				continue
 			if location == "ground" and not _visible_ground(item):
 				continue
@@ -1036,14 +1038,14 @@ func _build_warehouse() -> void:
 	var profile: Dictionary = host.profile
 	var run: Dictionary = host.run
 	var warehouse: Dictionary = profile.get("warehouse", {})
-	var staging: Dictionary = profile.get("staging", {})
+	var staging := _growth.visible_staging(profile)
 	var shelter: bool = host.phase == "SHELTER"
 	var mode_label := _section(_body, OfficeText.line("已用 %d / %d 格") % [
 		Pack.occupied(warehouse, "warehouse").size(), Pack.WAREHOUSE_SIZE.x * Pack.WAREHOUSE_SIZE.y])
 	_button(mode_label, OfficeText.line("打开背包"), show_panel.bind("backpack"))
 	if not staging.is_empty():
 		_section(_body, OfficeText.line("待整理 · %d 件") % staging.size())
-		for item: Dictionary in staging.values():
+		for item: Dictionary in staging:
 			var row := _row(_body)
 			var name_label := _label(row, Content.label(item.content_id), 19)
 			name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1142,7 +1144,10 @@ func _build_collection() -> void:
 	_collection_cell(table, OfficeText.line("永久归档"), TEAL)
 	_collection_cell(table, OfficeText.line("本次识读"), AMBER)
 	_collection_cell(table, OfficeText.line("携带 / 增量"), DIM)
-	for catalog: Dictionary in [{OfficeText.line("塔型"): Content.FORMS.keys()}, {OfficeText.line("元素"): Content.ELEMENTS}, {OfficeText.line("冲锋枪"): Content.WEAPON_PARTS}]:
+	var catalogs := [{OfficeText.line("塔型"): Content.FORMS.keys()}, {OfficeText.line("冲锋枪"): Content.WEAPON_PARTS}]
+	if Content.ELEMENTS_ENABLED:
+		catalogs.insert(1, {OfficeText.line("元素"): Content.ELEMENTS})
+	for catalog: Dictionary in catalogs:
 		for title: String in catalog:
 			_collection_cell(table, title, TEAL)
 			for index: int in range(3):
@@ -1184,7 +1189,8 @@ func _build_archive() -> void:
 			_section(_body, OfficeText.line("已带回 · 第 %d 阶") % int(receipt.tier))
 			var returned := PackedStringArray()
 			for raw_label in receipt.get("returned", []):
-				returned.append(OfficeText.display(str(raw_label)))
+				if not Content.legacy_element_label(str(raw_label)):
+					returned.append(OfficeText.display(str(raw_label)))
 			_label(_body, OfficeText.line("、").join(returned) if not returned.is_empty() else OfficeText.line("无随身实物"), 20)
 			_label(_body, OfficeText.line("仓库 %d 件 · 暂存 %d 件 · 遗留 %d 件") % [
 				receipt.get("stored", []).size(), receipt.get("staged", []).size(), int(receipt.get("left_count", 0))], 19, DIM)
@@ -1204,10 +1210,11 @@ func _build_archive() -> void:
 
 
 func _list_knowledge(knowledge: Dictionary, heading: String) -> void:
-	if knowledge.is_empty():
+	var visible_ids := knowledge.keys().filter(Content.content_available)
+	if visible_ids.is_empty():
 		return
 	_section(_body, heading)
-	for id: String in knowledge:
+	for id: String in visible_ids:
 		_label(_body, "%s ×%d" % [Content.label(id), int(knowledge[id])], 19, DIM)
 
 

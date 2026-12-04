@@ -3,6 +3,8 @@ extends Node3D
 const Art := preload("res://scripts/core/art.gd")
 const VOICE_COUNT := 4
 const FIRST_AMBIENT_VOICE := 1
+const Content := preload("res://scripts/progression/progression_content.gd")
+
 const SOUND_MIX_RATE := 22050
 const PICKUP_WARM_COUNT := 12
 const PICKUP_POOL_SIZE := 48
@@ -298,7 +300,7 @@ func refresh_ground() -> void:
 	var active: Dictionary = {}
 	var camera: Camera3D = host.camera
 	for item in host.run.items.values():
-		if not item.location in ["ground", "container_ground"]:
+		if not Content.item_available(item) or not item.location in ["ground", "container_ground"]:
 			continue
 		var at: Vector3 = host.point(item.position)
 		if not host.world.is_position_visible(at):

@@ -171,6 +171,7 @@ func _ready() -> void:
 	if profile.is_empty():
 		profile={"profile_id":lock.get("profile_id","local")}
 	growth.setup_profile(profile)
+	growth.park_dormant_inventory(run,profile)
 	apply_audio_options()
 	add_child(hud)
 	hud.setup(self,PanelScript)
@@ -230,7 +231,7 @@ func help_topics() -> Array[Dictionary]:
 func shelter_text() -> String:
 	if not pending.is_empty() or str(resume_data.get("phase","")).ends_with("_COMMIT_PENDING"):
 		return OfficeText.line("结算等待写入。选择继续存档重试，或在档案中导出恢复副本。")
-	if not summary.is_empty(): return OfficeText.history(summary)
+	if not summary.is_empty(): return OfficeText.history(summary, Content.legacy_element_label)
 	if not resume_data.is_empty() and resume_data.get("phase","") not in ["SHELTER","RESULT"]:
 		return OfficeText.line("发现前线存档。继续后将从上次保存的位置行动。")
 	if run.get("expedition_id","")!="" and phase!="RESULT":
@@ -377,6 +378,9 @@ func enter_field(saved:Dictionary={}) -> bool:
 		summary=OfficeText.line("无法恢复这份战场记录。档案原件仍可从档案页导出。")
 		hud.sync()
 		return false
+	if not combat.structures.dormant_modules.is_empty():
+		growth.park_dormant_deployments(run,profile,combat.structures.dormant_modules)
+		combat.structures.dormant_modules.clear()
 	if capture: capture.mark("combat ready")
 	for key in run.get("consumed_sites",{}): world.set_poi_consumed(key,true)
 	actor=Art.explorer()
@@ -430,7 +434,7 @@ func enter_field(saved:Dictionary={}) -> bool:
 	guide_threat_until=-1
 	if int(run.get("ledger",{}).get("gain.mining",0))>0: Guide.record(profile,"ore")
 	if run.get("camp_destroyed",false): Guide.record(profile,"camp")
-	if not run.get("discovered",{}).is_empty(): Guide.record(profile,"blueprint")
+	if run.get("discovered",{}).keys().any(Content.content_available): Guide.record(profile,"blueprint")
 	for building:Dictionary in combat.structures.by_id.values():
 		if building.kind in ["tower","wall","base"]: Guide.record(profile,str(building.kind))
 	if capture: capture.mark("map built")
@@ -1236,7 +1240,7 @@ func dispatch(action:String,payload:Dictionary) -> Dictionary:
 		return result(true,"")
 	if action=="deploy":
 		if phase=="FIELD": return result(false,OfficeText.line("远征已开始"))
-		if not profile.get("staging",{}).is_empty(): return result(false,OfficeText.line("请先整理结算暂存"))
+		if not growth.visible_staging(profile).is_empty(): return result(false,OfficeText.line("请先整理结算暂存"))
 		if phase=="RESULT" or run.get("expedition_id","")=="":
 			var entered:=str(payload.get("seed","")).strip_edges()
 			if entered!="" and not entered.is_valid_int(): return result(false,OfficeText.line("种子须为整数，或留空随机"))
@@ -1469,7 +1473,7 @@ func interact(pos:Vector3,cell:Vector2i) -> Dictionary:
 		if structure.get("kind","")=="wall" and world.can_reach_near(pos,cell):
 			return combat.command("toggle_door",cell,run)
 	for site in world.poi_sites():
-		if run.consumed_sites.has(site.id) or not world.is_cell_visible(site.cell): continue
+		if not Content.site_available(site) or run.consumed_sites.has(site.id) or not world.is_cell_visible(site.cell): continue
 		if not accessible_point(pos,world.center(site.cell),1.65): continue
 		if str(site.kind).contains("boss") or str(site.kind).contains("warden"):
 			return combat.command("activate_boss",site.cell,run)
@@ -1477,6 +1481,7 @@ func interact(pos:Vector3,cell:Vector2i) -> Dictionary:
 		if site.kind=="armory": rewards.append("item.smg_ammo")
 		if rewards.is_empty(): continue
 		for i in rewards.size():
+			if not Content.content_available(rewards[i]): continue
 			var rarity:int=Content.reward_rarity(rewards[i],int(site.get("zone",1)))
 			growth.add_drop(run,{"content_id":rewards[i],"source_id":"%s/%s/%d" % [run.map_instance_id,site.id,i],"rarity":rarity,"position":coords(world.center(site.cell))})
 		run.consumed_sites[site.id]=true
@@ -1495,13 +1500,13 @@ func accessible_point(from:Vector3,to:Vector3,radius:float) -> bool:
 func collect_visible(pos:Vector3) -> Dictionary:
 	var ids:Array[String]=[]
 	for it in run.items.values():
-		if it.location in ["ground","container_ground"] and accessible_point(pos,point(it.position),1.8): ids.append(it.id)
+		if Content.item_available(it) and it.location in ["ground","container_ground"] and accessible_point(pos,point(it.position),1.8): ids.append(it.id)
 	var reply: Dictionary = growth.command("collect_nearby",{"item_ids":ids},run,profile)
 	if reply.get("ok", false):
 		if is_instance_valid(field_feedback): field_feedback.sound("pickup")
 		if is_instance_valid(actor): Art.set_weapon(actor, str(combat.weapon_data(run).id))
 		if capture: capture.mark("item pickup committed")
-		if not run.get("discovered", {}).is_empty(): Guide.record(profile, "blueprint")
+		if run.get("discovered", {}).keys().any(Content.content_available): Guide.record(profile, "blueprint")
 	return reply
 
 func guide_soil_hit(_cell: Vector2i, destroyed: bool) -> void:
@@ -1596,13 +1601,13 @@ func guide_field_detail() -> Dictionary:
 	if not Guide.done(profile,"research") and at_base:
 		for pool_name:String in Content.POOLS:
 			var pool:Dictionary=run.research.pools[pool_name]
-			if not pool.pending.is_empty():
+			if not growth.visible_research_choices(pool.pending).is_empty():
 				return Guide.hint(OfficeText.line("选择研究结果"),OfficeText.line("这次候选已经付费，可回到研究选择。"),-1.0,"research")
 			if Guide.done(profile,"income") and int(run.gold)>=growth.research_price(run,pool_name):
 				return Guide.hint(OfficeText.line("研究强化"),OfficeText.line("靠近基地打开研究。付费后选择一项，本次候选会保留。"),-1.0,"research")
 	var modules:Dictionary={}
 	var need_refit:=not Guide.done(profile,"refit")
-	var need_element:=not Guide.done(profile,"element")
+	var need_element:=Content.ELEMENTS_ENABLED and not Guide.done(profile,"element")
 	if need_refit or need_element:
 		for item:Dictionary in run.items.values():
 			if item.location!="bag": continue
@@ -1678,7 +1683,7 @@ func context_text(selected_structure:Dictionary) -> String:
 			return OfficeText.line("%s   生命 %s/%s   冷却剩余 %.2f 秒   %s") % [name_,str(selected_structure.hp),str(selected_structure.max_hp),float(selected_structure.cooldown_remaining)*.01,OfficeText.display(String(selected_structure.get("reason","")))]
 		return OfficeText.line("%s   生命 %s/%s   有效高地层 %s   %s") % [name_,str(selected_structure.get("hp",0)),str(selected_structure.get("max_hp",0)),str(selected_structure.get("active_high_hp",0)),OfficeText.display(String(selected_structure.get("reason","")))]
 	for item in run.items.values():
-		if item.location in ["ground","container_ground"]:
+		if Content.item_available(item) and item.location in ["ground","container_ground"]:
 			var item_point := point(item.position)
 			if world.cell_at(item_point)==selected and world.is_position_visible(item_point):
 				return OfficeText.line("%s  ·  靠近后按 E 拾取") % growth.ground_item_info(item,run,profile)

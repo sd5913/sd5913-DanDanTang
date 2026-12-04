@@ -249,7 +249,8 @@ func inspect_import(path: String) -> Dictionary:
 	var data: Dictionary = inspection.data
 	return {"ok": true, "kind": inspection.kind, "source_raw": raw, "digest": raw.sha256_text(),
 		"profile_id": data.profile.profile_id, "phase": data.phase, "message": inspection.message,
-		"warehouse_count": data.profile.get("warehouse", {}).size(), "staging_count": data.profile.get("staging", {}).size()}
+		"warehouse_count": data.profile.get("warehouse", {}).values().filter(Content.item_available).size(),
+		"staging_count": data.profile.get("staging", {}).values().filter(Content.item_available).size()}
 
 
 func install_import(inspection: Dictionary) -> Dictionary:

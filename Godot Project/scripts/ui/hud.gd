@@ -733,7 +733,7 @@ func _place_card(id: String) -> void:
 
 
 func _show_report() -> void:
-	report_text.text = OfficeText.history(String(host.run.get("debrief", "")))
+	report_text.text = OfficeText.history(String(host.run.get("debrief", "")), Content.legacy_element_label)
 	_show_overlay(report_box, "report")
 
 
@@ -983,7 +983,7 @@ func refresh_locale() -> void:
 		var retrying: bool = not String(host.pending).is_empty() or saved.ends_with("_COMMIT_PENDING")
 		_update_home_text(retrying, retrying or saved in ["FIELD", "ARRIVAL"])
 	if report_box.visible:
-		report_text.text = OfficeText.history(String(host.run.get("debrief", "")))
+		report_text.text = OfficeText.history(String(host.run.get("debrief", "")), Content.legacy_element_label)
 	if _license_box.visible and not FileAccess.file_exists("res://assets/ui/fonts/OFL.txt"):
 		_license_text.text = OfficeText.line("字体许可文件尚未加载。")
 	if commit_overlay.visible:
@@ -1191,7 +1191,7 @@ func _refresh_context(run: Dictionary) -> void:
 				words = host.context_text(structure)
 			else:
 				for item: Dictionary in run.get("items", {}).values():
-					if not item.location in ["ground", "container_ground"]:
+					if not Content.item_available(item) or not item.location in ["ground", "container_ground"]:
 						continue
 					var item_position: Vector3 = host.point(item.position)
 					if host.world.cell_at(item_position) == cell and host.world.is_position_visible(item_position):

@@ -3,6 +3,8 @@ extends RefCounted
 const OfficeText := preload("res://scripts/ui/office_text.gd")
 
 const WorldScript := preload("res://scripts/world/world.gd")
+const Content := preload("res://scripts/progression/progression_content.gd")
+
 const Rules := preload("res://scripts/combat/combat_rules.gd")
 const Flight := preload("res://scripts/core/evacuation.gd")
 const ExpeditionStrategy := preload("res://scripts/actors/expedition_strategy.gd")
@@ -429,7 +431,7 @@ func step(run: Dictionary) -> void:
 		# already has zero HP before it leaves the authoritative unit table.
 		if float(unit["hp"]) <= 0.0 or bool(unit["sleeping"]):
 			continue
-		var burn_at := int(unit["fire_next"])
+		var burn_at := int(unit["fire_next"]) if Content.ELEMENTS_ENABLED else -1
 		if burn_at >= 0 and _step_tick >= burn_at:
 			var next_burn := _step_tick + Rules.FIRE_INTERVAL
 			unit["fire_next"] = next_burn if next_burn <= int(unit["fire_until"]) else -1
@@ -2012,7 +2014,7 @@ func apply_motion(unit: Dictionary, run: Dictionary) -> void:
 	var speed := float(traits["speed"])
 	if unit["anger"]:
 		speed *= 2.0
-	if t < int(unit["slow_until"]):
+	if Content.ELEMENTS_ENABLED and t < int(unit["slow_until"]):
 		speed *= Rules.WATER_MULTIPLIER
 	if unit["duty"] == "carrying":
 		speed *= 0.60
@@ -2197,7 +2199,7 @@ func assign_carriers(run: Dictionary) -> void:
 	if available <= 0:
 		return
 	for item: Dictionary in run["items"].values():
-		if item.get("location") != "ground" or item.get("kind") in ["container", "capacity"]:
+		if item.get("location") != "ground" or item.get("kind") in ["container", "capacity"] or not Content.item_available(item):
 			continue
 		var point := Rules.read_position(item.get("position", []))
 		for unit: Dictionary in nearby(point, 0.44):
@@ -2221,7 +2223,7 @@ func assign_carriers(run: Dictionary) -> void:
 
 func step_carrier(unit: Dictionary, run: Dictionary) -> void:
 	var item: Dictionary = run.get("items", {}).get(unit["carry"], {})
-	if item.get("location") != "carried" or not camp_alive() or game.tick >= int(unit.get("carry_until", -1)):
+	if not Content.item_available(item) or item.get("location") != "carried" or not camp_alive() or game.tick >= int(unit.get("carry_until", -1)):
 		drop_carry(unit, run)
 		return
 	var center: Vector3 = camp["position"]
@@ -2354,6 +2356,8 @@ func damage_enemy(id: String, amount: float, source: String, origin: Vector3, ru
 
 
 func apply_elements(id: String, fire: bool, water: bool) -> void:
+	if not Content.ELEMENTS_ENABLED:
+		return
 	var unit: Dictionary = units.get(id, {})
 	if unit.is_empty() or unit["sleeping"]:
 		return

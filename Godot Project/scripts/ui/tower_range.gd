@@ -117,7 +117,8 @@ func draw_card_preview(cell: Vector2i, card: Dictionary) -> void:
 		draw_caption(cell,String(preview.get("reason",OfficeText.line("没有可连接的塔"))),INVALID)
 		return
 	if kind == "module":
-		draw_modules(cell, preview)
+		if Content.ELEMENTS_ENABLED:
+			draw_modules(cell, preview)
 		return
 	draw_site(cell, true)
 	match kind:

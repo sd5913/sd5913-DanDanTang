@@ -29,8 +29,9 @@ func setup(hud) -> void:
 			var value: Label = hud.label(grid, "", 18)
 			value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 			values.append(value)
-	elements = hud.label(self, "", 17)
-	elements.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if Content.ELEMENTS_ENABLED:
+		elements = hud.label(self, "", 17)
+		elements.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	terrain = hud.label(self, "", 17)
 	final_values = hud.label(self, "", 18, hud.TEAL)
 
@@ -49,11 +50,12 @@ func show_tower(tower: Dictionary) -> void:
 			var number := float(vector[col]) * (0.01 if col == 2 else 1.0)
 			var prefix := "+" if row > 0 and number > 0 else ""
 			values[row * 3 + col].text = prefix + String.num(number, 3)
-	var effects: Array[String] = []
-	for element: String in Rules.ELEMENTS:
-		if tower.groups.has(element):
-			effects.append(element_description(element, tower.groups[element], tower.form))
-	elements.text = OfficeText.line("元素    ") + (OfficeText.line("无有效组合") if effects.is_empty() else OfficeText.line("、").join(effects))
+	if Content.ELEMENTS_ENABLED:
+		var effects: Array[String] = []
+		for element: String in Rules.ELEMENTS:
+			if tower.groups.has(element):
+				effects.append(element_description(element, tower.groups[element], tower.form))
+		elements.text = OfficeText.line("元素    ") + (OfficeText.line("无有效组合") if effects.is_empty() else OfficeText.line("、").join(effects))
 	var support := OfficeText.line("土台") if tower.support == "soil" else OfficeText.line("空地")
 	terrain.text = OfficeText.line("地貌    %s · %s · 当前高地护甲 %s") % [support, OfficeText.line("高地") if tower.highland else OfficeText.line("平地"), String.num(tower.active_high_hp, 2)]
 	final_values.text = OfficeText.line("最终    伤害 %s    射程 %s 格    间隔 %s 秒") % [String.num(final.x, 3), String.num(final.y, 3), String.num(final.z * .01, 3)]
