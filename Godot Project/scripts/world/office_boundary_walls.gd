@@ -16,6 +16,7 @@ const WALL_EDGE := Color("#a6a596")
 const SIDE_VECTORS := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
 const AXIS_SPLITS := [0.0, THICKNESS, 1.0 - THICKNESS, 1.0]
 const SUBCELL_COUNT := 3
+const ROOM_FACE_BITS := 0x0F
 const CORNER_PATCHES := [Vector2i(0, 0), Vector2i(2, 0), Vector2i(2, 2), Vector2i(0, 2)]
 
 
@@ -129,6 +130,10 @@ func _inside_turns(cell: Vector2i) -> int:
 
 
 static func _occupied(subcell: Vector2i, mask: int) -> bool:
+	# Four revealed room faces enclose one freestanding structural cell.
+	# Fill its center to show a solid pier. Continuous walls keep their skin.
+	if (mask & ROOM_FACE_BITS) == ROOM_FACE_BITS:
+		return true
 	var corner := CORNER_PATCHES.find(subcell)
 	if corner >= 0 and (mask & (1 << (4 + corner))) != 0:
 		return true
