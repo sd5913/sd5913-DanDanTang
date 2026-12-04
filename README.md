@@ -26,6 +26,8 @@ I designed excavation to create an opening for both sides. I kept towers usable 
 
 The native Windows playtest supports the expedition loop from a fresh start through construction, research, waves, and helicopter extraction. New floors use a single desk per destructible tile, with a matching chair and office-specific decor. Existing expeditions keep their recorded layouts. Nearby walls and high furniture fade when they would hide an already visible subject. Defenses include the Printer Tower, Water Cooler Shotgun, Coffee Maker Extractor, Monitor Lookout, Typewriter Gatling and Projector Sniper. Use Y to preview an office door on a new floor, Q to rotate its marked blocking edge and E to open or close it nearby. The interface and contextual field guide are available in English and Simplified Chinese.
 
+The player carries a Pistol and can equip one secondary weapon. An SMG trial comes from weapon components. The Shotgun and Sniper Rifle are found in field supplies, and the Machine Gun is found in a frontier armory. Each new weapon uses its own reserve ammunition. The three new weapons use provisional balance values.
+
 The orthographic camera uses a 53-degree downward angle, a 35-degree horizontal rotation, and a 16.2 m horizontal field of view. Movement follows the screen, while the north-up minimap shows the camera heading. The pointer follows the visible shape of office partitions and wall sections. Bullets still obey physical cover. Individual office asset provenance remains open, so the art build is for local playtesting. Balance, cross-map performance and player feedback remain under review. See the [office terminology](Godot%20Project/localization/OFFICE_TERMINOLOGY.md) for the paired English and Chinese labels.
 
 Office surfaces now respond to a directional light. Visible furniture and defenses cast shadows, and contact shading helps anchor objects to the floor. Executive offices and break rooms use warmer surfaces, while archives and equipment rooms use cooler tones. The lighting follows the player's explored and currently visible areas.
@@ -49,7 +51,7 @@ Choose **English** or **简体中文** in the upper-right corner of the main men
 | T / Y / U, then left-click | Place a tower / wall / base |
 | B or Tab | Open the backpack. Drag carried items onto a valid target. |
 | E | Interact. Point at a nearby barricade to open or close it. Hold for three uninterrupted seconds to board during the boarding window. |
-| R | Reload the SMG |
+| R | Reload the active magazine-fed weapon |
 | G, then left-click | Throw a carried explosive |
 | F | Light a carried signal flare at the landing site |
 | F5 | Save a checkpoint |
