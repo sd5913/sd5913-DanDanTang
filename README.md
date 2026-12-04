@@ -2,7 +2,7 @@
 
 **[Download the Windows playtest (ZIP)](https://github.com/sd5913/sd5913-DanDanTang/releases/download/windows-playtest-2026-12-04/Slack-Off-Office-Siege-Windows.zip)**
 
-Extract the ZIP, then double-click `ESTD.exe` in the extracted folder to play.
+Extract the ZIP, then double-click `ESTD.exe` in the extracted folder to play. The download is the published December 4 build. A local checkout may contain newer changes.
 
 **Office-Themed Survival Tower Defense Roguelite**
 
@@ -16,7 +16,7 @@ Slack Off: Office Siege is a single-player, top-down Godot game developed for SD
 
 1. **Break through and explore.** Shoot destructible obstacles to open passages and earn gold. Damage stays on partially broken tiles. Solid barriers, elevation, and fog of war make it worth scouting before carving a shortcut. Seeded layouts vary between expeditions, and enemies can use the routes you open.
 2. **Build a defense.** Put up walls and towers to cover entrances and protect outposts. Compatible towers can stand on intact desktop supports or open ground, depending on their form. A wall can delay a push at a choke point. Leave a usable side route and a patrol may go around it.
-3. **Spend what you earn.** Use gold from mining, kills, and base production to build defenses, craft supplies, or research player, tower, and economy upgrades. Blueprints unlock tower refits, and connected elemental modules add effects such as piercing shots, slows, and repair.
+3. **Spend what you earn.** Use gold from mining, kills, and base production to build defenses, craft supplies, or research player, tower, and economy upgrades. Blueprints unlock Shotgun, Extractor, Lookout, Gatling, and Sniper refits.
 4. **Respond to the waves.** Roaming enemies and the camp's mustered squads pressure the routes and outposts they can discover. Invest in a position, reinforce it under fire, or leave before it stops paying for itself.
 5. **Clock out or press on.** Call a helicopter, defend the landing zone, and board to bring eligible discoveries and carried items back to the safehouse. You can also destroy the camp and advance through the north station. The safehouse preserves what you've earned for later expeditions.
 
