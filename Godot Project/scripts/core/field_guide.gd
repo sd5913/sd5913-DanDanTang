@@ -61,18 +61,26 @@ static func hint(title: String, detail: String, progress: float = -1.0, id := ""
 	return {"title": title, "detail": detail, "progress": progress, "id": id}
 
 
-static func nudge(id: String) -> String:
+static func nudge(id: String, directional_doors: bool = false) -> String:
 	match id:
 		"move": return OfficeText.line("沿可见空地接近家具，先从近处开路。")
 		"mine", "save_for_base": return OfficeText.line("从近处可拆家具开始。准星显示还需几发。")
 		"tower", "base": return OfficeText.line("把准星移到可见格。预览会标出是否可建。")
-		"wall": return OfficeText.line("贴近窄口。预览会标出身边可放防御桌的位置。")
+		"wall":
+			if directional_doors:
+				return OfficeText.line("靠近窄口放置办公室门。先旋转，再让标线横断来路。")
+			return OfficeText.line("贴近窄口。预览会标出身边可放防御桌的位置。")
 		"research": return OfficeText.line("从摸鱼据点打开设备研究。已付费的候选会保留。")
 		"refit", "element": return OfficeText.line("拖到世界中看预览。中途可取消，无法放置时物品会保留。")
 	return ""
 
 
-static func help_topics() -> Array[Dictionary]:
+static func help_topics(directional_doors: bool = false) -> Array[Dictionary]:
+	var build_detail := OfficeText.line("打印机塔 %s，防御桌 %s，摸鱼据点 %s。选身边可见格堵窄口或回收设施。") % [
+		Controls.caption(&"build_tower"), Controls.caption(&"build_wall"), Controls.caption(&"build_base")]
+	if directional_doors:
+		build_detail = OfficeText.line("打印机塔 %s，办公室门 %s，摸鱼据点 %s。门预览时按 %s 旋转，让标线横断来路。") % [
+			Controls.caption(&"build_tower"), Controls.caption(&"build_wall"), Controls.caption(&"build_base"), Controls.caption(&"rotate_wall")]
 	var topics: Array[Dictionary] = [
 		{"title": OfficeText.line("家具回收"),
 			"detail": OfficeText.line("用 %s/%s/%s/%s 移动，按住 %s 拆家具赚取办公预算。准星显示所需发数。") % [
@@ -81,8 +89,7 @@ static func help_topics() -> Array[Dictionary]:
 		{"title": OfficeText.line("战斗"), "detail": OfficeText.line("%s／%s 切换武器，%s 装填冲锋枪。围墙挡近身敌人，友军塔仍可隔墙射击。") % [
 			Controls.caption(&"weapon_1"), Controls.caption(&"weapon_2"), Controls.caption(&"reload")]},
 		{"title": OfficeText.line("布防"),
-			"detail": OfficeText.line("打印机塔 %s，防御桌 %s，摸鱼据点 %s。选身边可见格堵窄口或回收设施。") % [
-				Controls.caption(&"build_tower"), Controls.caption(&"build_wall"), Controls.caption(&"build_base")]},
+			"detail": build_detail},
 		{"title": OfficeText.line("设备研究与蓝图"),
 			"detail": OfficeText.line("靠近可见图纸按 %s 拾取。在摸鱼据点的设备研究页付费后选一项，候选会保留。") %
 				Controls.caption(&"interact")},

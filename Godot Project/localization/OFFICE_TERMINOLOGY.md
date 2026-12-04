@@ -61,3 +61,16 @@ Pause and Resume are the controls for entering and leaving a Coffee Break. Deplo
 | Watch Switchboard | 值班电话台 | Lookout form |
 
 Pistol and SMG are the functional weapon names. Tier identifies progression, and tiles measure distance and placement. Stable IDs and archived wording stay with the versions that introduced them.
+
+## Current devices and doors
+
+| English | 简体中文 | Mechanic |
+| --- | --- | --- |
+| Printer Tower | 打印机防御塔 | Basic single-target defense. |
+| Water Cooler Shotgun | 饮水机霰弹塔 | Desktop close-range area attack. |
+| Coffee Maker Extractor | 咖啡机提取塔 | Recovers Department Funds from eligible targets and terrain. |
+| Monitor Lookout | 显示器瞭望塔 | Reconnaissance and support. |
+| Typewriter Gatling | 打字机连射塔 | Ground-mounted sustained fire. |
+| Projector Sniper | 投影仪狙击塔 | Long-range attack. |
+| Office Door | 办公室门 | On new maps a closed door blocks crossing its marked grid edge. |
+| Slacker HQ | 摸鱼据点 | Produces Department Funds and provides services. |

@@ -420,7 +420,7 @@ msgid "副武器已放进背包。"
 msgstr "Moved your secondary weapon to your backpack."
 
 msgid "加特林塔"
-msgstr "High-Speed Copier"
+msgstr "Typewriter Gatling"
 
 msgid "北"
 msgstr "N"
@@ -645,7 +645,7 @@ msgid "基础"
 msgstr "Base"
 
 msgid "基础塔"
-msgstr "Basic Tower"
+msgstr "Printer Tower"
 
 msgid "塔卡"
 msgstr "Tower Card"
@@ -1140,7 +1140,7 @@ msgid "按 %s 预览，在窄口旁点选可建位置。花费 %d 预算。"
 msgstr "Press %s to preview a tower, then click a valid spot near a chokepoint. Costs %d Funds."
 
 msgid "捞钱塔"
-msgstr "Budget Shredder"
+msgstr "Coffee Maker Extractor"
 
 msgid "提取收益已入账"
 msgstr "Equipment Recovery Funds Received"
@@ -1656,7 +1656,7 @@ msgid "物资已开启 · 背包放不下的物品留在原地"
 msgstr "Supplies opened · Items that don't fit stay on the floor"
 
 msgid "狙击塔"
-msgstr "Long-Range Stapler"
+msgstr "Projector Sniper"
 
 msgid "狭口"
 msgstr "Narrow Passage"
@@ -1737,7 +1737,7 @@ msgid "瞄准炸药落点 · 左键投掷 · 右键取消"
 msgstr "Choose an explosive target · LMB Throw · RMB Cancel"
 
 msgid "瞭望塔"
-msgstr "Watch Switchboard"
+msgstr "Monitor Lookout"
 
 msgid "瞭望塔已选中 · 点击射程内的目标地面投射照明"
 msgstr "Watch Switchboard selected · Choose a floor tile in range to scout"
@@ -2206,16 +2206,16 @@ msgid "还差 %d 预算。靠打印机塔掩护，继续回收家具。"
 msgstr "Earn %d more Funds. Salvage furniture under tower cover."
 
 msgid "盆栽防御塔"
-msgstr "Planter Tower"
+msgstr "Printer Tower"
 
 msgid "打印机霰弹塔"
-msgstr "Shotgun Printer"
+msgstr "Water Cooler Shotgun"
 
 msgid "咖啡机提取塔"
 msgstr "Coffee Maker Extractor"
 
 msgid "饮水机连射塔"
-msgstr "Gatling Water Cooler"
+msgstr "Typewriter Gatling"
 
 msgid "这些位置不可用或已被占用。"
 msgstr "Those slots are unavailable or occupied."
@@ -2437,7 +2437,7 @@ msgid "需要身边可到达的空地"
 msgstr "Requires a reachable tile next to you"
 
 msgid "霰弹塔"
-msgstr "Spread Copier"
+msgstr "Water Cooler Shotgun"
 
 msgid "靠近可见围墙才能开关门"
 msgstr "Get close to a visible barricade to open or close its gate"
@@ -2546,3 +2546,66 @@ msgstr "Funds Received +%d"
 
 msgid "经费支出 -%d"
 msgstr "Funds Spent -%d"
+
+msgid "打印机防御塔"
+msgstr "Printer Tower"
+
+msgid "饮水机霰弹塔"
+msgstr "Water Cooler Shotgun"
+
+msgid "显示器瞭望塔"
+msgstr "Monitor Lookout"
+
+msgid "打字机连射塔"
+msgstr "Typewriter Gatling"
+
+msgid "投影仪狙击塔"
+msgstr "Projector Sniper"
+
+msgid "办公室门"
+msgstr "Office Door"
+
+msgid "积压了三个季度的文件，终于派上用场。\n自动发射纸张，攻击射界内的目标。"
+msgstr "Three quarters of paperwork finally found a purpose.\nAutomatically fires pages at targets in its line of fire."
+
+msgid "请同事先冷静一下，字面意义上的。\n近距离喷水，对命中点周围无遮挡的敌人造成伤害。"
+msgstr "An invitation for coworkers to cool off. Literally.\nSprays at close range and damages unobstructed enemies around the point of impact."
+
+msgid "经费申请有时只缺一杯咖啡。\n从有价值的敌人和可拆家具回收经费，不造成伤害。"
+msgstr "Sometimes all a funding request needs is a coffee.\nRecovers Funds from eligible enemies and furniture without dealing damage."
+
+msgid "假装认真工作是入门，提前看见来巡视的人才是本事。\n手动投射侦察照明，揭示一片区域。"
+msgstr "Looking busy is basic training. Spotting the floor manager early takes skill.\nManually casts a light that scouts an area and frightens enemies within it."
+
+msgid "打字太快，连纸都追不上了。\n快速连续发射纸张，攻击近处目标。"
+msgstr "The typist is faster than the paper can keep up.\nFires pages in quick succession at nearby targets."
+
+msgid "演示文稿没人看？直接投到他们身上。\n用长程射线攻击，优先瞄准高威胁目标。"
+msgstr "For an audience that won't watch your slides, turn the projector around.\nFires a long-range beam and prioritizes dangerous targets."
+
+msgid "公司提倡开放式办公，你仍然可以关门。\n关闭后封住横穿门口的路线；可开门放行。"
+msgstr "Management loves an open office. You can still shut the door.\nCloses the crossing through the doorway. Open it to let units pass."
+
+msgid "先给自己找个舒服的座位，再请公司买单。\n定期获得部门拨款，靠近后可研究和制造。"
+msgstr "Pick a comfortable seat first. Let the company pay for it later.\nReceives regular Department Grants and offers nearby research and crafting."
+
+msgid "公司提倡开放式办公，你仍然可以设防。\n关闭后阻挡通行；可打开让单位通过。"
+msgstr "Management loves an open office. You can still put up a barricade.\nBlocks ground movement when closed. Open it to let units pass."
+
+msgid "门边需要可见且未被占用"
+msgstr "The doorway edge must be visible and unoccupied."
+
+msgid "门正在打开"
+msgstr "The door is opening."
+
+msgid "门关闭时只阻挡横穿标线的单位"
+msgstr "When closed, the door blocks units crossing the marked edge."
+
+msgid "靠近窄口放置办公室门。先旋转，再让标线横断来路。"
+msgstr "Place an office door near a chokepoint. Rotate it so the marked edge crosses the route."
+
+msgid "打印机塔 %s，办公室门 %s，摸鱼据点 %s。门预览时按 %s 旋转，让标线横断来路。"
+msgstr "Printer Tower %s, Office Door %s, Slacker HQ %s. Press %s while previewing a door to rotate its marked blocking edge across the route."
+
+msgid "按 %s 预览办公室门，再按 %s 旋转。让标线横断来路。"
+msgstr "Press %s to preview an office door, then %s to rotate its marked edge across the route."

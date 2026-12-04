@@ -4,6 +4,7 @@ extends Node3D
 const Layout := preload("res://scripts/world/world_layout.gd")
 const FloorPlan := preload("res://scripts/world/office_floor_plan.gd")
 const Fixtures := preload("res://scripts/world/office_floor_fixtures.gd")
+const Layout03 := preload("res://scripts/world/office_layout03_fixtures.gd")
 const PRINTER := preload("res://assets/isometric_office/props/printer.tscn")
 const COFFEE := preload("res://assets/office_60s/props/coffee_maker.tscn")
 const WATER := preload("res://assets/office_60s/props/water_dispenser.tscn")
@@ -17,6 +18,41 @@ const ROOM_PROPS := {
 	FloorPlan.Zone.ARCHIVE: [STORAGE],
 	FloorPlan.Zone.IT_SERVICE: [REEL, REEL],
 	FloorPlan.Zone.STORAGE: [STORAGE],
+}
+const CLOCK := preload("res://assets/isometric_office/props/wall_clock.tscn")
+const PICTURE := preload("res://assets/isometric_office/props/framed_picture.tscn")
+const NOTICE := preload("res://assets/office_60s/props/notice_board.tscn")
+const REMOTE := preload("res://assets/isometric_office/props/remote_control.tscn")
+const KEYBOARD := preload("res://assets/isometric_office/props/keyboard.tscn")
+const MUG := preload("res://assets/office_60s/props/mug.tscn")
+const BINDER := preload("res://assets/office_60s/props/file_binder.tscn")
+const BOOK := preload("res://assets/isometric_office/props/book.tscn")
+const PAPER := preload("res://assets/office_60s/props/paper_stack.tscn")
+const WALL_PROPS := {
+	FloorPlan.Zone.WORKSTATIONS: [CLOCK, NOTICE],
+	FloorPlan.Zone.MEETING: [NOTICE],
+	FloorPlan.Zone.LARGE_MEETING: [NOTICE],
+	FloorPlan.Zone.EXECUTIVE: [PICTURE, CLOCK],
+	FloorPlan.Zone.RECEPTION: [PICTURE, CLOCK],
+	FloorPlan.Zone.PRINT: [NOTICE],
+	FloorPlan.Zone.PANTRY: [CLOCK],
+	FloorPlan.Zone.ARCHIVE: [NOTICE],
+	FloorPlan.Zone.IT_SERVICE: [NOTICE],
+	FloorPlan.Zone.STORAGE: [NOTICE],
+	FloorPlan.Zone.CORRIDOR: [CLOCK, NOTICE, PICTURE],
+}
+const EDGE_PROPS := {
+	FloorPlan.Zone.WORKSTATIONS: [PAPER, KEYBOARD],
+	FloorPlan.Zone.MEETING: [REMOTE],
+	FloorPlan.Zone.LARGE_MEETING: [REMOTE],
+	FloorPlan.Zone.EXECUTIVE: [PLANT],
+	FloorPlan.Zone.RECEPTION: [PLANT],
+	FloorPlan.Zone.PRINT: [PAPER, BINDER],
+	FloorPlan.Zone.PANTRY: [MUG],
+	FloorPlan.Zone.ARCHIVE: [BOOK, BINDER],
+	FloorPlan.Zone.IT_SERVICE: [KEYBOARD, REMOTE],
+	FloorPlan.Zone.STORAGE: [BOOK, BINDER],
+	FloorPlan.Zone.CORRIDOR: [PLANT],
 }
 const MAX_PROPS := 64
 const VEIL_HIDE_ALPHA := 13
@@ -57,6 +93,11 @@ func setup(layout: Layout, rooms: Array[Dictionary]) -> void:
 	for route in [layout.camp_gate, layout.camp_approach]:
 		for cell: Vector2i in route:
 			excluded[cell] = true
+	if layout.recipe_version >= Layout.OFFICE_SINGLE_DESK_RECIPE_VERSION:
+		for site: Dictionary in layout.sites:
+			excluded[site.get("cell", Layout.INVALID)] = true
+		_place_layout03_props(layout, rooms, excluded)
+		return
 	for room in rooms:
 		var zone: int = room.zone
 		if not ROOM_PROPS.has(zone):
@@ -83,7 +124,8 @@ func sync_veil(id: int, remembered: PackedByteArray, fog: PackedByteArray) -> vo
 		return
 	var pixel := id * 4
 	_props[id].visible = pixel + 3 < fog.size() and id < remembered.size() \
-		and _window.has_point(Layout.coordinate(id)) and remembered[id] == Layout.Terrain.SOIL \
+		and _window.has_point(Layout.coordinate(id)) and remembered[id] == int(
+			_props[id].get_meta(&"office_prop_terrain", Layout.Terrain.SOIL)) \
 		and fog[pixel] == 255 and fog[pixel + 3] < VEIL_HIDE_ALPHA
 
 
@@ -96,9 +138,110 @@ func dressing_at(cell: Vector2i) -> Dictionary:
 	return {
 		"source": prop.get_meta(&"office_prop_source"),
 		"zone": prop.get_meta(&"office_prop_zone"),
+		"mount": prop.get_meta(&"office_prop_mount", "legacy"),
+		"facing": prop.get_meta(&"office_prop_facing", Vector2i.ZERO),
 		"bounds": prop.transform * prop.mesh.get_aabb(),
 		"shown": prop.visible,
 	}
+
+
+func _place_layout03_props(layout: Layout, rooms: Array[Dictionary], excluded: Dictionary) -> void:
+	for room: Dictionary in rooms:
+		var zone: int = room.zone
+		if WALL_PROPS.has(zone):
+			_place_layout03_pair(layout, room.floors, zone, room.anchor, excluded)
+
+	# Corridor placements only use naturally exposed edges. Keep route centers clear.
+	for route: Array in layout.routes.values():
+		for index in range(9, route.size() - 9, 18):
+			if _props.size() >= MAX_PROPS:
+				return
+			var at: Vector2i = route[index]
+			var frontage := [at, at + Vector2i.LEFT, at + Vector2i.RIGHT,
+				at + Vector2i.UP, at + Vector2i.DOWN]
+			_place_layout03_pair(layout, frontage, FloorPlan.Zone.CORRIDOR, at, excluded)
+
+
+func _place_layout03_pair(layout: Layout, floors: Array, zone: int, anchor: Vector2i, excluded: Dictionary) -> void:
+	if _props.size() >= MAX_PROPS:
+		return
+	var wall_pick := _prop_scene(WALL_PROPS[zone], layout.seed_effective, anchor, 1)
+	var edge_pick := _prop_scene(EDGE_PROPS[zone], layout.seed_effective, anchor, 2)
+	var mount := _layout03_mount(layout, floors, anchor, excluded, true)
+	if not mount.is_empty():
+		_add_layout03_prop(layout, mount.cell, mount.facing, wall_pick, zone, true)
+	if _props.size() >= MAX_PROPS:
+		return
+	mount = _layout03_mount(layout, floors, anchor, excluded, false)
+	if not mount.is_empty():
+		_add_layout03_prop(layout, mount.cell, mount.facing, edge_pick, zone, false)
+
+
+func _prop_scene(choices: Array, seed: int, anchor: Vector2i, salt: int) -> PackedScene:
+	return choices[posmod(hash(Vector3i(anchor.x, anchor.y, seed ^ salt)), choices.size())]
+
+
+func _layout03_mount(layout: Layout, floors: Array, anchor: Vector2i,
+		excluded: Dictionary, wall_mount: bool) -> Dictionary:
+	var pick := {}
+	var lowest := 0x7fffffff
+	for floor_cell: Vector2i in floors:
+		if not Layout.inside(floor_cell) or excluded.has(floor_cell):
+			continue
+		var floor_id := Layout.index(floor_cell)
+		if (layout.kind[floor_id] != Layout.Terrain.GROUND or layout.reserved[floor_id] != 0
+				or layout.slopes[floor_id] != Layout.Slope.FLAT):
+			continue
+		for normal: Vector2i in Layout.DIRECTIONS:
+			var rock_cell := floor_cell - normal
+			if not _plain_wall(layout, rock_cell, layout.level[floor_id]) or excluded.has(rock_cell):
+				continue
+			if wall_mount:
+				var tangent := Vector2i(-normal.y, normal.x)
+				if not (_plain_wall(layout, rock_cell + tangent, layout.level[floor_id])
+						and _plain_wall(layout, rock_cell - tangent, layout.level[floor_id])):
+					continue
+			var spot := rock_cell if wall_mount else floor_cell
+			if _props.has(Layout.index(spot)):
+				continue
+			var distance := floor_cell.distance_squared_to(anchor)
+			var score := distance * 128 + posmod(hash(Vector3i(spot.x, spot.y, layout.seed_effective)), 128)
+			if score < lowest:
+				pick = {"cell": spot, "facing": normal}
+				lowest = score
+	return pick
+
+
+func _plain_wall(layout: Layout, cell: Vector2i, level_index: int) -> bool:
+	if not Layout.inside(cell):
+		return false
+	var id := Layout.index(cell)
+	return (layout.kind[id] == Layout.Terrain.ROCK and layout.slopes[id] == Layout.Slope.FLAT
+		and layout.level[id] == level_index and layout.furniture_id_at(id) < 0)
+
+
+func _add_layout03_prop(layout: Layout, cell: Vector2i, facing: Vector2i, scene: PackedScene,
+		zone: int, wall_mount: bool) -> void:
+	var model := _model_for(scene)
+	if model == null:
+		return
+	var id := Layout.index(cell)
+	var support := Layout.support_height(layout.level[id], Layout.Slope.FLAT, 0.5, 0.5)
+	var limits := Vector3(0.70, 0.55, 0.12) if wall_mount else Vector3(0.22, 0.33, 0.17)
+	var ratio := limits / model.bounds.size
+	var scale := minf(1.0, minf(ratio.x, minf(ratio.y, ratio.z)))
+	var pivot := model.bounds.get_center()
+	pivot.y = model.bounds.position.y
+	var depth := model.bounds.size.z * scale
+	var target := (Vector3(0.0, 1.18, Layout03.WALL_FACE + depth * 0.5 + 0.008) if wall_mount
+		else Vector3(0.11, 0.015, -0.405))
+	var fitted := Transform3D(Basis.from_scale(Vector3.ONE * scale), target - pivot * scale)
+	var pose := Transform3D(Basis(Vector3.UP, Fixtures.entrance_yaw(facing)),
+		Vector3(cell.x + 0.5, support, cell.y + 0.5))
+	var prop := _place_visual(id, scene, model, pose * fitted, zone)
+	prop.set_meta(&"office_prop_terrain", Layout.Terrain.ROCK if wall_mount else Layout.Terrain.GROUND)
+	prop.set_meta(&"office_prop_mount", "wall" if wall_mount else "floor_edge")
+	prop.set_meta(&"office_prop_facing", facing)
 
 
 func _select_mount(layout: Layout, room: Dictionary, floors: Dictionary, excluded: Dictionary) -> Dictionary:
@@ -156,6 +299,11 @@ func _add_prop(layout: Layout, cell: Vector2i, facing: Vector2i, scene: PackedSc
 	var fitted := Transform3D(Basis.from_scale(Vector3.ONE * scale), Vector3(0.0, PLINTH_TOP, front) - pivot * scale)
 	var cell_pose := Transform3D(Basis(Vector3.UP, Fixtures.entrance_yaw(facing)), Vector3(cell.x + 0.5, support, cell.y + 0.5))
 
+	_place_visual(id, scene, model, cell_pose * fitted, zone)
+
+
+func _place_visual(id: int, scene: PackedScene, model: PropModel, pose: Transform3D, zone: int) -> MeshInstance3D:
+	var cell := Layout.coordinate(id)
 	var prop := MeshInstance3D.new()
 	prop.name = "OfficeProp_%d_%d" % [cell.x, cell.y]
 	prop.mesh = model.mesh
@@ -163,13 +311,14 @@ func _add_prop(layout: Layout, cell: Vector2i, facing: Vector2i, scene: PackedSc
 	for surface in model.overrides.size():
 		if model.overrides[surface] != null:
 			prop.set_surface_override_material(surface, model.overrides[surface])
-	prop.transform = cell_pose * fitted * model.source_transform
+	prop.transform = pose * model.source_transform
 	prop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	prop.visible = false
 	prop.set_meta(&"office_prop_source", scene.resource_path)
 	prop.set_meta(&"office_prop_zone", zone)
 	add_child(prop)
 	_props[id] = prop
+	return prop
 
 
 func _model_for(scene: PackedScene) -> PropModel:

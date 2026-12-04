@@ -9,6 +9,7 @@ uniform sampler2D office_zone_map : filter_nearest, repeat_disable, hint_default
 uniform sampler2D office_red_chair_diffuse : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D office_meeting_chair_diffuse : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D office_executive_desk_diffuse : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D office_long_table_diffuse : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D office_red_chair_surface : filter_linear_mipmap, repeat_enable;
 uniform sampler2D office_red_chair_normal : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform sampler2D office_executive_desk_surface : filter_linear_mipmap, repeat_enable;
@@ -464,6 +465,11 @@ void fragment() {
 							vec2 material_sample = texture(office_executive_desk_surface, UV).gb;
 							roughness = material_sample.x * office_executive_desk_finish.x;
 							metallic = material_sample.y * office_executive_desk_finish.y;
+						} else if (COLOR.a > 0.5 && abs(office_mesh.y - 22.0) < 0.5) {
+							tint *= texture(office_long_table_diffuse, UV).rgb;
+						} else if (COLOR.a > 0.5 && abs(office_mesh.y - 23.0) < 0.5) {
+							tint *= texture(office_executive_desk_diffuse, UV).rgb;
+							roughness *= texture(office_executive_desk_surface, UV).r;
 						}
 					} else if (office_mesh.y < 1.5) {
 						tint = mix(tint, office_surface_tint(surface), 0.065);

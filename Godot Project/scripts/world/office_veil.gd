@@ -2,6 +2,7 @@ extends RefCounted
 ## A visual mask for the upper face of known obstacles between the camera and visible subjects.
 
 const Layout := preload("res://scripts/world/world_layout.gd")
+const Layout03 := preload("res://scripts/world/office_layout03_fixtures.gd")
 const SAMPLE_INTERVAL := 1.0 / 30.0
 const FADE_IN := 0.055
 const FADE_OUT := 0.13
@@ -102,6 +103,8 @@ func _cast(target: Vector3, rise: Vector3, half_width: float, layout: Layout,
 	if across.is_zero_approx():
 		return
 	var native := layout.recipe_version >= Layout.OFFICE_RECIPE_VERSION
+	var tall_walls := layout.recipe_version >= Layout.OFFICE_SINGLE_DESK_RECIPE_VERSION
+	var max_rise := Layout03.WALL_HEIGHT if tall_walls else MAX_SCAN_RISE
 	var seen_until := _clock + CLEAR_AFTER
 	for side: float in [-1.0, 0.0, 1.0]:
 		var origin := target + across * side
@@ -112,7 +115,7 @@ func _cast(target: Vector3, rise: Vector3, half_width: float, layout: Layout,
 		var elevation := 0
 		var slope := 0
 		var obstacle := 0.0
-		for step in range(1, ceili(MAX_SCAN_RISE / SCAN_STEP) + 1):
+		for step in range(1, ceili(max_rise / SCAN_STEP) + 1):
 			var point := origin + rise * (float(step) * SCAN_STEP)
 			var cell := _cell(point)
 			if cell != previous_cell:
@@ -135,6 +138,8 @@ func _cast(target: Vector3, rise: Vector3, half_width: float, layout: Layout,
 				elevation = layout.level[cell_id]
 				slope = layout.slopes[cell_id]
 				obstacle = layout.obstacle_rise(cell_id, kind)
+				if tall_walls and kind == Layout.Terrain.ROCK and not exact_furniture:
+					obstacle = Layout03.WALL_HEIGHT
 				check_height = true
 			if not check_height:
 				continue

@@ -4,7 +4,9 @@ const Rules := preload("res://scripts/combat/combat_rules.gd")
 const Layout := preload("res://scripts/world/world_layout.gd")
 const ExpeditionStrategy := preload("res://scripts/actors/expedition_strategy.gd")
 const LEGACY_VERSION := 1
-const VERSION := 2
+const EXTENDED_WALL_VERSION := 2
+const DIRECTIONAL_DOOR_VERSION := 3
+const VERSION := DIRECTIONAL_DOOR_VERSION
 const MAX_TICK := 9007199254740991
 
 
@@ -34,6 +36,7 @@ static func valid_structures(data: Dictionary, version: int = VERSION) -> bool:
 		return false
 	var occupied := {}
 	var ids := {}
+	var door_edges := {}
 	for value: Variant in data["buildings"]:
 		if not value is Dictionary or not fields(value, ["close_at", "ready_at", "produce_at", "lookout_at", "aura_at", "recover_at"],
 			["hp", "max_hp", "high_hp", "high_max"], ["id", "source_id", "kind", "form", "support", "door", "reason", "expedition_id"], ["groups", "group_errors"], [], ["highland"]):
@@ -41,10 +44,26 @@ static func valid_structures(data: Dictionary, version: int = VERSION) -> bool:
 		var row: Dictionary = value
 		if not allow_spatial(row.get("cell"), occupied) or String(row["id"]).is_empty() or ids.has(row["id"]):
 			return false
-		if not Rules.BUILDINGS.has(row["kind"]) or not Rules.FORMS.has(row["form"]) or row["support"] not in ["soil", "ground"] or row["door"] not in ["closed", "open", "closing"]:
+		if not Rules.BUILDINGS.has(row["kind"]) or not Rules.FORMS.has(row["form"]) or row["support"] not in ["soil", "ground"] or row["door"] not in ["closed", "open", "closing", "opening"]:
 			return false
 		if float(row["hp"]) <= 0.0 or float(row["hp"]) > float(row["max_hp"]) or float(row["high_hp"]) < 0.0 or float(row["high_hp"]) > float(row["high_max"]):
 			return false
+		if row["door"] == "opening" and not row.has("door_axis"):
+			return false
+		if row.has("door_axis"):
+			if version < DIRECTIONAL_DOOR_VERSION or row["kind"] != "wall" or row.has("extent") or not integer(row["door_axis"], 0, 3):
+				return false
+			var anchor := Rules.read_cell(row["cell"]["@cell"])
+			var axis := int(row["door_axis"])
+			var next := anchor + Rules.DIRECTIONS[(axis + 2) % 4]
+			if not Layout.inside(next):
+				return false
+			var first := Layout.index(anchor)
+			var second_id := Layout.index(next)
+			var edge := Vector2i(mini(first, second_id), maxi(first, second_id))
+			if door_edges.has(edge):
+				return false
+			door_edges[edge] = true
 		if row.has("extent"):
 			var extent: Variant = row["extent"]
 			if version == LEGACY_VERSION or row["kind"] != "wall" or not valid_extent(extent):

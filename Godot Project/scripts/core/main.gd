@@ -51,9 +51,9 @@ var camera:Camera3D
 var actor:Node3D
 var cursor:MeshInstance3D
 var build_ghost: MeshInstance3D
-var base_preview_furniture: Node3D
 var office_preview_furniture: Node3D
 var office_preview_key := ""
+var door_edge_guide: MeshInstance3D
 var wall_extension := Vector2i.RIGHT
 var ghost_meshes: Dictionary
 var landing_ring:MeshInstance3D
@@ -226,8 +226,12 @@ func clear_input() -> void:
 func action_caption(action: StringName) -> String:
 	return Controls.caption(action)
 
+func uses_directional_doors() -> bool:
+	return not is_instance_valid(world) or world.recipe_version() >= WorldScript.Layout.OFFICE_SINGLE_DESK_RECIPE_VERSION
+
+
 func help_topics() -> Array[Dictionary]:
-	return Guide.help_topics()
+	return Guide.help_topics(uses_directional_doors())
 
 func shelter_text() -> String:
 	if not pending.is_empty() or str(resume_data.get("phase","")).ends_with("_COMMIT_PENDING"):
@@ -291,7 +295,6 @@ func discard_scene(retire_gradually:bool=false) -> void:
 	camera=null
 	cursor=null
 	build_ghost=null
-	base_preview_furniture=null
 	office_preview_furniture=null
 	office_preview_key=""
 	ghost_meshes.clear()
@@ -468,12 +471,17 @@ func setup_build_views() -> void:
 	build_ghost.mesh = ghost_meshes.ground
 	build_ghost.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	build_ghost.material_override = material
-	OfficeStructureSkin.attach_primary_prop(build_ghost, null, "base", "", "ground")
-	base_preview_furniture = build_ghost.get_node("BaseFurniture")
-	for part: MeshInstance3D in base_preview_furniture.find_children("*", "MeshInstance3D", true, false):
-		part.material_override = material
-		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	base_preview_furniture.hide()
+	door_edge_guide = MeshInstance3D.new()
+	var edge := BoxMesh.new()
+	edge.size = Vector3(0.99, 0.028, 0.063)
+	var signal_material := StandardMaterial3D.new()
+	signal_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	signal_material.albedo_color = Color(1.0, 0.70, 0.24)
+	door_edge_guide.mesh = edge
+	door_edge_guide.material_override = signal_material
+	door_edge_guide.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	build_ghost.add_child(door_edge_guide)
+	door_edge_guide.hide()
 	build_ghost.visible = false
 	session.add_child(build_ghost)
 
@@ -492,21 +500,29 @@ func update_build_views(pointer_in_field: bool) -> void:
 		var key := kind
 		if kind == "tower":
 			key = "soil" if world.floor_support(selected) == "soil" else "ground"
-		base_preview_furniture.visible = key == "base"
 		var mesh: Mesh = ghost_meshes[key]
 		var extent := Vector2i.ZERO
-		if kind == "wall" and world.recipe_version() >= 5 and world.is_cell_visible(selected + wall_extension):
+		var door_axis := -1
+		if kind == "wall" and world.recipe_version() >= WorldScript.Layout.OFFICE_SINGLE_DESK_RECIPE_VERSION:
+			door_axis = CombatScript.Structures.DOOR_SPANS.find(wall_extension)
+		elif kind == "wall" and world.recipe_version() >= 5 and world.is_cell_visible(selected + wall_extension):
 			extent = wall_extension
 		var device := OfficeDevices.device_for(world, "form.basic") if kind == "tower" else ""
-		if extent != Vector2i.ZERO or not device.is_empty():
+		if extent != Vector2i.ZERO or door_axis >= 0 or kind in ["tower", "base"]:
 			var support := "soil" if key == "soil" else "ground"
 			var type := "closed" if kind == "wall" else "form.basic"
-			mesh = combat.visuals.structure_mesh(kind, type, support, extent, device)
-			set_office_preview(kind, type, support, extent, device)
+			var base_level: int = 1 + combat.level(run, "production") if kind == "base" else 1
+			mesh = null if kind == "base" else combat.visuals.structure_mesh(kind, type, support, extent, device, door_axis)
+			set_office_preview(kind, type, support, extent, device, door_axis, base_level)
 		elif is_instance_valid(office_preview_furniture):
 			office_preview_furniture.hide()
+		door_edge_guide.visible = door_axis >= 0
+		if door_axis >= 0:
+			var edge_normal: Vector2i = WorldScript.DOOR_EDGE_NORMALS[door_axis]
+			door_edge_guide.position = Vector3(edge_normal.x * 0.5, 0.030, edge_normal.y * 0.5)
+			door_edge_guide.rotation.y = door_axis * PI * 0.5
 		if build_ghost.mesh != mesh: build_ghost.mesh = mesh
-		build_ghost.position = world.surface_center(selected) if key == "soil" else world.center(selected)
+		build_ghost.position = world.tower_support_point(selected) if key == "soil" else world.center(selected)
 		build_ghost.material_override.albedo_color = Color(tint, 0.43)
 	elif cursor.visible:
 		cursor.position = aim + Vector3.UP * 0.04
@@ -520,15 +536,16 @@ func update_build_views(pointer_in_field: bool) -> void:
 		cursor.material_override.albedo_color = PLACE_BLOCKED_TINT if obstructed else FIELD_AIM_TINT
 
 
-func set_office_preview(kind: String, type: String, support: String, extent: Vector2i, device: String) -> void:
-	var key := "%s/%s/%s/%s" % [kind, support, extent, device]
+func set_office_preview(kind: String, type: String, support: String, extent: Vector2i, device: String,
+		door_axis: int = -1, base_level: int = 1) -> void:
+	var key := "%s/%s/%s/%s/%d/%d" % [kind, support, extent, device, door_axis, base_level]
 	if office_preview_key != key or not is_instance_valid(office_preview_furniture):
 		if is_instance_valid(office_preview_furniture):
 			office_preview_furniture.hide()
 			office_preview_furniture.queue_free()
 		office_preview_furniture = Node3D.new()
 		build_ghost.add_child(office_preview_furniture)
-		OfficeStructureSkin.attach_primary_prop(office_preview_furniture, null, kind, type, support, extent, device)
+		OfficeStructureSkin.attach_primary_prop(office_preview_furniture, null, kind, type, support, extent, device, door_axis, base_level)
 		for part: MeshInstance3D in office_preview_furniture.find_children("*", "MeshInstance3D", true, false):
 			part.material_override = build_ghost.material_override
 			part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1578,7 +1595,10 @@ func objective_view() -> Dictionary:
 				var costs:Dictionary=CombatScript.Rules.BUILDINGS
 				if not profile.get("skip_guide",false):
 					if clock < guide_threat_until and Guide.done(profile,"tower") and not Guide.done(profile,"wall"):
-						objective=Guide.hint(OfficeText.line("稳住阵地"),OfficeText.line("按 %s 试摆近身围墙。己方塔可以隔墙开火。") % action_caption(&"build_wall"),-1.0,"wall")
+						var tip := OfficeText.line("按 %s 试摆近身围墙。己方塔可以隔墙开火。") % action_caption(&"build_wall")
+						if uses_directional_doors():
+							tip = OfficeText.line("按 %s 预览办公室门，再按 %s 旋转。让标线横断来路。") % [action_caption(&"build_wall"), action_caption(&"rotate_wall")]
+						objective = Guide.hint(OfficeText.line("稳住阵地"), tip, -1.0, "wall")
 					else:
 						objective=Guide.view(profile,int(run.gold),int(costs.tower.cost),int(costs.base.cost))
 						if objective.is_empty(): objective=guide_field_detail()
@@ -1589,7 +1609,7 @@ func objective_view() -> Dictionary:
 		guide_hint_id = hint_id
 		guide_hint_tick = clock
 	if not hint_id.is_empty() and clock - guide_hint_tick >= Guide.NUDGE_SECONDS * Engine.physics_ticks_per_second:
-		var detail := Guide.nudge(hint_id)
+		var detail := Guide.nudge(hint_id, uses_directional_doors())
 		if not detail.is_empty(): objective.detail=detail
 	if s.camp_tick>=0 and s.demon=="WAIT":
 		objective.detail+=OfficeText.line("  ·  天魔 %d 秒后预警") % seconds_left(int(s.due)-clock)
@@ -1649,10 +1669,14 @@ func build_preview(cell: Vector2i) -> Dictionary:
 	if missing>0: return {"ok":false,"message":OfficeText.line("金币还差 %d") % missing,"cost":cost}
 	var label:=Content.label("building."+kind)
 	if kind == "tower":
-		label = OfficeDevices.label(OfficeDevices.device_for(world, "form.basic"), label)
+		label = OfficeStructureSkin.form_name("form.basic")
+	elif site.has("door_axis"):
+		label = OfficeText.line("办公室门")
 	var message := OfficeText.line("%s确认建造 · %s · %d 金") % [action_caption(&"fire"), label, cost]
 	if kind == "wall" and world.recipe_version() >= 5:
 		message += " · %s %s" % [action_caption(&"rotate_wall"), OfficeText.line("旋转")]
+		if site.has("door_axis"):
+			message += "\n" + OfficeText.line("门关闭时只阻挡横穿标线的单位")
 	return {"ok":true,"message":message,"cost":cost}
 
 func context_text(selected_structure:Dictionary) -> String:
@@ -1675,16 +1699,25 @@ func context_text(selected_structure:Dictionary) -> String:
 		return (OfficeText.line("北站 · 按 %s 继续深入，本次不归档") % action_caption(&"interact")) if run.get("camp_destroyed",false) else OfficeText.line("北站尚未开放 · 请先摧毁本图敌营")
 	if not selected_structure.is_empty():
 		var name_:String=Content.label(selected_structure.get("display_id",selected_structure.get("form","building."+str(selected_structure.get("kind","")))))
-		name_ = OfficeDevices.label(selected_structure.get("device", ""), name_)
+		if selected_structure.get("kind") == "tower":
+			name_ = OfficeStructureSkin.form_name(selected_structure.get("form", "form.basic"))
+		var description := OfficeStructureSkin.building_description(selected_structure.get("kind", ""), selected_structure.get("form", ""))
+		if selected_structure.has("door_axis"):
+			name_ = OfficeText.line("办公室门")
+		elif selected_structure.get("kind") == "wall":
+			description = OfficeText.line("公司提倡开放式办公，你仍然可以设防。\n关闭后阻挡通行；可打开让单位通过。")
 		if selected_structure.get("kind")=="module":
 			var shape:=str(selected_structure.get("shape",""))
 			if shape.is_empty():
 				return OfficeText.line("%s · 尚未生效 · %s") % [name_, OfficeText.display(String(selected_structure.get("reason",OfficeText.line("等待与炮塔连接"))))]
 			var shape_name:=str({"square":OfficeText.line("方阵"),"line":OfficeText.line("直线"),"connected":OfficeText.line("连通")}.get(shape,shape))
 			return OfficeText.line("%s · %s已生效") % [name_,shape_name]
+		var stats: String
 		if selected_structure.has("stats"):
-			return OfficeText.line("%s   生命 %s/%s   冷却剩余 %.2f 秒   %s") % [name_,str(selected_structure.hp),str(selected_structure.max_hp),float(selected_structure.cooldown_remaining)*.01,OfficeText.display(String(selected_structure.get("reason","")))]
-		return OfficeText.line("%s   生命 %s/%s   有效高地层 %s   %s") % [name_,str(selected_structure.get("hp",0)),str(selected_structure.get("max_hp",0)),str(selected_structure.get("active_high_hp",0)),OfficeText.display(String(selected_structure.get("reason","")))]
+			stats = OfficeText.line("%s   生命 %s/%s   冷却剩余 %.2f 秒   %s") % [name_, str(selected_structure.hp), str(selected_structure.max_hp), float(selected_structure.cooldown_remaining) * .01, OfficeText.display(String(selected_structure.get("reason", "")))]
+		else:
+			stats = OfficeText.line("%s   生命 %s/%s   有效高地层 %s   %s") % [name_, str(selected_structure.get("hp", 0)), str(selected_structure.get("max_hp", 0)), str(selected_structure.get("active_high_hp", 0)), OfficeText.display(String(selected_structure.get("reason", "")))]
+		return stats if description.is_empty() else stats + "\n" + description
 	for item in run.items.values():
 		if Content.item_available(item) and item.location in ["ground","container_ground"]:
 			var item_point := point(item.position)

@@ -136,7 +136,7 @@ var _turn := 0
 
 func configure(edges: PackedInt32Array, kinds: PackedByteArray, soil: PackedFloat64Array,
 		furniture_ids := PackedInt32Array()) -> void:
-	_edges = edges
+	_edges = edges.duplicate()
 	_reciprocal.resize(kinds.size())
 	_reciprocal.fill(1)
 	for id: int in kinds.size():
@@ -178,6 +178,15 @@ func change_cell(id: int, terrain: int, hp: float, blocked: bool) -> void:
 			continue
 		if touches_frontier(field, id):
 			field.dirty[id] = true
+
+
+func change_link(first: int, second: int, direction: int, first_to_second: bool, second_to_first: bool) -> void:
+	_edges[first * 4 + direction] = second if first_to_second else -1
+	_edges[second * 4 + (direction + 2) % 4] = first if second_to_first else -1
+	for field: DistanceField in _fields.values():
+		# Dirty both ends even when a disconnected side has never been reached.
+		field.dirty[first] = true
+		field.dirty[second] = true
 
 
 func touches_frontier(field: DistanceField, id: int) -> bool:

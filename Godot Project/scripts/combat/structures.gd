@@ -8,6 +8,8 @@ const Rules := preload("res://scripts/combat/combat_rules.gd")
 const OfficeDevices := preload("res://scripts/combat/office_device_rules.gd")
 const Content := preload("res://scripts/progression/progression_content.gd")
 const OFFICE_WALL_RAY_HEIGHT := 0.816
+const DOOR_SWING_TICKS := 18
+const DOOR_SPANS: Array[Vector2i] = [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT, Vector2i.UP]
 const DAMAGE_ALERTS := {"wall": ["wall_under_attack", "围墙受击", "wall_breached", "围墙突破"],
 	"base": ["base_under_attack", "基地受击", "base_lost", "基地停产"],
 	"tower": ["tower_under_attack", "防御塔受击", "tower_lost", "防御塔损毁"]}
@@ -63,7 +65,7 @@ func purchase(kind: String, cell: Vector2i, run: Dictionary, extension: Vector2i
 	if float(run.get("gold", 0.0)) < int(definition["cost"]):
 		return Rules.result(false, OfficeText.line("金币不足，需要 %s 金") % definition["cost"])
 	var id: String = game.next_id("building")
-	var structure := create_building(kind, cell, id, id, {}, run, validation["extent"])
+	var structure := create_building(kind, cell, id, id, {}, run, validation["extent"], validation.get("door_axis", -1))
 	game.spend(run, int(definition["cost"]), "building", "build." + kind)
 	if kind in ["base", "tower"]:
 		forces.report_paid_region(cell)
@@ -76,8 +78,21 @@ func check_site(kind: String, cell: Vector2i, run: Dictionary, preview: bool = f
 	if kind == "wall" and world.recipe_version() >= FieldWorld.Layout.OFFICE_RECIPE_VERSION:
 		if extension not in Rules.DIRECTIONS:
 			return Rules.result(false, OfficeText.line("此处暂无法布置"))
+		if world.recipe_version() >= FieldWorld.Layout.OFFICE_SINGLE_DESK_RECIPE_VERSION:
+			var door_axis := DOOR_SPANS.find(extension)
+			var validation := check_footprint(kind, cell, run, preview, extent, form)
+			if not validation["ok"]:
+				return validation
+			if not can_place_door_edge(cell, door_axis):
+				return Rules.result(false, OfficeText.line("门边需要可见且未被占用"))
+			validation["door_axis"] = door_axis
+			return validation
 		extent = extension
 	return check_footprint(kind, cell, run, preview, extent, form)
+
+
+func can_place_door_edge(cell: Vector2i, door_axis: int) -> bool:
+	return world.door_edge_available(cell, door_axis) and world.is_cell_visible(cell + FieldWorld.DOOR_EDGE_NORMALS[door_axis])
 
 
 func check_footprint(kind: String, cell: Vector2i, run: Dictionary, preview: bool, extent: Vector2i,
@@ -131,7 +146,7 @@ func deploy_card(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dictionar
 		return site
 	var kind: String = site["kind"]
 	var id: String = site["id"]
-	create_building(kind, cell, id, String(card.get("source_id", id)), card.get("state", {}), run, site["extent"])
+	create_building(kind, cell, id, String(card.get("source_id", id)), card.get("state", {}), run, site["extent"], site.get("door_axis", -1))
 	return {"ok": true, "id": id, "kind": kind}
 
 
@@ -156,11 +171,18 @@ func deployment_site(cell: Vector2i, card: Dictionary, run: Dictionary, preview:
 	var validation := check_footprint(kind, cell, run, preview, extent, form)
 	if not validation["ok"]:
 		return validation
-	return {"ok": true, "id": id, "kind": kind, "cell": cell, "form": form, "extent": extent}
+	var door_axis := -1
+	if state.has("door_axis"):
+		var saved_axis: Variant = state["door_axis"]
+		if kind != "wall" or extent != Vector2i.ZERO or world.recipe_version() < FieldWorld.Layout.OFFICE_SINGLE_DESK_RECIPE_VERSION \
+				or saved_axis not in [0, 1, 2, 3] or not can_place_door_edge(cell, int(saved_axis)):
+			return Rules.result(false, OfficeText.line("这张建筑卡无法部署"))
+		door_axis = int(saved_axis)
+	return {"ok": true, "id": id, "kind": kind, "cell": cell, "form": form, "extent": extent, "door_axis": door_axis}
 
 
 func create_building(kind: String, cell: Vector2i, id: String, source: String, state: Dictionary, run: Dictionary,
-		extent: Vector2i = Vector2i.ZERO) -> Dictionary:
+		extent: Vector2i = Vector2i.ZERO, door_axis: int = -1) -> Dictionary:
 	var max_hp := max_health(kind, run)
 	var high_max := max_hp * Rules.HIGHLAND_MULTIPLIER
 	var old_hp := float(state.get("max_hp", max_hp))
@@ -180,6 +202,8 @@ func create_building(kind: String, cell: Vector2i, id: String, source: String, s
 		structure["hp"] = clampf(max_hp - (old_hp - float(state.get("hp", old_hp))), 0.001, max_hp)
 	if kind == "wall" and extent in Rules.DIRECTIONS:
 		structure["extent"] = extent
+	if kind == "wall" and door_axis >= 0 and door_axis < DOOR_SPANS.size():
+		structure["door_axis"] = door_axis
 	if kind == "tower":
 		refresh_device(structure)
 	by_id[id] = structure
@@ -212,7 +236,9 @@ func register(structure: Dictionary) -> void:
 	var closed_wall: bool = kind == "wall" and structure["door"] == "closed"
 	for cell: Vector2i in cells_for(structure):
 		by_cell[cell] = structure
-		if structure.has("extent"):
+		if structure.has("door_axis"):
+			world.set_directional_door(cell, structure["id"], structure["door_axis"], closed_wall or structure["door"] == "opening")
+		elif structure.has("extent"):
 			world.set_building(cell, structure["id"], closed_wall, false, false, closed_wall, OFFICE_WALL_RAY_HEIGHT)
 		else:
 			world.set_building(cell, structure["id"], closed_wall, kind == "base", kind == "tower", closed_wall)
@@ -244,8 +270,14 @@ func toggle_door(cell: Vector2i, run: Dictionary) -> Dictionary:
 	if int(structure["recover_at"]) >= 0:
 		return Rules.result(false, OfficeText.line("围墙正在回收"))
 	var closing: bool = structure["door"] == "open"
+	if structure.has("door_axis") and structure["door"] == "opening":
+		return Rules.result(false, OfficeText.line("门正在打开"))
 	structure["door"] = "closing" if closing else "open"
 	structure["close_at"] = game.tick + Rules.DOOR_TICKS if closing else 0
+	structure["reason"] = ""
+	if not closing and structure.has("door_axis") and world.directional_door_cell(cell, cell + FieldWorld.DOOR_EDGE_NORMALS[structure["door_axis"]]) == cell:
+		structure["door"] = "opening"
+		structure["close_at"] = game.tick + DOOR_SWING_TICKS
 	register(structure)
 	return {"ok": true, "door": structure["door"], "id": structure["id"]}
 
@@ -591,11 +623,21 @@ func update_building(structure: Dictionary, run: Dictionary) -> void:
 		structure["high_hp"] = float(structure["high_hp"]) * high_max / float(structure["high_max"])
 		structure["max_hp"] = hp
 		structure["high_max"] = high_max
-	if structure["door"] == "closing" and game.tick >= int(structure["close_at"]):
-		for cell: Vector2i in cells_for(structure):
-			if game.bodies_in_cell(cell, run):
+	if structure["door"] == "opening" and game.tick >= int(structure["close_at"]):
+		structure["door"] = "open"
+		structure["close_at"] = 0
+		register(structure)
+	elif structure["door"] == "closing" and game.tick >= int(structure["close_at"]):
+		if structure.has("door_axis"):
+			if game.bodies_over_door_edge(structure["cell"], structure["door_axis"], run):
 				structure["reason"] = OfficeText.line("门口仍有单位，等待清空")
+				structure["close_at"] = game.tick + DOOR_SWING_TICKS
 				return
+		else:
+			for cell: Vector2i in cells_for(structure):
+				if game.bodies_in_cell(cell, run):
+					structure["reason"] = OfficeText.line("门口仍有单位，等待清空")
+					return
 		structure["door"] = "closed"
 		structure["reason"] = ""
 		register(structure)
@@ -632,6 +674,8 @@ func card_for(structure: Dictionary, preferred: Vector3 = Rules.DEFAULT_POSE) ->
 		"aura_in": maxi(0, int(structure["aura_at"]) - t),
 	}
 	var drop_cell: Vector2i = structure["cell"]
+	if structure.has("door_axis"):
+		state["door_axis"] = structure["door_axis"]
 	if structure.has("extent"):
 		var extent: Vector2i = structure["extent"]
 		state["extent"] = [extent.x, extent.y]
@@ -963,6 +1007,7 @@ func extract(tower: Dictionary, stats: Dictionary, run: Dictionary) -> bool:
 	var reach := float(stats["range"])
 	var shares := 2
 	var removed := 0
+	var receipts: Array[Dictionary] = []
 	for body: Dictionary in forces.nearby(origin, reach + 0.7):
 		if float(body["hp"]) <= 0.0 or int(body["value"]) <= 0 or body["kind"] == "demon" or bool(body["sleeping"]):
 			continue
@@ -973,7 +1018,7 @@ func extract(tower: Dictionary, stats: Dictionary, run: Dictionary) -> bool:
 		body["value"] = int(body["value"]) - 1
 		removed += 1
 		forces.extraction_alert(body, muzzle)
-		game.visuals.tracer(muzzle, point, Color(1.0, 0.88, 0.32), game.tick, 16)
+		receipts.append({"from": muzzle, "to": point, "body": true})
 		if removed >= shares:
 			break
 	if removed < shares:
@@ -991,12 +1036,14 @@ func extract(tower: Dictionary, stats: Dictionary, run: Dictionary) -> bool:
 						if Rules.planar_distance(point, muzzle) <= reach and reaches_soil(muzzle, cell):
 							excavated_value[cell] = true
 							removed += 1
-							game.visuals.tracer(muzzle, point + Vector3.UP * 0.45, Color(1.0, 0.88, 0.32), game.tick, 16)
+							receipts.append({"from": muzzle, "to": point + Vector3.UP * 0.45, "body": false})
 							forces.report_disturbance(point, muzzle)
 							break
 	if removed <= 0:
 		return false
 	game.credit(run, float(removed) * (1.0 + float(game.level(run, "extraction")) * Content.EXTRACTOR_YIELD_PER_LEVEL), "extraction")
+	for receipt: Dictionary in receipts:
+		game.visuals.extractor_recovery(tower["id"], receipt["from"], receipt["to"], game.tick, receipt["body"])
 	tower["reason"] = OfficeText.line("提取：%d") % removed
 	return true
 
@@ -1024,6 +1071,13 @@ func illuminate(cell: Vector2i, aim: Vector3, run: Dictionary) -> Dictionary:
 func feared(point: Vector3) -> bool:
 	for area: Dictionary in lookout_fields:
 		if game.tick < int(area["until"]) and Rules.planar_distance(point, area["center"]) <= float(area["radius"]):
+			return true
+	return false
+
+
+func has_directional_doors() -> bool:
+	for structure: Dictionary in by_id.values():
+		if structure.has("door_axis"):
 			return true
 	return false
 

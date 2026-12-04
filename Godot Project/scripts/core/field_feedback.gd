@@ -4,6 +4,7 @@ const Art := preload("res://scripts/core/art.gd")
 const VOICE_COUNT := 4
 const FIRST_AMBIENT_VOICE := 1
 const Content := preload("res://scripts/progression/progression_content.gd")
+const OfficeSkin := preload("res://scripts/combat/office_structure_skin.gd")
 
 const SOUND_MIX_RATE := 22050
 const PICKUP_WARM_COUNT := 12
@@ -23,6 +24,11 @@ var host: Node
 var markers: Dictionary = {}
 var marker_pool: Array[MeshInstance3D] = []
 var marker_meshes: Dictionary = {}
+var mini_office_props: Dictionary = {}
+var pickup_halo: Mesh
+var pickup_halo_material: StandardMaterial3D
+var pickup_time := 0.0
+var pickup_accumulator := 0.0
 var scout_badge_mesh: Mesh
 var scout_badge_material: StandardMaterial3D
 var sounds: Dictionary = {}
@@ -142,8 +148,16 @@ func setup(game: Node) -> void:
 	scout_badge_mesh = Art.scouting_badge(true)
 	scout_badge_material = Art.scouting_badge_material(Color("#a7dfdf"))
 	for cue in [["blueprint", "#89bcdb"], ["element", "#9dbf79"], ["module", "#ad9ac1"],
-			["weapon_part", "#ddae65"], ["container", "#7cafae"], ["other", "#dcb883"]]:
+			["weapon_part", "#ddae65"], ["container", "#7cafae"], ["ammo", "#e7bf78"],
+			["repair", "#96c6b1"], ["other", "#dcb883"]]:
 		marker_meshes[cue[0]] = pickup_model(cue[0], Color(cue[1]))
+	var halo := TorusMesh.new()
+	halo.inner_radius = 0.215
+	halo.outer_radius = 0.25
+	halo.rings = 20
+	halo.ring_segments = 4
+	pickup_halo = halo
+	pickup_halo_material = Art.scouting_badge_material(Color("#acd8cb"))
 	for index in PICKUP_WARM_COUNT:
 		var marker := new_pickup(marker_meshes.other)
 		marker.hide()
@@ -260,6 +274,14 @@ func _process(delta: float) -> void:
 		Art.recoil_weapon(host.actor, recoil_weapon, return_fraction * return_fraction)
 	if host.world.scouting_revision != marker_visibility:
 		refresh_ground()
+	if markers.is_empty():
+		return
+	pickup_accumulator += minf(delta, 0.05)
+	if pickup_accumulator >= 1.0 / 24.0:
+		pickup_time += pickup_accumulator
+		pickup_accumulator = 0.0
+		for marker: MeshInstance3D in markers.values():
+			animate_pickup(marker)
 
 
 func pickup_model(kind: String, tint: Color) -> ArrayMesh:
@@ -274,6 +296,13 @@ func pickup_model(kind: String, tint: Color) -> ArrayMesh:
 			model.block(Vector3(0, 0.075, 0), Vector3(0.25, 0.14, 0.32), Art.INK, 0.12)
 			model.block(Vector3(0, 0.153, 0), Vector3(0.215, 0.025, 0.28), tint, 0.13)
 			model.block(Vector3(0, 0.169, -0.078), Vector3(0.12, 0.026, 0.06), Art.CREAM)
+		"ammo":
+			for slot: float in [-0.095, 0.0, 0.095]:
+				model.tube(Vector3(slot, 0.035, 0.0), Vector3(slot, 0.167, 0.0), 0.032, tint, 7)
+		"repair":
+			model.block(Vector3(0, 0.085, 0), Vector3(0.27, 0.14, 0.25), Art.INK, 0.16)
+			model.block(Vector3(0, 0.16, 0), Vector3(0.19, 0.018, 0.040), tint)
+			model.block(Vector3(0, 0.16, 0), Vector3(0.044, 0.018, 0.19), tint)
 		"element":
 			model.block(Vector3(0, 0.05, 0), Vector3(0.23, 0.10, 0.23), Art.INK, 0.17)
 			model.tube(Vector3(0, 0.093, 0), Vector3(0, 0.262, 0), 0.107, tint, 5, 0.43)
@@ -286,13 +315,56 @@ func pickup_model(kind: String, tint: Color) -> ArrayMesh:
 
 
 func new_pickup(model: Mesh) -> MeshInstance3D:
-	var marker := Art.mesh_model(self, model)
-	marker.rotation.y = 0.42
+	var marker := MeshInstance3D.new()
+	add_child(marker)
+	var pivot := Node3D.new()
+	pivot.name = "FloatPivot"
+	marker.add_child(pivot)
+	var prop := Art.mesh_model(pivot, model)
+	prop.name = "VisualItem"
+	prop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var halo := Art.mesh_model(marker, pickup_halo)
+	halo.name = "GroundHalo"
+	halo.material_override = pickup_halo_material
+	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	halo.position.y = 0.023
 	var badge := Art.mesh_model(marker, scout_badge_mesh)
 	badge.name = "ScoutedPickup"
 	badge.material_override = scout_badge_material
-	badge.position.y = 0.43
+	badge.position.y = 0.63
 	return marker
+
+
+func animate_pickup(marker: MeshInstance3D) -> void:
+	var pivot := marker.get_node(^"FloatPivot") as Node3D
+	var phase: float = marker.get_meta(&"pickup_phase", 0.0)
+	pivot.position.y = 0.23 + sin(pickup_time * 2.65 + phase) * 0.055
+	pivot.rotation.y = fposmod(pickup_time * 0.83 + phase, TAU)
+
+
+func pickup_prop(item: Dictionary) -> Dictionary:
+	var kind := String(item.kind)
+	var key := kind
+	var asset: PackedScene
+	var path := NodePath("Mesh")
+	match kind:
+		"tower":
+			key = String(item.get("state", {}).get("form", "form.basic"))
+			asset = OfficeSkin.TOWER_SCENES.get(key)
+		"base":
+			asset = OfficeSkin.BASE_SEATS[0]
+		"wall":
+			if item.get("state", {}).has("door_axis"):
+				key = "directional_wall"
+				asset = OfficeSkin.DOOR
+				path = ^"Door"
+			else:
+				asset = OfficeSkin.WALL_DESK
+	if asset == null:
+		return {}
+	if not mini_office_props.has(key):
+		mini_office_props[key] = OfficeSkin.mini_prop(asset, 0.29, path)
+	return mini_office_props[key]
 
 
 func refresh_ground() -> void:
@@ -308,7 +380,12 @@ func refresh_ground() -> void:
 		var id: String = item.id
 		active[id] = true
 		var kind: String = "container" if item.location == "container_ground" else str(item.kind)
-		var model: Mesh = marker_meshes.get(kind, marker_meshes.other)
+		if item.content_id == "item.repair":
+			kind = "repair"
+		elif item.content_id == "item.smg_ammo":
+			kind = "ammo"
+		var original := pickup_prop(item)
+		var model: Mesh = original.get("mesh", marker_meshes.get(kind, marker_meshes.other))
 		var marker: MeshInstance3D = markers.get(id)
 		if marker == null:
 			if marker_pool.is_empty():
@@ -316,9 +393,14 @@ func refresh_ground() -> void:
 			else:
 				marker = marker_pool.pop_back()
 				marker.show()
+			marker.set_meta(&"pickup_phase", float(posmod(id.hash(), 628)) * 0.01)
 			markers[id] = marker
-		if marker.mesh != model:
-			marker.mesh = model
+			animate_pickup(marker)
+		var prop := marker.get_node(^"FloatPivot/VisualItem") as MeshInstance3D
+		if prop.mesh != model:
+			prop.mesh = model
+		prop.transform = original.get("transform", Transform3D.IDENTITY)
+		prop.material_override = Art.baked_material if original.is_empty() else null
 		if marker.position != at:
 			marker.position = at
 		if is_instance_valid(camera):

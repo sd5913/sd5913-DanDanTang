@@ -1,12 +1,18 @@
 extends RefCounted
 ## Fitted assets use one metre cells and a y=0 floor. Profiles use the original mesh orientation.
 
-enum Profile { NONE, DESK_1, DESK_2, DESK_3, CHAIR_1, CHAIR_2, CHAIR_3, CABINET_1, CABINET_2 }
+enum Profile { NONE, DESK_1, DESK_2, DESK_3, CHAIR_1, CHAIR_2, CHAIR_3, CABINET_1, CABINET_2, TABLE_1, TABLE_2, TABLE_3, TABLE_4 }
 
-const NAMES := ["", "desk_1", "desk_2", "desk_3", "chair_1", "chair_2", "chair_3", "cabinet_1", "cabinet_2"]
-const DESKTOP_HEIGHTS := [0.0, 0.907637, 0.365003, 0.741054, 0.0, 0.0, 0.0, 0.0, 0.0]
-const CONTACT_CENTER_HEIGHTS := [0.0, 0.907637, 0.365003, 0.741054, 0.59, 0.49, 0.70, 1.315, 1.967]
-const OBSTACLE_HEIGHTS := [0.0, 0.907637, 0.365003, 0.741054, 1.13, 1.03848, 1.344297, 1.315, 1.967]
+const NAMES := ["", "desk_1", "desk_2", "desk_3", "chair_1", "chair_2", "chair_3", "cabinet_1", "cabinet_2",
+	"table_1", "table_2", "table_3", "table_4"]
+const DESKTOP_HEIGHTS := [0.0, 0.907637, 0.365003, 0.741054, 0.0, 0.0, 0.0, 0.0, 0.0,
+	0.43529546, 0.19593861, 0.37458213, 0.35540588]
+const TABLE_DEPTHS := [0.40635920, 0.51534168, 0.34259736, 0.39781742]
+const TABLE_CENTER_Z := [-0.155, -0.175, -0.14, -0.15]
+const CONTACT_CENTER_HEIGHTS := [0.0, 0.907637, 0.365003, 0.741054, 0.59, 0.49, 0.70, 1.315, 1.967,
+	0.43529546, 0.19593861, 0.37458213, 0.35540588]
+const OBSTACLE_HEIGHTS := [0.0, 0.907637, 0.365003, 0.741054, 1.13, 1.03848, 1.344297, 1.315, 1.967,
+	0.43529546, 0.19593861, 0.37458213, 0.35540588]
 const CHAIR_HP := [0.0, 3.0, 18.0, 48.0]
 
 # Panels, seats, backs and main supports approximate the visible solid parts.
@@ -70,6 +76,37 @@ const CONTACT_BOXES := [
 static func placed_boxes(profile: int, midpoint: Vector3, yaw: float) -> Array[AABB]:
 	var result: Array[AABB] = []
 	var pose := Transform3D(Basis(Vector3.UP, yaw), midpoint)
-	for box: AABB in CONTACT_BOXES[profile]:
+	var boxes: Array = _table_boxes(profile) if profile >= Profile.TABLE_1 else CONTACT_BOXES[profile]
+	for box: AABB in boxes:
 		result.append(pose * box)
 	return result
+
+
+static func table_support_offset(profile: int, yaw: float) -> Vector3:
+	if profile < Profile.TABLE_1:
+		return Vector3.ZERO
+	return Vector3(0.0, 0.0, TABLE_CENTER_Z[profile - Profile.TABLE_1]).rotated(Vector3.UP, yaw)
+
+
+static func _table_boxes(profile: int) -> Array[AABB]:
+	var table := profile - Profile.TABLE_1
+	var top: float = DESKTOP_HEIGHTS[profile]
+	var depth: float = TABLE_DEPTHS[table]
+	var middle: float = TABLE_CENTER_Z[table]
+	var bottom := top - (0.029 if table == 1 else 0.038)
+	var boxes: Array[AABB] = []
+	if table == 1:
+		# The meeting-table top is oval. Leave the outer corners and the space
+		# around the pedestal open to projectiles.
+		for shape: Vector2 in [Vector2(0.47, 0.48), Vector2(0.39, 0.8), Vector2(0.26, 1.0)]:
+			var half_depth := 0.5 * depth * shape.y
+			boxes.append(AABB(Vector3(-shape.x, bottom, middle - half_depth), Vector3(shape.x * 2, top - bottom, half_depth * 2)))
+		for x: float in [-0.29, 0.22]:
+			boxes.append(AABB(Vector3(x, 0.0, middle - 0.07), Vector3(0.07, bottom, 0.14)))
+	else:
+		boxes.append(AABB(Vector3(-0.47, bottom, middle - depth * 0.5), Vector3(0.94, top - bottom, depth)))
+		var support_width := 0.044 if table == 2 else 0.12
+		for x: float in [-0.42, 0.38 - support_width]:
+			for leg_side: float in [-0.36, 0.23]:
+				boxes.append(AABB(Vector3(x, 0.0, middle + depth * leg_side), Vector3(support_width, bottom, depth * 0.13)))
+	return boxes

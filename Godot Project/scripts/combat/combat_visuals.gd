@@ -9,6 +9,9 @@ const Rules := preload("res://scripts/combat/combat_rules.gd")
 const CombatWorld := preload("res://scripts/world/world.gd")
 const CombatForces := preload("res://scripts/actors/forces.gd")
 const OfficeSkin := preload("res://scripts/combat/office_structure_skin.gd")
+const WaterJetShader := preload("res://scripts/combat/office_water_jet.gdshader")
+const WATER_RAMP := [Color("#0a1630"), Color("#123063"), Color("#1b5596"), Color("#2a7fc4"),
+	Color("#45a9e3"), Color("#86d3f5"), Color("#cdf1ff"), Color.WHITE]
 const CombatStructures := preload("res://scripts/combat/structures.gd")
 const ENEMY_COLORS := {"soldier": Color("bc705b"), "medium": Color("d6955d"), "heavy": Color("a85850"),
 	"ranged": Color("ba809e"), "sapper": Color("c7a258"), "boss": Color("a55e59"), "demon": Color("8d6fa6")}
@@ -121,6 +124,11 @@ var player_reactions: Dictionary = {}
 var body_material := ShaderMaterial.new()
 var state_mesh: MultiMeshInstance3D
 var last_tick := -1
+var office_paper_sheet: ArrayMesh
+var extractor_mug: Dictionary
+var water_jet_mesh := QuadMesh.new()
+var water_jet_material := ShaderMaterial.new()
+var water_jet_until := -1
 var last_visibility := -1
 var restore_marks: Array[Dictionary] = []
 
@@ -170,6 +178,16 @@ func setup(owner) -> void:
 	scout_badges = badges.multimesh
 	rubble = rubble_model()
 	paper_pellet = OfficeSkin.paper_pellet()
+	var folded_sheet := Art.Geometry.new()
+	folded_sheet.block(Vector3.ZERO, Vector3(0.13, 0.014, 0.19), Color("#fff0ca"), 0.0)
+	folded_sheet.block(Vector3(-0.04, 0.01, -0.02), Vector3(0.04, 0.008, 0.12), Color("#d8cead"), 0.0)
+	office_paper_sheet = folded_sheet.mesh()
+	extractor_mug = OfficeSkin.mini_prop(OfficeSkin.MUG, 0.21)
+	water_jet_material.shader = WaterJetShader
+	var water_palette := PackedVector4Array()
+	for color: Color in WATER_RAMP:
+		water_palette.append(Vector4(color.r, color.g, color.b, 1.0))
+	water_jet_material.set_shader_parameter("pal", water_palette)
 	flash = flash_model()
 	impact_meshes = {
 		"body_hit": body_impact_model(0),
@@ -263,7 +281,10 @@ func prepare_effects(scene_markers: Array[MeshInstance3D] = []) -> void:
 	preview.add_child(stand)
 	stand.scale = Vector3.ONE * 0.34
 	stand.position = Vector3(0, -0.76, 0)
-	Art.mesh_model(stand, structure_mesh("tower", "form.basic", "ground"))
+	OfficeSkin.attach_primary_prop(stand, null, "tower", "form.basic", "ground")
+	prewarm_effect(preview, office_paper_sheet, material(Color.WHITE, true), Vector3(0, 0.22, 0))
+	prewarm_effect(preview, extractor_mug["mesh"], null, Vector3(0.4, 0.22, 0))
+	prewarm_effect(preview, water_jet_mesh, water_jet_material, Vector3(-0.45, 0.22, 0))
 	for index in scene_markers.size():
 		var marker := scene_markers[index]
 		if not is_instance_valid(marker) or marker.mesh == null:
@@ -563,7 +584,7 @@ func refresh_structure_views() -> void:
 			if nodes.has(id):
 				nodes[id]["node"].visible = false
 			continue
-		var location := world.surface_center(cell) if structure["support"] == "soil" else world.center(cell)
+		var location := world.tower_support_point(cell) if structure["kind"] == "tower" else world.center(cell)
 		building_views.append(BuildingView.new(structure, location))
 		render_building(structure, location)
 	for module: Dictionary in structures.modules.values():
@@ -596,25 +617,33 @@ func render_building(structure: Dictionary, location: Vector3) -> void:
 	var health := float(structure["hp"]) / float(structure["max_hp"])
 	update_structure(structure["id"], kind, type, location, health,
 		bool(structure["highland"]) and float(structure["high_hp"]) > 0.0, structure["support"], structure["muzzles"],
-		structure.get("extent", Vector2i.ZERO), structure.get("device", ""))
+		structure.get("extent", Vector2i.ZERO), structure.get("device", ""), int(structure.get("door_axis", -1)),
+		1 + game.level(game.run_ref, "production") if kind == "base" else 1, int(structure.get("close_at", 0)),
+		not String(structure.get("reason", "")).is_empty())
 
 
 func update_structure(id: String, kind: String, type: String, location: Vector3, health: float, highlight: bool,
-		support: String = "", muzzles := PackedVector3Array(), extent := Vector2i.ZERO, device := "") -> void:
+		support: String = "", muzzles := PackedVector3Array(), extent := Vector2i.ZERO, device := "",
+		door_axis := -1, base_level := 1, close_at := 0, door_blocked := false) -> void:
 	var result: Variant = nodes.get(id)
-	if result != null and (result["kind"] != kind or result["type"] != type or result["support"] != support
-			or result["extent"] != extent or result["device"] != device):
+	if result != null and (result["kind"] != kind or (result["type"] != type and door_axis < 0) or result["support"] != support
+			or result["extent"] != extent or result["device"] != device or result["door_axis"] != door_axis
+			or result["base_level"] != base_level):
 		result["node"].queue_free()
 		nodes.erase(id)
 		result = null
 	if result == null:
-		result = make_structure(kind, type, support, extent, device)
+		result = make_structure(kind, type, support, extent, device, door_axis, base_level)
 		nodes[id] = result
 	var node: Node3D = result["node"]
 	if node.position != location:
 		node.position = location
 	if not node.visible:
 		node.visible = true
+	if door_axis >= 0:
+		OfficeSkin.update_directional_door(node, type, close_at, game.tick, door_blocked)
+	elif kind == "base" and base_level > OfficeSkin.BASE_SEATS.size():
+		OfficeSkin.update_sofa_cutaway(node, game.player_point(game.run_ref))
 	if kind == "tower" and support == "soil" and result["ports"] != null and result["muzzles"] != muzzles:
 		result["muzzles"] = muzzles
 		sync_ports(result["ports"], location, muzzles, type)
@@ -628,10 +657,11 @@ func update_structure(id: String, kind: String, type: String, location: Vector3,
 	bar.material_override = material(HIGHLAND_TINT if highlight else HEALTH_TINT)
 
 
-func make_structure(kind: String, type: String, support: String, extent := Vector2i.ZERO, device := "") -> Dictionary:
+func make_structure(kind: String, type: String, support: String, extent := Vector2i.ZERO,
+		device := "", door_axis := -1, base_level := 1) -> Dictionary:
 	var owner := Node3D.new()
 	add_child(owner)
-	var frame := structure_mesh(kind, type, support, extent, device)
+	var frame := structure_mesh(kind, type, support, extent, device, door_axis)
 	if frame != null and frame.get_surface_count() > 0:
 		var lit := kind == "tower" or kind == "wall" or kind == "base"
 		var frame_view := Art.mesh_model(owner, frame, lit)
@@ -642,37 +672,38 @@ func make_structure(kind: String, type: String, support: String, extent := Vecto
 	var height := 0.74
 	if kind == "tower":
 		height = 0.91
-		if OfficeSkin.has_device_prop(device):
-			pass
+		if OfficeSkin.has_form_prop(type):
+			if type != "form.lookout":
+				turret = Node3D.new()
+				turret.name = "DeviceAim"
+				owner.add_child(turret)
 		elif support == "soil":
 			ports = Node3D.new()
 			owner.add_child(ports)
-		elif type not in ["form.lookout", "form.extractor"]:
-			turret = Node3D.new()
-			owner.add_child(turret)
-			turret.position.y = 0.66
-			if type != "form.basic":
-				var head := Art.mesh_model(turret, turret_mesh(type), true)
-				head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	elif kind == "wall":
 		height = 0.76 if type == "closed" else 0.49
 	elif kind == "base":
 		height = 1.04
 	elif kind == "camp":
 		height = Rules.CAMP_FLAG_OFFSET.y + Rules.CAMP_FLAG_SIZE.y * 0.5 + 0.105
-	var prop_height := OfficeSkin.attach_primary_prop(owner, turret, kind, type, support, extent, device)
+	var prop_height := OfficeSkin.attach_primary_prop(owner, turret, kind, type, support, extent, device, door_axis, base_level)
 	height = maxf(height, prop_height + 0.07)
 	var bar_center := Vector3(extent.x * 0.5, height, extent.y * 0.5)
+	if door_axis >= 0:
+		var normal: Vector2i = OfficeSkin.DOOR_NORMALS[door_axis]
+		bar_center += Vector3(normal.x * 0.5, 0.0, normal.y * 0.5)
 	var bar := display_box(owner, HEALTH_TINT, bar_center, Vector3(0.55, 0.043, 0.075))
 	return {"node": owner, "bar": bar, "kind": kind, "type": type, "support": support, "turret": turret,
-		"ports": ports, "muzzles": PackedVector3Array(), "extent": extent, "device": device}
+		"ports": ports, "muzzles": PackedVector3Array(), "extent": extent, "device": device,
+		"door_axis": door_axis, "base_level": base_level}
 
 
-func structure_mesh(kind: String, type: String, support: String, extent := Vector2i.ZERO, device := "") -> Mesh:
-	var key := kind + "/" + type + "/" + support + "/" + str(extent) + "/" + device
+func structure_mesh(kind: String, type: String, support: String, extent := Vector2i.ZERO,
+		device := "", door_axis := -1) -> Mesh:
+	var key := kind + "/" + type + "/" + support + "/" + str(extent) + "/" + device + "/" + str(door_axis)
 	if not structure_models.has(key):
-		if extent != Vector2i.ZERO or OfficeSkin.has_device_prop(device):
-			structure_models[key] = OfficeSkin.building_frame(kind, type, support, extent, device)
+		if extent != Vector2i.ZERO or door_axis >= 0 or OfficeSkin.has_form_prop(type):
+			structure_models[key] = OfficeSkin.building_frame(kind, type, support, extent, device, door_axis)
 		else:
 			structure_models[key] = structure_model(kind, type, support)
 	return structure_models[key]
@@ -974,25 +1005,123 @@ func place_surface_impact(effect: Dictionary, tick: int) -> void:
 
 
 func tower_shot(id: String, from: Vector3, to: Vector3, tick: int) -> void:
-	if nodes.has(id) and field_visible(from) and field_visible(to):
-		var turret: Node3D = nodes[id]["turret"]
-		if turret != null and turret.global_position.distance_squared_to(to) > 0.001:
-			var direction := turret.global_position.direction_to(to)
-			turret.look_at(to, Vector3.BACK if absf(direction.y) > 0.94 else Vector3.UP)
-	if muzzle_flash(from, to, tick):
-		effects.back()["tower_shot"] = true
 	var tower: Dictionary = structures.by_id.get(id, {})
-	var is_printer: bool = tower.get("form", "") == "form.basic"
-	var tint := Color("#f6e6a5") if is_printer else Color(1.0, 0.67, 0.22)
-	if tracer(from, to, tint, tick, 9, 0.018 if is_printer else 0.026):
-		effects.back()["tower_shot"] = true
-		if is_printer and effects.size() < MAX_FX:
-			var span := visible_span(from, to)
-			var paper := take_effect(paper_pellet, Color.WHITE, true)
-			var heading := (span[1] - span[0]).normalized()
-			var up := Vector3.BACK if absf(heading.y) > 0.94 else Vector3.UP
-			paper.transform = Transform3D(Basis.looking_at(heading, up), span[1])
-			effects.append({"node": paper, "origin": span[1], "until": tick + 9, "tower_shot": true})
+	if not field_visible(from) or not field_visible(to):
+		return
+	var start := visual_device_outlet(id, from, to)
+	match String(tower.get("form", "")):
+		"form.basic":
+			office_flight(office_paper_sheet, Color.WHITE, start, to, tick, 11, true, Transform3D.IDENTITY)
+		"form.gatling":
+			var scale := Transform3D(Basis.from_scale(Vector3.ONE * 0.72), Vector3.ZERO)
+			office_flight(office_paper_sheet, Color.WHITE, start, to, tick, 7, true, scale)
+		"form.shotgun":
+			water_fan(start, to, tick)
+		"form.sniper":
+			if tracer(start, to, Color("#c7e4ff"), tick, 13, 0.035):
+				effects.back()["tower_shot"] = true
+		_:
+			if tracer(start, to, Color("#f6e6a5"), tick, 8, 0.018):
+				effects.back()["tower_shot"] = true
+
+
+func visual_device_outlet(id: String, from: Vector3, to: Vector3) -> Vector3:
+	if not nodes.has(id):
+		return from
+	var turret: Node3D = nodes[id]["turret"]
+	if not is_instance_valid(turret):
+		return from
+	var direction := to - turret.global_position
+	direction.y = 0.0
+	if direction.length_squared() <= 0.0001:
+		return from
+	turret.look_at(turret.global_position + direction, Vector3.UP)
+	var outlet := turret.get_node_or_null(^"DeviceOutlet") as Marker3D
+	if outlet == null:
+		return from
+	var visual_origin := outlet.global_position
+	if field_visible(visual_origin) and world.clear_ray(visual_origin, to):
+		return visual_origin
+	return from
+
+
+func extractor_recovery(id: String, from: Vector3, to: Vector3, tick: int, has_body: bool) -> void:
+	if not field_visible(from) or not field_visible(to):
+		return
+	var start := visual_device_outlet(id, from, to)
+	if has_body:
+		office_flight(extractor_mug["mesh"], Color.WHITE, start, to, tick, 22, false, extractor_mug["transform"])
+	else:
+		# Convert recovered supplies at the machine. No co-worker is inserted as a target.
+		pulse(to, 0.25, Color("#a78a59"), tick, 16)
+		office_flight(extractor_mug["mesh"], Color.WHITE, start, start + Vector3.UP * 0.34,
+			tick, 18, false, extractor_mug["transform"])
+
+
+func water_fan(from: Vector3, impact: Vector3, tick: int) -> void:
+	var heading := impact - from
+	heading.y = 0.0
+	if heading.length_squared() < 0.0001:
+		return
+	var side := heading.normalized().cross(Vector3.UP)
+	# Splash lives around the confirmed impact, like the actual damage radius.
+	water_stream(from, impact, tick, 0.37)
+	for ray: int in [-1, 1]:
+		var near := from.lerp(impact, 0.72) + side * float(ray) * 0.025
+		var target := impact + side * float(ray) * Rules.SHOTGUN_COVERAGE * 0.58
+		if world.clear_ray(impact, target) and world.clear_ray(near, target):
+			water_stream(near, target, tick, 0.27)
+
+
+func water_stream(from: Vector3, to: Vector3, tick: int, width: float) -> void:
+	if effects.size() >= SCUFF_LIMIT:
+		return
+	var span := visible_span(from, to)
+	if span.size() < 2 or span[0].distance_squared_to(span[1]) < 0.0001:
+		return
+	var node := take_effect(water_jet_mesh, Color.WHITE)
+	node.material_override = water_jet_material
+	place_water_stream(node, span[0], span[1], width)
+	water_jet_until = maxi(water_jet_until, tick + 10)
+	effects.append({"node": node, "origin": span[0], "water_from": from, "water_to": to,
+		"width": width, "until": tick + 10, "tower_shot": true})
+
+
+func place_water_stream(node: MeshInstance3D, from: Vector3, to: Vector3, width: float) -> void:
+	var length_axis := to - from
+	var along := length_axis.normalized()
+	var cross := along.cross(Vector3.UP).normalized()
+	node.transform = Transform3D(Basis(length_axis, cross * width, along.cross(cross)), (from + to) * 0.5)
+
+
+func office_flight(shape: Mesh, tint: Color, from: Vector3, to: Vector3, tick: int,
+		duration: int, paper: bool, local: Transform3D) -> void:
+	if effects.size() >= MAX_FX:
+		return
+	var span := visible_span(from, to)
+	if span.size() < 2 or span[0].distance_squared_to(span[1]) < 0.0001:
+		return
+	var node := take_effect(shape, tint, paper)
+	if not paper:
+		node.material_override = null
+	var effect := {"node": node, "flight_from": span[0], "flight_to": span[1],
+		"flight_local": local, "flight_paper": paper, "origin": span[0], "start": tick,
+		"until": tick + duration, "tower_shot": true}
+	place_office_flight(effect, 0.0)
+	effects.append(effect)
+
+
+func place_office_flight(effect: Dictionary, progress: float) -> void:
+	var from: Vector3 = effect["flight_from"]
+	var to: Vector3 = effect["flight_to"]
+	var paper: bool = effect["flight_paper"]
+	var point := from.lerp(to, progress)
+	var rise := (0.21 if paper else 0.32) * progress * (1.0 - progress)
+	point.y += rise
+	var heading := from.direction_to(to)
+	var up := Vector3.BACK if absf(heading.y) > 0.94 else Vector3.UP
+	var basis := Basis.looking_at(heading, up).rotated(heading, sin(progress * TAU * 1.4) * 0.25) if paper else Basis(Vector3.UP, progress * TAU)
+	effect["node"].transform = Transform3D(basis, point) * effect["flight_local"]
 
 
 func muzzle_flash(from: Vector3, to: Vector3, tick: int, size := 1.0, duration := 6) -> bool:
@@ -1242,6 +1371,8 @@ func render_projectiles() -> void:
 
 
 func advance_effects(changed_visibility: bool) -> void:
+	if game.tick <= water_jet_until:
+		water_jet_material.set_shader_parameter("t", fposmod(float(game.tick) * Rules.TICK_SECONDS, 1.0))
 	for index: int in range(effects.size() - 1, -1, -1):
 		var effect := effects[index]
 		var node: MeshInstance3D = effect["node"]
@@ -1263,6 +1394,11 @@ func advance_effects(changed_visibility: bool) -> void:
 				expired = clipped.size() < 2 or clipped[0].distance_squared_to(clipped[1]) < 0.00001
 				if not expired:
 					place_tracer(node, clipped[0], clipped[1], effect["width"])
+			elif effect.has("water_from"):
+				var clipped := visible_span(effect["water_from"], effect["water_to"])
+				expired = clipped.size() < 2 or clipped[0].distance_squared_to(clipped[1]) < 0.00001
+				if not expired:
+					place_water_stream(node, clipped[0], clipped[1], effect["width"])
 			elif direct_impact:
 				expired = not field_visible(effect["origin"]) or not world.is_cell_visible(effect["visibility_cell"])
 			else:
@@ -1273,6 +1409,11 @@ func advance_effects(changed_visibility: bool) -> void:
 			place_body_impact(effect, body_contact, body, game.tick)
 		elif direct_impact:
 			place_surface_impact(effect, game.tick)
+		elif effect.has("flight_from"):
+			var progress := float(game.tick - int(effect["start"])) / float(int(effect["until"]) - int(effect["start"]))
+			place_office_flight(effect, progress)
+			if not field_visible(node.global_position):
+				remove_effect(index)
 		elif effect.has("start"):
 			var progress := float(game.tick - int(effect["start"])) / float(int(effect["until"]) - int(effect["start"]))
 			var scale := float(effect["size"]) * lerpf(0.54, 1.12, progress)

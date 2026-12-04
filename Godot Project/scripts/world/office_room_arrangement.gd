@@ -97,14 +97,17 @@ class Placement:
 
 
 static func populate(layout, rooms: Array[Dictionary], room_zones: PackedByteArray,
-		protected: PackedByteArray) -> void:
+		protected: PackedByteArray, single_desks: bool = false) -> void:
 	var placement := Placement.new(layout, room_zones, protected)
 	for room: Dictionary in rooms:
+		if single_desks and room.zone not in STORAGE_ROOMS:
+			continue
 		if room.zone == Zone.IT_SERVICE:
 			placement.mark_it_frontage(room.floors)
 			placement.mark_it_frontage(room.fringe)
 		_populate_room(placement, room)
-	_populate_unassigned(placement)
+	if not single_desks:
+		_populate_unassigned(placement)
 
 
 static func _populate_room(placement: Placement, room: Dictionary) -> void:

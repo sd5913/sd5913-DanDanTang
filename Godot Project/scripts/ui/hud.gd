@@ -1,6 +1,7 @@
 extends CanvasLayer
 
 const OfficeText := preload("res://scripts/ui/office_text.gd")
+const OfficeSkin := preload("res://scripts/combat/office_structure_skin.gd")
 
 const Atlas := preload("res://scripts/ui/atlas.gd")
 const Relief := preload("res://scripts/ui/relief.gd")
@@ -445,8 +446,15 @@ func _setup_field() -> void:
 		var title := String(entry[1])
 		var choice := button(_build_choices, "", _choose_build.bind(mode), false, kind)
 		bind_locale_text(choice, &"text", func() -> String:
-			return OfficeText.line("%s  %d 金") % [OfficeText.line(title), Rules.BUILDINGS[kind].cost])
-		bind_locale_text(choice, &"tooltip_text", func() -> String: return host.action_caption(StringName(mode)))
+			var label_text := OfficeSkin.form_name("form.basic") if kind == "tower" else OfficeText.line(title)
+			if kind == "wall" and is_instance_valid(host.world) and host.world.recipe_version() >= 7:
+				label_text = OfficeText.line("办公室门")
+			return OfficeText.line("%s  %d 金") % [label_text, Rules.BUILDINGS[kind].cost])
+		bind_locale_text(choice, &"tooltip_text", func() -> String:
+			var detail := OfficeSkin.building_description(kind, "form.basic")
+			if kind == "wall" and is_instance_valid(host.world) and host.world.recipe_version() < 7:
+				detail = OfficeText.line("公司提倡开放式办公，你仍然可以设防。\n关闭后阻挡通行；可打开让单位通过。")
+			return "%s\n%s" % [host.action_caption(StringName(mode)), detail])
 	_locale_button(_build_choices, "回收", _choose_build.bind("recover"), false, "reclaim")
 	_build_subtitle = locale_label(_build_choices, "可部署实物", ExpeditionTheme.SMALL, DIM)
 	_build_subtitle.hide()

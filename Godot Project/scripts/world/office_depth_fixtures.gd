@@ -4,6 +4,7 @@ extends RefCounted
 
 const Layout := preload("res://scripts/world/world_layout.gd")
 const Art := preload("res://scripts/core/art.gd")
+const Layout03 := preload("res://scripts/world/office_layout03_fixtures.gd")
 
 const NORTH := 1
 const EAST := 2
@@ -36,6 +37,41 @@ static func build() -> Array[ArrayMesh]:
 		_wall(0, wall_height),
 	]
 	return meshes
+
+
+static func build_solid_walls() -> Array[ArrayMesh]:
+	var result: Array[ArrayMesh] = []
+	for arms: int in [SOUTH, SOUTH | NORTH, SOUTH | EAST, SOUTH | EAST | NORTH,
+			SOUTH | EAST | NORTH | WEST, 0]:
+		result.append(_solid_wall(arms))
+	return result
+
+
+static func solid_wall_join() -> ArrayMesh:
+	# The four connected walls supply the sides of this enclosed volume.
+	# Only its exposed roof needs another surface.
+	var art := Art.Geometry.new()
+	var edge := Vector2.ONE * (CELL_EDGE - Layout03.WALL_FACE)
+	_roof_rectangle(art, -edge, edge, Layout03.WALL_HEIGHT)
+	return _surface(art, 6, Layout03.WALL_TAG)
+
+
+static func _solid_wall(arms: int) -> ArrayMesh:
+	var art := Art.Geometry.new()
+	var radius := Layout03.WALL_FACE if arms != 0 else Layout03.WALL_FACE * 1.45
+	var outline := _wall_outline(arms, radius)
+	var heights := [0.0, 0.12, 0.155, Layout03.WALL_HEIGHT]
+	var finishes := [Color("#6f716d"), Color("#97978e"), PLASTER]
+	for panel_index in finishes.size():
+		for edge in outline.size():
+			var next := (edge + 1) % outline.size()
+			if _seam_edge(outline[edge], outline[next]):
+				continue
+			art.quad(_point(outline[edge], heights[panel_index + 1]),
+				_point(outline[edge], heights[panel_index]), _point(outline[next], heights[panel_index]),
+				_point(outline[next], heights[panel_index + 1]), finishes[panel_index])
+	_wall_roof(art, arms, radius, Layout03.WALL_HEIGHT)
+	return _surface(art, 6, Layout03.WALL_TAG)
 
 
 static func _tile_base(art: Art.Geometry) -> void:

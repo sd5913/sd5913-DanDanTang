@@ -9,7 +9,8 @@ const DENSE_RECIPE_VERSION := 3
 const FRONTIER_RECIPE_VERSION := 4
 const OFFICE_RECIPE_VERSION := 5
 const OFFICE_ROOM_RECIPE_VERSION := 6
-const RECIPE_VERSION := OFFICE_ROOM_RECIPE_VERSION
+const OFFICE_SINGLE_DESK_RECIPE_VERSION := 7
+const RECIPE_VERSION := OFFICE_SINGLE_DESK_RECIPE_VERSION
 const Furniture := preload("res://scripts/world/office_furniture_rules.gd")
 const OfficeArrangement := preload("res://scripts/world/office_room_arrangement.gd")
 const RANDOM_ID := "lcg32-numerical-recipes"
@@ -286,7 +287,20 @@ func _stamp_office_rooms(protected: PackedByteArray) -> void:
 	# The plan reads Layout's terrain. Load it after the layout type is ready.
 	var floor_plan: Script = load("res://scripts/world/office_floor_plan.gd")
 	_office_room_plan = floor_plan.new(self, {}, protected).prepared()
-	OfficeArrangement.populate(self, _office_room_plan.placements, _office_room_plan.zones, protected)
+	var single_desks := recipe_version >= OFFICE_SINGLE_DESK_RECIPE_VERSION
+	OfficeArrangement.populate(self, _office_room_plan.placements, _office_room_plan.zones, protected, single_desks)
+	if single_desks:
+		for id: int in SIZE:
+			if kind[id] != Terrain.SOIL:
+				continue
+			var cell := coordinate(id)
+			var side: Vector2i = DIRECTIONS[_office_pattern(id) % DIRECTIONS.size()]
+			for direction: Vector2i in DIRECTIONS:
+				var next := cell + direction
+				if inside(next) and kind[index(next)] == Terrain.GROUND and level[index(next)] == level[id]:
+					side = direction
+					break
+			_add_furniture(cell, cell, Furniture.Profile.TABLE_1 + grade[id] - 1, _office_yaw(side))
 
 
 func _office_pattern(id: int) -> int:

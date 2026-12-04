@@ -550,7 +550,8 @@ func _resolve(nav: Nav, from: int, goal: int, dig: float) -> int:
 func _engine_collision() -> void:
 	var world := World.new()
 	root.add_child(world)
-	world.setup(12, 1)
+	# Keep the historical exposed voxel-face fixture as well as the current furniture geometry check.
+	world.setup(12, 1, Layout.OFFICE_ROOM_RECIPE_VERSION)
 	await physics_frame
 	await physics_frame
 	var aim := world.center(FIRST_ORE)
@@ -573,6 +574,26 @@ func _engine_collision() -> void:
 	_check(not native.is_empty() and is_equal_approx(native.position.y, world.height_at(point)),
 		"native ramp collider matches continuous height at off-center sample")
 	world.free()
+	var current := World.new()
+	root.add_child(current)
+	current.setup(12, 1)
+	await physics_frame
+	await physics_frame
+	var desktop := current.tower_support_point(FIRST_ORE)
+	query = PhysicsRayQueryParameters3D.create(desktop + Vector3.UP * 3.0, desktop - Vector3.UP, 2)
+	native = root.world_3d.direct_space_state.intersect_ray(query)
+	analytic = current.pick_surface(query.from, Vector3.DOWN)
+	_check(current.furniture_at(FIRST_ORE).get("kind") == "table_1" and not native.is_empty()
+		and native.position.distance_to(analytic) < 0.001, "the single-cell desk top matches native collision and analytical targeting")
+	current.dig(FIRST_ORE, 5.0, "player")
+	await process_frame
+	await process_frame
+	await physics_frame
+	await physics_frame
+	native = root.world_3d.direct_space_state.intersect_ray(query)
+	_check(not native.is_empty() and native.position.y < desktop.y - 0.2,
+		"the new desk collider disappears after real excavation")
+	current.free()
 
 
 func _excavation_boundary(world: World) -> void:

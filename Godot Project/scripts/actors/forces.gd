@@ -1094,6 +1094,9 @@ func observe(unit: Dictionary, run: Dictionary) -> void:
 	var distance := INF
 	var ranged: bool = unit["kind"] == "ranged"
 	for building: Dictionary in structures_in_sight_sector(from):
+		# A visible door is only a siege target if it blocks an actual approach.
+		if building.has("door_axis"):
+			continue
 		var bcell: Vector2i = building["cell"]
 		var soil: bool = building["support"] == "soil"
 		if soil and not ranged:
@@ -1375,7 +1378,11 @@ func chosen_target(unit: Dictionary, self_defense: bool) -> Dictionary:
 		if extent != Vector2i.ZERO:
 			cell = siege_aim_cell(unit, current, extent)
 		var focus: Vector3 = _world.center(cell)
-		if Rules.planar_distance_squared(unit["position"], focus) <= (Rules.VISION_RADIUS + 2.0) ** 2:
+		var target_is_closed := true
+		if current.has("door_axis"):
+			target_is_closed = current["door"] in ["closed", "opening"]
+			focus = door_approach(current, unit)
+		if target_is_closed and Rules.planar_distance_squared(unit["position"], focus) <= (Rules.VISION_RADIUS + 2.0) ** 2:
 			return {"kind": "structure", "id": current["id"], "point": focus, "cell": cell}
 	unit["siege"] = ""
 	var rival: Dictionary = units.get(unit.get("rival", ""), {})
@@ -1651,6 +1658,19 @@ func structure_contact(unit: Dictionary, id: String) -> bool:
 	if structure.is_empty() or structure["support"] == "soil":
 		return false
 	var anchor: Vector2i = structure["cell"]
+	if structure.has("door_axis"):
+		if structure["door"] not in ["closed", "opening"]:
+			return false
+		var axis: int = structure["door_axis"]
+		var center := _world.door_center(anchor, axis)
+		var normal: Vector2i = WorldScript.DOOR_EDGE_NORMALS[axis]
+		var position: Vector3 = unit["position"]
+		var local := position - center
+		var lateral := clampf(local.x * normal.y - local.z * normal.x, -0.5, 0.5)
+		var point := center + Vector3(normal.y * lateral, 0.0, -normal.x * lateral)
+		var reach := float(Rules.ENEMIES[unit["kind"]]["radius"]) + Rules.MELEE_HAND_REACH
+		return absf(local.y) <= 0.4 and Rules.planar_distance_squared(position, point) <= reach * reach \
+			and visible_structure(aim_position(unit), point + Vector3.UP * 0.42, anchor, "wall")
 	if contact_at(unit, structure["kind"], anchor):
 		return true
 	var extent: Vector2i = structure.get("extent", Vector2i.ZERO)
@@ -1674,8 +1694,21 @@ func visible_structure(from: Vector3, target: Vector3, cell: Vector2i, kind: Str
 	return _world.clear_hostile_ray(from, target)
 
 
+func door_approach(structure: Dictionary, unit: Dictionary) -> Vector3:
+	var from: Vector3 = unit["position"]
+	var axis: int = structure["door_axis"]
+	var edge := _world.door_center(structure["cell"], axis)
+	var normal: Vector2i = WorldScript.DOOR_EDGE_NORMALS[axis]
+	var out := Vector3(normal.x, 0.0, normal.y)
+	var side := 1.0 if (from - edge).dot(out) > 0.0 else -1.0
+	var radius := float(Rules.ENEMIES[unit["kind"]]["radius"])
+	return edge + out * (side * (radius + 0.035))
+
+
 func structure_aim(unit: Dictionary, structure: Dictionary, from: Vector3, max_distance_squared: float = INF) -> Vector3:
 	var point: Vector3 = _world.center(structure["cell"]) + Vector3.UP * 0.43
+	if structure.has("door_axis"):
+		return _world.door_center(structure["cell"], structure["door_axis"]) + Vector3.UP * 0.43
 	var extent: Vector2i = structure.get("extent", Vector2i.ZERO)
 	if extent != Vector2i.ZERO:
 		var other: Vector2i = structure["cell"] + extent
@@ -1920,6 +1953,11 @@ func resolve_major_attack(unit: Dictionary, swing: Dictionary, wall: float, atta
 			continue
 		for cell: Vector2i in game.structures.cells_for(building):
 			var point: Vector3 = _world.center(cell)
+			if building.has("door_axis"):
+				if building["door"] not in ["closed", "opening"] \
+						or (target_id != building["id"] and not _world.door_intersects_lane(cell, building["door_axis"], source, end)):
+					continue
+				point = _world.door_center(cell, building["door_axis"])
 			if lane_contact(source, end, point, width + 0.35) and visible_structure(from, point + Vector3.UP * 0.43, cell, building["kind"]):
 				game.damage_structure(building["id"], wall, run, String(unit["kind"]))
 				break
@@ -1973,6 +2011,12 @@ func plan_motion(unit: Dictionary, goal: Vector3, run: Dictionary, serial: int) 
 			unit["siege"] = wall["id"]
 			target = wall["cell"]
 			goal = _world.center(target)
+			if wall.has("door_axis"):
+				goal = door_approach(wall, unit)
+				target = _world.cell_at(goal)
+				if structure_contact(unit, wall["id"]):
+					perform_target(unit, {"kind": "structure", "id": wall["id"], "point": goal, "cell": wall["cell"]}, run)
+					return
 			next = path_step(unit, target, dig_dps, float(def["speed"]))
 			if next == WorldScript.NAVIGATION_PENDING:
 				return
@@ -1985,7 +2029,7 @@ func plan_motion(unit: Dictionary, goal: Vector3, run: Dictionary, serial: int) 
 	if local_defense and not _world.camp_contains(next):
 		return
 	var neighbor: Dictionary = game.structures.by_cell.get(next, {})
-	var solid_wall: bool = neighbor.get("kind") == "wall" and neighbor.get("door") == "closed"
+	var solid_wall: bool = neighbor.get("kind") == "wall" and neighbor.get("door") == "closed" and not neighbor.has("door_axis")
 	if solid_wall and structure_contact(unit, String(neighbor["id"])):
 		if game.tick >= int(unit["recover_until"]):
 			var danger := {"kind": "structure", "id": neighbor["id"], "point": _world.center(next), "cell": next}
@@ -2045,6 +2089,10 @@ func perceived_blocker(unit: Dictionary, target: Vector2i) -> Dictionary:
 	for structure: Dictionary in nearby_closed_walls(from):
 		for cell: Vector2i in game.structures.cells_for(structure):
 			var point: Vector3 = _world.center(cell)
+			if structure.has("door_axis"):
+				if not _world.door_intersects_lane(cell, structure["door_axis"], from, _world.center(target)):
+					continue
+				point = _world.door_center(cell, structure["door_axis"])
 			var gap := point - from
 			gap.y = 0.0
 			var distance := gap.length_squared()
@@ -2073,7 +2121,8 @@ func nearby_closed_walls(from: Vector3) -> Array:
 	# Minimum planar distance from the wall center to any point in this tile.
 	# The sector supplies candidates in original structure insertion order.
 	for structure: Dictionary in structures_in_sight_sector(from):
-		if structure["kind"] != "wall" or structure["door"] != "closed":
+		if structure["kind"] != "wall" or (structure["door"] != "closed" \
+				and not (structure.has("door_axis") and structure["door"] == "opening")):
 			continue
 		for occupied: Vector2i in game.structures.cells_for(structure):
 			var offset := occupied - cell

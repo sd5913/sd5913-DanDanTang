@@ -36,7 +36,7 @@ static func muzzles(world: Node, cell: Vector2i, form: String) -> PackedVector3A
 	if device_for(world, form) == "printer":
 		# The original printer is 0.233 m high and its output tray faces +X.
 		# The normal turret's 0.66 m pivot would fire above the mounted prop.
-		var opening: Vector3 = world.surface_center(cell) + Vector3(0.211, 0.18, 0.0)
+		var opening: Vector3 = world.tower_support_point(cell) + Vector3(0.211, 0.18, 0.0)
 		return PackedVector3Array([opening])
 	return world.tower_muzzles(cell)
 

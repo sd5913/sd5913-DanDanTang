@@ -4,6 +4,7 @@ const Content = preload("res://scripts/progression/progression_content.gd")
 const Main = preload("res://scenes/main.tscn")
 const Flight = preload("res://scripts/core/evacuation.gd")
 const Store = preload("res://scripts/persistence/store.gd")
+const OfficeSkin = preload("res://scripts/combat/office_structure_skin.gd")
 
 var game
 var checks := 0
@@ -766,7 +767,7 @@ func manifest_checks() -> void:
 	var buildings: Dictionary = game.combat.structures.by_id
 	game.selected=paid.cell
 	game.hud.refresh()
-	var tower_name := tr("盆栽防御塔") if game.world.recipe_version() >= 5 else tr("基础塔")
+	var tower_name: String = OfficeSkin.form_name("form.basic")
 	check(game.hud.inspection_box.visible and game.hud.inspection.title.text == tower_name,
 		"hovering the paid tower opens its live attribute panel with the current recipe's name")
 	var viewed: Dictionary = game.combat.building_summary(paid.cell)
@@ -914,22 +915,32 @@ func shot_cell() -> Vector2i:
 				var cell := origin + Vector2i(x, z)
 				if not game.world.is_cell_visible(cell) or game.world.cell_kind(cell) != "soil" or game.world.soil_hp(cell) > 5.0:
 					continue
-				var hit: Dictionary = game.world.trace_ray(start, game.world.center(cell) + Vector3.UP * 0.46)
+				var hit: Dictionary = game.world.trace_ray(start, fixture_soil_aim(cell))
 				if hit.get("cell") == cell:
 					return cell
 	return Vector2i(-1, -1)
 
 
+func fixture_soil_aim(cell: Vector2i) -> Vector3:
+	var detail: Dictionary = game.world.furniture_at(cell)
+	if not String(detail.get("kind", "")).begins_with("table_"):
+		return game.world.center(cell) + Vector3.UP * 0.46
+	return game.world.tower_support_point(cell) - Vector3.UP * 0.012
+
+
 func shoot_soil(cell: Vector2i) -> bool:
 	if not game.world.inside(cell):
 		return false
-	game.aim = game.world.center(cell)
+	var detail: Dictionary = game.world.furniture_at(cell)
+	game.aim = fixture_soil_aim(cell) if String(detail.get("kind", "")).begins_with("table_") else game.world.center(cell)
+	game.aim_mining = String(detail.get("kind", "")).begins_with("table_")
 	game.firing = true
 	for index: int in 110:
 		advance(1)
 		if game.phase != "FIELD" or game.world.soil_hp(cell) == 0.0:
 			break
 	game.firing = false
+	game.aim_mining = false
 	return game.phase == "FIELD" and game.world.soil_hp(cell) == 0.0
 
 

@@ -17,6 +17,7 @@ const Content := preload("res://scripts/progression/progression_content.gd")
 const SaveState := preload("res://scripts/combat/combat_snapshot.gd")
 const AlertQueue := preload("res://scripts/combat/alerts.gd")
 const Art := preload("res://scripts/core/art.gd")
+const FieldWorld := preload("res://scripts/world/world.gd")
 const MUZZLE_CLEARANCE := 0.012
 const AIM_INSET := 0.008
 const PLAYER_HIT_PADDING := 0.075
@@ -315,6 +316,27 @@ func blocks_movement(from: Vector3, to: Vector3) -> bool:
 		var radius := float(Rules.ENEMIES[unit["kind"]]["radius"]) * 0.72 + Rules.PLAYER_RADIUS
 		var dist := Rules.planar_distance(to, point)
 		if absf(to.y - point.y) < 0.42 and dist < radius and dist < Rules.planar_distance(from, point):
+			return true
+	return false
+
+
+func body_overlaps_door(point: Vector3, radius: float, center: Vector3, normal: Vector2i) -> bool:
+	if absf(point.y - center.y) > 0.53:
+		return false
+	var offset := point - center
+	var lateral := absf(offset.x * float(normal.y) - offset.z * float(normal.x))
+	var depth := offset.x * float(normal.x) + offset.z * float(normal.y)
+	return Vector2(depth, maxf(0.0, lateral - 0.5)).length_squared() < radius * radius
+
+
+func bodies_over_door_edge(cell: Vector2i, door_axis: int, run: Dictionary) -> bool:
+	var center: Vector3 = world.door_center(cell, door_axis)
+	var normal: Vector2i = FieldWorld.DOOR_EDGE_NORMALS[door_axis]
+	if float(run.get("hp", 0.0)) > 0.0 and body_overlaps_door(player_point(run), Rules.PLAYER_RADIUS, center, normal):
+		return true
+	for unit: Dictionary in forces.nearby(center, 1.5):
+		var radius := float(Rules.ENEMIES[unit["kind"]]["radius"])
+		if body_overlaps_door(unit["position"], radius, center, normal):
 			return true
 	return false
 
@@ -866,7 +888,11 @@ func snapshot() -> Dictionary:
 
 
 func snapshot_data() -> Dictionary:
-	var version := SaveState.VERSION if structures.has_extended_walls() else SaveState.LEGACY_VERSION
+	var version := SaveState.LEGACY_VERSION
+	if structures.has_directional_doors():
+		version = SaveState.DIRECTIONAL_DOOR_VERSION
+	elif structures.has_extended_walls():
+		version = SaveState.EXTENDED_WALL_VERSION
 	return {"version": version, "serial": serial, "tick": tick, "drop_rng": drop_rng,
 		"structures": structures.state(), "forces": forces.state(), "jobs": jobs, "fallback_weapons": fallback_weapons}
 
@@ -907,6 +933,8 @@ func compatible_with_world(data: Dictionary) -> bool:
 		return false
 	for building: Dictionary in data["structures"]["buildings"]:
 		var cells: Array[Vector2i] = structures.cells_for(building)
+		if building.has("door_axis") and world.recipe_version() < FieldWorld.Layout.OFFICE_SINGLE_DESK_RECIPE_VERSION:
+			return false
 		if cells.size() > 1 and (world.recipe_version() < 5 or not world.same_platform(cells[0], cells[1])):
 			return false
 		for cell: Vector2i in cells:

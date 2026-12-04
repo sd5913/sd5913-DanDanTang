@@ -759,6 +759,10 @@ func _cache(host: Node3D, color: Color, size: Vector3, tag: String = "") -> void
 		crate.block(Vector3(side * size.x * 0.26, size.y * 0.74, size.z * 0.51),
 			Vector3(size.x * 0.12, size.y * 0.47, 0.037), Art.CREAM, 0.11)
 	Art.mesh_model(host, crate.mesh())
+	var halo := Art.marker(color.lightened(0.18), maxf(size.x, size.z) + 0.16)
+	halo.name = "SupplyHalo"
+	halo.position.y = 0.026
+	host.add_child(halo)
 	if not tag.is_empty():
 		_label(host, tag, size.y + 0.41)
 

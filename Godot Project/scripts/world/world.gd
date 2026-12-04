@@ -28,6 +28,9 @@ const WALK_EAST := 2
 const WALK_SOUTH := 4
 const WALK_SQUARE := 8
 const SPAWN_HEIGHT_TOLERANCE := 0.025
+const DOOR_EDGE_NORMALS: Array[Vector2i] = [Vector2i.DOWN, Vector2i.LEFT, Vector2i.UP, Vector2i.RIGHT]
+# Closed leaf height at the 0.98 m frame fit. Legacy walls keep their separate height.
+const DOOR_RAY_HEIGHT := 1.911334
 const ROUTE_CACHE_LIMIT := 24
 
 @export var render_geometry := true
@@ -59,6 +62,9 @@ var _blocking_camps := 0
 var _flags := PackedByteArray()
 var _building_ray_height := PackedFloat64Array()
 var _building_ids: Dictionary = {}
+var _closed_door_edges := PackedInt32Array()
+var _directional_doors: Dictionary = {}
+var _closed_doors := 0
 var _route_cache: Dictionary = {}
 var _route_cache_revision := -1
 var _validation_cache: Dictionary = {}
@@ -150,6 +156,10 @@ func _install(layout: Layout, soil_changes: Dictionary) -> void:
 			Layout.support_height(0, slope, 0.0, 1.0) - zero)
 	_soil_changes = soil_changes
 	_building_ids.clear()
+	_closed_door_edges.resize(Layout.SIZE * 4)
+	_closed_door_edges.fill(-1)
+	_directional_doors.clear()
+	_closed_doors = 0
 	_blocking_camps = 0
 	_flags.resize(Layout.SIZE)
 	_flags.fill(0)
@@ -345,6 +355,17 @@ func surface_center(cell: Vector2i) -> Vector3:
 	return point
 
 
+func tower_support_point(cell: Vector2i) -> Vector3:
+	var point := surface_center(cell)
+	if point.is_finite() and _layout.recipe_version >= Layout.OFFICE_SINGLE_DESK_RECIPE_VERSION:
+		var id := Layout.index(cell)
+		if _kind[id] == Layout.Terrain.SOIL:
+			var descriptor := _layout.furniture_descriptor(id)
+			if not descriptor.is_empty():
+				point += Layout.Furniture.table_support_offset(_layout.furniture_profile_at(id), descriptor.yaw)
+	return point
+
+
 func observed_surface_center(cell: Vector2i) -> Vector3:
 	if not is_explored(cell):
 		return Vector3.INF
@@ -533,8 +554,11 @@ func _ground_reachability(origin: int, max_grade: int, allow_structure_break: bo
 		var here := frontier[cursor]
 		cursor += 1
 		for direction in 4:
-			var next := _edges[here * 4 + direction]
+			var edge := here * 4 + direction
+			var next := _edges[edge]
 			if next < 0 or next == excluded or reached[next] != 0:
+				continue
+			if _closed_doors > 0 and not initial_layout and not allow_structure_break and _closed_door_edges[edge] >= 0:
 				continue
 			if _route_cell_open(next, terrain[next], max_grade, allow_structure_break, initial_layout):
 				reached[next] = 1
@@ -561,13 +585,13 @@ func _update_walk_mask(id: int) -> void:
 	var flags := WALK_SINGLE
 	var east := _edges[id * 4 + 1]
 	var south := _edges[id * 4 + 2]
-	if east >= 0 and _terrain_open(east):
+	if east >= 0 and _terrain_open(east) and _door_link_open(id, 1):
 		flags |= WALK_EAST
-	if south >= 0 and _terrain_open(south):
+	if south >= 0 and _terrain_open(south) and _door_link_open(id, 2):
 		flags |= WALK_SOUTH
 	if (flags & (WALK_EAST | WALK_SOUTH)) == (WALK_EAST | WALK_SOUTH):
 		var corner := _edges[east * 4 + 2]
-		if corner >= 0 and corner == _edges[south * 4 + 1] and _terrain_open(corner):
+		if corner >= 0 and corner == _edges[south * 4 + 1] and _terrain_open(corner) and _door_link_open(east, 2) and _door_link_open(south, 1):
 			flags |= WALK_SQUARE
 	_walk_masks[id] = flags
 
@@ -654,14 +678,16 @@ func _move_sweep(from: Vector3, to: Vector3) -> bool:
 
 
 func _step_open(from: Vector2i, to: Vector2i) -> bool:
-	return is_walkable(to) and _connected_edge(from, to)
+	return is_walkable(to) and _connected_edge(from, to, true)
 
 
-func _connected_edge(from: Vector2i, to: Vector2i) -> bool:
+func _connected_edge(from: Vector2i, to: Vector2i, movement: bool = false) -> bool:
 	if not inside(from) or not inside(to):
 		return false
 	var direction := Layout.DIRECTIONS.find(to - from)
-	return direction >= 0 and _edges[Layout.index(from) * 4 + direction] == Layout.index(to)
+	var slot := Layout.index(from)
+	return direction >= 0 and _edges[slot * 4 + direction] == Layout.index(to) \
+		and (not movement or _door_link_open(slot, direction))
 
 
 func can_reach_near(from: Vector3, cell: Vector2i) -> bool:
@@ -757,6 +783,77 @@ func _terrain_rise_for(id: int, kind: int) -> float:
 	return Layout.obstacle_height(kind, _layout.grade[id])
 
 
+func _door_link_open(cell_id: int, direction: int) -> bool:
+	return _closed_doors == 0 or _closed_door_edges[cell_id * 4 + direction] < 0
+
+
+func directional_door_cell(from: Vector2i, to: Vector2i) -> Vector2i:
+	if _closed_doors == 0 or not inside(from):
+		return Layout.INVALID
+	var direction := Layout.DIRECTIONS.find(to - from)
+	if direction < 0:
+		return Layout.INVALID
+	var anchor := _closed_door_edges[Layout.index(from) * 4 + direction]
+	return Layout.coordinate(anchor) if anchor >= 0 else Layout.INVALID
+
+
+func door_edge_available(cell: Vector2i, door_axis: int) -> bool:
+	if door_axis < 0 or door_axis >= DOOR_EDGE_NORMALS.size() or not inside(cell):
+		return false
+	var neighbor := cell + DOOR_EDGE_NORMALS[door_axis]
+	return inside(neighbor) and _directional_doors.get(Layout.index(neighbor), -1) != (door_axis + 2) % 4
+
+
+func set_directional_door(cell: Vector2i, id: String, door_axis: int, closed: bool) -> void:
+	if not door_edge_available(cell, door_axis):
+		return
+	set_building(cell, id)
+	var slot := Layout.index(cell)
+	if _building_ids.get(slot, "") != id:
+		return
+	_directional_doors[slot] = door_axis
+	_update_door_edge(cell, door_axis, closed)
+
+
+func _update_door_edge(cell: Vector2i, door_axis: int, closed: bool) -> void:
+	var normal := DOOR_EDGE_NORMALS[door_axis]
+	var direction := Layout.DIRECTIONS.find(normal)
+	var reverse := (direction + 2) % 4
+	var neighbor := cell + normal
+	var first := Layout.index(cell)
+	var second := Layout.index(neighbor)
+	var first_edge := first * 4 + direction
+	var second_edge := second * 4 + reverse
+	if (_closed_door_edges[first_edge] == first) == closed:
+		return
+	_closed_door_edges[first_edge] = first if closed else -1
+	_closed_door_edges[second_edge] = first if closed else -1
+	_closed_doors += 1 if closed else -1
+	terrain_revision += 1
+	_refresh_walk_masks(cell)
+	_refresh_walk_masks(neighbor)
+	_navigation.change_link(first, second, direction,
+		not closed and _edges[first_edge] == second, not closed and _edges[second_edge] == first)
+
+
+func door_center(cell: Vector2i, door_axis: int) -> Vector3:
+	var normal := DOOR_EDGE_NORMALS[door_axis]
+	return center(cell) + Vector3(normal.x * 0.5, 0.0, normal.y * 0.5)
+
+
+func door_intersects_lane(cell: Vector2i, door_axis: int, from: Vector3, to: Vector3) -> bool:
+	var normal := DOOR_EDGE_NORMALS[door_axis]
+	var point := door_center(cell, door_axis)
+	var first := from - point
+	var last := to - point
+	var a := first.x * normal.x + first.z * normal.y
+	var b := last.x * normal.x + last.z * normal.y
+	if a * b > 0.0 or absf(b - a) < EPSILON:
+		return false
+	var crossing := first.lerp(last, a / (a - b))
+	return absf(crossing.x * normal.y - crossing.z * normal.x) <= 0.5 + EPSILON
+
+
 func set_building(cell: Vector2i, id: String, blocks_move: bool = false, blocks_ray: bool = false,
 		protects_soil: bool = false, blocks_hostile_ray: bool = false, ray_height: float = BUILDING_RAY_HEIGHT) -> void:
 	if not inside(cell) or id.is_empty():
@@ -793,6 +890,9 @@ func clear_building(cell: Vector2i, id: String) -> void:
 	var slot := Layout.index(cell)
 	if _building_ids.get(slot) != id:
 		return
+	if _directional_doors.has(slot):
+		_update_door_edge(cell, _directional_doors[slot], false)
+		_directional_doors.erase(slot)
 	var was_blocked := (_flags[slot] & BLOCK_MOVE) != 0
 	if id == "camp" and was_blocked:
 		_blocking_camps -= 1
@@ -851,7 +951,7 @@ func tower_muzzles(cell: Vector2i) -> PackedVector3Array:
 	var furniture := furniture_at(cell)
 	var desktop := float(furniture.get("surface_height", 0.0))
 	if desktop > 0.0:
-		candidates.append(origin + Vector3.UP * (desktop + 0.66))
+		candidates.append(tower_support_point(cell) + Vector3.UP * 0.66)
 		return candidates
 	for dir: Vector2i in Layout.DIRECTIONS:
 		var adjacent := cell + dir
@@ -961,6 +1061,13 @@ func _trace_ray_result(a: Vector3, b: Vector3, ignore_cell: Vector2i, blocking_m
 	if id != ignore_id and (_flags[id] & blocking_mask) != 0 and point.y > shape + EPSILON:
 		if not has_furniture or not _furniture_contains(furniture_id, point):
 			kind = "building"
+	if id != ignore_id and (blocking_mask & BLOCK_HOSTILE_RAY) != 0 and _directional_doors.has(id):
+		var axis: int = _directional_doors[id]
+		var edge_center := door_center(cell, axis)
+		var normal := DOOR_EDGE_NORMALS[axis]
+		if absf((point - edge_center).dot(Vector3(normal.x, 0.0, normal.y))) <= EPSILON \
+				and point.y > edge_center.y + EPSILON and point.y <= edge_center.y + DOOR_RAY_HEIGHT + EPSILON:
+			kind = "building"
 	return {
 		"cell": cell, "kind": kind, "position": point, "fraction": hit.x,
 		"building_id": _building_ids.get(id, "") if kind == "building" else "",
@@ -1015,6 +1122,20 @@ func _trace_columns(a: Vector3, b: Vector3, ignore_id: int, observed: bool = fal
 			else _column_hit(a, path, cell, t, end, ignore_id, observed, blocking_mask)
 		if hit != INF:
 			return Vector3(hit, cell.x, cell.y)
+		if _closed_doors > 0 and (blocking_mask & BLOCK_HOSTILE_RAY) != 0:
+			var point := a + path * end
+			var edge_hit := Layout.INVALID
+			if next_x <= next_z + EPSILON and next_x <= bounds.y + EPSILON:
+				edge_hit = _door_ray_at_edge(cell, cell + Vector2i(step_x, 0), point, ignore_id, observed)
+			if edge_hit == Layout.INVALID and next_z <= next_x + EPSILON and next_z <= bounds.y + EPSILON:
+				edge_hit = _door_ray_at_edge(cell, cell + Vector2i(0, step_z), point, ignore_id, observed)
+			if edge_hit == Layout.INVALID and absf(next_x - next_z) <= EPSILON:
+				var diagonal := cell + Vector2i(step_x, step_z)
+				edge_hit = _door_ray_at_edge(cell + Vector2i(step_x, 0), diagonal, point, ignore_id, observed)
+				if edge_hit == Layout.INVALID:
+					edge_hit = _door_ray_at_edge(cell + Vector2i(0, step_z), diagonal, point, ignore_id, observed)
+			if edge_hit != Layout.INVALID:
+				return Vector3(end, edge_hit.x, edge_hit.y)
 		if end >= bounds.y:
 			break
 		if absf(next_x - next_z) <= EPSILON:
@@ -1041,6 +1162,17 @@ func _trace_columns(a: Vector3, b: Vector3, ignore_id: int, observed: bool = fal
 			next_z += advance_z
 		t = end
 	return Vector3.INF
+
+
+func _door_ray_at_edge(from: Vector2i, to: Vector2i, point: Vector3, ignore_id: int, observed: bool) -> Vector2i:
+	var anchor := directional_door_cell(from, to)
+	if anchor == Layout.INVALID:
+		return anchor
+	var id := Layout.index(anchor)
+	if id == ignore_id or (observed and _visible_mask[id] == 0):
+		return Layout.INVALID
+	var base := _floor_height[id]
+	return anchor if point.y > base + EPSILON and point.y <= base + DOOR_RAY_HEIGHT + EPSILON else Layout.INVALID
 
 
 func _clip_to_map(a: Vector3, path: Vector3) -> Vector2:
