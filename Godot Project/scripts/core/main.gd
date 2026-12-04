@@ -121,7 +121,7 @@ var shot_preview: Dictionary = {}
 var preview_origin := Vector3.INF
 var preview_target := Vector3.INF
 var preview_revision := -1
-var preview_slot := 0
+var preview_weapon := ""
 var preview_mining := false
 var firing_press_us := 0
 var pending_shot: Dictionary = {}
@@ -948,13 +948,16 @@ func update_actor_aim(pos: Vector3) -> void:
 	var target := shot_target()
 	var revision: int = world.terrain_revision
 	if mode == "fire":
-		var slot: int = run.get("weapon_slot", 1)
-		if preview_origin != pos or preview_target != target or preview_revision != revision or preview_slot != slot or preview_mining != aim_mining:
+		var weapon: String = combat.equipped_weapon_id(run, combat.weapon_record(run))
+		if shot_preview.is_empty() or preview_origin != pos or preview_target != target or preview_revision != revision \
+				or preview_weapon != weapon or preview_mining != aim_mining:
+			if preview_weapon != weapon:
+				Art.set_weapon(actor, weapon)
 			shot_preview = combat.preview_player_shot(run, target, actor.rotation.y, aim_mining)
 			preview_origin = pos
 			preview_target = target
 			preview_revision = revision
-			preview_slot = slot
+			preview_weapon = weapon
 			preview_mining = aim_mining
 		var direction: Vector3 = shot_preview.get("direction", Vector3.ZERO)
 		if Vector2(direction.x, direction.z).length_squared() > 0.0001:
@@ -1499,6 +1502,7 @@ func interact(pos:Vector3,cell:Vector2i) -> Dictionary:
 			return combat.command("activate_boss",site.cell,run)
 		var rewards:Array=site.get("reward_ids",[]).duplicate()
 		if site.kind=="armory": rewards.append("item.smg_ammo")
+		rewards.append_array(GrowthScript.weapon_rewards_for_site(String(site.id)))
 		if rewards.is_empty(): continue
 		for i in rewards.size():
 			if not Content.content_available(rewards[i]): continue

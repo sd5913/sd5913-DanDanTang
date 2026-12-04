@@ -169,6 +169,21 @@ func mark_deployed(run: Dictionary, id: String) -> bool:
 	return true
 
 
+static func weapon_rewards_for_site(site_id: String) -> Array[String]:
+	var rewards: Array[String] = []
+	if site_id.is_empty():
+		return rewards
+	for weapon_id: String in CombatRules.WEAPONS:
+		if weapon_id in ["weapon.pistol", "weapon.smg"]:
+			continue
+		var definition := CombatRules.weapon_definition(weapon_id)
+		if definition.get("acquisition") == site_id:
+			rewards.append(weapon_id)
+		if definition.get("ammo_site") == site_id:
+			rewards.append(String(definition.ammo_item))
+	return rewards
+
+
 func add_drop(run: Dictionary, spec: Dictionary) -> Dictionary:
 	var content_id := String(spec.get("content_id", ""))
 	var source := String(spec.get("source_id", ""))
@@ -193,7 +208,7 @@ func add_drop(run: Dictionary, spec: Dictionary) -> Dictionary:
 	var item := _make_item(id, content_id, source, "ground", kind)
 	item.position = position.duplicate()
 	item.rarity = clampi(int(spec.get("rarity", 1)), 1, 3)
-	item.state = spec.get("state", {}).duplicate(true)
+	item.state = spec.get("state", item.state).duplicate(true)
 	if item.kind in Content.BUILDING_COSTS:
 		item.state.expedition_id = run.get("expedition_id", "")
 	run.items[id] = item
@@ -249,13 +264,20 @@ func ground_item_info(item: Dictionary, run: Dictionary, profile: Dictionary) ->
 		"weapon_part":
 			detail = _component_detail(item, run, profile)
 		"ammo":
-			var weapon := _owned_weapon(run, "weapon.smg")
-			if weapon.is_empty():
-				detail = OfficeText.line("需携带冲锋枪")
-			elif int(weapon.state.get("reserve", 0)) < 0:
-				detail = OfficeText.line("当前备弹无限")
+			if id == "item.smg_ammo":
+				var weapon := _owned_weapon(run, "weapon.smg")
+				if weapon.is_empty():
+					detail = OfficeText.line("需携带冲锋枪")
+				elif int(weapon.state.get("reserve", 0)) < 0:
+					detail = OfficeText.line("当前备弹无限")
+				else:
+					detail = OfficeText.line("拾取补充 %d 发备弹") % Content.AMMO_PACK_ROUNDS
 			else:
-				detail = OfficeText.line("拾取补充 %d 发备弹") % Content.AMMO_PACK_ROUNDS
+				var weapon_id := _weapon_for_ammo(id)
+				if _owned_weapon(run, weapon_id).is_empty():
+					detail = OfficeText.line("背包或副武器栏中没有对应武器。")
+				else:
+					detail = OfficeText.line("拾取补充 %d 发备弹") % int(CombatRules.weapon_definition(weapon_id).ammo_pack)
 		"capacity":
 			detail = OfficeText.line("扩容一格或放地面箱")
 			if item.location == "container_ground":
@@ -620,6 +642,8 @@ func _pickup(item: Dictionary, run: Dictionary, profile: Dictionary) -> Dictiona
 		smg.state.reserve = int(smg.state.reserve) + Content.AMMO_PACK_ROUNDS
 		run.items.erase(item.id)
 		return _result(true, OfficeText.line("冲锋枪备弹 +%d。") % Content.AMMO_PACK_ROUNDS)
+	if item.kind == "ammo":
+		return _pickup_weapon_ammo(item, run)
 	var redundant: bool = item.kind in ["blueprint", "element"] and not String(item.source_id).is_empty() \
 		and knowledge_count(item.content_id, run, profile, false) >= Content.KNOWLEDGE_REQUIRED \
 		and not profile.knowledge.get(item.content_id, {}).has(item.source_id) \
@@ -656,6 +680,26 @@ func _grant_trial(component: Dictionary, run: Dictionary, profile: Dictionary) -
 		_equip(weapon, run, profile)
 	elif int(weapon.state.get("reserve", 0)) >= 0:
 		weapon.state.reserve = -1 if unlimited else int(weapon.state.reserve) + Content.TRIAL_AMMO
+
+
+static func _weapon_for_ammo(ammo_id: String) -> String:
+	for weapon_id: String in CombatRules.WEAPONS:
+		if CombatRules.weapon_definition(weapon_id).get("ammo_item") == ammo_id:
+			return weapon_id
+	return ""
+
+
+func _pickup_weapon_ammo(item: Dictionary, run: Dictionary) -> Dictionary:
+	var weapon_id := _weapon_for_ammo(String(item.content_id))
+	var weapon := get_item(run, String(run.equipped.get("2", "")))
+	if weapon.get("content_id") != weapon_id:
+		weapon = _owned_weapon(run, weapon_id)
+	if weapon.is_empty():
+		return _result(false, OfficeText.line("背包或副武器栏中没有对应武器。"))
+	var rounds := int(CombatRules.weapon_definition(weapon_id).ammo_pack)
+	weapon.state.reserve = maxi(0, int(weapon.state.get("reserve", 0))) + rounds
+	run.items.erase(item.id)
+	return _result(true, OfficeText.line("已为%s补充 %d 发备弹。") % [Content.label(weapon_id), rounds])
 
 
 func _owned_weapon(run: Dictionary, content_id: String) -> Dictionary:
@@ -866,7 +910,7 @@ func _unequip_item(slot: String, run: Dictionary) -> Dictionary:
 
 
 func _equip(item: Dictionary, run: Dictionary, profile: Dictionary) -> void:
-	if bool(profile.unlimited.get(item.content_id, false)):
+	if item.content_id == "weapon.smg" and bool(profile.unlimited.get("weapon.smg", false)):
 		item.state.reserve = -1
 	Pack.move_to(item, "equipped")
 	run.equipped["2"] = item.id
@@ -908,8 +952,14 @@ func _create_item(run: Dictionary, content_id: String, kind: String, location: S
 
 
 func _make_item(id: String, content_id: String, source: String, location: String, kind: String = "") -> Dictionary:
-	return {"id": id, "content_id": content_id, "kind": Content.kind_for(content_id) if kind.is_empty() else kind,
-		"source_id": source, "location": location, "position": [], "state": {}, "rarity": 1, "rotated": false}
+	var item_kind := Content.kind_for(content_id) if kind.is_empty() else kind
+	var state := {}
+	if item_kind == "weapon" and content_id not in ["weapon.pistol", "weapon.smg"]:
+		var definition := CombatRules.weapon_definition(content_id)
+		if not definition.is_empty():
+			state = _weapon_state(int(definition.magazine), int(definition.reserve))
+	return {"id": id, "content_id": content_id, "kind": item_kind,
+		"source_id": source, "location": location, "position": [], "state": state, "rarity": 1, "rotated": false}
 
 
 func _next_id(run: Dictionary) -> String:

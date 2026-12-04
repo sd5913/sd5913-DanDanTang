@@ -81,3 +81,35 @@ static func append_weapon(model: Variant, id: String) -> void:
 			model.block(Vector3(0.060, 0.056, -0.061), Vector3(0.053, 0.015, 0.122), INK)
 			for feed_z: float in [-0.107, -0.020]:
 				model.block(Vector3(0.060, 0.066, feed_z), Vector3(0.043, 0.011, 0.018), PAPER)
+
+
+# Fictional office tool silhouettes. Each stays on the ordinary actor mount.
+static func append_player_weapon(model: Variant, id: String, length: float) -> void:
+	var steel := Color("#587778")
+	var cream := Color("#e3dac2")
+	model.block(Vector3(0.0, -0.071, -0.051), Vector3(0.062, 0.120, 0.062), INK, 0.12)
+	match id:
+		"weapon.shotgun":
+			# Twin wide apertures with a squat orange stapler housing.
+			model.block(Vector3(0, -0.004, -0.070), Vector3(0.138, 0.095, 0.179), Color("#b96a49"), 0.12)
+			model.block(Vector3(0, 0.0, 0.050), Vector3(0.093, 0.074, 0.100), INK)
+			model.block(Vector3(0, 0.036, -0.115), Vector3(0.104, 0.016, 0.105), cream)
+			for x: float in [-0.033, 0.033]:
+				model.tube(Vector3(x, 0, -0.100), Vector3(x, 0, -length + 0.006), 0.025, steel, 8)
+				model.tube(Vector3(x, 0, -length + 0.021), Vector3(x, 0, -length), 0.033, INK, 8)
+		"weapon.sniper_rifle":
+			# Slim stock, one forward lens and a high violet finder.
+			model.block(Vector3(0, 0.0, -0.041), Vector3(0.081, 0.062, 0.170), SUPERVISOR_BLUE, 0.10)
+			model.block(Vector3(0, 0.003, 0.075), Vector3(0.073, 0.054, 0.108), INK)
+			model.tube(Vector3(0, 0, -0.105), Vector3(0, 0, -length + 0.011), 0.023, steel, 8)
+			model.tube(Vector3(0, 0, -length + 0.048), Vector3(0, 0, -length), 0.040, AUDIT_INK, 8)
+			model.tube(Vector3(0, 0.068, -0.090), Vector3(0, 0.068, 0.012), 0.035, AUDIT_LILAC, 8)
+			model.block(Vector3(0, 0.045, -0.028), Vector3(0.050, 0.036, 0.071), INK)
+		"weapon.machine_gun":
+			# Broad document roller, side cassette and ochre label strips.
+			model.block(Vector3(0, 0.0, -0.061), Vector3(0.135, 0.105, 0.205), PLAYER_TEAL, 0.12)
+			model.block(Vector3(0.045, -0.052, -0.044), Vector3(0.129, 0.082, 0.085), INK, 0.11)
+			model.block(Vector3(0, 0.018, 0.066), Vector3(0.104, 0.102, 0.102), INK, 0.11)
+			model.tube(Vector3(0, 0, -0.131), Vector3(0, 0, -length), 0.047, steel, 8)
+			for offset: float in [-0.170, -0.192, -0.214]:
+				model.block(Vector3(0, 0.044, offset), Vector3(0.109, 0.010, 0.011), SAFETY_AMBER)

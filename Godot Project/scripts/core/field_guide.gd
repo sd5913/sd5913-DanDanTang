@@ -86,7 +86,7 @@ static func help_topics(directional_doors: bool = false) -> Array[Dictionary]:
 			"detail": OfficeText.line("用 %s/%s/%s/%s 移动，按住 %s 拆家具赚取办公预算。准星显示所需发数。") % [
 			Controls.caption(&"move_up"), Controls.caption(&"move_left"), Controls.caption(&"move_down"),
 			Controls.caption(&"move_right"), Controls.caption(&"fire")]},
-		{"title": OfficeText.line("战斗"), "detail": OfficeText.line("%s／%s 切换武器，%s 装填冲锋枪。围墙挡近身敌人，友军塔仍可隔墙射击。") % [
+		{"title": OfficeText.line("战斗"), "detail": OfficeText.line("%s／%s 切换已装备武器，%s 装填当前武器。补给点和武器库可找到新武器与备弹。") % [
 			Controls.caption(&"weapon_1"), Controls.caption(&"weapon_2"), Controls.caption(&"reload")]},
 		{"title": OfficeText.line("布防"),
 			"detail": build_detail},

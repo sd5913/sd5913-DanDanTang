@@ -378,7 +378,7 @@ func weapon_data(run: Dictionary) -> Dictionary:
 	if not record.is_empty():
 		return {"id": id, "state": record["state"]}
 	if not fallback_weapons.has(id):
-		fallback_weapons[id] = {"ammo": Rules.WEAPONS[id]["magazine"], "reserve": -1 if id == "weapon.pistol" else 48,
+		fallback_weapons[id] = {"ammo": Rules.WEAPONS[id]["magazine"], "reserve": Rules.WEAPONS[id]["reserve"],
 			"reload_until": 0, "shot_until": 0, "heat": 0.0}
 	return {"id": id, "state": fallback_weapons[id]}
 
@@ -428,7 +428,7 @@ func step_weapon(run: Dictionary, input: Dictionary) -> void:
 	state["shot_until"] = tick + int(rule["cooldown_ticks"])
 	if not is_pistol:
 		state["ammo"] = int(state["ammo"]) - 1
-	fire_ray(shot, rule, run)
+	fire_ray(shot, rule, run, legacy)
 
 
 static func player_can_hit_body(unit: Dictionary) -> bool:
@@ -485,7 +485,12 @@ func player_shot_path(run: Dictionary, picked: Vector3, weapon: String, yaw: flo
 	var distance := aim.length()
 	var near_pivot := distance < 0.01
 	var direction := Vector3(-sin(yaw), 0.0, -cos(yaw)) if near_pivot else aim / distance
-	var travel := minf(Art.weapon_muzzle_length(weapon), maxf(0.0, distance - MUZZLE_CLEARANCE))
+	return _trace_player_shot(pivot, target, direction, weapon, soil_pick, near_pivot, legacy)
+
+
+func _trace_player_shot(pivot: Vector3, target: Vector3, direction: Vector3, weapon: String,
+		soil_pick: bool, near_pivot: bool, legacy: bool) -> Dictionary:
+	var travel := minf(Art.weapon_muzzle_length(weapon), maxf(0.0, pivot.distance_to(target) - MUZZLE_CLEARANCE))
 	# Floor-space aim commands from existing replays retain their original starting point.
 	if legacy:
 		travel = 0.0
@@ -501,7 +506,7 @@ func player_shot_path(run: Dictionary, picked: Vector3, weapon: String, yaw: flo
 	var impact: Vector3 = terrain.get("position", end)
 	if muzzle_blocked:
 		terrain["fraction"] = origin.distance_to(impact) / origin.distance_to(end)
-	var aligned_soil: bool = soil_pick and terrain.get("cell") == cell
+	var aligned_soil: bool = soil_pick and terrain.get("cell") == world.cell_at(target)
 	var blocked := muzzle_blocked or (not terrain.is_empty() and not aligned_soil and direction.dot(target - impact) > MUZZLE_CLEARANCE)
 	return {
 		"weapon": weapon, "target": target, "pivot": pivot, "origin": origin, "direction": direction,
@@ -510,15 +515,27 @@ func player_shot_path(run: Dictionary, picked: Vector3, weapon: String, yaw: flo
 	}
 
 
-func fire_ray(shot: Dictionary, rule: Dictionary, run: Dictionary) -> void:
+func fire_ray(shot: Dictionary, rule: Dictionary, run: Dictionary, legacy: bool = false) -> void:
 	var from: Vector3 = shot["origin"]
 	forces.hear_player_shot(from)
+	var candidates: Array[Dictionary] = forces.nearby(shot["pivot"], float(rule["range"]) + 0.55)
+	if int(rule.get("pellets", 1)) <= 1:
+		_find_player_contact(shot, candidates)
+		_apply_player_contact(shot, rule, run, 1)
+		_draw_player_ray(shot)
+	else:
+		_fire_pellet_fan(shot, rule, run, candidates, legacy)
+	player_shot_resolved.emit(shot)
+	shot_fired.emit(from, shot["impact"])
+
+
+func _find_player_contact(shot: Dictionary, candidates: Array[Dictionary]) -> void:
+	var from: Vector3 = shot["origin"]
 	var to: Vector3 = shot["end"]
-	var pivot: Vector3 = shot["pivot"]
 	var terrain: Dictionary = shot["terrain"]
 	var fraction := float(terrain.get("fraction", 1.0))
 	var target := ""
-	for unit: Dictionary in forces.nearby(pivot, float(rule["range"]) + 0.55):
+	for unit: Dictionary in candidates:
 		if not player_can_hit_body(unit):
 			continue
 		var radius := float(Rules.ENEMIES[unit["kind"]]["radius"]) + PLAYER_HIT_PADDING
@@ -531,18 +548,29 @@ func fire_ray(shot: Dictionary, rule: Dictionary, run: Dictionary) -> void:
 		if touch < fraction:
 			fraction = touch
 			target = "camp"
-	var impact := from.lerp(to, fraction)
-	var impact_cue := ""
+	shot["impact"] = from.lerp(to, fraction)
+	shot["hit_id"] = target
+	shot["blocked"] = shot["blocked"] and target.is_empty()
+	shot["impact_cue"] = ""
 	if target == "camp":
 		shot["hit_visible"] = world.is_cell_visible(forces.camp["cell"])
-		forces.damage_camp(float(rule["damage"]), pivot, run)
+	elif not target.is_empty():
+		shot["hit_visible"] = world.is_position_visible(forces.units[target]["position"])
+
+
+func _apply_player_contact(shot: Dictionary, rule: Dictionary, run: Dictionary, pellet_hits: int) -> void:
+	var pivot: Vector3 = shot["pivot"]
+	var terrain: Dictionary = shot["terrain"]
+	var impact: Vector3 = shot["impact"]
+	var target: String = shot["hit_id"]
+	var impact_cue := ""
+	if target == "camp":
+		forces.damage_camp(float(rule["damage"]) * pellet_hits, pivot, run)
 		shot["kind"] = "camp"
 		if shot["hit_visible"]:
 			impact_cue = "camp"
 	elif not target.is_empty():
-		var unit: Dictionary = forces.units[target]
-		shot["hit_visible"] = world.is_position_visible(unit["position"])
-		forces.damage_enemy(target, float(rule["damage"]), "player", pivot, run)
+		forces.damage_enemy(target, float(rule["damage"]) * pellet_hits, "player", pivot, run)
 		shot["kind"] = "enemy"
 		shot["killed"] = not forces.units.has(target)
 		if shot["hit_visible"]:
@@ -565,15 +593,91 @@ func fire_ray(shot: Dictionary, rule: Dictionary, run: Dictionary) -> void:
 			impact_cue = "wall"
 		elif terrain["kind"] in ["ground", "water"]:
 			impact_cue = "ground"
-	shot["impact"] = impact
 	shot["impact_cue"] = impact_cue if world.is_position_visible(impact) else ""
-	shot["hit_id"] = target
-	shot["blocked"] = shot["blocked"] and target.is_empty()
+
+
+func _fire_pellet_fan(shot: Dictionary, rule: Dictionary, run: Dictionary,
+		candidates: Array[Dictionary], legacy: bool) -> void:
+	var count := int(rule["pellets"])
+	var half_angle := deg_to_rad(float(rule["spread_degrees"]) * 0.5)
+	var midpoint := float(count - 1) * 0.5
+	var first_sample := (count - 1) >> 1
+	var pivot: Vector3 = shot["pivot"]
+	var center_direction: Vector3 = shot["direction"]
+	var distance := pivot.distance_to(shot["target"])
+	var rays: Array[Dictionary] = []
+	shot["pellet_count"] = count
+	for index in count:
+		# Visit the middle first, then alternate outwards through the evenly spaced fan.
+		var step := (index + 1) >> 1
+		var sample := first_sample + (step if index % 2 == 1 else -step)
+		var offset := half_angle * (float(sample) - midpoint) / midpoint
+		var ray := shot
+		if index > 0 or not is_zero_approx(offset):
+			var direction := center_direction.rotated(Vector3.UP, offset)
+			ray = _trace_player_shot(pivot, pivot + direction * distance, direction, shot["weapon"],
+				false, shot["near_pivot"], legacy)
+			if index == 0:
+				shot.merge(ray, true)
+				ray = shot
+		ray["tick"] = shot["tick"]
+		ray["pellet_index"] = index
+		rays.append(ray)
+
+	var groups := {}
+	for ray: Dictionary in rays:
+		_find_player_contact(ray, candidates)
+		var target: String = ray["hit_id"]
+		var terrain: Dictionary = ray["terrain"]
+		if not target.is_empty():
+			ray["kind"] = "camp" if target == "camp" else "enemy"
+		var group: Variant = _pellet_contact_group(target, terrain)
+		if group == null:
+			_apply_player_contact(ray, rule, run, 1)
+		elif groups.has(group):
+			groups[group]["hits"] += 1
+		else:
+			groups[group] = {"ray": ray, "hits": 1}
+
+	# All rays have fixed first contacts before one pellet can kill a body or open a path.
+	# Enemy hits stack. Each furniture object takes one base hit and one mining bonus.
+	for contact: Dictionary in groups.values():
+		_apply_player_contact(contact["ray"], rule, run, contact["hits"])
+
+	var cue := ""
+	for ray: Dictionary in rays:
+		var ray_cue: String = ray["impact_cue"]
+		if _impact_priority(ray_cue) > _impact_priority(cue):
+			cue = ray_cue
+		_draw_player_ray(ray)
+	shot["feedback_cue"] = cue
+
+
+func _pellet_contact_group(target: String, terrain: Dictionary) -> Variant:
+	if not target.is_empty():
+		return target
+	if terrain.get("kind") == "soil":
+		var cell: Vector2i = terrain["cell"]
+		var furniture: Dictionary = world.furniture_at(cell)
+		return furniture["id"] if furniture.has("id") else cell
+	return null
+
+
+static func _impact_priority(cue: String) -> int:
+	match cue:
+		"kill": return 6
+		"soil_break": return 5
+		"body_hit": return 4
+		"camp": return 3
+		"rock", "wall": return 2
+		"soil", "ground": return 1
+	return 0
+
+
+func _draw_player_ray(shot: Dictionary) -> void:
 	shot["impact_usec"] = Time.get_ticks_usec()
 	visuals.shot(shot)
 	shot["visuals_usec"] = Time.get_ticks_usec()
-	player_shot_resolved.emit(shot)
-	shot_fired.emit(from, impact)
 
 
 func soil_shot_preview(cell: Vector2i, run: Dictionary) -> Dictionary:

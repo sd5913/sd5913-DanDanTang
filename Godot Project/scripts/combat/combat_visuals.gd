@@ -863,7 +863,8 @@ func shot(event: Dictionary) -> void:
 	var from: Vector3 = event["origin"]
 	var impact: Vector3 = event["impact"]
 	var tick: int = event["tick"]
-	var smg: bool = event["weapon"] == "weapon.smg"
+	var weapon: String = event["weapon"]
+	var pellet := int(event.get("pellet_index", 0))
 	var terrain: Dictionary = event["terrain"]
 	var terrain_visible := not terrain.is_empty() and world.is_cell_visible(terrain["cell"])
 	var body_hit := not String(event["hit_id"]).is_empty()
@@ -888,8 +889,44 @@ func shot(event: Dictionary) -> void:
 			if effects[index].get("body_id", "") == id:
 				remove_effect(index)
 				break
-	event["flash_queued"] = muzzle_flash(from, shown_impact, tick, 0.66 if smg else 1.0, 4 if smg else 6)
-	event["tracer_queued"] = tracer(from, shown_impact, Color("fff4c9") if smg else Color("ffc97b"), tick, 5 if smg else 7, 0.019 if smg else 0.031)
+	event["flash_queued"] = false
+	event["tracer_queued"] = false
+	if pellet == 0:
+		var trace_color := Color("ffc97b")
+		var trace_ticks := 7
+		var trace_width := 0.031
+		var flash_size := 1.0
+		var flash_ticks := 6
+		match weapon:
+			"weapon.smg":
+				trace_color = Color("fff4c9")
+				trace_ticks = 5
+				trace_width = 0.019
+				flash_size = 0.66
+				flash_ticks = 4
+			"weapon.shotgun":
+				trace_color = Color("ffcc96")
+				trace_ticks = 6
+				trace_width = 0.027
+				flash_size = 1.12
+				flash_ticks = 5
+			"weapon.sniper_rifle":
+				trace_color = Color("d8edff")
+				trace_ticks = 10
+				trace_width = 0.026
+				flash_size = 0.90
+				flash_ticks = 6
+			"weapon.machine_gun":
+				trace_color = Color("f6d694")
+				trace_ticks = 5
+				trace_width = 0.023
+				flash_size = 0.76
+				flash_ticks = 4
+		event["flash_queued"] = muzzle_flash(from, shown_impact, tick, flash_size, flash_ticks)
+		event["tracer_queued"] = tracer(from, shown_impact, trace_color, tick, trace_ticks, trace_width)
+	elif pellet in [3, 4, 7, 8]:
+		# Show two symmetric pairs of real paths without a flash per pellet.
+		event["tracer_queued"] = tracer(from, shown_impact, Color("f0b686"), tick, 5, 0.018)
 	if IMPACT_TICKS.has(cue):
 		var cell: Vector2i = forces.camp["cell"] if cue == "camp" else terrain.get("cell", Rules.NO_CELL)
 		event["impact_fx_queued"] = surface_impact(cue, impact, direction, cell, tick)

@@ -11,6 +11,16 @@ const LEATHER := Color("#80604a")
 const PLAYER_BORE_HEIGHT := 0.46
 const PISTOL_BORE_LENGTH := 0.181
 const SMG_BORE_LENGTH := 0.238
+# Temporary held silhouettes stay within the existing SMG muzzle-clearance envelope.
+const PLAYER_WEAPON_NODES := {
+	"weapon.pistol": &"Pistol",
+	"weapon.smg": &"SMG",
+	"weapon.shotgun": &"Shotgun",
+	"weapon.sniper_rifle": &"SniperRifle",
+	"weapon.machine_gun": &"MachineGun",
+}
+const NEW_PLAYER_WEAPONS := ["weapon.shotgun", "weapon.sniper_rifle", "weapon.machine_gun"]
+const NEW_WEAPON_RECOIL := {"weapon.shotgun": 0.069, "weapon.sniper_rifle": 0.061, "weapon.machine_gun": 0.039}
 
 static var baked_material: StandardMaterial3D
 static var lit_material: StandardMaterial3D
@@ -160,6 +170,9 @@ static func explorer() -> Node3D:
 	actor.add_child(mount)
 	add_explorer_weapon(mount, "weapon.pistol")
 	add_explorer_weapon(mount, "weapon.smg").hide()
+	for id: String in NEW_PLAYER_WEAPONS:
+		add_explorer_weapon(mount, id).hide()
+	mount.set_meta(&"active_weapon", &"Pistol")
 	explorer_shadow(actor)
 	var locator := marker(Color("#95cfb9"), 0.37)
 	var loop := locator.mesh as TorusMesh
@@ -207,18 +220,25 @@ static func explorer_beacon(actor: Node3D) -> void:
 
 
 static func weapon_muzzle_length(id: String) -> float:
-	return SMG_BORE_LENGTH if id == "weapon.smg" else PISTOL_BORE_LENGTH
+	return SMG_BORE_LENGTH if id == "weapon.smg" or id in NEW_PLAYER_WEAPONS else PISTOL_BORE_LENGTH
 
 
 static func add_explorer_weapon(mount: Node3D, id: String) -> Node3D:
 	var smg := id == "weapon.smg"
 	var weapon := Node3D.new()
-	weapon.name = "SMG" if smg else "Pistol"
+	weapon.name = PLAYER_WEAPON_NODES.get(id, &"Pistol")
 	mount.add_child(weapon)
 	var muzzle := Marker3D.new()
 	muzzle.name = "Muzzle"
 	muzzle.position.z = -weapon_muzzle_length(id)
 	weapon.add_child(muzzle)
+	if id in NEW_PLAYER_WEAPONS:
+		mesh_model(weapon, new_weapon_frame(id), true)
+		var feed := Geometry.new(false)
+		var accent := Color("#DA9D63") if id == "weapon.shotgun" else Color("#9B9FCF") if id == "weapon.sniper_rifle" else Color("#D6BE67")
+		feed.block(Vector3(0, 0.055, -0.041), Vector3(0.064, 0.017, 0.059), accent, 0.10)
+		mesh_model(weapon, feed.mesh(), true).name = "Slide"
+		return weapon
 	var frame := Geometry.new(false)
 	var receiver_length := 0.21 if smg else 0.14
 	frame.block(Vector3(0, -0.015, -0.045), Vector3(0.095, 0.09, receiver_length), INK, 0.12)
@@ -239,12 +259,18 @@ static func add_explorer_weapon(mount: Node3D, id: String) -> Node3D:
 	return weapon
 
 
+static func new_weapon_frame(id: String) -> ArrayMesh:
+	var model := Geometry.new(false)
+	OfficeActorDetails.append_player_weapon(model, id, weapon_muzzle_length(id))
+	return model.mesh()
+
+
 static func set_weapon(actor: Node3D, id: String) -> void:
-	var pistol := actor.get_node("WeaponMount/Pistol") as Node3D
-	var smg := actor.get_node("WeaponMount/SMG") as Node3D
-	var use_smg := id == "weapon.smg"
-	pistol.visible = not use_smg
-	smg.visible = use_smg
+	var mount := actor.get_node(^"WeaponMount") as Node3D
+	var active: StringName = PLAYER_WEAPON_NODES.get(id, &"Pistol")
+	for child: Node3D in mount.get_children():
+		child.visible = child.name == active
+	mount.set_meta(&"active_weapon", active)
 
 
 static func pose_weapon(actor: Node3D, direction: Vector3, travel: float = -1.0) -> void:
@@ -255,16 +281,18 @@ static func pose_weapon(actor: Node3D, direction: Vector3, travel: float = -1.0)
 	mount.rotation.x = atan2(direction.y, planar.length())
 	if planar.length_squared() > 0.000001:
 		mount.rotation.y = angle_difference(actor.rotation.y, atan2(-direction.x, -direction.z))
-	var smg := mount.get_node("SMG") as Node3D
-	var weapon := smg if smg.visible else mount.get_node("Pistol") as Node3D
-	var length := SMG_BORE_LENGTH if smg.visible else PISTOL_BORE_LENGTH
+	var active: StringName = mount.get_meta(&"active_weapon", &"Pistol")
+	var weapon := mount.get_node(NodePath(String(active))) as Node3D
+	var muzzle := weapon.get_node(^"Muzzle") as Marker3D
+	var length := -muzzle.position.z
 	weapon.position.z = length - clampf(travel, 0.0, length) if travel >= 0.0 else 0.0
 
 
 static func recoil_weapon(actor: Node3D, id: String, amount: float) -> void:
-	var smg := id == "weapon.smg"
-	var slide := actor.get_node("WeaponMount/SMG/Slide" if smg else "WeaponMount/Pistol/Slide") as MeshInstance3D
-	slide.position.z = amount * (0.040 if smg else 0.064)
+	var active: StringName = PLAYER_WEAPON_NODES.get(id, &"Pistol")
+	var slide := actor.get_node(NodePath("WeaponMount/%s/Slide" % active)) as MeshInstance3D
+	var fallback := 0.040 if id == "weapon.smg" else 0.064
+	slide.position.z = amount * float(NEW_WEAPON_RECOIL.get(id, fallback))
 
 
 static func pose_movement(actor: Node3D, planar_velocity: Vector3, elapsed: float) -> void:

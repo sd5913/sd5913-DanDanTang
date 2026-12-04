@@ -1206,7 +1206,9 @@ func _refresh_gear(run: Dictionary) -> void:
 		if control.text != title:
 			control.text = title
 			control.icon = ExpeditionTheme.icon(ExpeditionTheme.item_icon(item))
-			control.tooltip_text = weapon_name
+			var definition := Rules.weapon_definition(String(item.get("content_id", "")))
+			var hint: String = definition.get("hint", "")
+			control.tooltip_text = weapon_name if hint.is_empty() else weapon_name + "\n" + OfficeText.line(hint)
 		control.disabled = item.is_empty() or host.paused_sim
 		var style: StringName = &"SelectedButton" if slot == current else &"Button"
 		if control.theme_type_variation != style:

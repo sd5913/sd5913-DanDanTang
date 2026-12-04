@@ -3,6 +3,7 @@ extends Control
 const OfficeText := preload("res://scripts/ui/office_text.gd")
 
 const Content := preload("res://scripts/progression/progression_content.gd")
+const Rules := preload("res://scripts/combat/combat_rules.gd")
 const Growth := preload("res://scripts/progression/progression.gd")
 const Pack := preload("res://scripts/inventory/pack_grid.gd")
 const ExpeditionTheme := preload("res://scripts/ui/expedition_theme.gd")
@@ -1344,7 +1345,9 @@ func _describe_item(item: Dictionary) -> String:
 	var durability := ""
 	if item.state.has("max_hp"):
 		durability = OfficeText.line("  ·  耐久 %.1f / %.1f") % [float(item.state.get("hp", 0)), float(item.state.max_hp)]
-	return "%s  ·  %d×%d%s" % [words, footprint.x, footprint.y, durability]
+	var title := "%s  ·  %d×%d%s" % [words, footprint.x, footprint.y, durability]
+	var hint: String = Rules.weapon_definition(String(item.content_id)).get("hint", "")
+	return title if hint.is_empty() else title + "\n" + OfficeText.line(hint)
 
 
 func _short_label(item: Dictionary) -> String:

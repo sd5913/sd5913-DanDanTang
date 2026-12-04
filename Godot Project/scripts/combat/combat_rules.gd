@@ -5,9 +5,41 @@ const DIRECTIONS: Array[Vector2i] = [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN,
 const NO_CELL := Vector2i(-1, -1)
 const DEFAULT_POSE := Vector3(INF, INF, INF)
 
+# New player-weapon values are provisional pending BALANCE_REWORK01.
+# Range is measured from the bore pivot. Angles describe the full cone.
+# Soil is applied once per struck object, including for a multi-pellet shell.
 const WEAPONS := {
-	"weapon.pistol": {"damage": 3.0, "soil": 1.0, "range": 8.0, "cooldown_ticks": 19, "magazine": 10, "reload_ticks": 100},
-	"weapon.smg": {"damage": 2.0, "soil": 1.0, "range": 8.0, "cooldown_ticks": 9, "magazine": 24, "reload_ticks": 120},
+	"weapon.pistol": {
+		"damage": 3.0, "soil": 1.0, "range": 8.0, "cooldown_ticks": 19,
+		"magazine": 10, "reserve": -1, "reload_ticks": 100, "pellets": 1, "spread_degrees": 0.0,
+		"acquisition": "starter", "ammo_site": "", "ammo_item": "", "ammo_pack": 0,
+	},
+	"weapon.smg": {
+		"damage": 2.0, "soil": 1.0, "range": 8.0, "cooldown_ticks": 9,
+		"magazine": 24, "reserve": 48, "reload_ticks": 120, "pellets": 1, "spread_degrees": 0.0,
+		"acquisition": "smg_parts", "ammo_site": "red.armory", "ammo_item": "item.smg_ammo", "ammo_pack": 24,
+	},
+	"weapon.shotgun": {
+		"damage": 1.5, "soil": 1.0, "range": 6.6, "cooldown_ticks": 70,
+		"magazine": 6, "reserve": 24, "reload_ticks": 165, "pellets": 9, "spread_degrees": 18.0,
+		"hint": "近距离散射，可同时命中多个目标。",
+		"acquisition": "field.supplies.south", "ammo_site": "field.supplies.mid",
+		"ammo_item": "item.shotgun_ammo", "ammo_pack": 12,
+	},
+	"weapon.sniper_rifle": {
+		"damage": 14.0, "soil": 1.5, "range": 21.0, "cooldown_ticks": 115,
+		"magazine": 4, "reserve": 16, "reload_ticks": 195, "pellets": 1, "spread_degrees": 0.0,
+		"hint": "远射程单发，适合重装目标。",
+		"acquisition": "field.supplies.mid", "ammo_site": "red.armory",
+		"ammo_item": "item.sniper_rifle_ammo", "ammo_pack": 8,
+	},
+	"weapon.machine_gun": {
+		"damage": 2.0, "soil": 0.65, "range": 11.4, "cooldown_ticks": 8,
+		"magazine": 48, "reserve": 96, "reload_ticks": 245, "pellets": 1, "spread_degrees": 0.0,
+		"hint": "大弹匣持续射击，装填时间较长。",
+		"acquisition": "red.armory", "ammo_site": "red.vault",
+		"ammo_item": "item.machine_gun_ammo", "ammo_pack": 48,
+	},
 }
 
 const BUILDINGS := {
@@ -102,6 +134,10 @@ const RANGED_SPEED := 8.0
 const RANGED_RANGE := 4.1
 const MELEE_HAND_REACH := 0.11
 const PLAYER_RADIUS := 0.24
+
+
+static func weapon_definition(id: String) -> Dictionary:
+	return WEAPONS.get(id, {})
 
 
 static func read_position(value: Variant, fallback: Vector3 = Vector3.ZERO) -> Vector3:

@@ -110,14 +110,19 @@ static func icon(id: String) -> Texture2D:
 
 
 static func item_icon(item: Dictionary) -> String:
+	var content_id := String(item.get("content_id", ""))
 	match String(item.get("kind", "")):
-		"weapon": return String(item.get("content_id", "")).get_slice(".", 1)
+		"weapon", "ammo":
+			match content_id:
+				"weapon.shotgun", "item.shotgun_ammo": return "weapons/shotgun"
+				"weapon.sniper_rifle", "item.sniper_rifle_ammo": return "weapons/sniper"
+				"weapon.machine_gun", "item.machine_gun_ammo": return "weapons/machine_gun"
+			return "smg" if item.kind == "ammo" else content_id.get_slice(".", 1)
 		"tower", "wall", "base": return String(item.kind)
 		"blueprint", "weapon_part", "form": return "blueprint"
 		"repair": return "repair"
 		"signal": return "radio"
 		"capacity", "container": return "backpack"
-		"ammo": return "smg"
 		"explosive": return "warning"
 		"module", "element":
 			var element := String(item.get("content_id", "")).get_slice(".", 1)

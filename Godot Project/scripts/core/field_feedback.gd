@@ -6,14 +6,29 @@ const FIRST_AMBIENT_VOICE := 1
 const Content := preload("res://scripts/progression/progression_content.gd")
 const OfficeSkin := preload("res://scripts/combat/office_structure_skin.gd")
 
+const WEAPON_SHOTS := {
+	"weapon.pistol": "pistol_shot",
+	"weapon.smg": "smg_shot",
+	"weapon.shotgun": "shotgun_shot",
+	"weapon.sniper_rifle": "sniper_rifle_shot",
+	"weapon.machine_gun": "machine_gun_shot",
+}
+const RECOIL_DURATIONS := {
+	"weapon.smg": 0.075,
+	"weapon.shotgun": 0.155,
+	"weapon.sniper_rifle": 0.180,
+	"weapon.machine_gun": 0.085,
+}
 const SOUND_MIX_RATE := 22050
 const PICKUP_WARM_COUNT := 12
 const PICKUP_POOL_SIZE := 48
 const SOUND_SPACING := {"hurt": 9, "pistol_shot": 1, "smg_shot": 1, "soil": 10, "soil_break": 10,
-	"wall": 16, "breach": 10, "rock": 12, "ground": 12, "body_hit": 8, "kill": 15}
+	"wall": 16, "breach": 10, "rock": 12, "ground": 12, "body_hit": 8, "kill": 15,
+	"shotgun_shot": 1, "sniper_rifle_shot": 1, "machine_gun_shot": 1}
 const SOUND_LEVEL := {"hurt": -11.0, "pistol_shot": -14.0, "smg_shot": -16.0, "soil": -20.0, "soil_break": -14.0,
 	"wall": -17.0, "breach": -13.0, "rock": -20.0, "ground": -23.0, "body_hit": -20.0,
-	"kill": -16.0, "pickup": -16.0, "build": -17.0}
+	"kill": -16.0, "pickup": -16.0, "build": -17.0,
+	"shotgun_shot": -13.0, "sniper_rifle_shot": -14.0, "machine_gun_shot": -17.0}
 const IMPACT_LEVEL := {"soil": -14.0, "soil_break": -10.0, "rock": -15.0, "wall": -15.0,
 	"camp": -14.0, "body_hit": -14.0, "kill": -10.0, "ground": -23.0}
 const SMG_IMPACT_SPACING := 18
@@ -115,6 +130,12 @@ static func sound_bank() -> Dictionary:
 		"hurt": make_tone(178.0, 0.12, 0.47, 0.32),
 		"pistol_shot": make_tone(188.0, 0.111, 0.73, 0.67),
 		"smg_shot": make_tone(360.0, 0.066, 0.51, 0.82),
+		"shotgun_shot": mix_impact([[make_tone(131.0, 0.146, 0.56, 0.58, 337), 0.0, 1.12],
+			[make_tone(462.0, 0.054, 0.56, 0.90, 911), 0.004, 0.74]]),
+		"sniper_rifle_shot": mix_impact([[make_tone(1184.0, 0.027, 0.58, 0.59, 499), 0.0, 0.78],
+			[make_tone(227.0, 0.181, 0.39, 0.34, 143), 0.005, 0.93]]),
+		"machine_gun_shot": mix_impact([[make_tone(266.0, 0.060, 0.44, 0.46, 337), 0.0, 0.96],
+			[make_tone(708.0, 0.024, 0.62, 0.76, 527), 0.014, 0.63]]),
 		"soil": make_tone(322.0, 0.091, 0.53, 0.74),
 		"soil_break": make_tone(152.0, 0.21, 0.32, 0.83),
 		"wall": make_tone(440.0, 0.097, 0.43, 0.31),
@@ -200,7 +221,7 @@ func play_sound(id: String, tick: int) -> bool:
 		return false
 	sound_ready_at[id] = tick + int(SOUND_SPACING.get(id, 9))
 	var voice := weapon_voice
-	if id != "pistol_shot" and id != "smg_shot":
+	if not id.ends_with("_shot"):
 		voice = voices[next_voice]
 		next_voice = FIRST_AMBIENT_VOICE if next_voice + 1 == VOICE_COUNT else next_voice + 1
 	play_voice(voice, sounds[id], float(SOUND_LEVEL.get(id, -24.0)))
@@ -251,18 +272,20 @@ func camera_offset() -> Vector3:
 
 func shot(event: Dictionary) -> void:
 	var id: String = event["weapon"]
-	var smg := id == "weapon.smg"
+	var rapid := id == "weapon.smg" or id == "weapon.machine_gun"
 	var tick: int = event["tick"]
 	if not recoil_weapon.is_empty() and recoil_weapon != id:
 		Art.recoil_weapon(host.actor, recoil_weapon, 0.0)
 	recoil_weapon = id
-	recoil_duration = 0.075 if smg else 0.120
+	recoil_duration = float(RECOIL_DURATIONS.get(id, 0.120))
 	recoil_remaining = recoil_duration
 	Art.pose_weapon(host.actor, event["direction"], event["travel"])
 	Art.recoil_weapon(host.actor, id, 1.0)
 	event["recoil_usec"] = Time.get_ticks_usec()
-	event["audio_usec"] = Time.get_ticks_usec() if play_sound("smg_shot" if smg else "pistol_shot", tick) else 0
-	event["impact_audio_cue"] = play_impact(String(event.get("impact_cue", "")), smg, tick)
+	var sound_id: String = WEAPON_SHOTS.get(id, "pistol_shot")
+	event["audio_usec"] = Time.get_ticks_usec() if play_sound(sound_id, tick) else 0
+	var impact_cue := String(event.get("feedback_cue", event.get("impact_cue", "")))
+	event["impact_audio_cue"] = play_impact(impact_cue, rapid, tick)
 
 
 func _process(delta: float) -> void:
@@ -347,6 +370,17 @@ func pickup_prop(item: Dictionary) -> Dictionary:
 	var key := kind
 	var asset: PackedScene
 	var path := NodePath("Mesh")
+	if kind == "weapon":
+		key = String(item.get("content_id", ""))
+		if not Art.NEW_PLAYER_WEAPONS.has(key):
+			return {}
+		if not mini_office_props.has(key):
+			var mesh := Art.new_weapon_frame(key)
+			var bounds := mesh.get_aabb()
+			var size := 0.32 / maxf(bounds.size.x, maxf(bounds.size.y, bounds.size.z))
+			var transform := Transform3D(Basis.from_scale(Vector3.ONE * size), -bounds.get_center() * size)
+			mini_office_props[key] = {"mesh": mesh, "transform": transform, "material": Art.lit_material}
+		return mini_office_props[key]
 	match kind:
 		"tower":
 			key = String(item.get("state", {}).get("form", "form.basic"))
@@ -400,7 +434,7 @@ func refresh_ground() -> void:
 		if prop.mesh != model:
 			prop.mesh = model
 		prop.transform = original.get("transform", Transform3D.IDENTITY)
-		prop.material_override = Art.baked_material if original.is_empty() else null
+		prop.material_override = original.get("material", Art.baked_material if original.is_empty() else null)
 		if marker.position != at:
 			marker.position = at
 		if is_instance_valid(camera):

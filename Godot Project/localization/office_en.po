@@ -2609,3 +2609,39 @@ msgstr "Printer Tower %s, Office Door %s, Slacker HQ %s. Press %s while previewi
 
 msgid "按 %s 预览办公室门，再按 %s 旋转。让标线横断来路。"
 msgstr "Press %s to preview an office door, then %s to rotate its marked edge across the route."
+
+msgid "霰弹枪"
+msgstr "Shotgun"
+
+msgid "狙击步枪"
+msgstr "Sniper Rifle"
+
+msgid "机枪"
+msgstr "Machine Gun"
+
+msgid "霰弹枪备弹"
+msgstr "Shotgun Ammo"
+
+msgid "狙击步枪备弹"
+msgstr "Sniper Rifle Ammo"
+
+msgid "机枪备弹"
+msgstr "Machine Gun Ammo"
+
+msgid "背包或副武器栏中没有对应武器。"
+msgstr "You don't have a matching weapon in your backpack or secondary slot."
+
+msgid "已为%s补充 %d 发备弹。"
+msgstr "%s reserve ammo replenished: %d."
+
+msgid "%s／%s 切换已装备武器，%s 装填当前武器。补给点和武器库可找到新武器与备弹。"
+msgstr "%s / %s switches equipped weapons. %s reloads the current weapon. Find weapons and spare ammo in supply caches and the armory."
+
+msgid "近距离散射，可同时命中多个目标。"
+msgstr "Close-range spread can hit several targets."
+
+msgid "远射程单发，适合重装目标。"
+msgstr "Long-range single shots for heavy targets."
+
+msgid "大弹匣持续射击，装填时间较长。"
+msgstr "Large magazine for sustained fire. Reloads take longer."
