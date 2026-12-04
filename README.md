@@ -1,5 +1,9 @@
 # Slack Off: Office Siege
 
+**[Download the Windows playtest (ZIP)](https://github.com/sd5913/sd5913-DanDanTang/releases/download/windows-playtest-2026-12-04/Slack-Off-Office-Siege-Windows.zip)**
+
+Extract the ZIP, then double-click `ESTD.exe` in the extracted folder to play.
+
 **Office-Themed Survival Tower Defense Roguelite**
 
 > Overtime is not an option. Clock out by any means necessary.
@@ -27,6 +31,8 @@ The orthographic camera uses a 53-degree downward angle, a 35-degree horizontal 
 Office surfaces now respond to a directional light. Visible furniture and defenses cast shadows, and contact shading helps anchor objects to the floor. Executive offices and break rooms use warmer surfaces, while archives and equipment rooms use cooler tones. The lighting follows the player's explored and currently visible areas.
 
 ## Play on Windows
+
+You can also play directly from a Git checkout.
 
 1. Clone the [SD5913 repository](https://github.com/sd5913/sd5913-DanDanTang).
 2. Open [ESTD.exe](ESTD.exe) from the repository root. If it downloaded as a Git LFS pointer, install Git LFS and run `git lfs install` and `git lfs pull` from the repository folder.
