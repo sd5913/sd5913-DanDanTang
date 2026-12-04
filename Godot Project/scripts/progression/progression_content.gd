@@ -63,7 +63,7 @@ const STAT_NAMES := {
 }
 const LABELS := {
 	"weapon.pistol": "手枪", "weapon.smg": "冲锋枪",
-	"weapon.shotgun": "霰弹枪", "weapon.sniper_rifle": "狙击步枪", "weapon.machine_gun": "机枪",
+	"weapon.shotgun": "霰弹枪", "weapon.sniper_rifle": "狙击枪", "weapon.machine_gun": "机关枪",
 	"blueprint.smg.i": "冲锋枪组件 I", "blueprint.smg.ii": "冲锋枪组件 II", "blueprint.smg.iii": "冲锋枪组件 III",
 	"form.basic": "基础塔", "form.shotgun": "霰弹塔", "form.extractor": "捞钱塔",
 	"form.lookout": "瞭望塔", "form.gatling": "加特林塔", "form.sniper": "狙击塔",
@@ -72,7 +72,7 @@ const LABELS := {
 	"module.earth": "土模块", "building.tower": "塔卡", "building.wall": "墙卡", "building.base": "基地卡",
 	"item.signal": "信号弹", "item.explosive": "炸药", "item.repair": "修墙卡", "item.capacity": "扩容格",
 	"item.smg_ammo": "冲锋枪备弹", "item.shotgun_ammo": "霰弹枪备弹",
-	"item.sniper_rifle_ammo": "狙击步枪备弹", "item.machine_gun_ammo": "机枪备弹",
+	"item.sniper_rifle_ammo": "狙击枪备弹", "item.machine_gun_ammo": "机关枪备弹",
 	"item.title.warden": "称号 · 破阵者",
 }
 const POOL_NAMES := {"tower": "防御", "player": "个人", "economy": "经济"}

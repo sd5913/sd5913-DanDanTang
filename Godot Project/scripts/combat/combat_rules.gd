@@ -29,7 +29,7 @@ const WEAPONS := {
 	"weapon.sniper_rifle": {
 		"damage": 14.0, "soil": 1.5, "range": 21.0, "cooldown_ticks": 115,
 		"magazine": 4, "reserve": 16, "reload_ticks": 195, "pellets": 1, "spread_degrees": 0.0,
-		"hint": "远射程单发，适合重装目标。",
+		"hint": "远射程单发，适合重装目标。", "hud_caption": "狙击",
 		"acquisition": "field.supplies.mid", "ammo_site": "red.armory",
 		"ammo_item": "item.sniper_rifle_ammo", "ammo_pack": 8,
 	},

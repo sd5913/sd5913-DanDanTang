@@ -2609,20 +2609,20 @@ msgstr "按 %s 预览办公室门，再按 %s 旋转。让标线横断来路。"
 msgid "霰弹枪"
 msgstr "霰弹枪"
 
-msgid "狙击步枪"
-msgstr "狙击步枪"
+msgid "狙击枪"
+msgstr "狙击枪"
 
-msgid "机枪"
-msgstr "机枪"
+msgid "机关枪"
+msgstr "机关枪"
 
 msgid "霰弹枪备弹"
 msgstr "霰弹枪备弹"
 
-msgid "狙击步枪备弹"
-msgstr "狙击步枪备弹"
+msgid "狙击枪备弹"
+msgstr "狙击枪备弹"
 
-msgid "机枪备弹"
-msgstr "机枪备弹"
+msgid "机关枪备弹"
+msgstr "机关枪备弹"
 
 msgid "背包或副武器栏中没有对应武器。"
 msgstr "背包或副武器栏中没有对应武器。"
@@ -2632,6 +2632,9 @@ msgstr "已为%s补充 %d 发备弹。"
 
 msgid "%s／%s 切换已装备武器，%s 装填当前武器。补给点和武器库可找到新武器与备弹。"
 msgstr "%s／%s 切换已装备武器，%s 装填当前武器。补给点和武器库可找到新武器与备弹。"
+
+msgid "狙击"
+msgstr "狙击"
 
 msgid "近距离散射，可同时命中多个目标。"
 msgstr "近距离散射，可同时命中多个目标。"

@@ -1202,11 +1202,13 @@ func _refresh_gear(run: Dictionary) -> void:
 		var control := _weapons[index]
 		var key: String = host.action_caption(&"weapon_1" if slot == 1 else &"weapon_2")
 		var weapon_name := Content.label(String(item.content_id)) if not item.is_empty() else OfficeText.line("空槽")
-		var title := "%s  %s" % [key, weapon_name] if not key.is_empty() else weapon_name
+		var definition := Rules.weapon_definition(String(item.get("content_id", "")))
+		var caption: String = definition.get("hud_caption", "")
+		var button_name := weapon_name if caption.is_empty() else OfficeText.line(caption)
+		var title := "%s  %s" % [key, button_name] if not key.is_empty() else button_name
 		if control.text != title:
 			control.text = title
 			control.icon = ExpeditionTheme.icon(ExpeditionTheme.item_icon(item))
-			var definition := Rules.weapon_definition(String(item.get("content_id", "")))
 			var hint: String = definition.get("hint", "")
 			control.tooltip_text = weapon_name if hint.is_empty() else weapon_name + "\n" + OfficeText.line(hint)
 		control.disabled = item.is_empty() or host.paused_sim

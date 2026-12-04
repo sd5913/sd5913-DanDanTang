@@ -1677,7 +1677,7 @@ msgid "用 %s/%s/%s/%s 移动，按住 %s 拆家具赚取办公预算。准星�
 msgstr "Move with %s/%s/%s/%s. Hold %s to salvage furniture for Department Funds. Aim at it to see how many shots it should take."
 
 msgid "用 %s/%s/%s/%s 移动，接近可拆的家具。"
-msgstr "Move with %s/%s/%s/%s. Get close to breakable furniture."
+msgstr "Use %s/%s/%s/%s. Approach a desk."
 
 msgid "电台"
 msgstr "Radio"
@@ -2613,19 +2613,19 @@ msgstr "Press %s to preview an office door, then %s to rotate its marked edge ac
 msgid "霰弹枪"
 msgstr "Shotgun"
 
-msgid "狙击步枪"
+msgid "狙击枪"
 msgstr "Sniper Rifle"
 
-msgid "机枪"
+msgid "机关枪"
 msgstr "Machine Gun"
 
 msgid "霰弹枪备弹"
 msgstr "Shotgun Ammo"
 
-msgid "狙击步枪备弹"
+msgid "狙击枪备弹"
 msgstr "Sniper Rifle Ammo"
 
-msgid "机枪备弹"
+msgid "机关枪备弹"
 msgstr "Machine Gun Ammo"
 
 msgid "背包或副武器栏中没有对应武器。"
@@ -2636,6 +2636,9 @@ msgstr "%s reserve ammo replenished: %d."
 
 msgid "%s／%s 切换已装备武器，%s 装填当前武器。补给点和武器库可找到新武器与备弹。"
 msgstr "%s / %s switches equipped weapons. %s reloads the current weapon. Find weapons and spare ammo in supply caches and the armory."
+
+msgid "狙击"
+msgstr "Sniper"
 
 msgid "近距离散射，可同时命中多个目标。"
 msgstr "Close-range spread can hit several targets."
