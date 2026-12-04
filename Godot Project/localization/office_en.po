@@ -1116,7 +1116,7 @@ msgid "拾取附近物资"
 msgstr "Collect Nearby"
 
 msgid "按 %s 在可见空地建造，花费 %d 预算。靠近后按 %s 打开工坊。"
-msgstr "Press %s to build on visible floor for %d Funds. Get close and press %s to use the workshop."
+msgstr "Press %s to preview. Build on visible floor for %d Funds. Approach it and press %s for the workshop."
 
 msgid "按 %s 建塔。可见空地或土台，%d 金。"
 msgstr "Press %s to preview a tower on visible floor or a valid desktop. Costs %d Funds."
@@ -2648,3 +2648,75 @@ msgstr "Long-range single shots for heavy targets."
 
 msgid "大弹匣持续射击，装填时间较长。"
 msgstr "Large magazine for sustained fire. Reloads take longer."
+
+msgid "移动与瞄准"
+msgstr "Move and Aim"
+
+msgid "用 %s/%s/%s/%s 移动，鼠标瞄准。按住 %s 拆家具，回收部门经费。"
+msgstr "Move with %s/%s/%s/%s and aim with the mouse. Hold %s to salvage furniture for Department Funds."
+
+msgid "选择布防起点"
+msgstr "Choose Your First Defense"
+
+msgid "%s 预览打印机塔（%d 经费），掩护入口。%s 预览摸鱼据点（%d 经费），开启拨款。"
+msgstr "%s previews a Printer Tower (%d Funds) to cover an entrance. %s previews Slacker HQ (%d Funds) to start the grant."
+
+msgid "靠打印机塔守住窄口。躲开近战前摇，别让敌人绕到据点旁。"
+msgstr "Hold a chokepoint with a Printer Tower. Dodge windups and protect your HQ."
+
+msgid "用打印机塔掩护窄口。预览办公室门时按 %s，让标线横断敌人的来路。"
+msgstr "Cover a chokepoint with a Printer Tower. Press %s in door preview to turn its marked edge across the route."
+
+msgid "抵御第一轮催工攻势"
+msgstr "Repel the First Wave"
+
+msgid "在摸鱼据点旁按 %s 打开工坊，选设备研究。最低费用 %d 经费，付费后选一项。"
+msgstr "Press %s near Slacker HQ and open Equipment Research. Pay from %d Funds, then choose one upgrade."
+
+msgid "寻找武器与蓝图"
+msgstr "Find Weapons and Blueprints"
+
+msgid "探索办公室补给点。靠近可见的物资或蓝图，按 %s 拾取。"
+msgstr "Search office supply caches. Approach visible supplies or blueprints and press %s to pick them up."
+
+msgid "准备下班撤离"
+msgstr "Get Ready to Clock Out"
+
+msgid "在完好的摸鱼据点旁使用电台，制造并拾取信号弹。到标记位置后再点火。"
+msgstr "At a working Slacker HQ, use the radio and craft a signal flare. Pick it up and light it at the marked site."
+
+msgid "放在可见空地或合适桌面，让打印机覆盖窄口。"
+msgstr "Use visible open floor or a suitable desktop. Aim to cover a chokepoint."
+
+msgid "选可见的平坦空地。靠近据点可研究和制造。"
+msgstr "Choose visible, level floor. Approach your HQ to research and craft."
+
+msgid "选身边的可达空地。按 %s 旋转，让标线横断来路。"
+msgstr "Choose nearby reachable floor. Press %s to turn the marked edge across the route."
+
+msgid "靠近窄口，把防御桌摆在可达空地。"
+msgstr "Place the barricade on reachable floor near a chokepoint."
+
+msgid "%s · 所需经费 %d"
+msgstr "%s · %d Funds Required"
+
+msgid "强化员工的生存、开路和武器操作。"
+msgstr "Improve survival, salvaging, and weapon handling."
+
+msgid "提高防御塔火力和办公室门耐久。"
+msgstr "Improve tower firepower and door durability."
+
+msgid "领取后，下次研究需 %d 经费。"
+msgstr "Next research: %d Funds."
+
+msgid "上限 %d 级"
+msgstr "Max Lv. %d"
+
+msgid "增加回收、击杀或设备收益，或缩短据点拨款间隔。"
+msgstr "Raise salvage, bonus, or equipment income, or speed up grants."
+
+msgid "每座完好的摸鱼据点分别定期拨款。"
+msgstr "Each working Slacker HQ pays its own regular grant."
+
+msgid "据点拨款：每座完好据点每 %s 秒发放 1 经费。"
+msgstr "HQ grant: Each working HQ pays 1 Fund every %s s."

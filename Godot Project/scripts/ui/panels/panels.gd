@@ -14,6 +14,11 @@ const TEAL := ExpeditionTheme.CONFIRM
 const PANEL_NAMES := {"backpack": "背包", "research": "研究", "workshop": "制造", "warehouse": "仓库",
 	"collection": "收藏", "archive": "档案", "maintenance": "整修", "shelter_research": "研究"}
 const WORLD_ITEMS := ["wall", "tower", "base", "form", "module", "repair", "signal", "explosive", "capacity"]
+const RESEARCH_POOL_DETAILS := {
+	"player": "强化员工的生存、开路和武器操作。",
+	"tower": "提高防御塔火力和办公室门耐久。",
+	"economy": "增加回收、击杀或设备收益，或缩短据点拨款间隔。",
+}
 
 var host: Node
 var _growth := Growth.new()
@@ -777,6 +782,7 @@ func _build_research() -> void:
 		var section := _card(_research)
 		var row := _row(section)
 		var name := _locale_label(row, Content.POOL_NAMES[pool], 24, TEAL)
+		_bind_locale_text(name, &"tooltip_text", func() -> String: return OfficeText.line(String(RESEARCH_POOL_DETAILS[pool])))
 		name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var purchase := _button(row, "", _dispatch.bind("research_buy", {"pool": pool}), true)
 		var status := _label(section, "", 19, DIM)
@@ -819,10 +825,13 @@ func _update_research() -> void:
 		_button_text(pay, OfficeText.line("研究 · %d 金") % price)
 		var reason := OfficeText.line("靠近完好的基地") if not near else (OfficeText.line("金币还差 %d") % deficiency if deficiency > 0 else "")
 		if buying:
-			pay.tooltip_text = reason
-			ExpeditionTheme.update_text(entry.status, reason if not reason.is_empty() else OfficeText.line("支付后，从本次候选中选择一项。"))
+			pay.tooltip_text = OfficeText.line("支付后，从本次候选中选择一项。") if reason.is_empty() else reason
+			var detail := OfficeText.line(String(RESEARCH_POOL_DETAILS[pool]))
+			ExpeditionTheme.update_text(entry.status, detail if reason.is_empty() else reason + "\n" + detail)
 		else:
-			ExpeditionTheme.update_text(entry.status, OfficeText.line("已支付 %d 金 · %d 个候选") % [int(state.get("paid", 0)), pending.size()])
+			var paid := OfficeText.line("已支付 %d 金 · %d 个候选") % [int(state.get("paid", 0)), pending.size()]
+			var quote := OfficeText.line("领取后，下次研究需 %d 经费。") % price
+			ExpeditionTheme.update_text(entry.status, paid + "  " + quote)
 		entry.options.visible = not buying
 		for index: int in entry.slots.size():
 			var slot: Dictionary = entry.slots[index]
@@ -831,12 +840,19 @@ func _update_research() -> void:
 				_show_candidate(slot, pending[index], run, delivery)
 		var learned: Array[String] = []
 		for id: String in Content.POOLS[pool]:
-			var stat := String(Content.RESEARCH[id].stat)
+			var rule: Dictionary = Content.RESEARCH[id]
+			var stat := String(rule.stat)
 			if not stat.is_empty() and int(run.stats.get(stat, 0)) > 0:
-				learned.append("%s %d" % [Content.label(id), run.stats[stat]])
-		entry.levels.visible = not learned.is_empty()
+				learned.append("%s %d/%d" % [Content.label(id), run.stats[stat], int(rule.cap)])
+		var level_text := "  ·  ".join(learned)
+		if pool == "economy":
+			var period: int = host.combat.structures.base_period(run)
+			var seconds := String.num(float(period) / Engine.physics_ticks_per_second, 2)
+			var grant_rate := OfficeText.line("据点拨款：每座完好据点每 %s 秒发放 1 经费。") % seconds
+			level_text = grant_rate if level_text.is_empty() else grant_rate + "\n" + level_text
+		entry.levels.visible = not level_text.is_empty()
 		if entry.levels.visible:
-			ExpeditionTheme.update_text(entry.levels, "  ·  ".join(learned))
+			ExpeditionTheme.update_text(entry.levels, level_text)
 
 
 func _choose_candidate(pool: String, index: int) -> void:
@@ -867,6 +883,7 @@ func _show_candidate(slot: Dictionary, choice: Dictionary, run: Dictionary, deli
 			var level := int(run.stats.get(stat, 0))
 			label += OfficeText.line("  Lv.%d → %d") % [level, level + 1]
 			detail = _research_change(stat, level, run, OfficeText.line(String(rule.effect)))
+			detail += "  " + OfficeText.line("上限 %d 级") % int(rule.cap)
 	var button: Button = slot.button
 	_button_text(button, label)
 	button.disabled = not blocked.is_empty()

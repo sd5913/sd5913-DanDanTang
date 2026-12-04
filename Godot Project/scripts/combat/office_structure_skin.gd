@@ -179,7 +179,36 @@ static func _mount_directional_door(owner: Node3D, axis: int, state: String) -> 
 	leaf.position = closed_pose
 	hinge.rotation.y = DOOR_OPEN_ANGLE if state in ["open", "closing"] else 0.0
 	mount.set_meta(&"office_hinge", hinge)
+	mount.set_meta(&"office_frame_mesh", frame)
+	mount.set_meta(&"office_leaf_mesh", leaf)
 	return bounds.size.y * fit
+
+
+static func directional_door_pointer_contact(owner: Node3D, ray_from: Vector3, ray_to: Vector3) -> Vector3:
+	var mount := owner.get_node_or_null(^"DoorFurniture")
+	if mount == null:
+		return Vector3.INF
+	var nearest := Vector3.INF
+	var distance := ray_from.distance_squared_to(ray_to)
+	for key: StringName in [&"office_frame_mesh", &"office_leaf_mesh"]:
+		var part: MeshInstance3D = mount.get_meta(key)
+		var inverse := part.global_transform.affine_inverse()
+		var local_from := inverse * ray_from
+		var local_to := inverse * ray_to
+		if part.mesh.get_aabb().intersects_segment(local_from, local_to) == null:
+			continue
+		# The frame mesh has an empty aperture. Its bounding box is only a fast rejection.
+		var faces := part.mesh.get_faces()
+		for i in range(0, faces.size(), 3):
+			var hit: Variant = Geometry3D.segment_intersects_triangle(local_from, local_to, faces[i], faces[i + 1], faces[i + 2])
+			if hit == null:
+				continue
+			var point: Vector3 = part.global_transform * hit
+			var hit_distance := ray_from.distance_squared_to(point)
+			if hit_distance < distance:
+				nearest = point
+				distance = hit_distance
+	return nearest
 
 
 static func update_directional_door(owner: Node3D, state: String, close_at: int, tick: int, blocked: bool) -> void:
@@ -196,7 +225,7 @@ static func update_directional_door(owner: Node3D, state: String, close_at: int,
 			target *= smoothstep(0.0, 1.0, progress)
 		"closing":
 			if not blocked and tick < close_at:
-				target *= lerpf(1.0, 0.19, smoothstep(0.0, 1.0, progress))
+				target *= 1.0 - smoothstep(0.0, 1.0, progress)
 	hinge.rotation.y = target
 
 

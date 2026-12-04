@@ -2,6 +2,7 @@ extends CanvasLayer
 
 const OfficeText := preload("res://scripts/ui/office_text.gd")
 const OfficeSkin := preload("res://scripts/combat/office_structure_skin.gd")
+const FieldGuide := preload("res://scripts/core/field_guide.gd")
 
 const Atlas := preload("res://scripts/ui/atlas.gd")
 const Relief := preload("res://scripts/ui/relief.gd")
@@ -454,7 +455,8 @@ func _setup_field() -> void:
 			var detail := OfficeSkin.building_description(kind, "form.basic")
 			if kind == "wall" and is_instance_valid(host.world) and host.world.recipe_version() < 7:
 				detail = OfficeText.line("公司提倡开放式办公，你仍然可以设防。\n关闭后阻挡通行；可打开让单位通过。")
-			return "%s\n%s" % [host.action_caption(StringName(mode)), detail])
+			var placement := FieldGuide.build_tip(kind, host.uses_directional_doors())
+			return "%s\n%s\n%s" % [host.action_caption(StringName(mode)), detail, placement])
 	_locale_button(_build_choices, "回收", _choose_build.bind("recover"), false, "reclaim")
 	_build_subtitle = locale_label(_build_choices, "可部署实物", ExpeditionTheme.SMALL, DIM)
 	_build_subtitle.hide()
@@ -754,7 +756,7 @@ func _switch_weapon(slot: int) -> void:
 
 
 func _toggle_build_picker() -> void:
-	host.clear_input()
+	host.clear_pointer_input()
 	if panels.visible:
 		panels.hide()
 	_build_picker.visible = not _build_picker.visible
@@ -786,6 +788,8 @@ func _refresh_build_items() -> void:
 		var content_id := String(card.content_id)
 		var choice := button(_build_items, "", _place_card.bind(card.id), false, String(card.kind))
 		bind_locale_text(choice, &"text", func() -> String: return Content.label(content_id))
+		if card.kind == "base":
+			bind_locale_text(choice, &"tooltip_text", func() -> String: return OfficeText.line(FieldGuide.BASE_GRANT_NOTE))
 	_build_subtitle.visible = not cards.is_empty()
 	_build_items.visible = not cards.is_empty()
 	_layout_build_picker()
@@ -881,7 +885,10 @@ func ask_abandon() -> void:
 func open_panel(id: String) -> void:
 	if host.paused_sim:
 		return
-	host.clear_input()
+	if id == "backpack":
+		host.clear_pointer_input()
+	else:
+		host.clear_input()
 	_build_picker.hide()
 	panels.show_panel(id)
 	if host.capture:
@@ -1251,7 +1258,7 @@ func _refresh_context(run: Dictionary) -> void:
 			words = OfficeText.line("请选择当前可见的目标")
 		elif String(host.mode).begins_with("build_") and not panels.visible:
 			var preview: Dictionary = host.build_preview(host.selected)
-			words = String(preview.get("message", ""))
+			words = _build_preview_text(String(host.mode).trim_prefix("build_"), preview)
 		elif host.mode != "fire" or not structure.is_empty() or host.aim_on_camp or host.events.s.get("flight", "") == "BOARDING_WINDOW":
 			words = host.context_text(structure)
 		elif visible_cell and host.world.cell_kind(host.selected) in ["soil", "rock"]:
@@ -1270,6 +1277,22 @@ func _refresh_context(run: Dictionary) -> void:
 						break
 	ExpeditionTheme.update_text(contextual, words)
 	_context_box.visible = not words.is_empty()
+
+
+func _build_preview_text(kind: String, preview: Dictionary) -> String:
+	var message := String(preview.get("message", ""))
+	if message.is_empty():
+		return message
+	var directional: bool = host.uses_directional_doors()
+	var tip := FieldGuide.build_tip(kind, directional)
+	if bool(preview.get("ok", false)):
+		if kind == "wall" and directional:
+			return message
+		return message + "\n" + tip
+	var title := OfficeSkin.form_name("form.basic") if kind == "tower" else Content.label("building." + kind)
+	if kind == "wall" and directional:
+		title = OfficeText.line("办公室门")
+	return OfficeText.line("%s · 所需经费 %d") % [title, int(preview.cost)] + "\n" + message + "\n" + tip
 
 
 # Keep one visible receipt and batch repeated changes by presentation source.

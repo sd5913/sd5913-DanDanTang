@@ -67,6 +67,7 @@ var captured_field_cursor := false
 var captured_field_press := false
 var reload_pressed := false
 var suppress_held := false
+var interact_pointer := Vector2.INF
 var writable := false
 var field_save_active := false
 var closing_after_save := false
@@ -191,7 +192,10 @@ func _exit_tree() -> void:
 	storage.close_profile()
 
 func _notification(what:int) -> void:
+	if what == NOTIFICATION_WM_MOUSE_EXIT:
+		interact_pointer = Vector2.INF
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and phase=="FIELD":
+		interact_pointer = Vector2.INF
 		if observer: observer.record_feel("focus_lost")
 		paused_sim=true
 		clear_input()
@@ -214,12 +218,15 @@ func _notification(what:int) -> void:
 		get_tree().quit()
 
 func clear_input() -> void:
+	clear_pointer_input()
+	suppress_held=true
+
+func clear_pointer_input() -> void:
 	firing=false
 	firing_press_us=0
 	pending_shot.clear()
 	preview_origin=Vector3.INF
 	reload_pressed=false
-	suppress_held=true
 	if is_instance_valid(hud) and hud.is_node_ready() and hud.has_method("cancel_pointer_interaction"):
 		hud.cancel_pointer_interaction()
 
@@ -279,6 +286,7 @@ func fresh_run(seed_value:int) -> void:
 	growth.apply_legacy(run,profile)
 
 func discard_scene(retire_gradually:bool=false) -> void:
+	interact_pointer = Vector2.INF
 	hud.clear_funds_feedback()
 	if is_instance_valid(session):
 		if retire_gradually:
@@ -757,6 +765,8 @@ func _input(event:InputEvent) -> void:
 		firing_press_us=0
 		ui_owns_left=false
 	if phase!="FIELD" or not is_instance_valid(hud) or not hud.is_node_ready(): return
+	if event is InputEventMouse:
+		interact_pointer = event.position
 	if event is InputEventMouseButton and event.is_action_pressed(&"fire"):
 		ui_owns_left=not field_pointer_available(event.position)
 		if ui_owns_left:
@@ -784,7 +794,7 @@ func _unhandled_input(event:InputEvent) -> void:
 		if modal and not event.is_action_pressed(&"cancel_action"):
 			return
 		if event.is_action_pressed(&"cancel_action"):
-			if hud.dismiss(): clear_input()
+			if hud.dismiss(): clear_pointer_input()
 			elif mode!="fire": select_mode("fire")
 			else: perform("pause")
 		elif event.is_action_pressed(&"backpack"):
@@ -792,9 +802,16 @@ func _unhandled_input(event:InputEvent) -> void:
 			Guide.record(profile,"backpack")
 		elif event.is_action_pressed(&"quick_save"): request_field_save()
 		elif event.is_action_pressed(&"interact"):
-			var mouse := get_viewport().get_mouse_position()
-			var contact := pointer_surface(mouse, "interact") if field_pointer_available(mouse) else Vector3.INF
-			var cell: Vector2i = world.cell_at(contact) if contact.is_finite() else selected
+			var mouse := interact_pointer if interact_pointer.is_finite() else get_viewport().get_mouse_position()
+			var cell := selected
+			if field_pointer_available(mouse):
+				var contact := pointer_surface(mouse, "interact")
+				if contact.is_finite():
+					cell = world.cell_at(contact)
+				var door: Vector2i = combat.structures.pick_directional_door(
+					camera.project_ray_origin(mouse), camera.project_ray_normal(mouse), contact, run)
+				if door != CombatScript.Rules.NO_CELL:
+					cell = door
 			perform("interact", {"cell": cell})
 		elif event.is_action_pressed(&"reload"): reload_pressed=true
 		elif event.is_action_pressed(&"weapon_1"): perform("weapon_slot",{"slot":1})
@@ -1224,6 +1241,7 @@ func perform(action:String,payload:Dictionary={}) -> Dictionary:
 							Guide.record(profile,"element")
 							break
 				elif item_kind=="form": Guide.record(profile,"refit")
+				elif item_kind in ["base", "tower", "wall"]: Guide.record(profile, item_kind)
 	if is_instance_valid(hud.panels) and hud.panels.visible: hud.panels.refresh()
 	return reply
 
@@ -1598,13 +1616,21 @@ func objective_view() -> Dictionary:
 			else:
 				var costs:Dictionary=CombatScript.Rules.BUILDINGS
 				if not profile.get("skip_guide",false):
-					if clock < guide_threat_until and Guide.done(profile,"tower") and not Guide.done(profile,"wall"):
+					var camp: Dictionary = combat.forces.camp
+					var wave := int(camp.get("wave_number", 0))
+					if wave > 1 or (wave == 1 and camp.get("phase") == "rest"):
+						Guide.record(profile, "first_wave")
+					if wave == 1 and camp.get("phase") == "fighting" and not Guide.done(profile, "first_wave"):
+						objective = Guide.first_wave_hint(uses_directional_doors())
+					elif clock < guide_threat_until and Guide.done(profile,"tower") and not Guide.done(profile,"wall"):
 						var tip := OfficeText.line("按 %s 试摆近身围墙。己方塔可以隔墙开火。") % action_caption(&"build_wall")
 						if uses_directional_doors():
 							tip = OfficeText.line("按 %s 预览办公室门，再按 %s 旋转。让标线横断来路。") % [action_caption(&"build_wall"), action_caption(&"rotate_wall")]
 						objective = Guide.hint(OfficeText.line("稳住阵地"), tip, -1.0, "wall")
 					else:
-						objective=Guide.view(profile,int(run.gold),int(costs.tower.cost),int(costs.base.cost))
+						objective = pending_research_hint()
+						if objective.is_empty():
+							objective=Guide.view(profile,int(run.gold),int(costs.tower.cost),int(costs.base.cost))
 						if objective.is_empty(): objective=guide_field_detail()
 				if objective.is_empty():
 					objective=Guide.hint(OfficeText.line("开辟路线"),OfficeText.line("毁营解锁北站 · 也可用基地电台提前撤离"))
@@ -1621,17 +1647,28 @@ func objective_view() -> Dictionary:
 		objective.detail+=OfficeText.line("  ·  天魔降临预警")
 	return objective
 
+func pending_research_hint() -> Dictionary:
+	if not near_base():
+		return {}
+	for pool: Dictionary in run.research.pools.values():
+		if not growth.visible_research_choices(pool.pending).is_empty():
+			return Guide.hint(OfficeText.line("选择研究结果"), OfficeText.line("这次候选已经付费，可回到研究选择。"), -1.0, "research")
+	return {}
+
 func guide_field_detail() -> Dictionary:
 	var at_base := near_base()
+	if at_base and not Guide.done(profile, "research"):
+		var cheapest := -1
+		for pool_name: String in Content.POOLS:
+			var pool: Dictionary = run.research.pools[pool_name]
+			if pool.pending.is_empty():
+				var price := growth.research_price(run, pool_name)
+				if cheapest < 0 or price < cheapest:
+					cheapest = price
+		if cheapest >= 0 and int(run.gold) >= cheapest:
+			return Guide.research_hint(cheapest)
 	if at_base and not Guide.done(profile, "income"):
-		return Guide.hint(OfficeText.line("基地开始生产"), OfficeText.line("守住基地，第一笔产出会自动入账。靠近后按 %s 可查看工坊。") % action_caption(&"interact"))
-	if not Guide.done(profile,"research") and at_base:
-		for pool_name:String in Content.POOLS:
-			var pool:Dictionary=run.research.pools[pool_name]
-			if not growth.visible_research_choices(pool.pending).is_empty():
-				return Guide.hint(OfficeText.line("选择研究结果"),OfficeText.line("这次候选已经付费，可回到研究选择。"),-1.0,"research")
-			if Guide.done(profile,"income") and int(run.gold)>=growth.research_price(run,pool_name):
-				return Guide.hint(OfficeText.line("研究强化"),OfficeText.line("靠近基地打开研究。付费后选择一项，本次候选会保留。"),-1.0,"research")
+		return Guide.hint(OfficeText.line("基地开始生产"), OfficeText.line(Guide.BASE_GRANT_NOTE), -1.0, "income")
 	var modules:Dictionary={}
 	var need_refit:=not Guide.done(profile,"refit")
 	var need_element:=Content.ELEMENTS_ENABLED and not Guide.done(profile,"element")
@@ -1645,8 +1682,10 @@ func guide_field_detail() -> Dictionary:
 				if amount>=combat.structures.MODULES_PER_GROUP:
 					return Guide.hint(OfficeText.line("连接同类元素"),OfficeText.line("把同类模块接在兼容炮塔旁。观察连接预览与生效提示。"),-1.0,"element")
 				modules[item.content_id]=amount
-	if not Guide.done(profile,"blueprint"):
-		return Guide.hint(OfficeText.line("寻找蓝图"),OfficeText.line("靠近可见的图纸按 %s 拾取。归档前，它只属于这场远征。") % action_caption(&"interact"))
+	if not Guide.done(profile, "radio") and (Guide.done(profile, "first_wave") or Guide.done(profile, "blueprint")) and at_base:
+		return Guide.extraction_hint()
+	if not Guide.done(profile, "blueprint"):
+		return Guide.exploration_hint()
 	if not Guide.done(profile,"backpack"):
 		return Guide.hint(OfficeText.line("查看随身物品"),OfficeText.line("按 %s 整理背包，战场仍在继续。") % action_caption(&"backpack"))
 	if not Guide.done(profile,"recovered") and world.is_cell_visible(selected) and world.can_reach_near(point(run.player), selected):

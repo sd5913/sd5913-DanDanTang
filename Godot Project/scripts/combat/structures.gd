@@ -6,9 +6,11 @@ const MODULES_PER_GROUP := 4
 
 const Rules := preload("res://scripts/combat/combat_rules.gd")
 const OfficeDevices := preload("res://scripts/combat/office_device_rules.gd")
+const OfficeSkin := preload("res://scripts/combat/office_structure_skin.gd")
 const Content := preload("res://scripts/progression/progression_content.gd")
 const OFFICE_WALL_RAY_HEIGHT := 0.816
 const DOOR_SWING_TICKS := 18
+const DOOR_OCCUPIED_TEXT := "门口仍有单位，等待清空"
 const DOOR_SPANS: Array[Vector2i] = [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT, Vector2i.UP]
 const DAMAGE_ALERTS := {"wall": ["wall_under_attack", "围墙受击", "wall_breached", "围墙突破"],
 	"base": ["base_under_attack", "基地受击", "base_lost", "基地停产"],
@@ -16,6 +18,7 @@ const DAMAGE_ALERTS := {"wall": ["wall_under_attack", "围墙受击", "wall_brea
 
 const FieldWorld = preload("res://scripts/world/world.gd")
 const FieldForces = preload("res://scripts/actors/forces.gd")
+const FieldStrategy := preload("res://scripts/actors/expedition_strategy.gd")
 var world: FieldWorld
 var forces: FieldForces
 var game
@@ -147,7 +150,25 @@ func deploy_card(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dictionar
 	var kind: String = site["kind"]
 	var id: String = site["id"]
 	create_building(kind, cell, id, String(card.get("source_id", id)), card.get("state", {}), run, site["extent"], site.get("door_axis", -1))
+	if kind == "base" and _recovered_paid_hq(card):
+		var region := str(FieldStrategy.region_at(cell))
+		if not forces.strategy.signals.has(region):
+			forces.report_paid_region(cell)
 	return {"ok": true, "id": id, "kind": kind}
+
+
+func _recovered_paid_hq(card: Dictionary) -> bool:
+	var id: String = card.id
+	var state: Dictionary = card.get("state", {})
+	if card.get("source_id") != id or not state.has("produce_in") or not state.has("expedition_id"):
+		return false
+	# Purchase gives the physical structure the same ID and source. Recovery
+	# preserves that ID and its production state in the card.
+	var purchase := id.rsplit(".building.", true, 1)
+	if purchase.size() != 2 or not purchase[1].is_valid_int():
+		return false
+	var origin_map := purchase[0].rsplit("/", true, 1)
+	return origin_map.size() == 2 and origin_map[0].begins_with("expedition.") and origin_map[1].is_valid_int()
 
 
 func deployment_site(cell: Vector2i, card: Dictionary, run: Dictionary, preview: bool = false) -> Dictionary:
@@ -263,6 +284,29 @@ func nearest_base(position: Vector3) -> Vector2i:
 	return closest
 
 
+func pick_directional_door(ray_origin: Vector3, ray_direction: Vector3, occluding_surface: Vector3, run: Dictionary) -> Vector2i:
+	var direction := ray_direction.normalized()
+	var player_cell := world.cell_at(game.player_point(run))
+	var nearest := Rules.NO_CELL
+	var depth := clampf((occluding_surface - ray_origin).dot(direction), 0.0, 256.0) if occluding_surface.is_finite() else 256.0
+	var ray_end := ray_origin + direction * depth
+	for z in range(-1, 2):
+		for x in range(-1, 2):
+			var cell := player_cell + Vector2i(x, z)
+			var door: Dictionary = by_cell.get(cell, {})
+			if not door.has("door_axis") or not near(cell, run):
+				continue
+			var view: Dictionary = game.visuals.nodes.get(door.id, {})
+			var node := view.get("node") as Node3D
+			if not is_instance_valid(node) or not node.visible:
+				continue
+			var contact := OfficeSkin.directional_door_pointer_contact(node, ray_origin, ray_end)
+			if contact.is_finite() and world.is_cell_visible(world.cell_at(contact)):
+				nearest = cell
+				ray_end = contact
+	return nearest
+
+
 func toggle_door(cell: Vector2i, run: Dictionary) -> Dictionary:
 	var structure: Dictionary = by_cell.get(cell, {})
 	if structure.get("kind") != "wall" or not near(cell, run):
@@ -270,10 +314,14 @@ func toggle_door(cell: Vector2i, run: Dictionary) -> Dictionary:
 	if int(structure["recover_at"]) >= 0:
 		return Rules.result(false, OfficeText.line("围墙正在回收"))
 	var closing: bool = structure["door"] == "open"
-	if structure.has("door_axis") and structure["door"] == "opening":
-		return Rules.result(false, OfficeText.line("门正在打开"))
+	if structure.has("door_axis"):
+		if structure["door"] == "opening":
+			return Rules.result(false, OfficeText.line("门正在打开"))
+		if closing and game.bodies_over_door_edge(structure["cell"], structure["door_axis"], run):
+			return Rules.result(false, OfficeText.line(DOOR_OCCUPIED_TEXT))
 	structure["door"] = "closing" if closing else "open"
-	structure["close_at"] = game.tick + Rules.DOOR_TICKS if closing else 0
+	var close_delay := DOOR_SWING_TICKS if structure.has("door_axis") else Rules.DOOR_TICKS
+	structure["close_at"] = game.tick + close_delay if closing else 0
 	structure["reason"] = ""
 	if not closing and structure.has("door_axis") and world.directional_door_cell(cell, cell + FieldWorld.DOOR_EDGE_NORMALS[structure["door_axis"]]) == cell:
 		structure["door"] = "opening"
@@ -627,16 +675,19 @@ func update_building(structure: Dictionary, run: Dictionary) -> void:
 		structure["door"] = "open"
 		structure["close_at"] = 0
 		register(structure)
-	elif structure["door"] == "closing" and game.tick >= int(structure["close_at"]):
-		if structure.has("door_axis"):
-			if game.bodies_over_door_edge(structure["cell"], structure["door_axis"], run):
-				structure["reason"] = OfficeText.line("门口仍有单位，等待清空")
-				structure["close_at"] = game.tick + DOOR_SWING_TICKS
-				return
-		else:
+	elif structure["door"] == "closing":
+		if structure.has("door_axis") and game.bodies_over_door_edge(structure["cell"], structure["door_axis"], run):
+			structure["door"] = "open"
+			structure["close_at"] = 0
+			structure["reason"] = OfficeText.line(DOOR_OCCUPIED_TEXT)
+			register(structure)
+			return
+		if game.tick < int(structure["close_at"]):
+			return
+		if not structure.has("door_axis"):
 			for cell: Vector2i in cells_for(structure):
 				if game.bodies_in_cell(cell, run):
-					structure["reason"] = OfficeText.line("门口仍有单位，等待清空")
+					structure["reason"] = OfficeText.line(DOOR_OCCUPIED_TEXT)
 					return
 		structure["door"] = "closed"
 		structure["reason"] = ""
