@@ -32,6 +32,8 @@ The prototypes generate terrain, units, buildings and fog in code. R1 and R2 use
 
 The browser synthesizes firing and extraction sounds with Web Audio. Godot generates native sound cues as PCM audio streams.
 
+The Water Cooler Shotgun adapts the Water Jet shader includes from PixelFX Godot (MIT, copyright 2026 Patch and Hugo Duprez) for the native 3D field. [Included license](../Godot%20Project/assets/third_party/pixelfx_water_jet/LICENSE.txt)
+
 ## Office assets in the local playtest
 
 The adapted desks, chairs, sofa and printer are provisionally associated with Companion_Cube’s *Isometric office*. Its source page lists CC BY 4.0. The filing cabinet is provisionally associated with SeanNicolas’s *60’s Office Props*, whose source metadata lists CC BY-NC 4.0. The prototype resized and restyled these models. Individual source files and inherited asset licenses still require verification before public distribution. See the packaged third-party notices for the source links.
