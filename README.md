@@ -24,7 +24,7 @@ I designed excavation to create an opening for both sides. I kept towers usable 
 
 ## Development status
 
-The native Windows playtest supports the expedition loop from a fresh start through construction, research, waves, and helicopter extraction. New floors use a single desk per destructible tile, with a matching chair and office-specific decor. Existing expeditions keep their recorded layouts. Nearby walls and high furniture fade when they would hide an already visible subject. Defenses include the Printer Tower, Water Cooler Shotgun, Coffee Maker Extractor, Monitor Lookout, Typewriter Gatling and Projector Sniper. Use Y to preview an office door on a new floor, Q to rotate its marked blocking edge and E to open or close it nearby. The interface and contextual field guide are available in English and Simplified Chinese.
+The native Windows playtest supports the expedition loop from a fresh start through construction, research, waves, and helicopter extraction. New floors use a single desk per destructible tile, with a matching chair and office-specific decor. Existing expeditions keep their recorded layouts. Nearby walls and high furniture fade when they would hide an already visible subject. Defenses include the Printer Tower, Water Cooler Shotgun, Coffee Maker Extractor, Monitor Lookout, Typewriter Gatling and Projector Sniper. Use Y to preview an office door on a new floor, and Q to rotate its marked blocking edge. Point at a nearby door frame or leaf and press E to open or close it. If someone is in the doorway, wait until it is clear and try again. The interface and contextual field guide are available in English and Simplified Chinese.
 
 The player carries a Pistol and can equip one secondary weapon. An SMG trial comes from weapon components. The Shotgun and Sniper Rifle are found in field supplies, and the Machine Gun is found in a frontier armory. Each new weapon uses its own reserve ammunition. The three new weapons use provisional balance values.
 
@@ -57,7 +57,7 @@ Choose **English** or **简体中文** in the upper-right corner of the main men
 | F5 | Save a checkpoint |
 | Esc | Cancel the current action or pause |
 
-Use the radio to call for extraction, then go to the landing site and signal. The expedition continues while the backpack or research panel is open.
+Use the radio to call for extraction, then go to the landing site and signal. The expedition continues with the build menu, backpack, or research panel open. You can keep moving with WASD in the build menu and backpack. Clicks on a panel stay in the interface, and the pause menu freezes the expedition.
 
 ## Run and build from source
 
