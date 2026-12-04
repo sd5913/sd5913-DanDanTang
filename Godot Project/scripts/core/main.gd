@@ -175,6 +175,7 @@ func _ready() -> void:
 	apply_audio_options()
 	add_child(hud)
 	hud.setup(self,PanelScript)
+	growth.funds_changed.connect(hud.show_funds_change)
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--frame-capture="):
 			capture=FrameCapture.new()
@@ -274,6 +275,7 @@ func fresh_run(seed_value:int) -> void:
 	growth.apply_legacy(run,profile)
 
 func discard_scene(retire_gradually:bool=false) -> void:
+	hud.clear_funds_feedback()
 	if is_instance_valid(session):
 		if retire_gradually:
 			session.process_mode=Node.PROCESS_MODE_DISABLED
@@ -370,6 +372,7 @@ func enter_field(saved:Dictionary={}) -> bool:
 	combat=CombatScript.new()
 	session.add_child(combat)
 	combat.setup(world,run)
+	combat.funds_changed.connect(hud.show_funds_change)
 	combat.profile_timing=capture!=null
 	sync_combat_options()
 	if not saved.is_empty() and not combat.restore(saved.combat):
@@ -1050,7 +1053,7 @@ func physics_step() -> void:
 		alert_priority=0
 		_active_alert.clear()
 	var alert:Dictionary=combat.pop_alert(alert_priority+1 if alert_priority>0 else 0)
-	if not alert.is_empty():
+	if not alert.is_empty() and alert.kind != "gain":
 		alert_priority=int(alert.priority)
 		alert_until=run.tick+200
 		_active_alert = alert

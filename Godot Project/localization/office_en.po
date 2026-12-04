@@ -30,7 +30,7 @@ msgid " · 可重试或导出恢复档"
 msgstr " · Retry or export a recovery copy"
 
 msgid " · 同批单买 %d 金"
-msgstr " · %d Budget if purchased separately"
+msgstr " · %d Funds if purchased separately"
 
 msgid " · 在基地旁领取"
 msgstr " · Pick up at Slacker HQ"
@@ -75,7 +75,7 @@ msgid "%s   生命 %s/%s   有效高地层 %s   %s"
 msgstr "%s · HP %s/%s · High-ground armor %s · %s"
 
 msgid "%s  %d 金"
-msgstr "%s · %d Budget"
+msgstr "%s · %d Funds"
 
 msgid "%s  ·  靠近后按 E 拾取"
 msgstr "%s · Get close and press E to pick it up"
@@ -120,7 +120,7 @@ msgid "%s研究还差 %d 级"
 msgstr "%s · Additional levels needed %d"
 
 msgid "%s确认建造 · %s · %d 金"
-msgstr "%s to build · %s · %d Budget"
+msgstr "%s to build · %s · Required Funds %d"
 
 msgid "%s／%s 切换武器，%s 装填冲锋枪。围墙挡近身敌人，友军塔仍可隔墙射击。"
 msgstr "Switch weapons with %s or %s. Reload the SMG with %s. Barricades stop melee enemies, and your towers can fire over them."
@@ -186,7 +186,7 @@ msgid "从摸鱼据点打开设备研究。已付费的候选会保留。"
 msgstr "Use Equipment Research at Slacker HQ. Paid choices stay available."
 
 msgid "从目标有限提取金币"
-msgstr "Extracts a limited amount of Budget from targets"
+msgstr "Recovers a limited amount of Department Funds from targets"
 
 msgid "从近处可拆家具开始。准星显示还需几发。"
 msgstr "Start by breaking nearby furniture. The crosshair shows how many shots it should take."
@@ -303,10 +303,10 @@ msgid "关闭面板"
 msgstr "Close Panel"
 
 msgid "再赚 %d 金就能建基地。靠塔防守，继续采矿。"
-msgstr "Earn %d more Budget for Slacker HQ. Salvage furniture under tower cover."
+msgstr "Earn %d more Funds for Slacker HQ. Salvage furniture under tower cover."
 
 msgid "再赚 %d 金就能建塔。继续开采近处松土。"
-msgstr "Earn %d more Budget for a tower. Break nearby furniture to earn it."
+msgstr "Earn %d more Funds for a tower. Salvage nearby furniture."
 
 msgid "写入失败，仓库操作已撤回"
 msgstr "Couldn't save. Your storage changes were reverted."
@@ -372,7 +372,7 @@ msgid "击倒"
 msgstr " "
 
 msgid "击杀收益"
-msgstr "Budget from Kills"
+msgstr "Performance Bonus"
 
 msgid "到完好的基地旁使用电台"
 msgstr "Use the radio near a working Slacker HQ"
@@ -390,7 +390,7 @@ msgid "制造"
 msgstr "Crafting"
 
 msgid "制造 · %d 金"
-msgstr "Craft · %d Budget"
+msgstr "Craft · %d Funds"
 
 msgid "前往核心并长按 %s · 窗口剩 %d 秒"
 msgstr "Go to the center of the landing zone and hold %s to board. %d s left."
@@ -627,16 +627,16 @@ msgid "基地受击"
 msgstr "Slacker HQ under attack"
 
 msgid "基地开始生产"
-msgstr "Slacker HQ production online"
+msgstr "Department Grant Active"
 
 msgid "基地服务"
 msgstr "Slacker HQ Services"
 
 msgid "基地生产"
-msgstr "Slacker HQ Production"
+msgstr "Department Grant"
 
 msgid "基地生产已入账"
-msgstr "Slacker HQ added Budget"
+msgstr "Department Grant Received"
 
 msgid "基地附近没有可达交付点，请腾出空地"
 msgstr "Clear a reachable spot near Slacker HQ for deliveries."
@@ -723,7 +723,7 @@ msgid "存档阶段与前线数据不一致。"
 msgstr "The save phase doesn't match the field data."
 
 msgid "守住基地，第一笔产出会自动入账。靠近后按 %s 可查看工坊。"
-msgstr "A working Slacker HQ earns Office Budget automatically. Get close and press %s to use the workshop."
+msgstr "A working Slacker HQ receives regular department grants. Get close and press %s to open the workshop."
 
 msgid "守住撤离区"
 msgstr "Defend the Landing Zone"
@@ -855,10 +855,10 @@ msgid "已接通 · 前往小地图金圈，使用信号弹"
 msgstr "Radio connected · Light a signal flare at the gold ring on the minimap"
 
 msgid "已支付 %d 金 · %d 个候选"
-msgstr "Paid %d Budget · Choices available %d"
+msgstr "Funds Spent %d · %d choices"
 
 msgid "已支付 %d 金。请选择一项研究。"
-msgstr "Spent %d Budget. Choose a research upgrade."
+msgstr "Funds Spent %d. Choose a research upgrade."
 
 msgid "已收回扩容格。"
 msgstr "Reclaimed an Expansion Slot."
@@ -963,10 +963,10 @@ msgid "开辟路线"
 msgstr "Clear a Route"
 
 msgid "开采收益"
-msgstr "Budget from Salvage"
+msgstr "Office Supplies Recovered"
 
 msgid "开采金币已入账"
-msgstr "Furniture salvaged"
+msgstr "Salvage Funds Received"
 
 msgid "当前冲锋枪已有无限备弹。"
 msgstr "This SMG already has unlimited reserve ammo."
@@ -1014,7 +1014,7 @@ msgid "快速装填"
 msgstr "Fast Reload"
 
 msgid "总收入 %d 金   ·   总支出 %d 金"
-msgstr "Earned %d Budget · Spent %d Budget"
+msgstr "Funds Received %d · Funds Spent %d"
 
 msgid "总音量"
 msgstr "Master Volume"
@@ -1035,7 +1035,7 @@ msgid "战斗"
 msgstr "Combat"
 
 msgid "战斗收益已入账"
-msgstr "Combat added Budget"
+msgstr "Performance Bonus Received"
 
 msgid "手枪"
 msgstr "Pistol"
@@ -1053,7 +1053,7 @@ msgid "打开"
 msgstr "Open"
 
 msgid "打开基地研究页，只有点确认购买才会扣金币。"
-msgstr "Use Equipment Research at Slacker HQ. You pay when you confirm."
+msgstr "Open Equipment Research at Slacker HQ. Funds are charged when you confirm a purchase."
 
 msgid "打开背包"
 msgstr "Open Backpack"
@@ -1065,7 +1065,7 @@ msgid "打开背包可整理箱内物品"
 msgstr "Open your backpack to manage the crate"
 
 msgid "打碎松土赚金币。准星下显示还需几发。"
-msgstr "Break furniture for Office Budget. Aim at it to see how many shots it should take."
+msgstr "Salvage furniture to earn Department Funds. Aim at it to see how many shots it should take."
 
 msgid "扩大可见范围"
 msgstr "Increases scouting range"
@@ -1116,10 +1116,10 @@ msgid "拾取附近物资"
 msgstr "Collect Nearby"
 
 msgid "按 %s 在可见空地建造，花费 %d 预算。靠近后按 %s 打开工坊。"
-msgstr "Press %s to build on visible floor for %d Budget. Get close and press %s to use the workshop."
+msgstr "Press %s to build on visible floor for %d Funds. Get close and press %s to use the workshop."
 
 msgid "按 %s 建塔。可见空地或土台，%d 金。"
-msgstr "Press %s to place a tower on visible floor or a valid desktop. Costs %d Budget."
+msgstr "Press %s to preview a tower on visible floor or a valid desktop. Costs %d Funds."
 
 msgid "按 %s 打开背包，将改造卡拖到可见的普通塔。"
 msgstr "Press %s to open your backpack. Drag a refit card onto a visible Basic Tower."
@@ -1131,31 +1131,31 @@ msgid "按 %s 整理背包，战场仍在继续。"
 msgstr "Press %s to open your backpack. The fight continues."
 
 msgid "按 %s 花 %d 金建在可见空地。靠近后按 %s 使用基地。"
-msgstr "Press %s to place Slacker HQ on visible floor for %d Budget. Get close and press %s to use its services."
+msgstr "Press %s to place Slacker HQ on visible floor for %d Funds. Get close and press %s to use its services."
 
 msgid "按 %s 试摆近身围墙。己方塔可以隔墙开火。"
 msgstr "Press %s to preview a barricade. Your towers can fire over it."
 
 msgid "按 %s 预览，在窄口旁点选可建位置。花费 %d 预算。"
-msgstr "Press %s to preview a tower, then click a valid spot near a chokepoint. Costs %d Budget."
+msgstr "Press %s to preview a tower, then click a valid spot near a chokepoint. Costs %d Funds."
 
 msgid "捞钱塔"
 msgstr "Budget Shredder"
 
 msgid "提取收益已入账"
-msgstr "Extraction added Budget"
+msgstr "Equipment Recovery Funds Received"
 
 msgid "提取效率"
 msgstr "Extraction Efficiency"
 
 msgid "提取：%d"
-msgstr "Budget extracted %d"
+msgstr "Recovery units %d"
 
 msgid "提高塔的攻击伤害"
 msgstr "Increases tower damage"
 
 msgid "提高捞钱塔的提取效率"
-msgstr "Increases the Budget extracted"
+msgstr "Increases funds earned from equipment recovery"
 
 msgid "搜索"
 msgstr "Searching"
@@ -1233,7 +1233,7 @@ msgid "敌营   生命 %s / %s  ·  左键射击"
 msgstr "Management HQ · HP %s/%s · LMB Shoot"
 
 msgid "敌营奖励已入账"
-msgstr "Management HQ reward added"
+msgstr "Management Shutdown Bonus Received"
 
 msgid "敌营已毁，北站解锁"
 msgstr "Management HQ destroyed. North Station unlocked."
@@ -1245,7 +1245,7 @@ msgid "整修"
 msgstr "Restock"
 
 msgid "整修 · %d 金"
-msgstr "Repair · %d Budget"
+msgstr "Repair · %d Funds"
 
 msgid "整备写入失败，可重试"
 msgstr "Couldn't save your preparations. Try again."
@@ -1320,7 +1320,7 @@ msgid "无随身实物"
 msgstr "No Items Carried"
 
 msgid "无需整修或金币不足。"
-msgstr "Either no repairs are needed or you're short on Office Budget."
+msgstr "No repair is needed or funds are insufficient."
 
 msgid "旧战局仍保存在导入原件，请用原网页版本继续。"
 msgstr "The old run is still in the original save. Resume it in the web build."
@@ -1590,7 +1590,7 @@ msgid "永久掌握"
 msgstr "Mastered"
 
 msgid "永久收藏已完成，重复碎片兑换 %d 金。"
-msgstr "Collection complete. The duplicate earned %d Budget."
+msgstr "Collection complete. Duplicate recycling earned %d Funds."
 
 msgid "永久研究提供无限备弹，交战时仍需装填弹匣。"
 msgstr "Permanent research gives you unlimited reserve ammo. Reload as usual."
@@ -1617,7 +1617,7 @@ msgid "没有该传承可供选择。"
 msgstr "This Legacy Perk is unavailable."
 
 msgid "治疗 · %d 金"
-msgstr "Heal · %d Budget"
+msgstr "Heal · %d Funds"
 
 msgid "沿可见空地接近家具，先从近处开路。"
 msgstr "Cross visible floor and start with nearby furniture."
@@ -1662,7 +1662,7 @@ msgid "狭口"
 msgstr "Narrow Passage"
 
 msgid "玩家和炮塔的有效击杀金币 +1"
-msgstr "+1 Budget for each qualifying player or tower kill"
+msgstr "+1 Fund for each qualifying player or tower kill"
 
 msgid "生命"
 msgstr "Health"
@@ -1674,7 +1674,7 @@ msgid "生命濒危"
 msgstr "Low HP"
 
 msgid "用 %s/%s/%s/%s 移动，按住 %s 拆家具赚取办公预算。准星显示所需发数。"
-msgstr "Move with %s/%s/%s/%s. Hold %s to break furniture and earn Office Budget. Aim at it to see how many shots it should take."
+msgstr "Move with %s/%s/%s/%s. Hold %s to salvage furniture for Department Funds. Aim at it to see how many shots it should take."
 
 msgid "用 %s/%s/%s/%s 移动，接近可拆的家具。"
 msgstr "Move with %s/%s/%s/%s. Get close to breakable furniture."
@@ -1731,7 +1731,7 @@ msgid "直线 · "
 msgstr "Line · "
 
 msgid "瞄准可拆的家具，按住 %s 射击。拆除后获得办公预算。"
-msgstr "Aim at furniture and hold %s to break it for Office Budget."
+msgstr "Aim at furniture and hold %s to salvage it for Department Funds."
 
 msgid "瞄准炸药落点 · 左键投掷 · 右键取消"
 msgstr "Choose an explosive target · LMB Throw · RMB Cancel"
@@ -1750,7 +1750,7 @@ msgid "研究"
 msgstr "Research"
 
 msgid "研究 · %d 金"
-msgstr "Research · %d Budget"
+msgstr "Research · %d Funds"
 
 msgid "研究与图纸"
 msgstr "Equipment Research & Blueprints"
@@ -1888,7 +1888,7 @@ msgid "继续按住 %s · 窗口剩 %d 秒，受伤或离开核心会中断"
 msgstr "Keep holding %s. %d s left. Taking damage or leaving the boarding area interrupts boarding."
 
 msgid "缩短基地生产周期"
-msgstr "Slacker HQ produces Budget more often"
+msgstr "Slacker HQ receives department grants more often"
 
 msgid "缩短塔的攻击间隔"
 msgstr "Towers fire more often"
@@ -2200,10 +2200,10 @@ msgid "返回安全屋后可以治疗"
 msgstr "Heal at the Employee Hideout"
 
 msgid "还差 %d 预算。继续回收附近的家具。"
-msgstr "Earn %d more Budget by salvaging nearby furniture."
+msgstr "Earn %d more Funds by salvaging nearby furniture."
 
 msgid "还差 %d 预算。靠打印机塔掩护，继续回收家具。"
-msgstr "Earn %d more Budget. Salvage furniture under tower cover."
+msgstr "Earn %d more Funds. Salvage furniture under tower cover."
 
 msgid "盆栽防御塔"
 msgstr "Planter Tower"
@@ -2266,7 +2266,7 @@ msgid "远征状态记录损坏。"
 msgstr "The run state is damaged."
 
 msgid "远征用时 %d 分 %02d 秒   ·   结余 %d 金"
-msgstr "Run time %d:%02d · %d Budget left"
+msgstr "Run time %d:%02d · Funds remaining %d"
 
 msgid "远征结束"
 msgstr "Overtime Won."
@@ -2320,7 +2320,7 @@ msgid "采掘伤害"
 msgstr "Salvage Damage"
 
 msgid "采空土格金币 +1"
-msgstr "+1 Budget per piece of furniture destroyed"
+msgstr "+1 Fund per piece of furniture destroyed"
 
 msgid "重型"
 msgstr "Demolition Crew"
@@ -2335,19 +2335,19 @@ msgid "金"
 msgstr "Budget"
 
 msgid "金币   %d"
-msgstr "Budget %d"
+msgstr "Funds %d"
 
 msgid "金币不足，需要 %d 金。"
-msgstr "You need %d Budget."
+msgstr "Insufficient funds. Required Funds %d."
 
 msgid "金币不足，需要 %s 金"
-msgstr "You need %s Budget."
+msgstr "Insufficient funds · Required Funds %s"
 
 msgid "金币已入账"
-msgstr "Added to your Office Budget"
+msgstr "Funds Received"
 
 msgid "金币还差 %d"
-msgstr "Need %d more Budget"
+msgstr "Need %d more Funds"
 
 msgid "金方阵 · 溅射半径 %s 格"
 msgstr "Gold square · Splash radius (tiles) %s"
@@ -2410,13 +2410,13 @@ msgid "需要一件实体扩容格。"
 msgstr "Requires an Expansion Slot item."
 
 msgid "需要信号弹 · 基地制造 5 金"
-msgstr "Craft a signal flare at Slacker HQ for 5 Budget"
+msgstr "Craft a signal flare at Slacker HQ for 5 Funds"
 
 msgid "需要先提交此远征的转场记录。"
 msgstr "Finish saving this run's transition first."
 
 msgid "需要受伤且持有 5 金。"
-msgstr "You need to be injured and have 5 Budget."
+msgstr "You need to be injured and have 5 Funds."
 
 msgid "需要可承载的空地或土台"
 msgstr "Requires open floor or a valid support surface"
@@ -2452,7 +2452,7 @@ msgid "靠近可见的图纸按 %s 拾取。归档前，它只属于这场远征
 msgstr "Get close to a visible blueprint and press %s. Clock out to archive your discoveries."
 
 msgid "靠近基地打开研究。付费后选择一项，本次候选会保留。"
-msgstr "Open Equipment Research at Slacker HQ. Spend Office Budget, then choose an upgrade."
+msgstr "Open Equipment Research at Slacker HQ. Spend Funds, then choose an upgrade. The offers stay available."
 
 msgid "靠近完好的基地"
 msgstr "Get close to a working Slacker HQ"
@@ -2489,3 +2489,60 @@ msgstr "Raised Floor"
 
 msgid "，取自基地交付点"
 msgstr " · Pick up at the Slacker HQ delivery spot"
+
+msgid "部门经费"
+msgstr "Department Funds"
+
+msgid "经费 %d"
+msgstr "Funds %d"
+
+msgid "经费数量 · %d"
+msgstr "Available Funds · %d"
+
+msgid "办公物资回收 +%d"
+msgstr "Office Supplies Recovered +%d"
+
+msgid "绩效奖金 +%d"
+msgstr "Performance Bonus +%d"
+
+msgid "部门拨款 +%d"
+msgstr "Department Grant +%d"
+
+msgid "设备回收收益 +%d"
+msgstr "Equipment Recovery +%d"
+
+msgid "撤销管理部门奖励 +%d"
+msgstr "Management Shutdown Bonus +%d"
+
+msgid "重复图纸回收 +%d"
+msgstr "Duplicate Blueprint Recycling +%d"
+
+msgid "研发经费退回 +%d"
+msgstr "R&D Refund +%d"
+
+msgid "防御设备采购 -%d"
+msgstr "Defense Equipment Purchase -%d"
+
+msgid "工位防护采购 -%d"
+msgstr "Workstation Protection -%d"
+
+msgid "设立临时部门 -%d"
+msgstr "Temporary Department Setup -%d"
+
+msgid "研发经费申请 -%d"
+msgstr "R&D Budget Request -%d"
+
+msgid "工坊制造支出 -%d"
+msgstr "Workshop Procurement -%d"
+
+msgid "医务支出 -%d"
+msgstr "Medical Expense -%d"
+
+msgid "设施整修支出 -%d"
+msgstr "Facilities Repair -%d"
+
+msgid "经费到账 +%d"
+msgstr "Funds Received +%d"
+
+msgid "经费支出 -%d"
+msgstr "Funds Spent -%d"

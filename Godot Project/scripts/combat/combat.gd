@@ -2,6 +2,8 @@ extends Node3D
 
 const OfficeText := preload("res://scripts/ui/office_text.gd")
 
+signal funds_changed(source: String, delta: int)
+
 signal shot_fired(origin: Vector3, impact: Vector3)
 signal player_shot_resolved(shot: Dictionary)
 signal player_soil_hit(cell: Vector2i, destroyed: bool)
@@ -277,13 +279,15 @@ func credit(run: Dictionary, amount: float, reason: String) -> void:
 		"kills": description = OfficeText.line("战斗收益已入账")
 		"camp": description = OfficeText.line("敌营奖励已入账")
 	alert(run, "gain", player_point(run), description)
+	funds_changed.emit(reason, whole)
 
 
-func spend(run: Dictionary, amount: int, reason: String) -> void:
+func spend(run: Dictionary, amount: int, reason: String, presentation_source: String = "") -> void:
 	run["gold"] = int(run.get("gold", 0)) - amount
 	if not run.has("ledger"):
 		run["ledger"] = {}
 	run["ledger"]["spend." + reason] = int(run["ledger"].get("spend." + reason, 0)) + amount
+	funds_changed.emit(presentation_source, -amount)
 
 
 func alert(run: Dictionary, kind: String, location: Vector3, message: String) -> void:

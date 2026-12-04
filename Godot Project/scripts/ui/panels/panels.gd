@@ -38,6 +38,7 @@ var _bag_ground_signature := ""
 var _bag_signature := ""
 var _research: VBoxContainer
 var _research_empty: Label
+var _research_funds: Label
 var _research_rows: Dictionary = {}
 var _research_signature := ""
 var _workshop: VBoxContainer
@@ -355,6 +356,8 @@ func _rebuild_if_changed() -> void:
 		_body.hide()
 		_workshop.hide()
 		_research.show()
+		if _research_funds.visible:
+			ExpeditionTheme.update_text(_research_funds, OfficeText.line("经费数量 · %d") % int(host.run.get("gold", 0)))
 		if signature != _research_signature or _refresh_force:
 			_research_signature = signature
 			_update_research()
@@ -768,6 +771,7 @@ func _present_grid_token(token: ItemToken, item: Dictionary, edge: float) -> voi
 
 func _build_research() -> void:
 	_research_empty = _locale_label(_research, "出击后，靠近完好的基地使用研究。", 22, DIM)
+	_research_funds = _label(_research, "", 20, AMBER)
 	for pool: String in Content.POOLS:
 		var section := _card(_research)
 		var row := _row(section)
@@ -793,6 +797,9 @@ func _update_research() -> void:
 	var research: Dictionary = run.get("research", {})
 	var field: bool = host.phase == "FIELD" and not research.is_empty()
 	_research_empty.visible = not field
+	_research_funds.visible = field
+	if field:
+		ExpeditionTheme.update_text(_research_funds, OfficeText.line("经费数量 · %d") % int(run.gold))
 	var near := _base_near()
 	var delivery := _base_has_delivery(near)
 	for pool: String in Content.POOLS:
@@ -1078,6 +1085,7 @@ func _build_maintenance() -> void:
 	var shelter: bool = host.phase == "SHELTER"
 	var health := float(run.get("hp", 0.0))
 	var maximum := float(run.get("max_hp", 0.0))
+	_label(_body, OfficeText.line("经费数量 · %d") % gold, 20, AMBER)
 	var medic := _card(_body)
 	var row := _section(medic, OfficeText.line("生命 %s / %s") % [String.num(health, 1), String.num(maximum, 1)])
 	var cost := Content.SHELTER_HEAL_COST

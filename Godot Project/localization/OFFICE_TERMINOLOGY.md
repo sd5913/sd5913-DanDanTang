@@ -14,8 +14,12 @@ The official title is Slack Off: Office Siege. The Simplified Chinese title is �
 | Overtime Won. | 远征结束 | A run ended without extraction |
 | Employee Hideout | 员工藏身处 | Preparation, storage, and permanent progress |
 | Equipment Research | 设备研究 | Paid upgrades at a working Slacker HQ |
-| Furniture Salvage | 家具回收 | Break furniture to earn Office Budget |
-| Office Budget | 办公预算 | Spendable run currency. Compact labels use Budget. |
+| Furniture Salvage | 家具回收 | Break furniture to earn Department Funds |
+| Department Funds | 部门经费 | Spendable expedition resource. Short HUD label: Funds / 经费. |
+| Available Funds | 经费数量 | Current balance on purchase and safehouse screens. |
+| Required Funds | 所需经费 | Price of a construction purchase. |
+| Funds Spent | 经费支出 | Completed expenditure. |
+| Funds Received | 经费到账 | Confirmed income. Specific credits name their source. |
 
 Pause and Resume are the controls for entering and leaving a Coffee Break. Deploy is used for equipment placement. The landing zone is the marked area used during Clock Out.
 

@@ -97,6 +97,32 @@ var _build_signature := 0
 var _build_subtitle: Label
 var _build_scroll: ScrollContainer
 var _build_choices: VBoxContainer
+const FUNDS_FEEDBACK_SECONDS := 1.25
+const FUNDS_FEEDBACK_LABELS := {
+	"mining": "办公物资回收 +%d",
+	"kills": "绩效奖金 +%d",
+	"production": "部门拨款 +%d",
+	"extraction": "设备回收收益 +%d",
+	"camp": "撤销管理部门奖励 +%d",
+	"redundant_blueprint": "重复图纸回收 +%d",
+	"research_refund": "研发经费退回 +%d",
+	"build.tower": "防御设备采购 -%d",
+	"build.wall": "工位防护采购 -%d",
+	"build.base": "设立临时部门 -%d",
+	"research": "研发经费申请 -%d",
+	"craft": "工坊制造支出 -%d",
+	"shelter.heal": "医务支出 -%d",
+	"shelter.repair": "设施整修支出 -%d",
+}
+var _funds_box: PanelContainer
+var _funds_feedback: Label
+var _funds_title: Label
+var _funds_pending: Dictionary[String, int] = {}
+var _funds_message := ""
+var _funds_amount := 0
+var _funds_remaining := 0.0
+var _funds_dirty := false
+
 var _gold: Label
 var _field_actions: HFlowContainer
 var _service_button: Button
@@ -252,6 +278,7 @@ func setup(game: Node, panel_script: Script) -> void:
 	panels.setup(host)
 	panels.hide()
 	_setup_overlays()
+	_funds_box.move_to_front()
 	root.resized.connect(_layout_field)
 	_objective_box.resized.connect(_layout_inventory)
 	_map_box.resized.connect(_layout_inventory)
@@ -387,7 +414,22 @@ func _setup_field() -> void:
 
 	_build_box = _field_surface(&"HudSurface", Vector4(1, 1, 1, 1))
 	var building := group(_build_box, true, 6)
-	_gold = _icon_label(building, "coin", "", AMBER)
+	var account := group(building, false, 8)
+	var stamp := _icon(account, "coin")
+	var account_text := group(account, true, 0)
+	_funds_title = locale_label(account_text, "部门经费", 17, INK)
+	stamp.custom_minimum_size = Vector2(30, 30)
+	_funds_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	account_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_gold = label(account_text, "", 20, AMBER)
+	_gold.name = "FundsBalance"
+	_funds_box = area(root, &"QuietSurface", Vector4(1, 1, 1, 1), Vector4.ZERO)
+	_funds_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_funds_feedback = label(_funds_box, "", 18)
+	_funds_feedback.name = "FundsFeedback"
+	_funds_feedback.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_funds_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_funds_box.hide()
 	var access := group(building, false, 8)
 	_build_button = _locale_button(access, "建造", _toggle_build_picker, false, "tower")
 	_build_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -603,7 +645,12 @@ func _layout_field() -> void:
 	map.custom_minimum_size.y = minf(226.0 * ui_scale, screen.y * .27)
 	_place(_life_box, Vector4(margin, -margin - 82.0 * ui_scale, margin + side_width, -margin))
 	_place(_equip_box, Vector4(-equip_width * .5, -margin - bottom_height, equip_width * .5, -margin))
-	_place(_build_box, Vector4(-margin - side_width, -margin - bottom_height, -margin, -margin))
+	var account_height := bottom_height + 17.0 * ui_scale
+	_place(_build_box, Vector4(-margin - side_width, -margin - account_height, -margin, -margin))
+	_fit_funds_title(side_width)
+	var funds_width := minf(400.0 * ui_scale, screen.x * .40)
+	var funds_bottom := -margin - account_height - 8.0 * ui_scale
+	_place(_funds_box, Vector4(-margin - funds_width, funds_bottom - 48.0 * ui_scale, -margin, funds_bottom))
 	var gap := 12.0 * ui_scale
 	var left := margin + objective_width + gap
 	var right := screen.x - margin - map_width - gap
@@ -622,6 +669,15 @@ func _layout_field() -> void:
 	_layout_build_picker()
 	_layout_inventory()
 
+
+func _fit_funds_title(width: float) -> void:
+	var font := _funds_title.get_theme_font("font")
+	var font_size := roundi(17.0 * ui_scale)
+	var available := maxf(70.0, width - 32.0 * ui_scale - 38.0)
+	var full_width := font.get_string_size(_funds_title.text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	if full_width > available:
+		font_size = maxi(12, floori(font_size * available / full_width))
+	_funds_title.add_theme_font_size_override("font_size", font_size)
 
 func _layout_top_alert() -> void:
 	var top := ExpeditionTheme.SCREEN_MARGIN * ui_scale
@@ -974,6 +1030,7 @@ func refresh_locale() -> void:
 	if not is_instance_valid(root):
 		return
 	_refresh_locale_bindings(root)
+	_fit_funds_title(_build_box.size.x)
 	for picker in _language_pickers:
 		_sync_language_picker(picker)
 	_home_relief.queue_redraw()
@@ -990,6 +1047,8 @@ func refresh_locale() -> void:
 		commit_label.text = _commit_text(String(host.pending))
 	if notice_left > 0.0:
 		ExpeditionTheme.update_text(feedback, OfficeText.render(_notice_message))
+	_funds_dirty = true
+	_refresh_funds_feedback(0.0)
 	panels.refresh_locale()
 	_wave_sample_tick = -WAVE_SAMPLE_TICKS
 	refresh()
@@ -1148,7 +1207,7 @@ func _refresh_gear(run: Dictionary) -> void:
 			ExpeditionTheme.update_text(_ammo, "%s   %s" % [weapon_name, ExpeditionTheme.weapon_ammo(item, int(run.tick))])
 	ExpeditionTheme.update_text(_life, OfficeText.line("生命 %s / %s") % [String.num(float(run.hp), 1), String.num(float(run.max_hp), 1)])
 	_life_progress.value = float(run.hp) / maxf(1.0, float(run.max_hp))
-	ExpeditionTheme.update_text(_gold, OfficeText.line("金币   %d") % int(run.gold))
+	ExpeditionTheme.update_text(_gold, OfficeText.line("经费 %d") % int(run.gold))
 	var mode := String(host.mode)
 	var build_word := OfficeText.line("建造")
 	if mode.begins_with("build_"):
@@ -1201,6 +1260,54 @@ func _refresh_context(run: Dictionary) -> void:
 	_context_box.visible = not words.is_empty()
 
 
+# Keep one visible receipt and batch repeated changes by presentation source.
+# Amounts arrive after the authoritative transaction and never affect the wallet.
+func show_funds_change(source: String, delta: int) -> void:
+	if delta == 0:
+		return
+	var fallback := "经费到账 +%d" if delta > 0 else "经费支出 -%d"
+	var message := String(FUNDS_FEEDBACK_LABELS.get(source, fallback))
+	if message == _funds_message and _funds_remaining > 0.0:
+		_funds_amount += absi(delta)
+		_funds_dirty = true
+	elif delta < 0:
+		# Confirm a purchase immediately. Any income that has not been shown
+		# yet keeps its place in the pending receipts.
+		if _funds_dirty and _funds_remaining > 0.0:
+			_funds_pending[_funds_message] = _funds_amount
+		_funds_message = message
+		_funds_amount = absi(delta) + int(_funds_pending.get(message, 0))
+		_funds_pending.erase(message)
+		_funds_remaining = FUNDS_FEEDBACK_SECONDS
+		_funds_dirty = true
+	else:
+		_funds_pending[message] = int(_funds_pending.get(message, 0)) + absi(delta)
+
+
+func clear_funds_feedback() -> void:
+	_funds_pending.clear()
+	_funds_message = ""
+	_funds_amount = 0
+	_funds_remaining = 0.0
+	_funds_dirty = false
+	if is_instance_valid(_funds_box):
+		_funds_box.hide()
+
+func _refresh_funds_feedback(delta: float) -> void:
+	if _funds_remaining == 0.0 and _funds_pending.is_empty():
+		return
+	_funds_remaining = maxf(0.0, _funds_remaining - delta)
+	if _funds_remaining == 0.0 and not _funds_pending.is_empty():
+		_funds_message = _funds_pending.keys()[0]
+		_funds_amount = _funds_pending[_funds_message]
+		_funds_pending.erase(_funds_message)
+		_funds_remaining = FUNDS_FEEDBACK_SECONDS
+		_funds_dirty = true
+	_funds_box.visible = _funds_remaining > 0.0 and not commit_overlay.visible and not _build_picker.visible
+	if _funds_dirty and not _funds_message.is_empty():
+		ExpeditionTheme.update_text(_funds_feedback, OfficeText.line(_funds_message) % _funds_amount)
+		_funds_dirty = false
+
 func _process(delta: float) -> void:
 	if not host:
 		return
@@ -1214,6 +1321,7 @@ func _process(delta: float) -> void:
 		notice_left -= delta
 		if notice_left <= 0.0:
 			clear_notice()
+	_refresh_funds_feedback(delta)
 	refresh_clock += delta
 	if refresh_clock >= 0.15:
 		refresh_clock = 0.0

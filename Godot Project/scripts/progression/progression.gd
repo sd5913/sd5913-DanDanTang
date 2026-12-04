@@ -1,5 +1,7 @@
 extends RefCounted
 
+signal funds_changed(source: String, delta: int)
+
 const OfficeText := preload("res://scripts/ui/office_text.gd")
 
 const Content := preload("res://scripts/progression/progression_content.gd")
@@ -116,6 +118,7 @@ func refund_dormant_research(run: Dictionary) -> void:
 			if run.ledger.has(category):
 				run.ledger[category] = maxi(0, int(run.ledger[category]) - paid)
 			state.purchases = maxi(0, int(state.purchases) - 1)
+			funds_changed.emit("research_refund", paid)
 		state.pending.clear()
 		state.erase("paid")
 
@@ -625,6 +628,7 @@ func _pickup(item: Dictionary, run: Dictionary, profile: Dictionary) -> Dictiona
 		_register(run.discovered, item.content_id, item.source_id)
 		run.gold = int(run.gold) + Content.REDUNDANT_BLUEPRINT_GOLD
 		run.ledger["income.redundant_blueprint"] = int(run.ledger.get("income.redundant_blueprint", 0)) + Content.REDUNDANT_BLUEPRINT_GOLD
+		funds_changed.emit("redundant_blueprint", Content.REDUNDANT_BLUEPRINT_GOLD)
 		run.items.erase(item.id)
 		return _result(true, OfficeText.line("永久收藏已完成，重复碎片兑换 %d 金。") % Content.REDUNDANT_BLUEPRINT_GOLD)
 	Pack.place(item, "bag", placement)
@@ -935,6 +939,10 @@ func _pool(payload: Dictionary) -> String:
 func _spend(run: Dictionary, category: String, amount: int) -> void:
 	run.gold = int(run.gold) - amount
 	run.ledger[category] = int(run.ledger.get(category, 0)) + amount
+	var source := category
+	if category.begins_with("research.") or category.begins_with("craft."):
+		source = category.get_slice(".", 0)
+	funds_changed.emit(source, -amount)
 
 
 func _grid_from(payload: Dictionary) -> Vector2i:
