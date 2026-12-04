@@ -4,7 +4,7 @@ extends Node3D
 const Layout := preload("res://scripts/world/world_layout.gd")
 const FloorPlan := preload("res://scripts/world/office_floor_plan.gd")
 const Fixtures := preload("res://scripts/world/office_floor_fixtures.gd")
-const Layout03 := preload("res://scripts/world/office_layout03_fixtures.gd")
+const BoundaryWalls := preload("res://scripts/world/office_boundary_walls.gd")
 const PRINTER := preload("res://assets/isometric_office/props/printer.tscn")
 const COFFEE := preload("res://assets/office_60s/props/coffee_maker.tscn")
 const WATER := preload("res://assets/office_60s/props/water_dispenser.tscn")
@@ -74,6 +74,8 @@ class PropModel:
 var _models: Dictionary[PackedScene, PropModel] = {}
 var _props: Dictionary[int, MeshInstance3D] = {}
 var _window := Rect2i()
+var _wall_ground := {}
+var _prop_rechecks := {}
 
 
 func setup(layout: Layout, rooms: Array[Dictionary]) -> void:
@@ -81,6 +83,8 @@ func setup(layout: Layout, rooms: Array[Dictionary]) -> void:
 		remove_child(old)
 		old.queue_free()
 	_props.clear()
+	_wall_ground.clear()
+	_prop_rechecks.clear()
 	_window = Rect2i()
 	if layout.recipe_version < Layout.OFFICE_ROOM_RECIPE_VERSION:
 		return
@@ -120,13 +124,23 @@ func sync(window: Rect2i, remembered: PackedByteArray, fog: PackedByteArray) -> 
 
 
 func sync_veil(id: int, remembered: PackedByteArray, fog: PackedByteArray) -> void:
+	_sync_prop(id, remembered, fog)
+	for owner_id: int in _prop_rechecks.get(id, []):
+		_sync_prop(owner_id, remembered, fog)
+
+
+func _sync_prop(id: int, remembered: PackedByteArray, fog: PackedByteArray) -> void:
 	if not _props.has(id):
 		return
 	var pixel := id * 4
-	_props[id].visible = pixel + 3 < fog.size() and id < remembered.size() \
+	var show := (pixel + 3 < fog.size() and id < remembered.size()
 		and _window.has_point(Layout.coordinate(id)) and remembered[id] == int(
-			_props[id].get_meta(&"office_prop_terrain", Layout.Terrain.SOIL)) \
-		and fog[pixel] == 255 and fog[pixel + 3] < VEIL_HIDE_ALPHA
+			_props[id].get_meta(&"office_prop_terrain", Layout.Terrain.SOIL))
+		and fog[pixel] == 255 and fog[pixel + 3] < VEIL_HIDE_ALPHA)
+	if show and _wall_ground.has(id):
+		var floor_id: int = _wall_ground[id]
+		show = remembered[floor_id] == Layout.Terrain.GROUND and fog[floor_id * 4] == 255
+	_props[id].visible = show
 
 
 func dressing_at(cell: Vector2i) -> Dictionary:
@@ -140,6 +154,8 @@ func dressing_at(cell: Vector2i) -> Dictionary:
 		"zone": prop.get_meta(&"office_prop_zone"),
 		"mount": prop.get_meta(&"office_prop_mount", "legacy"),
 		"facing": prop.get_meta(&"office_prop_facing", Vector2i.ZERO),
+		"face_ground": Layout.coordinate(_wall_ground[Layout.index(cell)])
+			if _wall_ground.has(Layout.index(cell)) else Layout.INVALID,
 		"bounds": prop.transform * prop.mesh.get_aabb(),
 		"shown": prop.visible,
 	}
@@ -233,7 +249,7 @@ func _add_layout03_prop(layout: Layout, cell: Vector2i, facing: Vector2i, scene:
 	var pivot := model.bounds.get_center()
 	pivot.y = model.bounds.position.y
 	var depth := model.bounds.size.z * scale
-	var target := (Vector3(0.0, 1.18, Layout03.WALL_FACE + depth * 0.5 + 0.008) if wall_mount
+	var target := (Vector3(0.0, 1.18, BoundaryWalls.FACE_OFFSET + depth * 0.5 + 0.008) if wall_mount
 		else Vector3(0.11, 0.015, -0.405))
 	var fitted := Transform3D(Basis.from_scale(Vector3.ONE * scale), target - pivot * scale)
 	var pose := Transform3D(Basis(Vector3.UP, Fixtures.entrance_yaw(facing)),
@@ -242,6 +258,21 @@ func _add_layout03_prop(layout: Layout, cell: Vector2i, facing: Vector2i, scene:
 	prop.set_meta(&"office_prop_terrain", Layout.Terrain.ROCK if wall_mount else Layout.Terrain.GROUND)
 	prop.set_meta(&"office_prop_mount", "wall" if wall_mount else "floor_edge")
 	prop.set_meta(&"office_prop_facing", facing)
+	if wall_mount:
+		_register_mount_face(id, cell, facing)
+
+
+func _register_mount_face(id: int, cell: Vector2i, facing: Vector2i) -> void:
+	var floor_cell := cell + facing
+	var floor_id := Layout.index(floor_cell)
+	_wall_ground[id] = floor_id
+	_link_mount_recheck(floor_id, id)
+
+
+func _link_mount_recheck(changed_id: int, owner_id: int) -> void:
+	if not _prop_rechecks.has(changed_id):
+		_prop_rechecks[changed_id] = []
+	_prop_rechecks[changed_id].append(owner_id)
 
 
 func _select_mount(layout: Layout, room: Dictionary, floors: Dictionary, excluded: Dictionary) -> Dictionary:

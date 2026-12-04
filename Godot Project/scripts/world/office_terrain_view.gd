@@ -8,14 +8,15 @@ const PointerMesh := preload("res://scripts/world/office_pointer_mesh.gd")
 const FloorPlan := preload("res://scripts/world/office_floor_plan.gd")
 const RoomDressing := preload("res://scripts/world/office_room_dressing.gd")
 const Layout03 := preload("res://scripts/world/office_layout03_fixtures.gd")
+const BoundaryWalls := preload("res://scripts/world/office_boundary_walls.gd")
 const DRESSING_VEIL_THRESHOLD := RoomDressing.VEIL_HIDE_ALPHA
 const WINDOW_MARGIN := Vector2i(11, 11)
 const BATCH_CAPACITY := (WINDOW_MARGIN.x * 2 + 1) * (WINDOW_MARGIN.y * 2 + 1)
 const FURNITURE_RECIPE := 5
 const SINGLE_DESK_START := 31
 const SINGLE_CHAIR_START := 35
-const WALL_CORNER_FILL := 40
-const WALL_CORNER_NEIGHBORS := [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.ONE]
+const RECIPE7_REPLACE := 128
+const ROCK_FLOOR_MASK := 64
 const TABLE_NAMES := ["OfficeDesks", "MeetingTables", "LongTables", "ExecutiveDesks"]
 const BATCH_NAMES := [
 	"Workstations", "MeetingFurniture", "ArchiveCabinets", "ReinforcedEquipment",
@@ -52,8 +53,6 @@ const WALL_PLACEMENT := [
 
 static var _fixture_meshes: Array[ArrayMesh] = []
 static var _depth_meshes: Array[ArrayMesh] = []
-static var _tall_walls: Array[ArrayMesh] = []
-static var _wall_join: ArrayMesh
 static var _pointer_meshes: Array[PointerMesh] = []
 
 class PointerPlacement:
@@ -74,12 +73,18 @@ var _replacement_pixels := PackedByteArray()
 var _window := Rect2i()
 var _stale := true
 var _single_desks := false
+var _boundary: BoundaryWalls
 
 
 func setup(layout: Layout, material: ShaderMaterial) -> void:
 	_layout = layout
 	_single_desks = layout.recipe_version >= Layout.OFFICE_SINGLE_DESK_RECIPE_VERSION
 	_material = material
+	if _single_desks:
+		_boundary = BoundaryWalls.new()
+		_boundary.name = "OfficeBoundaryWalls"
+		add_child(_boundary)
+		_boundary.setup(layout, material)
 	_floor_plan = FloorPlan.new(layout)
 	_material.set_shader_parameter("office_zone_map", _floor_plan.make_texture())
 	if layout.recipe_version >= Layout.OFFICE_ROOM_RECIPE_VERSION:
@@ -99,16 +104,9 @@ func setup(layout: Layout, material: ShaderMaterial) -> void:
 			_depth_meshes = DepthFixtures.build()
 			for mesh: ArrayMesh in _depth_meshes:
 				_pointer_meshes.append(PointerMesh.new(mesh))
+		meshes.append_array(_depth_meshes)
 		if _single_desks:
-			if _tall_walls.is_empty():
-				_tall_walls = DepthFixtures.build_solid_walls()
-				_wall_join = DepthFixtures.solid_wall_join()
-			meshes.append_array(_depth_meshes.slice(0, WALL_END - PARTITION_START))
-			meshes.append_array(_tall_walls)
 			meshes.append_array(Layout03.meshes())
-			meshes.append(_wall_join)
-		else:
-			meshes.append_array(_depth_meshes)
 		_material.set_shader_parameter("office_red_chair_diffuse", originals[0].albedo)
 		_material.set_shader_parameter("office_meeting_chair_diffuse", originals[1].albedo)
 		_material.set_shader_parameter("office_executive_desk_diffuse", originals[5].albedo)
@@ -128,7 +126,6 @@ func setup(layout: Layout, material: ShaderMaterial) -> void:
 	if _single_desks:
 		batch_names.append_array(TABLE_NAMES)
 		batch_names.append_array(Layout03.CHAIR_BATCH_NAMES)
-		batch_names.append("SolidWallJoins")
 	for index in meshes.size():
 		var batch := MultiMesh.new()
 		batch.transform_format = MultiMesh.TRANSFORM_3D
@@ -153,6 +150,8 @@ func set_fixture_shadows_enabled(enabled: bool) -> void:
 		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for instances in _fixture_instances:
 		instances.cast_shadow = setting
+	if _boundary != null:
+		_boundary.cast_shadow = setting
 
 
 func invalidate() -> void:
@@ -174,6 +173,8 @@ func sync_window(camera: Camera3D, player_position: Vector3, remembered: PackedB
 		return
 	_stale = false
 	_window = window
+	if _boundary != null:
+		_boundary.sync(window, remembered, fog)
 	if _dressing != null:
 		_dressing.sync(window, remembered, fog)
 	_material.set_shader_parameter("office_fixture_window", Vector4(
@@ -190,6 +191,9 @@ func sync_window(camera: Camera3D, player_position: Vector3, remembered: PackedB
 			var tile := Vector2i(x, z)
 			var id := z * Layout.WIDTH + x
 			var furniture := _furniture_index(id)
+			if (_single_desks and furniture < 0 and remembered[id] == Layout.Terrain.ROCK
+					and fog[id * 4] != 0):
+				_replacement_pixels[id] |= ROCK_FLOOR_MASK
 			if furniture >= 0:
 				if not submitted.has(furniture):
 					submitted[furniture] = true
@@ -201,21 +205,18 @@ func sync_window(camera: Camera3D, player_position: Vector3, remembered: PackedB
 				continue
 			var yaw := _placement_yaw(tile, placement, remembered, fog)
 			var pose := _cell_transform(x, z, id, yaw)
-			_batches[slot].set_instance_transform(use[slot], pose)
-			use[slot] += 1
+			# The old ROCK batches still supply the original pointer geometry.
+			# Recipe 7 draws only the separate walkable-facing wall skin.
+			if not (_single_desks and slot >= WALL_END and slot <= COLUMN):
+				_batches[slot].set_instance_transform(use[slot], pose)
+				use[slot] += 1
 			if slot >= PARTITION_START:
 				var pointer := PointerPlacement.new()
 				pointer.mesh = _pointer_meshes[slot - PARTITION_START]
 				pointer.world_to_mesh = pose.affine_inverse()
 				_pointer_geometry[id] = pointer
 			if _replacement_texture != null:
-				_replacement_pixels[id] = 255
-			if (_single_desks and slot >= WALL_END and slot <= COLUMN
-					and _closed_wall_corner(tile, id, remembered, fog)):
-				var at := Vector3(x + 1.0, pose.origin.y, z + 1.0)
-				_batches[WALL_CORNER_FILL].set_instance_transform(use[WALL_CORNER_FILL],
-					Transform3D(Basis.IDENTITY, at))
-				use[WALL_CORNER_FILL] += 1
+				_replacement_pixels[id] |= RECIPE7_REPLACE if _single_desks else 255
 	if _replacement_texture != null:
 		_replacement_texture.update(_replacement_image())
 	for index in _batches.size():
@@ -271,7 +272,7 @@ func _submit_furniture(index: int, remembered: PackedByteArray, fog: PackedByteA
 	if not in_window:
 		return
 	for id in known_cells:
-		_replacement_pixels[id] = 255
+		_replacement_pixels[id] |= RECIPE7_REPLACE if _single_desks else 255
 	var slot: int = entry.batch
 	if entry.has("chair_batch"):
 		var chair_slot: int = entry.chair_batch
@@ -304,6 +305,14 @@ func room_summary() -> Array[Dictionary]:
 func sync_dressing_veil(id: int, remembered: PackedByteArray, fog: PackedByteArray) -> void:
 	if _dressing != null:
 		_dressing.sync_veil(id, remembered, fog)
+
+
+func boundary_faces_at(rock_cell: Vector2i) -> Array[Vector2i]:
+	return _boundary.faces_at(rock_cell) if _boundary != null else []
+
+
+func boundary_wall_metrics() -> Dictionary:
+	return _boundary.metrics() if _boundary != null else {}
 
 
 func dressing_at(cell: Vector2i) -> Dictionary:
@@ -415,20 +424,6 @@ func fixture_yaw_at(cell: Vector2i, remembered: PackedByteArray, fog: PackedByte
 
 func _wall_interior(cell: Vector2i) -> bool:
 	return cell.x > 0 and cell.x < Layout.WIDTH - 1 and cell.y > 0 and cell.y < Layout.HEIGHT - 1
-
-
-func _closed_wall_corner(cell: Vector2i, id: int, remembered: PackedByteArray, fog: PackedByteArray) -> bool:
-	if _layout.slopes[id] != Layout.Slope.FLAT:
-		return false
-	var level := _layout.level[id]
-	for offset: Vector2i in WALL_CORNER_NEIGHBORS:
-		var neighbor := cell + offset
-		if not _window.has_point(neighbor) or not _known_rock(neighbor, remembered, fog):
-			return false
-		var next := Layout.index(neighbor)
-		if _furniture_index(next) >= 0 or _layout.level[next] != level or _layout.slopes[next] != Layout.Slope.FLAT:
-			return false
-	return true
 
 
 func _wall_placement(cell: Vector2i, remembered: PackedByteArray, fog: PackedByteArray) -> Vector2i:

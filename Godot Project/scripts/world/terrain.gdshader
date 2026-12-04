@@ -30,6 +30,9 @@ uniform vec3 office_camera_back = vec3(0.0, 1.0, 0.0);
 uniform float office_occluder_veil_cut = 0.72;
 uniform bool office_finish = false;
 uniform bool office_exact_furniture = false;
+uniform bool office_use_thin_boundaries = false;
+uniform float office_boundary_sill = 0.52;
+uniform float office_boundary_height = 2.55;
 uniform int office_lookdev_stage = 3;
 uniform vec4 office_fixture_window;
 
@@ -39,6 +42,13 @@ varying flat vec2 office_mesh;
 varying flat vec2 source_material;
 varying vec3 source_tangent;
 varying vec3 source_binormal;
+varying flat vec2 boundary_owner;
+
+float room_wall_height(vec2 owner) {
+	vec4 field = textureLod(fog_map, owner / grid_dimensions, 0.0);
+	float cut = field.r > 0.99 ? smoothstep(0.03, 0.85, field.a) : 0.0;
+	return mix(office_boundary_height, office_boundary_sill, cut);
+}
 
 void vertex() {
 	office_mesh = UV2;
@@ -46,6 +56,23 @@ void vertex() {
 	face_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	source_tangent = mat3(MODEL_MATRIX) * TANGENT;
 	source_binormal = mat3(MODEL_MATRIX) * BINORMAL;
+	boundary_owner = vec2(0.0);
+	if (office_use_thin_boundaries && (office_mesh.y == 4.0 || office_mesh.y == 5.0)) {
+		boundary_owner = CUSTOM0.xy;
+		float floor_y = CUSTOM0.z;
+		float owner_height = room_wall_height(boundary_owner);
+		float vertex_height = VERTEX.y - floor_y;
+		if (office_mesh.y == 5.0) {
+			// Both sides supply an oriented stop. Collapse one (or both)
+			// rather than leaving two faces occupying the same position.
+			float neighbor_height = room_wall_height(UV);
+			bool top = vertex_height > (office_boundary_sill + office_boundary_height) * 0.5;
+			vertex_height = top ? owner_height : min(owner_height, neighbor_height);
+		} else {
+			vertex_height = min(vertex_height, owner_height);
+		}
+		VERTEX.y = floor_y + vertex_height;
+	}
 	// Original furniture uses the actual fragment cell at a shared footprint seam.
 	float cell_bias = office_mesh.y >= 10.0 ? 0.0 : 0.003;
 	terrain_point = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz - face_normal * cell_bias;
@@ -350,13 +377,19 @@ vec2 visible_floor_edge(vec2 square, vec2 sample_at) {
 void fragment() {
 	vec2 square = fract(terrain_point.xz);
 	vec2 cell = floor(terrain_point.xz);
-	vec2 sample_at = (cell + vec2(0.5)) / grid_dimensions;
+	bool boundary = office_use_thin_boundaries && (office_mesh.y == 4.0 || office_mesh.y == 5.0);
+	vec2 sample_at = (boundary ? boundary_owner : cell + vec2(0.5)) / grid_dimensions;
 	vec4 terrain_view = texture(fog_map, sample_at);
 	float fog_level = terrain_view.r;
 	float material_id = floor(COLOR.a * 32.0 + 0.5);
 	bool fixture = office_finish && office_mesh.x > 1.5;
 	bool original = fixture && office_mesh.y >= 10.0;
 	float surface = fixture ? office_mesh.x : mod(material_id, 8.0);
+	// The original ROCK volume is visual-only here. Ground and terrace support
+	// keep their own surface IDs and the world keeps all original ROCK rules.
+	if (office_use_thin_boundaries && !fixture && surface == 6.0) {
+		discard;
+	}
 	bool terrace = !fixture && material_id >= 16.0;
 	bool danger_stamp = !fixture && mod(floor(material_id / 8.0), 2.0) > 0.5;
 	bool is_soil = surface >= 2.0 && surface <= 5.0;
@@ -378,7 +411,7 @@ void fragment() {
 			surface < 2.0 || surface > 6.0 || terrain_view.a > 0.03)) {
 		discard;
 	}
-	if (is_soil || surface == 6.0) {
+	if (!boundary && (is_soil || surface == 6.0)) {
 		float coverage = 0.0;
 		if (relief_focus.w > 0.5) {
 			coverage = foreground_coverage(terrain_point, office_camera_back, terrain_view.g);
@@ -396,7 +429,18 @@ void fragment() {
 			discard;
 		}
 	}
-	if (!IN_SHADOW_PASS) {
+	bool closed_core = false;
+	if (office_use_thin_boundaries && !fixture && surface < 2.0 && face_normal.y > 0.5 && fog_level > 0.0) {
+		float room_bits = floor(texture(office_fixture_tiles, sample_at).r * 255.0 + 0.5);
+		closed_core = mod(room_bits, 128.0) >= 64.0;
+	}
+	if (closed_core && !IN_SHADOW_PASS) {
+		// A flat readable section fill over known solid ROCK. No carpet,
+		// navigation marks or bright illumination inside the blocked mass.
+		ALBEDO = vec3(0.0);
+		EMISSION = mix(vec3(0.015, 0.025, 0.031), vec3(0.031, 0.041, 0.043), fog_level);
+		ROUGHNESS = 1.0;
+	} else if (!IN_SHADOW_PASS) {
 		vec3 fog_color = vec3(0.026, 0.043, 0.055);
 		vec3 shaded = fog_color;
 		vec3 lit_tint = vec3(0.0);
