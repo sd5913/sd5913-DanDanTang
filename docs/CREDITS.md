@@ -52,6 +52,8 @@ The Office Noir update adds a project-authored palette, material shaders and pap
 
 The five player communication devices and their matching SVG icons are original project assets. Codex used Blender MCP to model the Nokia Brick, Smartphone, Office Desk Phone, Orchard Pro, and Droid Flagship. The device shapes use original graphics. Godot draws the speech glyphs and synthesizes the attack audio.
 
+Codex also drew twelve original SVG equipment-component icons for the communication-device research system and supported the bilingual interface, AI diagnostics, and independent regression checks.
+
 ## Development tools
 
 Node.js and npm run browser development and tests. On Windows the .NET SDK compiles the browser launcher for the Windows .NET Framework. The native executable uses the matching Godot Windows export template. Git records changes. Microsoft Edge runs the automated browser regression suite.

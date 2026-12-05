@@ -34,6 +34,8 @@ The orthographic camera uses a 53-degree downward angle, a 35-degree horizontal 
 
 Office surfaces now respond to a directional light. Visible furniture and defenses cast shadows, and contact shading helps anchor objects to the floor. Executive offices and break rooms use warmer surfaces, while archives and equipment rooms use cooler tones. The lighting follows the player's explored and currently visible areas.
 
+Each secondary device has three research components in the office. Extract the parts and archive all three for that device before unlocking its unlimited reserve at the staff terminal. Its magazine and reload time remain the same. The Device Catalog describes the equipment, and the Collection panel shows its archived and carried parts.
+
 ## Play on Windows
 
 You can also play directly from a Git checkout.
