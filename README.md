@@ -68,7 +68,7 @@ Choose **English** or **简体中文** in the upper-right corner of the main men
 | F5 | Save a checkpoint |
 | Esc | Cancel the current action or pause |
 
-Use the radio to call for extraction, then go to the landing site and signal. The backpack and research panels keep the expedition clock running. Safe construction freezes the expedition clock and allows movement. Combat danger exits safe construction automatically. Clicks on a panel stay in the interface. The pause menu freezes the expedition.
+Use the radio to call for extraction, then go to the landing site and signal. The backpack and research panels keep the expedition clock running. Safe construction freezes the expedition clock and allows movement. Combat danger exits safe construction automatically. Clicks that begin on the interface stay in the interface. A shot held from the field keeps its last world aim over ordinary HUD controls. A real impact in fog marks that contact while the surrounding office stays hidden. The pause menu freezes the expedition.
 
 ## Run and build from source
 
