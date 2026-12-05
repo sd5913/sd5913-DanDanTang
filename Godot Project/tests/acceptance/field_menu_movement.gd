@@ -144,10 +144,16 @@ func safe_build_reticle() -> void:
 	wheel_button.position = game.hud._map_box.get_global_rect().get_center()
 	game._unhandled_input(wheel_button)
 	check(not game.hud._build_wheel.visible, "A right click over the HUD map stays out of construction.")
+	game.hud._build_button.grab_focus()
 	game.hud.open_build_wheel()
 	game.update_range_reticle(true, position_now(), 0.016)
 	check(game.hud._build_wheel.visible and not game.aim_reticle.visible, "The radial interface owns the field cursor.")
-	game.hud.dismiss()
+	check(game.hud._build_wheel.has_focus(), "Wheel navigation takes focus from the prior HUD button.")
+	for index in 3:
+		wheel_key(KEY_RIGHT)
+	wheel_key(KEY_ENTER)
+	check(game.construction_active and game.mode == "build_tower", "Enter confirms the highlighted sector instead of toggling Build.")
+	game.ready_construction()
 	game.choose_construction("wall")
 	var previous: Vector2i = game.wall_extension
 	var preview = game.hud._range_preview
@@ -206,3 +212,12 @@ func safe_build_reticle() -> void:
 				"New danger closes construction and resumes the combat clock.")
 	else:
 		check(false, "The fixture can enter safe construction before the enemy arrives.")
+
+
+func wheel_key(code: int) -> void:
+	var key := InputEventKey.new()
+	key.keycode = code
+	key.pressed = true
+	root.push_input(key, true)
+	key.pressed = false
+	root.push_input(key, true)

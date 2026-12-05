@@ -33,11 +33,14 @@ var _name_label: Label
 var _description: Label
 var _budget: Label
 var _hint: Label
+var _return_focus: Control
 
 
 func setup(game: Node) -> void:
 	host = game
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	focus_mode = Control.FOCUS_ALL
+	visibility_changed.connect(_restore_focus)
 	for texture: Texture2D in SECTORS:
 		var mask := BitMap.new()
 		mask.create_from_image_alpha(texture.get_image())
@@ -54,10 +57,22 @@ func setup(game: Node) -> void:
 
 
 func open() -> void:
+	if not visible:
+		_return_focus = get_viewport().gui_get_focus_owner()
 	hovered = -1
 	show()
+	grab_focus()
 	refresh()
 	layout()
+
+
+func _restore_focus() -> void:
+	if visible:
+		return
+	var previous := _return_focus
+	_return_focus = null
+	if is_instance_valid(previous) and previous.is_visible_in_tree() and previous.focus_mode != Control.FOCUS_NONE:
+		previous.grab_focus()
 
 
 func refresh() -> void:
@@ -170,6 +185,10 @@ func _set_hover(index: int) -> void:
 
 
 func _gui_input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		if _keyboard_selection(event):
+			accept_event()
+		return
 	if event is InputEventMouseMotion:
 		_set_hover(_sector_at(event.position))
 	elif event is InputEventMouseButton and event.pressed:
@@ -184,16 +203,21 @@ func _gui_input(event: InputEvent) -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
+	if _keyboard_selection(event):
+		get_viewport().set_input_as_handled()
+
+
+func _keyboard_selection(event: InputEvent) -> bool:
 	if not visible or not event.is_pressed() or event.is_echo():
-		return
+		return false
 	if event.is_action_pressed(&"ui_left") or event.is_action_pressed(&"ui_right"):
 		var direction := -1 if event.is_action_pressed(&"ui_left") else 1
 		_set_hover(0 if hovered < 0 else posmod(hovered + direction, KINDS.size()))
 	elif event.is_action_pressed(&"ui_accept") and hovered >= 0:
 		picked.emit(KINDS[hovered])
 	else:
-		return
-	get_viewport().set_input_as_handled()
+		return false
+	return true
 
 
 func _draw() -> void:
