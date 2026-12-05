@@ -32,6 +32,7 @@ const DOOR_EDGE_NORMALS: Array[Vector2i] = [Vector2i.DOWN, Vector2i.LEFT, Vector
 # Closed leaf height at the 0.98 m frame fit. Legacy walls keep their separate height.
 const DOOR_RAY_HEIGHT := 1.911334
 const ROUTE_CACHE_LIMIT := 24
+const BREACH_NAVIGATION_SLICE := 28
 
 @export var render_geometry := true
 var width: int = Layout.WIDTH
@@ -43,6 +44,8 @@ var layout_fingerprint := ""
 
 var _layout: Layout
 var _navigation := Navigation.new()
+var _breach_navigation: Navigation
+var _breach_small_budget_turn := 0
 var _presentation: Presentation
 var _kind := PackedByteArray()
 var _soil := PackedFloat64Array()
@@ -175,6 +178,8 @@ func _install(layout: Layout, soil_changes: Dictionary) -> void:
 	_camp_cell_index = Layout.index(layout.camp_cell) if Layout.inside(layout.camp_cell) else -1
 	_regions_without_camp = _build_regions(_camp_cell_index) if _camp_cell_index >= 0 else _region
 	_navigation.configure(_edges, _kind, _soil, _furniture_ids)
+	_breach_navigation = null
+	_breach_small_budget_turn = 0
 	_explored.resize(Layout.SIZE)
 	_explored.fill(0)
 	_known_ids.clear()
@@ -881,7 +886,7 @@ func set_building(cell: Vector2i, id: String, blocks_move: bool = false, blocks_
 	terrain_revision += 1
 	if movement_changed:
 		_refresh_walk_masks(cell)
-	_navigation.change_cell(slot, _kind[slot], _soil[slot], blocks_move)
+	_update_navigation_cell(slot)
 
 
 func clear_building(cell: Vector2i, id: String) -> void:
@@ -904,7 +909,7 @@ func clear_building(cell: Vector2i, id: String) -> void:
 	terrain_revision += 1
 	if was_blocked:
 		_refresh_walk_masks(cell)
-	_navigation.change_cell(slot, _kind[slot], _soil[slot], false)
+	_update_navigation_cell(slot)
 
 
 func building_at(cell: Vector2i) -> String:
@@ -1016,7 +1021,7 @@ func dig(cell: Vector2i, amount: float, source: String) -> Dictionary:
 			if _observed_kind[slot] != _kind[slot]:
 				visibility_revision += 1
 			_remember_terrain(slot)
-		_navigation.change_cell(slot, _kind[slot], remaining, (_flags[slot] & BLOCK_MOVE) != 0)
+		_update_navigation_cell(slot)
 		if is_instance_valid(_presentation):
 			_presentation.soil_changed(part, _kind[slot], remaining)
 	return result
@@ -1298,6 +1303,36 @@ func next_step(from: Vector2i, goal: Vector2i, dig_dps: float = 0.0, move_speed:
 	return Layout.coordinate(step)
 
 
+## Predict a route that could open by breaking player-built structures. The
+## movement graph and the actual door/structure collision never change here.
+func breach_next_step(from: Vector2i, goal: Vector2i, dig_dps: float, move_speed: float) -> Vector2i:
+	if from == goal or not inside(from) or not inside(goal):
+		return from
+	var goal_id := Layout.index(goal)
+	if _blocking_camp_cell(goal_id):
+		return from
+	if _breach_navigation == null:
+		_breach_navigation = Navigation.new()
+		# Raw support edges still include walls/doors. Terrain and irreversible
+		# blockers retain their normal entry rules, including soil dig costs.
+		_breach_navigation.configure(_edges, _kind, _soil, _furniture_ids)
+		for cell_id: int in _building_ids:
+			if _blocking_camp_cell(cell_id):
+				_breach_navigation.change_cell(cell_id, _kind[cell_id], _soil[cell_id], true)
+	var step := _breach_navigation.next_step(Layout.index(from), goal_id, dig_dps, move_speed, true)
+	return NAVIGATION_PENDING if step == Navigation.STEP_PENDING else Layout.coordinate(step)
+
+
+func _blocking_camp_cell(cell_id: int) -> bool:
+	return (_flags[cell_id] & BLOCK_MOVE) != 0 and _building_ids.get(cell_id, "") == "camp"
+
+
+func _update_navigation_cell(cell_id: int) -> void:
+	_navigation.change_cell(cell_id, _kind[cell_id], _soil[cell_id], (_flags[cell_id] & BLOCK_MOVE) != 0)
+	if _breach_navigation != null:
+		_breach_navigation.change_cell(cell_id, _kind[cell_id], _soil[cell_id], _blocking_camp_cell(cell_id))
+
+
 func reserve_navigation_fields(expected: int) -> void:
 	_navigation.reserve_fields(expected)
 
@@ -1308,7 +1343,17 @@ func profile_presentation(capture: Node) -> void:
 
 
 func tick_navigation(budget: int = 112) -> int:
-	return _navigation.tick(maxi(0, budget))
+	var available := maxi(0, budget)
+	if _breach_navigation == null or not _breach_navigation.has_pending_work():
+		return _navigation.tick(available)
+	# Share the existing budget so active breach probes cannot add work to
+	# crowded gameplay. Normal movement retains at least three quarters.
+	var breach_budget := mini(BREACH_NAVIGATION_SLICE, available >> 2)
+	if available > 0 and breach_budget == 0:
+		_breach_small_budget_turn = (_breach_small_budget_turn + 1) % 4
+		breach_budget = int(_breach_small_budget_turn == 0)
+	var breach_work := _breach_navigation.tick(breach_budget)
+	return breach_work + _navigation.tick(available - breach_work)
 
 
 func poi_sites() -> Array[Dictionary]:

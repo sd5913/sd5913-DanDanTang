@@ -22,6 +22,8 @@ const SOIL_CONTACT_MARGIN := 0.03
 const CAMP_ALARM_QUIET_TICKS := 1000
 const SEARCH_TICKS := 240
 const DISTRICT_REPORT_TICKS := 1600
+const ASSAULT_REVIEW_TICKS := 125
+const FORT_MEMORY_TICKS := 3200
 const APPROACH_RECHECK_TICKS := 290
 const SIEGE_RETRY_TICKS := 320
 const CROWD_RETRY_TICKS := 42
@@ -60,6 +62,8 @@ var attacks: Dictionary = {}
 var squad_notice: Dictionary = {}
 var killed: Dictionary = {}
 var path_cache: Dictionary = {}
+var _assault_review_at := -1
+var _breach_attack_leaders: Dictionary = {}
 var blocker_cache: Dictionary = {}
 var blocker_revision := -1
 var _siege_aim_cache: Dictionary = {}
@@ -465,12 +469,15 @@ func step_camp(run: Dictionary) -> void:
 	var t: int = game.tick
 	update_camp_alarm()
 	if camp["phase"] == "fighting":
+		refresh_assault(run, t)
 		if t >= int(camp.get("dispatch_at", 0)):
 			camp["dispatch_at"] = t + DISTRICT_REPORT_TICKS
 			var district := dispatch_district(run, t)
-			if district >= 0:
+			if strategy.assault_region < 0 and district >= 0:
 				strategy.redirect_dispatch(camp["raid"], units, district, t)
 		update_raid_lifecycle(t)
+	else:
+		strategy.assault_region = -1
 	if camp["phase"] == "rest" and t >= int(camp["rest_until"]):
 		camp["phase"] = "muster"
 	var roster := garrison(true)
@@ -491,6 +498,8 @@ func step_camp(run: Dictionary) -> void:
 				remember(member, reports["point"], int(reports["seen"]), String(reports.get("kind", "report")))
 		depart(roster, goal, false, "raid", true)
 		strategy.assign_expedition(roster, t, dispatch_district(run, t))
+		_assault_review_at = t
+		refresh_assault(run, t)
 		camp["dispatch_at"] = t + DISTRICT_REPORT_TICKS
 		if game.profile_timing:
 			game.record_first_metric_tick("camp_first_regular_release_tick")
@@ -506,6 +515,29 @@ func step_camp(run: Dictionary) -> void:
 		game.alert(run, "raid_departed", camp["position"], OfficeText.line("第 %d 波驻军出征") % camp["wave_number"])
 		return
 	step_scouts(roster, t)
+
+
+func refresh_assault(run: Dictionary, tick: int) -> void:
+	if tick < _assault_review_at:
+		return
+	_assault_review_at = tick + ASSAULT_REVIEW_TICKS
+	var point := confirmed_assault_point(tick)
+	if float(run.get("hp", 0.0)) <= 0.0 or not point.is_finite():
+		strategy.assault_region = -1
+		return
+	strategy.direct_assault(camp["raid"], units, point, tick)
+
+
+func confirmed_assault_point(tick: int) -> Vector3:
+	var fort: Dictionary = camp["known_site"]
+	if not fort.is_empty() and not fort.has("cleared_at") and tick - int(fort["seen"]) < FORT_MEMORY_TICKS:
+		return fort["point"]
+	if reports.get("kind") == "report" and tick - int(reports["seen"]) < Rules.MEMORY_TICKS + SEARCH_TICKS:
+		var observed: Vector3 = reports["point"]
+		var region := ExpeditionStrategy.region_at(_world.cell_at(observed))
+		if strategy.signals.has(str(region)):
+			return observed
+	return Vector3.INF
 
 
 func dispatch_district(run: Dictionary, tick: int) -> int:
@@ -580,6 +612,9 @@ func retire_raid_member(member: Dictionary) -> void:
 
 func raid_contact_pending(unit: Dictionary, tick: int) -> bool:
 	if raid_fighting(unit, tick):
+		return true
+	var task: Dictionary = unit.get("expedition_task", {})
+	if strategy.is_assault_task(unit) and tick < int(task.get("deadline", 0)):
 		return true
 	if tick - int(unit["observed"]) < Rules.MEMORY_TICKS + SEARCH_TICKS and int(unit["search_index"]) < 8:
 		return true
@@ -1181,6 +1216,8 @@ func observe(unit: Dictionary, run: Dictionary) -> void:
 			unit["rival_point"] = rival["position"]
 			unit["rival_seen"] = t
 	var tracks := t - int(unit["observed"]) < Rules.MEMORY_TICKS
+	if unit["duty"] == "raid" and camp_alive():
+		observe_reported_fort(from, t)
 	if not tracks and unit.has("field_site") and unit["duty"] in ["patrol", "raid"]:
 		observe_field_site(unit, from, t)
 	if tracks or not String(unit["siege"]).is_empty() or unit["duty"] in ["garrison", "carrying", "returning"]:
@@ -1261,10 +1298,36 @@ func remember_field_site(unit: Dictionary, tick: int) -> void:
 	unit.erase("retired_site")
 	unit.erase("march_exit")
 	if camp_receives_report(unit):
-		var previous: Dictionary = camp["known_site"]
-		if not previous.is_empty() and previous["id"] != site["id"]:
-			camp["site_history"][previous["id"]] = previous.duplicate()
-		camp["known_site"] = site.duplicate()
+		remember_reported_fort(site)
+
+
+func remember_reported_fort(site: Dictionary) -> void:
+	var previous: Dictionary = camp["known_site"]
+	if not previous.is_empty() and previous["id"] != site["id"]:
+		var previous_region := ExpeditionStrategy.region_at(_world.cell_at(previous["point"]))
+		var new_region := ExpeditionStrategy.region_at(_world.cell_at(site["point"]))
+		if previous_region == new_region and not previous.has("cleared_at") \
+				and int(site["seen"]) - int(previous["seen"]) < ASSAULT_REVIEW_TICKS:
+			return
+		camp["site_history"][previous["id"]] = previous.duplicate()
+	camp["known_site"] = site.duplicate()
+
+
+func observe_reported_fort(from: Vector3, tick: int) -> void:
+	var fort: Dictionary = camp["known_site"]
+	if fort.is_empty() or fort.has("cleared_at") or tick - int(fort["seen"]) < 100:
+		return
+	var cell: Vector2i = _world.cell_at(fort["point"])
+	var point: Vector3 = _world.center(cell) + Vector3.UP * 0.43
+	if from.distance_squared_to(point) > Rules.VISION_RADIUS ** 2:
+		return
+	var building: Dictionary = game.structures.by_cell.get(cell, {})
+	if not building.is_empty() and building["id"] == fort["id"]:
+		if building["support"] != "soil" and visible_structure(from, point, cell, building["kind"]):
+			fort["seen"] = tick
+	elif building.is_empty() and _world.clear_hostile_ray(from, point):
+		fort["cleared_at"] = tick
+		camp["site_history"][fort["id"]] = fort.duplicate()
 
 
 func observe_field_site(unit: Dictionary, from: Vector3, tick: int) -> void:
@@ -1290,6 +1353,10 @@ func observe_field_site(unit: Dictionary, from: Vector3, tick: int) -> void:
 		if building["id"] != site["id"] or site.has("cleared_at"):
 			unit["siege"] = building["id"]
 			remember_field_site(unit, tick)
+		elif tick - int(site["seen"]) >= 100:
+			site["seen"] = tick
+			if camp_receives_report(unit) and camp["known_site"].get("id") == site["id"]:
+				camp["known_site"]["seen"] = tick
 		return
 	if site.has("cleared_at") or from.distance_squared_to(point) > maximum or not _world.clear_hostile_ray(from, point):
 		return
@@ -2003,10 +2070,13 @@ func start_attack(unit: Dictionary, kind: String, id: String, point: Vector3, ce
 	var cap := attack_capacity(kind)
 	var size := mini(int(data["slots"]), cap)
 	var occupied := int(attacks.get(key, 0))
+	var reserve := kind == "structure" and not breach_slot_ready(unit, id)
 	if diagnostics != null:
-		diagnostics.note_slot(unit, key, occupied, size, cap, int(game.tick))
-	if occupied + size > cap:
+		diagnostics.note_slot(unit, key, cap if reserve else occupied, size, cap, int(game.tick))
+	if reserve or occupied + size > cap:
 		return false
+	if kind == "structure" and unit["kind"] == "heavy":
+		_breach_attack_leaders.erase(id)
 	attacks[key] = occupied + size
 	var windup := int(data["windup"])
 	if kind in ["ranged", "major"]:
@@ -2024,6 +2094,22 @@ func start_attack(unit: Dictionary, kind: String, id: String, point: Vector3, ce
 			game.record_metric("enemy_melee_player_windups")
 	if kind == "soil" or (kind == "structure" and unit["kind"] == "heavy"):
 		game.visuals.pulse(point, 0.32, Color(1.0, 0.47, 0.22), game.tick, windup)
+	return true
+
+
+func breach_slot_ready(unit: Dictionary, id: String) -> bool:
+	if unit["duty"] != "raid" or game.structures.by_id.get(id, {}).get("kind") != "wall":
+		return true
+	var leader: Dictionary = units.get(_breach_attack_leaders.get(id, ""), {})
+	if not leader.is_empty() and leader["id"] != unit["id"] and leader["duty"] == "raid" \
+			and float(leader["hp"]) > 0.0 and leader["siege"] == id \
+			and game.tick >= int(leader["recover_until"]) and structure_contact(leader, id):
+		# Existing windups may finish. Reserve the next free structure slots
+		# for the demolition unit that has physically reached this face.
+		return false
+	_breach_attack_leaders.erase(id)
+	if unit["kind"] == "heavy":
+		_breach_attack_leaders[id] = unit["id"]
 	return true
 
 
@@ -2272,6 +2358,12 @@ func plan_motion(unit: Dictionary, goal: Vector3, run: Dictionary, serial: int) 
 	if next == from_cell and target != from_cell:
 		if local_defense:
 			return
+		if unit["duty"] == "raid":
+			if not plan_breach(unit, target, run, dig_dps, float(def["speed"]), previous, previous_goal):
+				if diagnostics != null:
+					diagnostics.note_block(unit, "no_assault_route", int(game.tick))
+				unit["move_wait"] = game.tick + 8 + serial % 7
+			return
 		var wall := perceived_blocker(unit, target)
 		if not wall.is_empty():
 			unit["siege"] = wall["id"]
@@ -2317,6 +2409,59 @@ func plan_motion(unit: Dictionary, goal: Vector3, run: Dictionary, serial: int) 
 		var step_direction := next - from_cell
 		destination += Vector3(-step_direction.y * lane, 0.0, step_direction.x * lane)
 	unit["move_to"] = destination
+
+
+func plan_breach(unit: Dictionary, goal: Vector2i, run: Dictionary, dig_dps: float, speed: float,
+		previous: Variant, previous_goal: Vector3) -> bool:
+	var from_cell: Vector2i = unit["cell"]
+	var step: Vector2i = _world.breach_next_step(from_cell, goal, dig_dps, speed)
+	if step == WorldScript.NAVIGATION_PENDING:
+		keep_pending_waypoint(unit, previous, previous_goal, _world.center(goal), Rules.ENEMIES[unit["kind"]])
+		return true
+	if step == from_cell:
+		return false
+	var door: Vector2i = _world.directional_door_cell(from_cell, step)
+	var block_cell := step if door == Rules.NO_CELL else door
+	var wall: Dictionary = game.structures.by_cell.get(block_cell, {})
+	var solid: bool = wall.get("kind") == "wall" and wall.get("door") == "closed" and not wall.has("door_axis")
+	if door != Rules.NO_CELL or solid:
+		if wall.get("kind") != "wall":
+			return false
+		var id: String = wall["id"]
+		var door_point: Vector3 = door_approach(wall, unit) if wall.has("door_axis") else _world.center(block_cell)
+		var face: Vector3 = _world.door_center(wall["cell"], wall["door_axis"]) if wall.has("door_axis") else door_point
+		if diagnostics != null:
+			diagnostics.note_breach(unit, goal, block_cell, id, int(game.tick))
+		var contact := structure_contact(unit, id)
+		if not contact and not visible_structure(aim_position(unit), face + Vector3.UP * 0.41, block_cell, "wall"):
+			return false
+		# The predicted route never crosses the shut edge. Take the ordinary
+		# attack action from its near side, then let terrain revision replan.
+		unit["siege"] = id
+		if contact:
+			unit["holds_target"] = perform_target(unit, {"kind": "structure", "id": id,
+				"point": door_point, "cell": block_cell}, run)
+		elif wall.has("door_axis"):
+			unit["move_to"] = door_point
+		else:
+			unit["move_to"] = _world.center(from_cell).lerp(face, 0.43)
+		return true
+	if _world.cell_kind(step) == "soil":
+		if dig_dps <= 0.0:
+			return false
+		if touches_soil_face(unit, step):
+			if game.tick >= int(unit["recover_until"]):
+				var soil_point: Vector3 = _world.center(step)
+				if not start_attack(unit, "soil", str(step), soil_point + Vector3.UP * 0.17, step):
+					queue_attack_lane(unit, soil_point)
+			return true
+	var position: Vector3 = unit["position"]
+	var destination: Vector3 = _world.center(step)
+	var radius := float(Rules.ENEMIES[unit["kind"]]["radius"]) * TERRAIN_BODY_SCALE
+	if _world.cell_kind(step) == "soil" or _world.can_move(position, destination, radius):
+		unit["move_to"] = destination
+		return true
+	return false
 
 
 func keep_pending_waypoint(unit: Dictionary, previous: Variant, previous_goal: Vector3, goal: Vector3, traits: Dictionary) -> void:
@@ -2762,6 +2907,12 @@ func damage_enemy(id: String, amount: float, source: String, origin: Vector3, ru
 			refresh_camp_alarm(point, origin, source, attacker_id, run)
 		elif unit["source"] == "camp" and unit["duty"] in ["raid", "patrol"] and source in ["player", "tower", "explosive"]:
 			report_disturbance(unit["position"], origin)
+			if source == "tower" and camp_alive():
+				var tower: Dictionary = game.structures.by_id.get(attacker_id, {})
+				if tower.get("kind") == "tower" and _world.clear_hostile_ray(point, origin):
+					var previous: Dictionary = camp["known_site"]
+					if previous.get("id") != attacker_id or int(game.tick) - int(previous.get("seen", -1000)) >= 100:
+						remember_reported_fort({"id": attacker_id, "point": _world.center(tower["cell"]), "seen": game.tick})
 	if source == "player" or source == "explosive":
 		if game.tick - int(unit["last_strike"]) > Rules.SELF_DEFENSE_TICKS:
 			unit["player_hits"] = 0
@@ -2975,6 +3126,8 @@ func restore(data: Dictionary) -> bool:
 	killed = data.get("kills", {})
 	rng.state = int(data.get("rng", "0"))
 	path_cache.clear()
+	_breach_attack_leaders.clear()
+	_assault_review_at = -1
 	_siege_aim_cache.clear()
 	blocker_cache.clear()
 	blocker_revision = -1

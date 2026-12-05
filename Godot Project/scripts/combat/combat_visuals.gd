@@ -2086,7 +2086,7 @@ func damage_text(position: Vector3, amount: float, tick: int, color: Color, body
 	label.show()
 	floaters[key] = {"node": label, "amount": amount, "from": position, "base": base,
 		"start": tick, "until": tick + int(spec["life"]), "style": style, "group": group,
-		"pop": float(spec["pop"]), "life": int(spec["life"]), "lateral": lateral}
+		"pop": float(spec["pop"]), "lateral": lateral}
 	record_first_render("first_visible_damage_text_tick")
 
 
@@ -2296,7 +2296,6 @@ func remove_muzzle_effect(index: int) -> void:
 func advance_float(effect: Dictionary) -> void:
 	var node: Label3D = effect["node"]
 	var age := float(game.tick - int(effect["start"]))
-	var life := float(effect.get("life", 36))
 	var pop := float(effect.get("pop", 1.0))
 	# 弹出：前 8 tick 从 pop 缩到 1.0，ease-out。
 	var scale := 1.0
@@ -2316,10 +2315,9 @@ func advance_float(effect: Dictionary) -> void:
 	if camera:
 		away = camera.global_transform.basis.z * (0.0016 * age)
 	node.position = base + Vector3.UP * rise + away
-	# 淡出：最后 FLOAT_FADE_TICKS 线性淡出。
-	var fade := 1.0
-	if life - age < float(FLOAT_FADE_TICKS):
-		fade = clampf((life - age) / float(FLOAT_FADE_TICKS), 0.0, 1.0)
+	# Aggregated hits extend the expiry without restarting the motion.
+	var remaining := float(int(effect["until"]) - game.tick)
+	var fade := clampf(remaining / float(FLOAT_FADE_TICKS), 0.0, 1.0)
 	var base_color: Color = node.modulate
 	base_color.a = fade
 	node.modulate = base_color

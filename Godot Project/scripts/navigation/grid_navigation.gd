@@ -231,6 +231,10 @@ func next_step(from: int, goal: int, dig_dps: float, speed: float, report_pendin
 	return step if step >= 0 else from
 
 
+func has_pending_work() -> bool:
+	return not _active.is_empty()
+
+
 func tick(budget: int) -> int:
 	_tick += 1
 	var keys := _active.keys()

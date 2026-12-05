@@ -82,6 +82,12 @@ func note_path(unit: Dictionary, target: Vector2i, known: Dictionary, revision: 
 		"from": _cell(unit["cell"]), "goal": _cell(target), "next": _cell(next), "terrain_revision": revision}
 
 
+func note_breach(unit: Dictionary, goal: Vector2i, blocker: Vector2i, id: String, tick: int) -> void:
+	if _output != null:
+		_entry(unit, tick)["breach"] = {"tick": tick, "goal": _cell(goal), "blocker": _cell(blocker),
+			"target": id}
+
+
 func note_slot(unit: Dictionary, key: String, occupied: int, needed: int, capacity: int, tick: int) -> void:
 	if _output != null:
 		var entry := _entry(unit, tick)
@@ -331,6 +337,7 @@ func _snapshot(event: String, forces, run: Dictionary, unit: Dictionary, task: D
 		"direction_source": "waypoint" if waypoint is Vector3 else "last_goal",
 		"path_cache": _cached_route(known, int(forces._world.terrain_revision), tick),
 		"path_request": entry.get("path_request"), "block": entry.get("blocked"),
+		"breach": entry.get("breach"), "assault_region": forces.strategy.assault_region,
 		"attack_slot": {"key": slot_key, "occupied_now": forces.attacks.get(slot_key, 0),
 			"position": _point(swing.get("point", position)), "position_source": "swing_point" if not swing.is_empty() else "unit",
 			"request": slot},

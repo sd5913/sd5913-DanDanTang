@@ -22,6 +22,10 @@ var allocation_cursor := -1
 var revision_checked := -1
 var next_retry_at := 0
 var retry_queue: Array[int] = []
+var assault_region := -1
+var assault_anchor := Rules.NO_CELL
+var assault_terrain_revision := -1
+var assault_lanes: Array[Vector2i] = []
 
 
 func setup(field: World) -> void:
@@ -113,6 +117,10 @@ func open_regions() -> Array[int]:
 
 
 func restore(signals_saved: Dictionary, cursor: int) -> void:
+	assault_region = -1
+	assault_anchor = Rules.NO_CELL
+	assault_terrain_revision = -1
+	assault_lanes.clear()
 	signals = signals_saved.duplicate(true)
 	allocation_cursor = cursor
 	revision_checked = -1
@@ -171,8 +179,119 @@ func dispatch_plan(district: int, origin: Vector2i) -> Dictionary:
 	return {"region": closest, "revision": 0, "route": route, "dispatch_lead": true}
 
 
+func direct_assault(ids: Array, units: Dictionary, point: Vector3, tick: int) -> bool:
+	if not point.is_finite():
+		return false
+	var observed_cell := world.cell_at(point)
+	var district := region_at(observed_cell)
+	if district < 0:
+		return false
+
+	# Keep the wave's actual sections. Direct confirmed contact toward an office
+	# without converting outside defenders, patrols or evacuation enemies.
+	var sections: Dictionary = {}
+	var origins: Array[Vector2i] = []
+	for id: String in ids:
+		var unit: Dictionary = units.get(id, {})
+		if unit.get("duty") != "raid" or not has_assignment(unit):
+			continue
+		var task: Dictionary = unit["expedition_task"]
+		if tick >= int(task["deadline"]) or completed(unit):
+			continue
+		var section: String = unit["squad"]
+		if not sections.has(section):
+			sections[section] = []
+			origins.append(assault_origin(unit))
+		sections[section].append(unit)
+	if sections.is_empty():
+		return false
+
+	if assault_region != district or observed_cell.distance_squared_to(assault_anchor) > 4 \
+			or assault_terrain_revision != world.terrain_revision:
+		var lanes := confirmed_lanes(district, observed_cell, origins)
+		if lanes.is_empty():
+			return false
+		assault_region = district
+		assault_anchor = observed_cell
+		assault_terrain_revision = world.terrain_revision
+		assault_lanes = lanes
+
+	var order := sections.keys()
+	order.sort()
+	for slot: int in order.size():
+		var members: Array = sections[order[slot]]
+		for unit: Dictionary in members:
+			if is_assault_task(unit) or not can_redirect_assault(unit, tick):
+				continue
+			var origin := assault_origin(unit)
+			for offset: int in assault_lanes.size():
+				var lane: Vector2i = assault_lanes[(slot + offset) % assault_lanes.size()]
+				if not world.ground_route_exists(origin, lane, BODY_RADIUS, 0, true):
+					continue
+				var previous: Dictionary = unit["expedition_task"]
+				var revision := int(previous["revision"]) if int(previous["region"]) == district else 0
+				assign(unit, {"region": district, "revision": revision, "route": [lane]}, tick, true)
+				var task: Dictionary = unit["expedition_task"]
+				task["deadline"] = previous["deadline"]
+				task["gate_retried"] = previous.get("gate_retried", false)
+				unit.erase("move_to")
+				unit.erase("move_wait")
+				break
+	return true
+
+
+func is_assault_task(unit: Dictionary) -> bool:
+	if assault_region < 0 or not ongoing(unit):
+		return false
+	var task: Dictionary = unit["expedition_task"]
+	var route: Array = task["route"]
+	return int(task["region"]) == assault_region and route.size() == 1 and route[0] in assault_lanes
+
+
+func can_redirect_assault(unit: Dictionary, tick: int) -> bool:
+	var site: Dictionary = unit.get("field_site", {})
+	var active_site: bool = not site.is_empty() and not site.get("released", false) and not site.has("cleared_at")
+	return not active_site and String(unit["siege"]).is_empty() and unit["swing"].is_empty() \
+		and tick - int(unit["observed"]) >= Rules.MEMORY_TICKS
+
+
+func assault_origin(unit: Dictionary) -> Vector2i:
+	if unit.has("march_exit") and world.camp_contains(unit["cell"]):
+		return world.cell_at(unit["march_exit"])
+	return unit["cell"]
+
+
+func confirmed_lanes(district: int, observed_cell: Vector2i, origins: Array[Vector2i]) -> Array[Vector2i]:
+	var lanes: Array[Vector2i] = []
+	var nearby: Array[Vector2i] = []
+	var first := region_origin(district)
+	for local_y: int in REGION_SIDE:
+		for local_x: int in REGION_SIDE:
+			var cell := first + Vector2i(local_x, local_y)
+			if cell.distance_squared_to(observed_cell) <= 17 and world.is_walkable(cell):
+				nearby.append(cell)
+	nearby.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return a.distance_squared_to(observed_cell) < b.distance_squared_to(observed_cell))
+	if nearby.is_empty():
+		return lanes
+
+	# Use a ground anchor beside the *observed* object or player, so an easy
+	# survey spot just outside a closed office does not count as entering it.
+	var anchor: Vector2i = nearby[0]
+	if not origins.any(func(origin: Vector2i) -> bool: return world.ground_route_exists(origin, anchor, BODY_RADIUS, 0, true)):
+		return lanes
+	for cell: Vector2i in nearby:
+		if lanes.any(func(lane: Vector2i) -> bool: return lane.distance_squared_to(cell) < 4):
+			continue
+		if world.ground_route_exists(cell, anchor, BODY_RADIUS):
+			lanes.append(cell)
+		if lanes.size() == MAX_SECTIONS:
+			break
+	return lanes
+
+
 func redirect_dispatch(ids: Array, units: Dictionary, district: int, tick: int) -> bool:
-	if district < 0 or assigned_report_is_actionable(ids, units):
+	if assault_region >= 0 or district < 0 or assigned_report_is_actionable(ids, units):
 		return false
 	var available: Array[Dictionary] = []
 	var has_lead := false
@@ -286,7 +405,7 @@ func retask_expedition(ids: Array, units: Dictionary, region: int, tick: int, te
 	var available: Array[Dictionary] = []
 	for id: String in ids:
 		var unit: Dictionary = units.get(id, {})
-		if unit.is_empty() or unit["duty"] != "raid" or not has_assignment(unit):
+		if unit.is_empty() or unit["duty"] != "raid" or not has_assignment(unit) or is_assault_task(unit):
 			continue
 		var task: Dictionary = unit["expedition_task"]
 		var same_region := int(task["region"]) == region
@@ -434,6 +553,12 @@ func investigate(unit: Dictionary, tick: int) -> Variant:
 					return target
 				task["verified"] = int(task.get("verified", 0)) + 1
 			elif not stalled(task, position, tick):
+				task["arrived"] = -1
+				return target
+			elif is_assault_task(unit) and world.is_walkable(cell) \
+					and not world.ground_route_exists(current, cell, BODY_RADIUS) \
+					and world.ground_route_exists(current, cell, BODY_RADIUS, 0, true):
+				# The movement layer still has to break or legally go around the barrier.
 				task["arrived"] = -1
 				return target
 			else:
