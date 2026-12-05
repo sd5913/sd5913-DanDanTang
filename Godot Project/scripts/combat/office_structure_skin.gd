@@ -170,6 +170,7 @@ static func _mount_directional_door(owner: Node3D, axis: int, state: String) -> 
 	var leaf := raw.get_node(^"Door") as MeshInstance3D
 	Art.style_office_device(frame)
 	Art.style_office_device(leaf)
+	leaf.set_instance_shader_parameter(&"office_wooden_leaf", true)
 	Art.OfficeOutline.draw_on(frame, &"door")
 	Art.OfficeOutline.draw_on(leaf, &"door")
 	var bounds := frame.transform * frame.mesh.get_aabb()

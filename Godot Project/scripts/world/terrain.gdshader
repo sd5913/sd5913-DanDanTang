@@ -601,9 +601,24 @@ void fragment() {
 					}
 				}
 				vec2 brush_uv = top ? terrain_point.xz : vec2(abs(normal.x) > 0.5 ? terrain_point.z : terrain_point.x, terrain_point.y);
-				float paint_coverage = surface < 2.0 ? 0.5 : (original && office_mesh.y < 13.0 ? 0.68 : 0.96);
+				bool desk = original && ((office_mesh.y >= 13.0 && office_mesh.y < 16.0)
+					|| (office_mesh.y >= 22.0 && office_mesh.y < 24.0));
+				float timber = smoothstep(0.075, 0.24, tint.r - tint.b);
+				int paint_palette = OFFICE_PAINT_OBJECT;
+				float paint_coverage = 0.48;
+				if (surface < 2.0) {
+					paint_palette = OFFICE_PAINT_FLOOR;
+					paint_coverage = 0.58;
+				} else if (desk && timber > 0.36) {
+					paint_palette = OFFICE_PAINT_WOOD;
+					paint_coverage = 0.88;
+				} else if (surface == 6.0 && !original) {
+					paint_palette = OFFICE_PAINT_PLASTER;
+					paint_coverage = 0.82;
+				}
 				vec3 pigment = office_npr_albedo(tint, office_npr_strength);
-				lit_tint = office_npr_paint(pigment, brush_uv, surface * 3.17, paint_coverage * office_npr_strength) * finish;
+				lit_tint = office_npr_paint(pigment, brush_uv, surface * 3.17,
+					paint_coverage * office_npr_strength, paint_palette) * finish;
 				if (office_npr_strength > 0.0 && surface < 0.5 && top) {
 					portal_light = office_threshold_light(sample_at);
 				}

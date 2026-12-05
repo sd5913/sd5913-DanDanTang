@@ -32,8 +32,8 @@ void fragment() {
 			coat = mix(coat, paper, cream * strength);
 			fill += (0.06 + 0.15 * max(canvas, cream)) * strength;
 		}
-		float paint_gain = strength * (office_player_pigment ? 0.52 : 0.65);
-		coat = office_npr_paint(coat, actor_brush_uv, 4.0, paint_gain);
+		float paint_gain = strength * (office_player_pigment ? 0.25 : 0.35);
+		coat = office_npr_paint(coat, actor_brush_uv, 4.0, paint_gain, OFFICE_PAINT_OBJECT);
 		float grazing = (1.0 - smoothstep(0.16, 0.47, facing)) * strength;
 		coat = mix(coat, coat * vec3(0.69, 0.67, 0.93), grazing);
 		fill *= 1.0 - 0.24 * grazing;

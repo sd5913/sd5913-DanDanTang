@@ -29,14 +29,16 @@ void fragment() {
 	float tone = smoothstep(0.035, 0.955, luma);
 	float paint_step = floor(tone * 8.0 + 0.5) / 8.0;
 	vec3 ink = texture(tone_ramp, vec2(mix(tone, paint_step, strength * 0.68), 0.5)).rgb;
-	vec3 graded = mix(world, ink, palette_mix);
-	graded *= mix(0.88, 1.08, smoothstep(0.11, 0.76, luma));
+	vec3 matched_ink = clamp(ink + vec3(luma - luminance(ink)), vec3(0.0), vec3(1.0));
+	vec3 graded = mix(world, matched_ink, palette_mix);
 
 	vec2 pixel = floor(FRAGCOORD.xy);
 	float grain = fract(sin(dot(floor(pixel * 0.5), vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
 	float hatch = step(0.80, fract((pixel.x + pixel.y) * 0.185));
 	float mid_shadow = smoothstep(0.15, 0.29, luma) * (1.0 - smoothstep(0.31, 0.56, luma));
-	graded += vec3(grain * paper_amount - hatch * hatch_amount * mid_shadow);
+	// Keep the screen's paper finish in colored ink. Actual shadows come from the scene.
+	graded += vec3(grain * paper_amount * 0.34)
+		+ vec3(-0.18, -0.02, 0.72) * hatch * hatch_amount * mid_shadow;
 	vec3 pigment = mix(world, graded, amount);
 	// Terrain trims and table legs share the line language without another world pass.
 	// Work on the lit side of a contour, so the empty fog side never acquires an edge.

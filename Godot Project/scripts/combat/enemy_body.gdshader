@@ -30,7 +30,7 @@ void fragment() {
 		coat = mix(coat, uniform_pigment, dyed * min(1.0, strength * 1.34));
 		vec2 brush_uv = vec2(enemy_paint_position.x * 0.60 + enemy_paint_position.z * 0.35,
 			height * 0.82 + enemy_paint_position.z * 0.32);
-		coat = office_npr_paint(coat, brush_uv, 7.0, min(1.0, strength * 0.92));
+		coat = office_npr_paint(coat, brush_uv, 7.0, strength * 0.38, OFFICE_PAINT_OBJECT);
 		float grazing = (1.0 - smoothstep(0.16, 0.46, facing)) * strength;
 		coat = mix(coat, coat * vec3(0.76, 0.65, 0.95), grazing);
 	}
