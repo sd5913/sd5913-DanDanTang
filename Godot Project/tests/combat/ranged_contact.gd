@@ -15,16 +15,16 @@ func run_scenarios() -> void:
 	combat.launch_ranged(from, body, "player", amount, "contact.fixture")
 	run.player = Rules.write_position(origin + Vector3.BACK)
 	finish_projectiles(combat, run)
-	check(run.hp == 2.0 and combat.metrics.get("enemy_bolt_missed") == 1,
+	check(is_equal_approx(run.hp, run.max_hp) and combat.metrics.get("enemy_bolt_missed") == 1,
 		"Sidestepping after launch lets the committed shot pass without damage.")
 	run.player = Rules.write_position(origin)
-	run.gold = 50
+	run.gold = Rules.BUILDINGS.base.cost + Rules.BUILDINGS.wall.cost
 	var cover_cell := world.cell_at(origin) + Vector2i.LEFT
 	var base := combat.structures.purchase("base", cover_cell, run)
 	check(base.ok, "The player paid for a legal solid base in the projectile path.")
 	combat.launch_ranged(from, body, "player", amount, "contact.fixture")
 	finish_projectiles(combat, run)
-	check(run.hp == 2.0 and combat.metrics.get("enemy_bolt_blocked") == 1,
+	check(is_equal_approx(run.hp, run.max_hp) and combat.metrics.get("enemy_bolt_blocked") == 1,
 		"The base intercepts the projectile before player contact.")
 	var wall_cell := world.cell_at(origin) + Vector2i.UP
 	var wall := combat.structures.purchase("wall", wall_cell, run)
@@ -33,7 +33,7 @@ func run_scenarios() -> void:
 		"A purchased closed wall shields the player and still allows friendly fire.")
 	combat.launch_ranged(across, body, "player", amount, "contact.wall")
 	finish_projectiles(combat, run)
-	check(run.hp == 2.0 and combat.metrics.get("enemy_bolt_blocked") == 2,
+	check(is_equal_approx(run.hp, run.max_hp) and combat.metrics.get("enemy_bolt_blocked") == 2,
 		"The closed wall stops the actual enemy shot before contact.")
 	var door := combat.structures.toggle_door(wall_cell, run)
 	check(door.ok and world.clear_hostile_ray(across, body), "Opening the same gate exposes the lane.")
@@ -41,14 +41,19 @@ func run_scenarios() -> void:
 	combat.launch_ranged(near, body, "player", amount, "contact.a")
 	combat.launch_ranged(near, body, "player", amount, "contact.b")
 	finish_projectiles(combat, run)
-	check(run.hp == 0.5 and combat.metrics.get("enemy_bolt_hit_player") == 1
+	check(is_equal_approx(run.hp, run.max_hp - amount) and combat.metrics.get("enemy_bolt_hit_player") == 1
 		and combat.metrics.get("enemy_bolt_contact_protected") == 1,
 		"Two physical contacts on the same tick apply the existing grace and one effective hit.")
-	combat.tick += Rules.HIT_GRACE
-	combat.launch_ranged(near, body, "player", amount, "contact.a")
-	finish_projectiles(combat, run)
-	check(run.hp == 0 and combat.metrics.get("enemy_bolt_hit_player") == 2,
-		"The next unprotected ranged hit is lethal at the real starting health.")
+	var expected_hits := ceili(float(run.max_hp) / amount)
+	for hit_number: int in range(2, expected_hits + 1):
+		combat.tick += Rules.HIT_GRACE
+		var before: float = run.hp
+		combat.launch_ranged(near, body, "player", amount, "contact.a")
+		finish_projectiles(combat, run)
+		check(is_equal_approx(run.hp, maxf(0.0, before - amount)),
+			"Each unprotected physical contact applies the real ranged damage, capped by remaining health.")
+	check(run.hp == 0 and combat.metrics.get("enemy_bolt_hit_player") == expected_hits,
+		"Repeated unprotected ranged hits are lethal at the real starting health.")
 	dispose(session)
 	print("RANGED_CONTACT ", {"checks": checks, "failures": failures})
 	quit(0 if failures == 0 else 1)

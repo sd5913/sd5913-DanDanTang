@@ -1187,10 +1187,13 @@ func shot(event: Dictionary) -> void:
 	elif hidden_contact and cue in ["body_hit", "kill"]:
 		# A hidden employee gets a fixed mark at the touch, never a tracked body effect.
 		event["impact_fx_queued"] = surface_impact("blind_body", impact, direction, world.cell_at(impact), tick, true)
-	if hidden_contact and float(event.get("contact_damage", 0.0)) > 0.0:
-		var style := "structure" if String(event.get("kind", "")) == "soil" else ("kill" if cue == "kill" else "normal")
-		damage_text(impact, float(event["contact_damage"]), tick, float_style_color(style), 0.0, style,
-			world.cell_at(impact), str(event.get("contact_id", id)), true)
+	var actual_damage := float(event.get("contact_damage", 0.0))
+	var soil_contact := String(event.get("kind", "")) == "soil"
+	if actual_damage > 0.0 and (hidden_contact or (contact_visible and soil_contact)):
+		var style := "structure" if soil_contact else ("kill" if cue == "kill" else "normal")
+		var damage_cell: Vector2i = terrain.get("cell", world.cell_at(impact)) if soil_contact else world.cell_at(impact)
+		damage_text(impact, actual_damage, tick, float_style_color(style), 0.0, style,
+			damage_cell, str(event.get("contact_id", id)), hidden_contact)
 
 
 func is_winding_up(unit: Dictionary) -> bool:

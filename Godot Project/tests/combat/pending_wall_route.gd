@@ -34,7 +34,7 @@ func trial(prewarm: bool) -> Dictionary:
 	var ctx := empty_camp()
 	var world: World = ctx.world
 	var forces = ctx.forces
-	ctx.run.gold = 5
+	ctx.run.gold = Rules.BUILDINGS.wall.cost
 	position_player(ctx, GOAL)
 	var unit: Dictionary = forces.spawn_enemy("soldier", "patrol", "patrol", world.center(ORIGIN),
 		"test.pending", false, {"anchor": GOAL})
@@ -74,7 +74,7 @@ func blocked_trial() -> Dictionary:
 	var ctx := empty_camp()
 	var world: World = ctx.world
 	var forces = ctx.forces
-	ctx.run.gold = 20
+	ctx.run.gold = Rules.BUILDINGS.wall.cost * POCKET_WALLS.size()
 	for cell: Vector2i in POCKET_WALLS:
 		if not place(ctx, "wall", cell, cell + (cell - POCKET)):
 			free_session(ctx)

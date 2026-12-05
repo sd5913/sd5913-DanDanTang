@@ -5,6 +5,7 @@ const Content := preload("res://scripts/progression/progression_content.gd")
 const Layout = preload("res://scripts/world/world_layout.gd")
 const Navigation = preload("res://scripts/navigation/grid_navigation.gd")
 const Presentation = preload("res://scripts/world/world_presentation.gd")
+const FurnitureSurface = preload("res://scripts/world/office_furniture_surface.gd")
 const Rules = preload("res://scripts/combat/combat_rules.gd")
 const NAVIGATION_PENDING := Layout.INVALID
 const SAVE_VERSION := 1
@@ -55,6 +56,7 @@ var _floor_height := PackedFloat64Array()
 var _column_top := PackedFloat64Array()
 var _furniture_ids := PackedInt32Array()
 var _furniture_contacts: Dictionary = {}
+var _player_furniture_surfaces: Dictionary[int, FurnitureSurface] = {}
 var _slope_gradient := PackedVector2Array()
 var _edges := PackedInt32Array()
 var _walk_masks := PackedByteArray()
@@ -141,6 +143,7 @@ func _install(layout: Layout, soil_changes: Dictionary) -> void:
 			_floor_height[id] = floor_y
 			_column_top[id] = floor_y + _terrain_rise(id)
 	_furniture_contacts.clear()
+	_player_furniture_surfaces.clear()
 	for id in _furniture_ids.size():
 		if id != _furniture_ids[id]:
 			continue
@@ -152,6 +155,7 @@ func _install(layout: Layout, soil_changes: Dictionary) -> void:
 		var boxes := Layout.Furniture.placed_boxes(layout.furniture_profile_at(id), midpoint, descriptor.yaw)
 		boxes.make_read_only()
 		_furniture_contacts[id] = boxes
+		_player_furniture_surfaces[id] = FurnitureSurface.new(descriptor, midpoint)
 	_slope_gradient.resize(Layout.Slope.size())
 	for slope in _slope_gradient.size():
 		var zero := Layout.support_height(0, slope, 0.0, 0.0)
@@ -238,7 +242,7 @@ func pointer_veil_revision() -> int:
 func pick_pointer_surface(ray_origin: Vector3, ray_dir: Vector3, purpose: String) -> Vector3:
 	var use_veil := is_instance_valid(_presentation) and _layout.recipe_version >= Layout.OFFICE_RECIPE_VERSION
 	var pointer_mask := BLOCK_HOSTILE_RAY if purpose == "interact" else BLOCK_RAY
-	var contact := _pick_surface(ray_origin, ray_dir, true, use_veil, pointer_mask)
+	var contact := _pick_surface(ray_origin, ray_dir, true, use_veil, pointer_mask, purpose == "fire")
 	var cell := cell_at(contact)
 	if not is_cell_visible(cell):
 		return contact
@@ -282,12 +286,12 @@ func has_furniture_contacts(cell: Vector2i) -> bool:
 	return _furniture_ids[id] >= 0 and _kind[id] == _layout.kind[id]
 
 
-func pointer_hits_destructible(point: Vector3) -> bool:
+func pointer_hits_destructible(point: Vector3, for_fire: bool = false) -> bool:
 	var cell := cell_at(point)
 	if not is_cell_visible(cell) or cell_kind(cell) != "soil":
 		return false
 	if has_furniture_contacts(cell):
-		return _furniture_contains(_furniture_ids[Layout.index(cell)], point)
+		return _point_on_furniture(_furniture_ids[Layout.index(cell)], point, for_fire)
 	# An exposed patch of support floor is not the divider above it.
 	if is_instance_valid(_presentation) and _presentation.has_pointer_fixture(cell):
 		return point.y > height_at_cell(cell, point) + EPSILON
@@ -1037,6 +1041,10 @@ func trace_ray(a: Vector3, b: Vector3, ignore_cell: Vector2i = Layout.INVALID) -
 	return _trace_ray_result(a, b, ignore_cell, BLOCK_RAY)
 
 
+func trace_player_ray(a: Vector3, b: Vector3) -> Dictionary:
+	return _trace_ray_result(a, b, Layout.INVALID, BLOCK_RAY, true)
+
+
 func clear_hostile_ray(a: Vector3, b: Vector3) -> bool:
 	if not inside(cell_at(a)) or not inside(cell_at(b)):
 		return false
@@ -1047,9 +1055,10 @@ func trace_hostile_ray(a: Vector3, b: Vector3, ignore_cell: Vector2i = Layout.IN
 	return _trace_ray_result(a, b, ignore_cell, BLOCK_RAY | BLOCK_HOSTILE_RAY)
 
 
-func _trace_ray_result(a: Vector3, b: Vector3, ignore_cell: Vector2i, blocking_mask: int) -> Dictionary:
+func _trace_ray_result(a: Vector3, b: Vector3, ignore_cell: Vector2i, blocking_mask: int,
+		exact_furniture: bool = false) -> Dictionary:
 	var ignore_id := Layout.index(ignore_cell) if inside(ignore_cell) else -1
-	var hit := _trace_columns(a, b, ignore_id, false, blocking_mask)
+	var hit := _trace_columns(a, b, ignore_id, false, blocking_mask, false, exact_furniture)
 	if hit.x == INF:
 		return {}
 	var cell := Vector2i(roundi(hit.y), roundi(hit.z))
@@ -1061,10 +1070,10 @@ func _trace_ray_result(a: Vector3, b: Vector3, ignore_cell: Vector2i, blocking_m
 	var has_furniture := furniture_id >= 0 and _kind[id] == _layout.kind[id]
 	# A vertical column can have solid furniture overhead and bare supporting floor.
 	if has_furniture and point.y <= _floor_height[id] + EPSILON \
-			and not _furniture_contains(furniture_id, point):
+			and not _point_on_furniture(furniture_id, point, exact_furniture):
 		kind = "ground"
 	if id != ignore_id and (_flags[id] & blocking_mask) != 0 and point.y > shape + EPSILON:
-		if not has_furniture or not _furniture_contains(furniture_id, point):
+		if not has_furniture or not _point_on_furniture(furniture_id, point, exact_furniture):
 			kind = "building"
 	if id != ignore_id and (blocking_mask & BLOCK_HOSTILE_RAY) != 0 and _directional_doors.has(id):
 		var axis: int = _directional_doors[id]
@@ -1089,11 +1098,11 @@ func pick_surface(ray_origin: Vector3, ray_dir: Vector3) -> Vector3:
 
 
 func _pick_surface(ray_origin: Vector3, ray_dir: Vector3, observed: bool, use_veil: bool = false,
-		pointer_mask: int = BLOCK_RAY) -> Vector3:
+		pointer_mask: int = BLOCK_RAY, exact_furniture: bool = false) -> Vector3:
 	if ray_dir.length_squared() <= EPSILON:
 		return Vector3.INF
 	var end := ray_origin + ray_dir.normalized() * 256.0
-	var trace := _trace_columns(ray_origin, end, -1, observed, pointer_mask, use_veil)
+	var trace := _trace_columns(ray_origin, end, -1, observed, pointer_mask, use_veil, exact_furniture)
 	if trace.x == INF:
 		return Vector3.INF
 	var result := ray_origin.lerp(end, trace.x)
@@ -1103,7 +1112,7 @@ func _pick_surface(ray_origin: Vector3, ray_dir: Vector3, observed: bool, use_ve
 
 
 func _trace_columns(a: Vector3, b: Vector3, ignore_id: int, observed: bool = false, blocking_mask: int = BLOCK_RAY,
-		use_veil: bool = false) -> Vector3:
+		use_veil: bool = false, exact_furniture: bool = false) -> Vector3:
 	if not a.is_finite() or not b.is_finite():
 		return Vector3.INF
 	var path := b - a
@@ -1123,8 +1132,8 @@ func _trace_columns(a: Vector3, b: Vector3, ignore_id: int, observed: bool = fal
 	var t := bounds.x
 	while t <= bounds.y and inside(cell):
 		var end := minf(minf(next_x, next_z), bounds.y)
-		var hit := _pointer_column_hit(a, path, cell, t, end, blocking_mask) if use_veil \
-			else _column_hit(a, path, cell, t, end, ignore_id, observed, blocking_mask)
+		var hit := _pointer_column_hit(a, path, cell, t, end, blocking_mask, exact_furniture) if use_veil \
+			else _column_hit(a, path, cell, t, end, ignore_id, observed, blocking_mask, exact_furniture)
 		if hit != INF:
 			return Vector3(hit, cell.x, cell.y)
 		if _closed_doors > 0 and (blocking_mask & BLOCK_HOSTILE_RAY) != 0:
@@ -1146,14 +1155,14 @@ func _trace_columns(a: Vector3, b: Vector3, ignore_id: int, observed: bool = fal
 		if absf(next_x - next_z) <= EPSILON:
 			var across := cell + Vector2i(step_x, 0)
 			if inside(across):
-				var corner := _pointer_column_hit(a, path, across, end, end, blocking_mask) if use_veil \
-					else _column_hit(a, path, across, end, end, ignore_id, observed, blocking_mask)
+				var corner := _pointer_column_hit(a, path, across, end, end, blocking_mask, exact_furniture) if use_veil \
+					else _column_hit(a, path, across, end, end, ignore_id, observed, blocking_mask, exact_furniture)
 				if corner != INF:
 					return Vector3(end, across.x, across.y)
 			across = cell + Vector2i(0, step_z)
 			if inside(across):
-				var corner := _pointer_column_hit(a, path, across, end, end, blocking_mask) if use_veil \
-					else _column_hit(a, path, across, end, end, ignore_id, observed, blocking_mask)
+				var corner := _pointer_column_hit(a, path, across, end, end, blocking_mask, exact_furniture) if use_veil \
+					else _column_hit(a, path, across, end, end, ignore_id, observed, blocking_mask, exact_furniture)
 				if corner != INF:
 					return Vector3(end, across.x, across.y)
 			cell += Vector2i(step_x, step_z)
@@ -1196,7 +1205,7 @@ func _clip_to_map(a: Vector3, path: Vector3) -> Vector2:
 
 
 func _pointer_column_hit(a: Vector3, delta: Vector3, cell: Vector2i, start: float, end: float,
-		pointer_mask: int) -> float:
+		pointer_mask: int, exact_furniture: bool) -> float:
 	var id := Layout.index(cell)
 	if _observed_kind[id] in [Layout.Terrain.ROCK, Layout.Terrain.SOIL] and is_cell_visible(cell):
 		if _observed_blockers[id] <= 0.0 and (pointer_mask != BLOCK_HOSTILE_RAY or (_flags[id] & BLOCK_HOSTILE_RAY) == 0):
@@ -1209,11 +1218,11 @@ func _pointer_column_hit(a: Vector3, delta: Vector3, cell: Vector2i, start: floa
 		var cutoff := _presentation.pointer_veil_cut(cell)
 		if is_finite(cutoff):
 			return _plane_contact(_floor_height[id] + cutoff - a.y, -delta.y, start, end)
-	return _column_hit(a, delta, cell, start, end, -1, true, pointer_mask)
+	return _column_hit(a, delta, cell, start, end, -1, true, pointer_mask, exact_furniture)
 
 
 func _column_hit(a: Vector3, delta: Vector3, cell: Vector2i, start: float, end: float, ignore: int,
-		observed: bool, blocking_mask: int) -> float:
+		observed: bool, blocking_mask: int, exact_furniture: bool) -> float:
 	var id := cell.y * width + cell.x
 	var top: float
 	var blocker_height := 0.0
@@ -1234,7 +1243,10 @@ func _column_hit(a: Vector3, delta: Vector3, cell: Vector2i, start: float, end: 
 			blocker_height = _building_ray_height[id]
 	if not _furniture_ids.is_empty() and _furniture_ids[id] >= 0 and terrain_type == _layout.kind[id]:
 		var floor_hit := _plane_contact(_floor_height[id] - a.y, -delta.y, start, end)
-		var contact := _furniture_contact(_furniture_ids[id], a, delta, start, minf(end, floor_hit))
+		var anchor := _furniture_ids[id]
+		var limit := minf(end, floor_hit)
+		var contact := (_player_furniture_surfaces[anchor].contact(a, delta, start, limit) if exact_furniture
+			else _furniture_contact(anchor, a, delta, start, limit))
 		if blocker_height > 0.0:
 			var obstruction := AABB(Vector3(cell.x, top, cell.y), Vector3(1.0, blocker_height, 1.0))
 			var building_hit := _box_contact(obstruction, a, delta, start, end)
@@ -1284,6 +1296,10 @@ func _box_contact(box: AABB, origin: Vector3, delta: Vector3, start: float, end:
 	if hit == null:
 		return INF
 	return clampf((Vector3(hit) - origin).dot(delta) / delta.length_squared(), start, end)
+
+
+func _point_on_furniture(id: int, point: Vector3, exact_furniture: bool) -> bool:
+	return _player_furniture_surfaces[id].on_surface(point) if exact_furniture else _furniture_contains(id, point)
 
 
 func _furniture_contains(id: int, point: Vector3) -> bool:

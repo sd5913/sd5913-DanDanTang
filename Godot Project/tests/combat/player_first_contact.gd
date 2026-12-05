@@ -59,6 +59,7 @@ func run_scenarios() -> void:
 	test_wall_and_doors(session, start)
 	dispose(session)
 	test_shotgun_snapshot()
+	test_fitted_desk_contacts()
 	print("PLAYER_FIRST_CONTACT ", {"checks": checks, "failures": failures})
 	quit(0 if failures == 0 else 1)
 
@@ -118,6 +119,39 @@ func test_shotgun_snapshot() -> void:
 	var first_impact: Vector3 = first.get("impact", Vector3.INF)
 	check(next.has("impact") and origin.distance_to(next["impact"]) > origin.distance_to(first_impact) + 0.2,
 		"The next trigger traces the now-open space.")
+	dispose(session)
+
+
+func test_fitted_desk_contacts() -> void:
+	var session := make_session(12, 7)
+	var world: World = session.world
+	var start := Vector3(31.5, 0.0, 122.5)
+	var cell := Vector2i(31, 123)
+	session.run.player = Rules.write_position(start)
+	world.tick_visibility(start, 4.0, 0)
+	session.combat.player_shot_resolved.connect(func(shot: Dictionary): shots.append(shot))
+	equip(session, "weapon.pistol")
+	# This ground aim goes through the outside leg of the office desk.
+	var hp := world.soil_hp(cell)
+	var shot := shoot(session, Vector3(30.95722, 0.0, 123.71072))
+	check(shot.get("kind") == "soil" and shot.get("contact_id") == world.furniture_at(cell).get("id")
+		and world.soil_hp(cell) == hp - 1.0, "The first visible leg takes the actual mining hit.")
+	check(Vector3(shot.impact).distance_to(Vector3(31.06738, 0.09336, 123.46500)) < 0.002,
+		"The speech impact ends on the front triangle of the leg.")
+	dispose(session)
+
+	session = make_session(271828, 7)
+	world = session.world
+	start = Vector3(46.5, 0.0, 9.5)
+	session.run.player = Rules.write_position(start)
+	world.tick_visibility(start, 4.0, 0)
+	session.combat.player_shot_resolved.connect(func(result: Dictionary): shots.append(result))
+	equip(session, "weapon.pistol")
+	cell = Vector2i(46, 10)
+	hp = world.soil_hp(cell)
+	shot = shoot(session, Vector3(46.7, 0.243765, 10.06))
+	check(shot.get("kind") == "ground" and world.soil_hp(cell) == hp,
+		"An open gap between supports leaves the desk undamaged.")
 	dispose(session)
 
 

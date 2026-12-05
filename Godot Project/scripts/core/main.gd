@@ -1134,7 +1134,7 @@ func sample_aim(mouse: Vector2) -> Dictionary:
 		var bore_height := point(run.player).y + Art.PLAYER_BORE_HEIGHT
 		target = origin + dir * ((bore_height - origin.y) / dir.y)
 	return {"target":target, "camp":camp_target, "visible":camp_target or is_visible,
-		"mining":mode=="fire" and not camp_target and is_visible and world.pointer_hits_destructible(hit)}
+		"mining":mode=="fire" and not camp_target and is_visible and world.pointer_hits_destructible(hit, true)}
 
 func field_pointer_available(mouse: Vector2) -> bool:
 	return not paused_sim and not hud.panels.visible and not get_viewport().gui_is_dragging() \

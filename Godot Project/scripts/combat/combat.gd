@@ -533,7 +533,7 @@ func _trace_player_shot(pivot: Vector3, target: Vector3, direction: Vector3, wea
 	# offset feedback and hearing, but cannot skip a body or solid close by.
 	var range_m := float(Rules.WEAPONS[weapon]["range"])
 	var end := pivot + direction * range_m
-	var terrain: Dictionary = world.trace_ray(pivot, end)
+	var terrain: Dictionary = world.trace_player_ray(pivot, end)
 	var impact: Vector3 = terrain.get("position", end)
 	var muzzle_blocked := travel > 0.0 and not terrain.is_empty() and pivot.distance_to(impact) <= travel
 	if muzzle_blocked:
