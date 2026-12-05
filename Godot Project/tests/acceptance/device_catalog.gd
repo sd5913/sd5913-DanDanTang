@@ -51,10 +51,13 @@ func _run() -> void:
 	game.set_player_locale("en")
 	game.hud.open_panel("backpack")
 	_check(game.hud.panels._tabs.get_node("devices").visible, "backpack has a device catalog tab")
+	game.hud.panels._tabs.get_node("devices").pressed.emit()
+	_check(not game.hud.panels._tabs.get_node("research").visible, "the field catalog does not offer station research")
 	game.hud.open_panel("research")
 	_check(game.hud.panels._tabs.get_node("devices").visible, "research has a device catalog tab")
-	game.hud.panels.show_panel("devices")
-	_check(game.hud.panels._tabs.get_node("research").visible, "catalog keeps the research return tab")
+	game.hud.panels._tabs.get_node("devices").pressed.emit()
+	_check(game.hud.panels.active_panel() == "devices" and game.hud.panels._tabs.get_node("research").visible,
+		"the catalog keeps the station research return tab when opened with its tab control")
 	game.hud.dismiss()
 	for id: String in PhoneCatalog.IDS:
 		if id == "weapon.pistol":
@@ -64,11 +67,13 @@ func _run() -> void:
 		game.run.equipped["2"] = item.id
 		_check(game.perform("weapon_slot", {"slot": 2}).ok and game.run.weapon == id, "slot 2 selects " + id)
 		game.hud._refresh_gear(game.run)
-		var control: Button = game.hud._weapons[1]
-		_check(control.text.contains(PhoneCatalog.name_for(id)) and game.hud._ammo.text.contains(PhoneCatalog.name_for(id)), "HUD and slot show the full name for " + id)
-		control.icon = null
+		var control = game.hud._weapons[1]
+		_check(control.tooltip_text.begins_with(PhoneCatalog.name_for(id)) and game.hud._ammo.text.contains(PhoneCatalog.name_for(id)),
+			"HUD and paper slot tooltip show the full name for " + id)
+		control.set_weapon(null, false)
 		game.hud._refresh_gear(game.run)
-		_check(control.icon != null and control.icon == PhoneCatalog.icon_for(id), "slot refresh restores the device icon without a text change")
+		_check(control._weapon_icon == PhoneCatalog.icon_for(id) and control._selected,
+			"the paper slot refresh restores the icon and selection without a text change")
 		game.hud.open_panel("backpack")
 		_check(game.hud.panels._bag_weapons[1].text.contains(PhoneCatalog.name_for(id)), "backpack displays " + id)
 		game.hud.dismiss()
