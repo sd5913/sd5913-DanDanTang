@@ -7,6 +7,7 @@ const Content := preload("res://scripts/progression/progression_content.gd")
 const Art := preload("res://scripts/core/art.gd")
 const Rules := preload("res://scripts/combat/combat_rules.gd")
 const CombatWorld := preload("res://scripts/world/world.gd")
+const SpeechFx := preload("res://scripts/combat/office_speech_fx.gd")
 const CombatForces := preload("res://scripts/actors/forces.gd")
 const OfficeSkin := preload("res://scripts/combat/office_structure_skin.gd")
 const WaterJetShader := preload("res://scripts/combat/office_water_jet.gdshader")
@@ -37,7 +38,6 @@ const BODY_IMPACT_FRAMES := ["body_hit", "body_hit_spread", "body_hit_tail"]
 const BODY_IMPACT_INK := Color("38241d")
 const REDUCED_IMPACT_TINT := Color("ada397")
 const IMPACT_TICKS := {"soil": 12, "soil_break": 21, "rock": 8, "wall": 8, "camp": 9, "ground": 8}
-const FLASH_LENGTH := 0.15
 const BOLT_TINT := Color("fb7772")
 const BLAST_TINT := Color("f4ba66")
 const SLEEP_TINT := Color("aa9f8a")
@@ -111,7 +111,7 @@ var box: BoxMesh
 var ring: TorusMesh
 var rubble: ArrayMesh
 var paper_pellet: ArrayMesh
-var flash: ArrayMesh
+var speech: SpeechFx
 var impact_meshes: Dictionary = {}
 var fall_marks: MultiMesh
 var fall_positions := PackedVector3Array()
@@ -139,6 +139,9 @@ func setup(owner) -> void:
 	world = owner.world
 	forces = owner.forces
 	structures = owner.structures
+	speech = SpeechFx.new()
+	speech.setup(world)
+	add_child(speech)
 	ring_transforms.resize(Rules.LIVING_LIMIT)
 	ring_colors.resize(Rules.LIVING_LIMIT)
 	scout_badge_transforms.resize(Rules.LIVING_LIMIT)
@@ -190,7 +193,6 @@ func setup(owner) -> void:
 	for color: Color in WATER_RAMP:
 		water_palette.append(Vector4(color.r, color.g, color.b, 1.0))
 	water_jet_material.set_shader_parameter("pal", water_palette)
-	flash = flash_model()
 	impact_meshes = {
 		"body_hit": body_impact_model(0),
 		"body_hit_spread": body_impact_model(1),
@@ -248,6 +250,7 @@ func prepare_effects(scene_markers: Array[MeshInstance3D] = []) -> void:
 		add_child(label)
 		label.hide()
 		label_pool.append(label)
+	speech.prepare_pool()
 	prepare_structure_meshes()
 	var preview := SubViewport.new()
 	preview.size = Vector2i(256, 128)
@@ -268,7 +271,10 @@ func prepare_effects(scene_markers: Array[MeshInstance3D] = []) -> void:
 	prewarm_effect(preview, ring, material(Rules.IMPACT_TINT), Vector3(1.05, 0.58, 0))
 	prewarm_effect(preview, box, material(Color("ffe2a4")), Vector3(1.54, 0.58, 0))
 	prewarm_effect(preview, rubble, material(Color.WHITE, true), Vector3(-1.05, 0.58, 0))
-	prewarm_effect(preview, flash, material(Color.WHITE, true), Vector3(-1.54, 0.58, 0))
+	var speech_glyphs := speech.warmup_label()
+	speech_glyphs.position.y = -0.16
+	speech_glyphs.scale = Vector3.ONE * 0.66
+	preview.add_child(speech_glyphs)
 	var impact_preview_x := -2.0
 	for mesh: ArrayMesh in impact_meshes.values():
 		prewarm_effect(preview, mesh, material(Color.WHITE, true), Vector3(impact_preview_x, 0.94, 0))
@@ -790,13 +796,6 @@ func rubble_model() -> ArrayMesh:
 	return model.mesh()
 
 
-func flash_model() -> ArrayMesh:
-	var model := Art.Geometry.new()
-	model.tube(Vector3.ZERO, Vector3(0, 0, -FLASH_LENGTH), 0.063, Color("ffe3a7"), 4, 0.09)
-	model.tube(Vector3(0, 0, 0.014), Vector3(0, 0, -0.029), 0.036, Color("f0a74d"), 4)
-	return model.mesh()
-
-
 func soil_impact_model(destroyed: bool) -> ArrayMesh:
 	return OfficeSkin.filing_debris(destroyed)
 
@@ -862,7 +861,6 @@ func fall_model() -> ArrayMesh:
 
 
 func shot(event: Dictionary) -> void:
-	var from: Vector3 = event["origin"]
 	var impact: Vector3 = event["impact"]
 	var tick: int = event["tick"]
 	var weapon: String = event["weapon"]
@@ -871,9 +869,8 @@ func shot(event: Dictionary) -> void:
 	var terrain_visible := not terrain.is_empty() and world.is_cell_visible(terrain["cell"])
 	var body_hit := not String(event["hit_id"]).is_empty()
 	var contact_visible := bool(event.get("hit_visible", false)) if body_hit else terrain_visible
-	var shown_impact: Vector3 = impact if contact_visible else event["end"]
-	if body_hit and not contact_visible and terrain_visible:
-		shown_impact = terrain["position"]
+	# A concealed body must not change the route of a visible projectile cue.
+	var shown_impact: Vector3 = impact if contact_visible else terrain.get("position", event["end"])
 	event["impact_fx_queued"] = false
 	event["reaction_queued"] = false
 	var cue := String(event.get("impact_cue", ""))
@@ -893,42 +890,19 @@ func shot(event: Dictionary) -> void:
 				break
 	event["flash_queued"] = false
 	event["tracer_queued"] = false
-	if pellet == 0:
-		var trace_color := Color("ffc97b")
-		var trace_ticks := 7
-		var trace_width := 0.031
-		var flash_size := 1.0
-		var flash_ticks := 6
-		match weapon:
-			"weapon.smg":
-				trace_color = Color("fff4c9")
-				trace_ticks = 5
-				trace_width = 0.019
-				flash_size = 0.66
-				flash_ticks = 4
-			"weapon.shotgun":
-				trace_color = Color("ffcc96")
-				trace_ticks = 6
-				trace_width = 0.027
-				flash_size = 1.12
-				flash_ticks = 5
-			"weapon.sniper_rifle":
-				trace_color = Color("d8edff")
-				trace_ticks = 10
-				trace_width = 0.026
-				flash_size = 0.90
-				flash_ticks = 6
-			"weapon.machine_gun":
-				trace_color = Color("f6d694")
-				trace_ticks = 5
-				trace_width = 0.023
-				flash_size = 0.76
-				flash_ticks = 4
-		event["flash_queued"] = muzzle_flash(from, shown_impact, tick, flash_size, flash_ticks)
-		event["tracer_queued"] = tracer(from, shown_impact, trace_color, tick, trace_ticks, trace_width)
-	elif pellet in [3, 4, 7, 8]:
-		# Show two symmetric pairs of real paths without a flash per pellet.
-		event["tracer_queued"] = tracer(from, shown_impact, Color("f0b686"), tick, 5, 0.018)
+	event["speech_queued"] = false
+	event["speech_impact_queued"] = false
+	var reduced: bool = game.reduce_flash()
+	var duration := 0
+	if pellet == 0 or (not reduced and pellet in [3, 4, 7, 8]):
+		# The shot supplies the mouth pose separately from its rule-ray origin.
+		var mouth: Vector3 = event.get("speech_origin", event["origin"])
+		duration = speech.flight(mouth, shown_impact, tick, pellet, weapon, reduced)
+		event["speech_queued"] = duration > 0
+		if duration > 0:
+			record_first_render("first_visible_speech_tick")
+	if pellet == 0 and not reduced and contact_visible and not cue.is_empty():
+		event["speech_impact_queued"] = speech.emphasis(impact, direction, tick, maxi(0, duration - 2))
 	if IMPACT_TICKS.has(cue):
 		var cell: Vector2i = forces.camp["cell"] if cue == "camp" else terrain.get("cell", Rules.NO_CELL)
 		event["impact_fx_queued"] = surface_impact(cue, impact, direction, cell, tick)
@@ -1163,22 +1137,6 @@ func place_office_flight(effect: Dictionary, progress: float) -> void:
 	effect["node"].transform = Transform3D(basis, point) * effect["flight_local"]
 
 
-func muzzle_flash(from: Vector3, to: Vector3, tick: int, size := 1.0, duration := 6) -> bool:
-	var heading := to - from
-	var distance := heading.length()
-	if effects.size() >= SCUFF_LIMIT or game.reduce_flash() or distance < 0.004 or not field_visible(from):
-		return false
-	var direction := heading / distance
-	var up := Vector3.BACK if absf(direction.y) > 0.94 else Vector3.UP
-	var depth := minf(size, distance / FLASH_LENGTH)
-	var width := minf(size, maxf(0.25, depth))
-	var node := take_effect(flash, Color.WHITE, true)
-	node.transform = Transform3D(Basis.looking_at(direction, up).scaled_local(Vector3(width, width, depth)), from)
-	effects.append({"node": node, "until": tick + duration})
-	record_first_render("first_visible_flash_tick")
-	return true
-
-
 func soil_feedback(cell: Vector2i, point: Vector3, tick: int, destroyed: bool) -> void:
 	if not world.is_cell_visible(cell):
 		return
@@ -1410,6 +1368,7 @@ func render_projectiles() -> void:
 
 
 func advance_effects(changed_visibility: bool) -> void:
+	speech.advance(game.tick)
 	if game.tick <= water_jet_until:
 		water_jet_material.set_shader_parameter("t", fposmod(float(game.tick) * Rules.TICK_SECONDS, 1.0))
 	for index: int in range(effects.size() - 1, -1, -1):
