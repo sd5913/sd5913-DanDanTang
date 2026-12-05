@@ -16,6 +16,7 @@ const FrameCapture = preload("res://scripts/core/frame_capture.gd")
 const Content = preload("res://scripts/progression/progression_content.gd")
 const FieldFeedback = preload("res://scripts/core/field_feedback.gd")
 const Observer = preload("res://scripts/core/observation.gd")
+const AiBehaviorDiagnostics := preload("res://scripts/actors/ai_behavior_diagnostics.gd")
 const Controls = preload("res://scripts/core/control_bindings.gd")
 const Guide = preload("res://scripts/core/field_guide.gd")
 const FieldCameraFollow = preload("res://scripts/core/field_camera_follow.gd")
@@ -93,6 +94,7 @@ var field_camera_focus_offset := FIELD_VIEW_LOOK_NORTH
 var _field_camera_follow := FieldCameraFollow.new()
 var capture
 var observer: Node
+var ai_diagnostics: AiBehaviorDiagnostics
 var field_feedback
 var previous_hp := 0.0
 var guide_moved := false
@@ -192,6 +194,16 @@ func _ready() -> void:
 			observer = Observer.new()
 			add_child(observer)
 			observer.setup(self, arg.trim_prefix("--observation="))
+		if arg.begins_with("--ai-trace=") and qa_profile and ai_diagnostics == null:
+			var selected_units: Array[String] = []
+			for option: String in OS.get_cmdline_user_args():
+				if option.begins_with("--ai-trace-unit="):
+					selected_units.append(option.trim_prefix("--ai-trace-unit="))
+			var trace := AiBehaviorDiagnostics.new()
+			if trace.configure(arg.trim_prefix("--ai-trace="), selected_units):
+				ai_diagnostics = trace
+			else:
+				push_warning("AI trace needs a new absolute .jsonl file under an existing parent directory.")
 	hud.sync()
 
 func _exit_tree() -> void:
@@ -396,6 +408,7 @@ func enter_field(saved:Dictionary={}) -> bool:
 	combat=CombatScript.new()
 	session.add_child(combat)
 	combat.setup(world,run)
+	combat.forces.diagnostics=ai_diagnostics
 	combat.funds_changed.connect(hud.show_funds_change)
 	combat.profile_timing=capture!=null
 	sync_combat_options()
