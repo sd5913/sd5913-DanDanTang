@@ -18,6 +18,7 @@ func run_suite() -> void:
 	var combat = game.combat
 	combat.player_shot_resolved.connect(func(shot: Dictionary): shots.append(shot))
 	var player: Vector3 = game.world.spawn_position()
+	game.world.tick_visibility(player, 15.0, game.run.tick)
 	var pivot: Vector3 = player + Vector3.UP * game.Art.PLAYER_BORE_HEIGHT
 	var slant := Vector3(0.56, 0.48, -0.34).normalized()
 	var rules: Dictionary = game.CombatScript.Rules.WEAPONS
@@ -59,6 +60,7 @@ func run_suite() -> void:
 				check(shots.size() == previous + 1 and shots.back().target == raw
 					and shots.back().end.distance_to(reach) < EPSILON, "%s actually fires to the displayed boundary" % id)
 		check(profile_mesh != null, "%s has a loaded reticle mesh" % id)
+	check_fog_edge(player)
 	game.update_range_reticle(false, player, 0.0)
 	check(not game.aim_reticle.visible, "the weapon reticle hides for UI-owned input")
 	game.mode = "build_tower"
@@ -70,3 +72,17 @@ func run_suite() -> void:
 	print("AIM_RANGE_RETICLE ", {"checks": checks, "failures": failures})
 	game.queue_free()
 	quit(0 if failures == 0 else 1)
+
+
+func check_fog_edge(player: Vector3) -> void:
+	var cell: Vector2i = game.world.cell_at(player)
+	var center: Vector3 = game.world.center(cell)
+	var hidden := center + Vector3(0.31, 0.4, 0)
+	game.world.tick_visibility(center, 0.20, game.run.tick)
+	check(game.world.is_cell_visible(cell) and not game.world.is_position_visible(hidden),
+		"a scouted floor cell can contain a precisely unscouted impact")
+	var visible_contact := center + Vector3.UP * 0.4
+	var known := {"aim_blocked": true, "terrain": {"position": visible_contact, "cell": cell}}
+	var unknown := {"aim_blocked": true, "terrain": {"position": hidden, "cell": cell}}
+	check(game.visible_aim_blocker(known) == visible_contact and not game.visible_aim_blocker(unknown).is_finite(),
+		"the obstacle mark never publishes an unscouted contact from that cell")

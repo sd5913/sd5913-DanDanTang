@@ -590,7 +590,12 @@ func update_range_reticle(pointer_in_field: bool, player: Vector3, delta: float)
 	var range_m := float(preview.get("range_m", CombatScript.Rules.WEAPONS[weapon]["range"]))
 	var clamped := bool(preview.get("range_clamped", false))
 	var target: Vector3 = preview.get("aim_reach", Vector3.INF)
-	if not aim_visible and (not clamped or not target.is_finite() or not world.inside(world.cell_at(target))):
+	if aim_visible:
+		# A cell may be revealed while part of its surface is beyond the
+		# scout disk. Do not draw a depth-independent mark at that contact.
+		if not world.is_position_visible(aim):
+			target = Vector3.INF
+	elif not clamped or not target.is_finite() or not world.inside(world.cell_at(target)):
 		target = Vector3.INF
 	var blocker := visible_aim_blocker(preview)
 	aim_reticle.present(target, player, range_m, float(preview.get("range_ratio", 0.0)),
@@ -605,7 +610,7 @@ func visible_aim_blocker(shot: Dictionary) -> Vector3:
 		return Vector3.INF
 	var contact: Dictionary = shot["terrain"]
 	var impact: Vector3 = contact.get("position", Vector3.INF)
-	if not impact.is_finite() or not world.is_cell_visible(contact["cell"]):
+	if not impact.is_finite() or not world.is_cell_visible(contact["cell"]) or not world.is_position_visible(impact):
 		return Vector3.INF
 	return impact
 
