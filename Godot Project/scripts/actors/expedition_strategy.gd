@@ -66,6 +66,8 @@ func assign_expedition(roster: Array, tick: int, district: int = -1) -> void:
 		var lead := dispatch_plan(district, origin)
 		if not lead.is_empty():
 			plans.append(lead)
+	if plans.size() == 1 and int(plans[0]["revision"]) > 0:
+		add_paid_approaches(plans)
 	retry_queue.clear()
 	next_retry_at = tick
 	revision_checked = world.terrain_revision
@@ -97,6 +99,24 @@ func assign_expedition(roster: Array, tick: int, district: int = -1) -> void:
 		var section := index % plans.size()
 		unit["squad"] = "%s.section%d" % [group, section]
 		assign(unit, plans[section], tick, false)
+
+
+func add_paid_approaches(plans: Array[Dictionary]) -> void:
+	var lead: Dictionary = plans[0]
+	var route: Array = lead["route"]
+	var entrances: Array[Vector2i] = [route[0]]
+	# Only coarse paid intelligence is available. Distinct surveyed floor
+	# approaches justify extra sections; keep room for the ordinary scout.
+	for probe: Vector2i in route:
+		if entrances.any(func(entry: Vector2i) -> bool: return entry.distance_squared_to(probe) < 9):
+			continue
+		var approach := route.duplicate()
+		approach.erase(probe)
+		approach.push_front(probe)
+		plans.append({"region": lead["region"], "revision": lead["revision"], "route": approach})
+		entrances.append(probe)
+		if plans.size() == MAX_SECTIONS - 1:
+			break
 
 
 func has_pending_reports() -> bool:
@@ -193,10 +213,14 @@ func direct_assault(ids: Array, units: Dictionary, point: Vector3, tick: int) ->
 	var origins: Array[Vector2i] = []
 	for id: String in ids:
 		var unit: Dictionary = units.get(id, {})
-		if unit.get("duty") != "raid" or not has_assignment(unit):
+		if not has_assignment(unit) or unit["duty"] not in ["raid", "patrol"]:
 			continue
 		var task: Dictionary = unit["expedition_task"]
-		if tick >= int(task["deadline"]) or completed(unit):
+		# ids is the still-active wave's original roster. A former survey
+		# member can answer a new contact without counting as a new dispatch.
+		if tick >= int(task["deadline"]) or (completed(unit) and int(task["region"]) == district):
+			continue
+		if unit["duty"] == "patrol" and int(task["region"]) == district:
 			continue
 		var section: String = unit["squad"]
 		if not sections.has(section):
@@ -230,6 +254,10 @@ func direct_assault(ids: Array, units: Dictionary, point: Vector3, tick: int) ->
 					continue
 				var previous: Dictionary = unit["expedition_task"]
 				var revision := int(previous["revision"]) if int(previous["region"]) == district else 0
+				if unit["duty"] == "patrol":
+					unit["duty"] = "raid"
+					unit.erase("site_patrol")
+					unit.erase("local_patrol")
 				assign(unit, {"region": district, "revision": revision, "route": [lane]}, tick, true)
 				var task: Dictionary = unit["expedition_task"]
 				task["deadline"] = previous["deadline"]

@@ -88,11 +88,13 @@ func note_breach(unit: Dictionary, goal: Vector2i, blocker: Vector2i, id: String
 			"target": id}
 
 
-func note_slot(unit: Dictionary, key: String, occupied: int, needed: int, capacity: int, tick: int) -> void:
+func note_slot(unit: Dictionary, key: String, occupied: int, needed: int, capacity: int, tick: int,
+		reserved: bool = false) -> void:
 	if _output != null:
 		var entry := _entry(unit, tick)
 		entry["slot_request"] = {"tick": tick, "key": key, "occupied": occupied,
-			"needed": needed, "capacity": capacity, "available": occupied + needed <= capacity}
+			"needed": needed, "capacity": capacity, "reserved": reserved,
+			"available": not reserved and occupied + needed <= capacity}
 
 
 func note_attack(unit: Dictionary, kind: String, id: String, tick: int, successful: bool) -> void:
@@ -277,7 +279,7 @@ func _reason(unit: Dictionary, task: Dictionary, entry: Dictionary, tick: int, a
 		return "attack_recovery"
 	var slot: Dictionary = entry.get("slot_request", {})
 	if _recent(slot, tick) and not bool(slot["available"]):
-		return "attack_slot_occupied"
+		return "attack_demolition_reserved" if slot.get("reserved", false) else "attack_slot_occupied"
 	var path: Dictionary = entry.get("path_request", {})
 	if _recent(path, tick) and path["state"] == "navigation_pending":
 		return "navigation_pending"
@@ -308,7 +310,7 @@ func _assessment(reason: String, idle_ticks: int) -> String:
 		return "normal_interval"
 	if reason in ["attack_windup", "attack_recovery", "charging", "district_observation", "patrol_wait"]:
 		return "scheduled_action"
-	if reason in ["attack_slot_occupied", "navigation_pending", "movement_retry_wait", "local_search_wait"]:
+	if reason in ["attack_slot_occupied", "attack_demolition_reserved", "navigation_pending", "movement_retry_wait", "local_search_wait"]:
 		return "prolonged_wait"
 	return "investigate"
 

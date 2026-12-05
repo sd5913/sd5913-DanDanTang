@@ -121,15 +121,22 @@ func paid_sections() -> void:
 	check(signal_ledger(ctx) == {"126": {"revision": 1, "surveyed": false}} and ctx.forces.camp.known_site.is_empty(),
 		"successful purchase gives only its coarse district")
 	var ids := depart_actual(ctx)
-	check(section_count(ctx, ids, 126, true) == 25 and no_exact_target(ctx, ids, base),
-		"a 25-member section investigates the first district without a precise target")
+	var paid_members := section_count(ctx, ids, 126, true)
+	var approaches: Dictionary = {}
+	for id: String in ids:
+		var task: Dictionary = ctx.forces.units[id]["expedition_task"]
+		if int(task["region"]) == 126 and int(task["revision"]) > 0:
+			approaches[task["route"][0]] = true
+	check(paid_members > ids.size() / 2.0 and paid_members < ids.size() and approaches.size() > 1
+		and no_exact_target(ctx, ids, base), "the paid district gets several distinct approaches without a precise target")
 	for tick: int in range(100):
 		advance(ctx)
 	var tower := bought(ctx, "tower", TOWER)
 	if tower.is_empty():
 		free_session(ctx)
 		return
-	check(section_count(ctx, ids, 126, true) == 25 and section_count(ctx, ids, 117, true) == 25
+	check(section_count(ctx, ids, 126, true) == paid_members
+		and section_count(ctx, ids, 117, true) == ids.size() - paid_members
 		and no_exact_target(ctx, ids, tower), "mid-wave purchase redirects only the uncommitted section")
 	position_player(ctx, AWAY)
 	var result := trace(ctx, ids, [base, tower], 4200, true)

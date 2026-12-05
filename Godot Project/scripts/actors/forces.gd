@@ -2072,7 +2072,7 @@ func start_attack(unit: Dictionary, kind: String, id: String, point: Vector3, ce
 	var occupied := int(attacks.get(key, 0))
 	var reserve := kind == "structure" and not breach_slot_ready(unit, id)
 	if diagnostics != null:
-		diagnostics.note_slot(unit, key, cap if reserve else occupied, size, cap, int(game.tick))
+		diagnostics.note_slot(unit, key, occupied, size, cap, int(game.tick), reserve)
 	if reserve or occupied + size > cap:
 		return false
 	if kind == "structure" and unit["kind"] == "heavy":
