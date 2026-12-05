@@ -1294,6 +1294,10 @@ func blocks_world_shortcuts() -> bool:
 	return confirm_box.visible or _flight_confirm.visible or commit_overlay.visible or _modal_backdrop.visible
 
 
+func blocks_field_footsteps() -> bool:
+	return panels.visible or _build_wheel.visible or blocks_world_shortcuts()
+
+
 func _ask_abort_flight() -> void:
 	host.clear_input()
 	_flight_confirm.popup_centered()

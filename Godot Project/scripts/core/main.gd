@@ -16,6 +16,7 @@ const EventScript = preload("res://scripts/core/evacuation.gd")
 const FrameCapture = preload("res://scripts/core/frame_capture.gd")
 const Content = preload("res://scripts/progression/progression_content.gd")
 const FieldFeedback = preload("res://scripts/core/field_feedback.gd")
+const FieldOneShots := preload("res://scripts/core/field_one_shots.gd")
 const Observer = preload("res://scripts/core/observation.gd")
 const AiBehaviorDiagnostics := preload("res://scripts/actors/ai_behavior_diagnostics.gd")
 const Controls = preload("res://scripts/core/control_bindings.gd")
@@ -116,6 +117,7 @@ var capture
 var observer: Node
 var ai_diagnostics: AiBehaviorDiagnostics
 var field_feedback
+var one_shots: FieldOneShots
 var previous_hp := 0.0
 var guide_moved := false
 var guide_aimed := false
@@ -166,6 +168,9 @@ func _ready() -> void:
 	get_tree().auto_accept_quit=false
 	Controls.install()
 	tones=FieldFeedback.sound_bank()
+	one_shots = FieldOneShots.new()
+	one_shots.name = "FieldOneShots"
+	add_child(one_shots)
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--test-profile="):
 			var tag:String=arg.trim_prefix("--test-profile=")
@@ -224,6 +229,9 @@ func _ready() -> void:
 				ai_diagnostics = trace
 			else:
 				push_warning("AI trace needs a new absolute .jsonl file under an existing parent directory.")
+	if observer and observer.feel_enabled:
+		one_shots.played.connect(func(event: Dictionary): observer.record_feel("one_shot", event))
+		one_shots.death_voice.finished.connect(func(): observer.record_feel("one_shot_finished", {"cue": "player_died"}))
 	hud.sync()
 
 func _exit_tree() -> void:
@@ -260,6 +268,8 @@ func _notification(what:int) -> void:
 
 func clear_input() -> void:
 	clear_pointer_input()
+	if is_instance_valid(one_shots):
+		one_shots.footstep_distance(0.0, false)
 	suppress_held=true
 
 func clear_pointer_input() -> void:
@@ -481,6 +491,10 @@ func enter_field(saved:Dictionary={}) -> bool:
 	session.add_child(camera)
 	camera.current=true
 	configure_field_camera(FIELD_VIEW_PITCH, FIELD_VIEW_YAW, false)
+	one_shots.begin_field(actor.position, deg_to_rad(field_camera_yaw))
+	combat.player_wood_broken.connect(one_shots.wood_broken)
+	combat.enemy_died.connect(one_shots.enemy_died)
+	combat.player_damaged.connect(one_shots.player_damaged)
 	cursor=Art.marker(FIELD_AIM_TINT,0.75)
 	cursor.visible=false
 	session.add_child(cursor)
@@ -1335,11 +1349,16 @@ func physics_step() -> void:
 		if moved and not guide_moved:
 			guide_moved=true
 			Guide.record(profile,"move")
+	var travelled := pos.distance_to(previous_player_position)
+	if travelled > 0.0:
+		one_shots.move_listener(pos)
+	var steps_allowed: bool = not paused_sim and not hud.blocks_field_footsteps()
 	var nav_start:int=Time.get_ticks_usec() if capture else 0
 	world.tick_navigation()
 	world.tick_visibility(pos,vision_radius(),run.tick)
 	if capture: capture.last_nav+=Time.get_ticks_usec()-nav_start
 	if construction_active:
+		one_shots.footstep_distance(travelled, steps_allowed and float(run.hp) > 0.0)
 		run.aim=coords(aim)
 		return
 	var combat_start:int=Time.get_ticks_usec() if capture else 0
@@ -1355,6 +1374,7 @@ func physics_step() -> void:
 	pending_shot.clear()
 	run.aim=coords(aim)
 	combat.step(run, input)
+	one_shots.footstep_distance(travelled, steps_allowed and float(run.hp) > 0.0)
 	if capture: capture.last_combat+=Time.get_ticks_usec()-combat_start
 	if events.s.demon=="LANDING": check_demon_entrance(pos)
 	if not run.get("combat_drops",[]).is_empty(): growth.receive_drops(run,profile)
@@ -1371,7 +1391,6 @@ func physics_step() -> void:
 		if alert.kind in ["wall_under_attack", "tower_under_attack", "raid_departed", "raid_alerted", "ranged_windup"]:
 			guide_threat_until = run.tick + 800
 	if float(run.hp)<previous_hp:
-		field_feedback.hurt()
 		hud.hit_flash()
 	if run.tick%10==0:
 		field_feedback.refresh_ground()
@@ -1393,7 +1412,9 @@ func physics_step() -> void:
 	for effect in effects:
 		if capture: capture.mark("event "+effect)
 		match effect:
-			"death": transition("DEATH_COMMIT_PENDING")
+			"death":
+				one_shots.player_damaged(0.0)
+				transition("DEATH_COMMIT_PENDING")
 			"extract":
 				Guide.record(profile,"board")
 				transition("EXTRACT_COMMIT_PENDING")
@@ -1765,6 +1786,7 @@ func apply_audio_options() -> void:
 	var volume:=clampf(float(opts.get("master_volume",100))/100.0,0.0,1.0)
 	AudioServer.set_bus_mute(0,volume==0.0)
 	AudioServer.set_bus_volume_db(0,linear_to_db(maxf(volume,0.0001)))
+	one_shots.set_sfx_gain(clampf(float(opts.get("sfx_volume", 100.0)) * 0.01, 0.0, 1.0))
 
 func landing_distance(pos:Vector3) -> float:
 	var landing:Array=events.s.landing

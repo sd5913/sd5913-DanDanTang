@@ -197,7 +197,6 @@ var fall_expiry := PackedInt32Array()
 var fall_angles := PackedFloat32Array()
 var fall_count := 0
 var fall_tint := Color.WHITE
-var last_kill_tone := -100
 var player_reactions: Dictionary = {}
 var body_material := ShaderMaterial.new()
 var state_mesh: MultiMeshInstance3D
@@ -1647,10 +1646,11 @@ func place_muzzle_ring(effect: Dictionary, tick: int) -> void:
 	node.transform = Transform3D(facing.scaled_local(Vector3(size, size, depth)), effect["origin"])
 
 
-func soil_feedback(cell: Vector2i, point: Vector3, tick: int, destroyed: bool) -> void:
+func soil_feedback(cell: Vector2i, point: Vector3, tick: int, destroyed: bool, generated_sound := true) -> void:
 	if not world.is_cell_visible(cell):
 		return
-	sound_requested.emit("soil_break" if destroyed else "soil")
+	if generated_sound:
+		sound_requested.emit("soil_break" if destroyed else "soil")
 	scuff(point, tick, 0.74 if destroyed else 0.28, 23 if destroyed else 12, Color.WHITE)
 
 
@@ -1920,7 +1920,7 @@ func scuff(point: Vector3, tick: int, size: float, duration: int, tint: Color) -
 	record_first_render("first_visible_debris_tick")
 
 
-func enemy_fall(point: Vector3, radius: float, tick: int, ordinal: int, player_shot := false) -> void:
+func enemy_fall(point: Vector3, radius: float, tick: int, ordinal: int) -> void:
 	if not field_visible(point):
 		return
 	if fall_count >= FALL_LIMIT:
@@ -1932,9 +1932,6 @@ func enemy_fall(point: Vector3, radius: float, tick: int, ordinal: int, player_s
 	fall_angles[fall_count] = float(ordinal % 13) * PI / 26.0
 	fall_count += 1
 	if game.profile_timing: game.record_metric("visible_fall_marks")
-	if not player_shot and tick - last_kill_tone >= 12:
-		last_kill_tone = tick
-		sound_requested.emit("kill")
 
 
 func render_falls() -> void:

@@ -7,6 +7,9 @@ signal funds_changed(source: String, delta: int)
 signal shot_fired(origin: Vector3, impact: Vector3)
 signal player_shot_resolved(shot: Dictionary)
 signal player_soil_hit(cell: Vector2i, destroyed: bool)
+signal player_wood_broken(position: Vector3)
+signal enemy_died(position: Vector3, source: String)
+signal player_damaged(remaining_hp: float)
 signal shake_requested(amount: float)
 
 const Rules := preload("res://scripts/combat/combat_rules.gd")
@@ -612,6 +615,7 @@ func _apply_player_contact(shot: Dictionary, rule: Dictionary, run: Dictionary, 
 	var target: String = shot["hit_id"]
 	var impact_cue := ""
 	var usually_visible := bool(shot["contact_visible"])
+	shot["one_shot_replaces_impact"] = false
 	if target == "camp":
 		var hp := float(forces.camp["hp"])
 		forces.damage_camp(float(rule["damage"]) * pellet_hits, pivot, run, "player", "", usually_visible)
@@ -632,6 +636,7 @@ func _apply_player_contact(shot: Dictionary, rule: Dictionary, run: Dictionary, 
 		shot["contact_damage"] = taken
 		shot["kind"] = "enemy"
 		shot["killed"] = not forces.units.has(target)
+		shot["one_shot_replaces_impact"] = shot["killed"]
 		if taken > 0.0:
 			impact_cue = "kill" if shot["killed"] else "body_hit"
 			if impact_cue == "body_hit":
@@ -643,6 +648,7 @@ func _apply_player_contact(shot: Dictionary, rule: Dictionary, run: Dictionary, 
 		var result := damage_soil(cell, soil, "player", run, true)
 		shot["soil_damaged"] = result.get("ok", false)
 		shot["soil_destroyed"] = result.get("destroyed", false)
+		shot["one_shot_replaces_impact"] = result.get("wood_one_shot", false)
 		shot["contact_damage"] = maxf(0.0, hp - float(result["hp"])) if shot["soil_damaged"] else 0.0
 		shot["hard_blocker"] = result.get("reason") == "tower_foundation"
 		if shot["soil_damaged"]:
@@ -711,12 +717,14 @@ func _fire_pellet_fan(shot: Dictionary, rule: Dictionary, run: Dictionary,
 
 	var cue := ""
 	var audio_variant := ""
+	var replaces_impact := false
 	var contacts: Array[Dictionary] = []
 	for ray: Dictionary in rays:
 		var ray_cue: String = ray["impact_cue"]
 		if _impact_priority(ray_cue) > _impact_priority(cue):
 			cue = ray_cue
 			audio_variant = String(ray.get("impact_audio_variant", ""))
+			replaces_impact = bool(ray.get("one_shot_replaces_impact", false))
 		_draw_player_ray(ray)
 		contacts.append({"id": ray["contact_id"], "kind": ray["kind"], "impact": Rules.write_position(ray["impact"]),
 			"fraction": ray["contact_fraction"], "damage": ray["contact_damage"], "hard_blocker": ray["hard_blocker"],
@@ -724,6 +732,7 @@ func _fire_pellet_fan(shot: Dictionary, rule: Dictionary, run: Dictionary,
 	shot["pellet_contacts"] = contacts
 	shot["feedback_cue"] = cue
 	shot["impact_audio_variant"] = audio_variant
+	shot["one_shot_replaces_impact"] = replaces_impact
 
 
 func _pellet_contact_group(target: String, terrain: Dictionary) -> Variant:
@@ -767,6 +776,7 @@ func damage_soil(cell: Vector2i, amount: float, source: String, run: Dictionary,
 	var player_source := source in ["player", "explosive"]
 	var danger: int = int(world.soil_grade(cell)) if player_source else 0
 	var previous_hp: float = world.soil_hp(cell) if profile_timing else 0.0
+	var wood_origin := _wood_break_origin(cell) if player_source else Vector3.INF
 	var result: Dictionary = world.dig(cell, amount, source)
 	if not result.get("ok", false):
 		return result
@@ -782,8 +792,11 @@ func damage_soil(cell: Vector2i, amount: float, source: String, run: Dictionary,
 			record_first_metric_tick(source + "_first_soil_destroyed_tick")
 	if destroyed:
 		record_metric("soil_destroyed")
+		if wood_origin.is_finite():
+			result["wood_one_shot"] = true
+			player_wood_broken.emit(wood_origin)
 		if not from_player_shot:
-			visuals.soil_feedback(cell, point + Vector3.UP * 0.12, tick, true)
+			visuals.soil_feedback(cell, point + Vector3.UP * 0.12, tick, true, not wood_origin.is_finite())
 		structures.invalidate_terrain()
 		if player_source:
 			credit(run, float(result.get("reward", 0)) + level(run, "mining_reward"), "mining")
@@ -798,12 +811,29 @@ func damage_soil(cell: Vector2i, amount: float, source: String, run: Dictionary,
 	return result
 
 
+func _wood_break_origin(cell: Vector2i) -> Vector3:
+	var furniture: Dictionary = world.furniture_at(cell)
+	var kind: String = furniture.get("kind", "")
+	if not kind.begins_with("table_") and not kind.begins_with("desk_"):
+		return Vector3.INF
+	var footprint: Array = furniture["cells"]
+	if footprint.size() == 1:
+		return world.tower_support_point(cell)
+	var center := Vector3.ZERO
+	for member: Vector2i in footprint:
+		center += world.center(member)
+	return center / float(footprint.size()) + Vector3.UP * float(furniture["surface_height"])
+
+
 func damage_player(amount: float, origin: Vector3, run: Dictionary, cause: String) -> void:
 	var previous := int(run.get("hit_tick", -1))
-	if amount <= 0.0 or float(run.get("hp", 0.0)) <= 0.0 or (previous >= 0 and tick - previous < Rules.HIT_GRACE):
+	var previous_hp := float(run.get("hp", 0.0))
+	if amount <= 0.0 or previous_hp <= 0.0 or (previous >= 0 and tick - previous < Rules.HIT_GRACE):
 		return
 	run["hit_tick"] = tick
-	run["hp"] = maxf(0.0, float(run["hp"]) - amount)
+	run["hp"] = maxf(0.0, previous_hp - amount)
+	if float(run["hp"]) < previous_hp:
+		player_damaged.emit(float(run["hp"]))
 	run["last_damage_source"] = cause
 	if cause == "demon":
 		record_metric("demon_hit_player_or_building")

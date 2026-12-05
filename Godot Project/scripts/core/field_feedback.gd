@@ -412,10 +412,6 @@ func _exit_tree() -> void:
 		weapon_voice.stream = null
 
 
-func hurt() -> void:
-	sound("hurt")
-
-
 ## 防御塔开火。塔不能占用 weapon_voice（那是玩家的前景声道），走环境轮转声道。
 func tower_shot(form: String, tick: int) -> bool:
 	var sound_id: String = TOWER_SHOTS.get(form, "")
@@ -473,7 +469,8 @@ func shot(event: Dictionary) -> void:
 	event["audio_usec"] = Time.get_ticks_usec() if play_sound(sound_id, tick) else 0
 	request_shake(float(feel.get("trauma", 0.05)))
 	var impact_cue := String(event.get("feedback_cue", event.get("impact_cue", "")))
-	event["impact_audio_cue"] = play_impact(impact_cue, rapid, tick, String(event.get("impact_audio_variant", "")))
+	event["impact_audio_cue"] = "" if bool(event.get("one_shot_replaces_impact", false)) \
+		else play_impact(impact_cue, rapid, tick, String(event.get("impact_audio_variant", "")))
 
 
 func _process(delta: float) -> void:
