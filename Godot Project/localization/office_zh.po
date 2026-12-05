@@ -965,9 +965,6 @@ msgstr "建造 · 据点"
 msgid "建造 · 塔"
 msgstr "建造 · 塔"
 
-msgid "建造 · 门"
-msgstr "建造 · 门"
-
 msgid "建造 · 墙"
 msgstr "建造 · 墙"
 

@@ -947,9 +947,6 @@ msgstr "Build Slacker HQ"
 msgid "建造 · 塔"
 msgstr "Build a Tower"
 
-msgid "建造 · 门"
-msgstr "Build an Office Door"
-
 msgid "建造 · 墙"
 msgstr "Build a Barricade"
 
