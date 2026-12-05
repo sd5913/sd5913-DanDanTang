@@ -1133,11 +1133,18 @@ func shot(event: Dictionary) -> void:
 	var weapon: String = event["weapon"]
 	var pellet := int(event.get("pellet_index", 0))
 	var terrain: Dictionary = event["terrain"]
-	var terrain_visible := not terrain.is_empty() and world.is_cell_visible(terrain["cell"])
+	var terrain_point: Vector3 = terrain.get("position", Vector3.INF)
+	var terrain_visible := not terrain.is_empty() and world.is_cell_visible(terrain["cell"]) and field_visible(terrain_point)
 	var body_hit := not String(event["hit_id"]).is_empty()
-	var contact_visible := bool(event.get("hit_visible", false)) if body_hit else terrain_visible
-	# A concealed body must not change the route of a visible projectile cue.
-	var shown_impact: Vector3 = impact if contact_visible else terrain.get("position", event["end"])
+	var fallback_visible := bool(event.get("hit_visible", false)) if body_hit else terrain_visible
+	var contact_visible := bool(event.get("contact_visible", fallback_visible)) and field_visible(impact)
+	# A concealed contact must not change the visible path. Only known terrain
+	# may replace the normal range endpoint before the speech is clipped to fog.
+	var shown_impact: Vector3 = event["end"]
+	if contact_visible:
+		shown_impact = impact
+	elif terrain_visible:
+		shown_impact = terrain_point
 	event["impact_fx_queued"] = false
 	event["reaction_queued"] = false
 	var cue := String(event.get("impact_cue", ""))
@@ -1164,13 +1171,14 @@ func shot(event: Dictionary) -> void:
 	if pellet == 0 or (not reduced and pellet in [3, 4, 7, 8]):
 		# The shot supplies the mouth pose separately from its rule-ray origin.
 		var mouth: Vector3 = event.get("speech_origin", event["origin"])
-		duration = speech.flight(mouth, shown_impact, tick, pellet, weapon, reduced)
+		var ray_origin: Vector3 = event.get("pivot", Vector3.INF)
+		duration = speech.flight(mouth, shown_impact, tick, pellet, weapon, reduced, ray_origin, contact_visible)
 		event["speech_queued"] = duration > 0
 		if duration > 0:
 			record_first_render("first_visible_speech_tick")
 	if pellet == 0 and not reduced and contact_visible and not cue.is_empty():
 		event["speech_impact_queued"] = speech.emphasis(impact, direction, tick, maxi(0, duration - 2))
-	if IMPACT_TICKS.has(cue):
+	if contact_visible and IMPACT_TICKS.has(cue):
 		var cell: Vector2i = forces.camp["cell"] if cue == "camp" else terrain.get("cell", Rules.NO_CELL)
 		event["impact_fx_queued"] = surface_impact(cue, impact, direction, cell, tick)
 

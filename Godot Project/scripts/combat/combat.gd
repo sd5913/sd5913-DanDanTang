@@ -441,6 +441,21 @@ static func player_can_hit_body(unit: Dictionary) -> bool:
 	return float(unit["hp"]) > 0.0 and not bool(unit["sleeping"])
 
 
+func _player_body_contact(from: Vector3, to: Vector3, unit: Dictionary) -> Vector2:
+	var spec: Dictionary = Rules.ENEMIES[unit["kind"]]
+	var radius := float(spec["radius"])
+	var upper: Vector3 = forces.aim_position(unit)
+	var upper_entry := Rules.body_contact(from, to, upper, radius + PLAYER_HIT_PADDING)
+	# The office model has legs below the old upper-body sphere. Keep this
+	# contact narrow so a shot alongside an employee can still pass.
+	var height := float(spec["height"])
+	var lower: Vector3 = unit["position"] + Vector3.UP * (height * 0.21)
+	var lower_entry := Rules.body_contact(from, to, lower, minf(radius * 0.67, height * 0.20))
+	if lower_entry < upper_entry:
+		return Vector2(lower_entry, Rules.closest_segment_parameter(from, to, lower))
+	return Vector2(upper_entry, Rules.closest_segment_parameter(from, to, upper) if upper_entry != INF else 0.0)
+
+
 func pick_fire_target(ray_origin: Vector3, ray_direction: Vector3, max_distance: float, terrain_hit: Vector3) -> Vector3:
 	var direction := ray_direction.normalized()
 	var distance := max_distance
@@ -461,14 +476,11 @@ func pick_fire_target(ray_origin: Vector3, ray_direction: Vector3, max_distance:
 	for unit: Dictionary in candidates:
 		if not world.is_position_visible(unit["position"]) or not player_can_hit_body(unit):
 			continue
-		var center: Vector3 = forces.aim_position(unit)
-		var radius := float(Rules.ENEMIES[unit["kind"]]["radius"]) + PLAYER_HIT_PADDING
-		var entry := Rules.body_contact(ray_origin, end, center, radius)
-		if entry < nearest:
-			nearest = entry
-			# Inset within the same screen ray to avoid a rounding miss on the sphere surface.
-			var inner := Rules.closest_segment_parameter(ray_origin, end, center)
-			target = ray_origin.lerp(end, entry + minf(AIM_INSET / distance, maxf(0.0, inner - entry)))
+		var contact := _player_body_contact(ray_origin, end, unit)
+		if contact.x < nearest:
+			nearest = contact.x
+			# Inset along the same screen ray, within the proxy that was picked.
+			target = ray_origin.lerp(end, contact.x + minf(AIM_INSET / distance, maxf(0.0, contact.y - contact.x)))
 	return target
 
 
@@ -513,23 +525,21 @@ func _trace_player_shot(pivot: Vector3, target: Vector3, direction: Vector3, wea
 	# Floor-space aim commands from existing replays retain their original starting point.
 	if legacy:
 		travel = 0.0
-	# Resolve solids between the player and the authored barrel tip before tracing from the muzzle.
-	var guard: Dictionary = world.trace_ray(pivot, pivot + direction * travel) if travel > 0.0 else {}
-	var muzzle_blocked := not guard.is_empty()
-	if muzzle_blocked:
-		travel = maxf(0.0, travel * float(guard["fraction"]) - MUZZLE_CLEARANCE)
-	var origin := pivot + direction * travel
-	# Measure the maximum reach from the original pivot to retain the configured firing boundary.
+	# Use the full bore line for every contact. The authored barrel tip can
+	# offset feedback and hearing, but cannot skip a body or solid close by.
 	var range_m := float(Rules.WEAPONS[weapon]["range"])
 	var end := pivot + direction * range_m
-	var terrain: Dictionary = guard if muzzle_blocked else world.trace_ray(origin, end)
+	var terrain: Dictionary = world.trace_ray(pivot, end)
 	var impact: Vector3 = terrain.get("position", end)
+	var muzzle_blocked := travel > 0.0 and not terrain.is_empty() and pivot.distance_to(impact) <= travel
 	if muzzle_blocked:
-		terrain["fraction"] = origin.distance_to(impact) / origin.distance_to(end)
+		travel = maxf(0.0, pivot.distance_to(impact) - MUZZLE_CLEARANCE)
+	var muzzle_origin := pivot + direction * travel
 	var aligned_soil: bool = soil_pick and terrain.get("cell") == world.cell_at(target)
 	var blocked := muzzle_blocked or (not terrain.is_empty() and not aligned_soil and direction.dot(target - impact) > MUZZLE_CLEARANCE)
 	return {
-		"weapon": weapon, "target": target, "pivot": pivot, "origin": origin, "direction": direction,
+		"weapon": weapon, "target": target, "pivot": pivot, "origin": pivot, "muzzle_origin": muzzle_origin,
+		"direction": direction,
 		"end": end, "range_m": range_m, "impact": impact, "travel": travel, "near_pivot": near_pivot, "terrain": terrain,
 		"kind": terrain.get("kind", "miss"), "blocked": blocked, "muzzle_blocked": muzzle_blocked,
 	}
@@ -537,7 +547,7 @@ func _trace_player_shot(pivot: Vector3, target: Vector3, direction: Vector3, wea
 
 func fire_ray(shot: Dictionary, rule: Dictionary, run: Dictionary, legacy: bool = false) -> void:
 	var from: Vector3 = shot["origin"]
-	forces.hear_player_shot(from)
+	forces.hear_player_shot(shot["muzzle_origin"])
 	var candidates: Array[Dictionary] = forces.nearby(shot["pivot"], float(rule["range"]) + 0.55)
 	if int(rule.get("pellets", 1)) <= 1:
 		_find_player_contact(shot, candidates)
@@ -553,14 +563,13 @@ func _find_player_contact(shot: Dictionary, candidates: Array[Dictionary]) -> vo
 	var from: Vector3 = shot["origin"]
 	var to: Vector3 = shot["end"]
 	var terrain: Dictionary = shot["terrain"]
-	var fraction := float(terrain.get("fraction", 1.0))
+	var fraction := float(terrain.get("fraction", INF))
 	var target := ""
 	for unit: Dictionary in candidates:
 		if not player_can_hit_body(unit):
 			continue
-		var radius := float(Rules.ENEMIES[unit["kind"]]["radius"]) + PLAYER_HIT_PADDING
-		var touch := Rules.body_contact(from, to, forces.aim_position(unit), radius)
-		if touch < fraction:
+		var touch := _player_body_contact(from, to, unit).x
+		if touch < fraction or (touch == fraction and not target.is_empty() and String(unit["id"]) < target):
 			fraction = touch
 			target = unit["id"]
 	if forces.camp_alive():
@@ -568,14 +577,30 @@ func _find_player_contact(shot: Dictionary, candidates: Array[Dictionary]) -> vo
 		if touch < fraction:
 			fraction = touch
 			target = "camp"
-	shot["impact"] = from.lerp(to, fraction)
+	fraction = minf(fraction, 1.0)
+	var impact := from.lerp(to, fraction)
+	shot["impact"] = impact
+	shot["contact_fraction"] = fraction
 	shot["hit_id"] = target
 	shot["blocked"] = shot["blocked"] and target.is_empty()
 	shot["impact_cue"] = ""
+	shot["contact_id"] = target
+	shot["contact_damage"] = 0.0
+	shot["hard_blocker"] = false
+	var object_visible := false
 	if target == "camp":
-		shot["hit_visible"] = world.is_cell_visible(forces.camp["cell"])
+		object_visible = world.is_cell_visible(forces.camp["cell"])
 	elif not target.is_empty():
-		shot["hit_visible"] = world.is_position_visible(forces.units[target]["position"])
+		object_visible = world.is_position_visible(forces.units[target]["position"])
+	elif not terrain.is_empty():
+		var cell: Vector2i = terrain["cell"]
+		object_visible = world.is_cell_visible(cell)
+		shot["contact_id"] = terrain.get("building_id", "")
+		if terrain["kind"] == "soil":
+			shot["contact_id"] = world.furniture_at(cell).get("id", "")
+		shot["hard_blocker"] = terrain["kind"] in ["rock", "building"]
+	shot["contact_visible"] = object_visible and world.is_position_visible(impact)
+	shot["hit_visible"] = shot["contact_visible"] and not target.is_empty()
 
 
 func _apply_player_contact(shot: Dictionary, rule: Dictionary, run: Dictionary, pellet_hits: int) -> void:
@@ -585,7 +610,9 @@ func _apply_player_contact(shot: Dictionary, rule: Dictionary, run: Dictionary, 
 	var target: String = shot["hit_id"]
 	var impact_cue := ""
 	if target == "camp":
+		var hp := float(forces.camp["hp"])
 		forces.damage_camp(float(rule["damage"]) * pellet_hits, pivot, run)
+		shot["contact_damage"] = maxf(0.0, hp - float(forces.camp["hp"]))
 		shot["kind"] = "camp"
 		if shot["hit_visible"]:
 			impact_cue = "camp"
@@ -594,6 +621,7 @@ func _apply_player_contact(shot: Dictionary, rule: Dictionary, run: Dictionary, 
 		var damage := float(rule["damage"]) * pellet_hits
 		var taken := minf(float(enemy.get("hp", 0.0)), damage)
 		forces.damage_enemy(target, damage, "player", pivot, run)
+		shot["contact_damage"] = taken
 		shot["kind"] = "enemy"
 		shot["killed"] = not forces.units.has(target)
 		if shot["hit_visible"]:
@@ -603,9 +631,12 @@ func _apply_player_contact(shot: Dictionary, rule: Dictionary, run: Dictionary, 
 	elif terrain.get("kind") == "soil":
 		var cell: Vector2i = terrain["cell"]
 		var soil := float(rule["soil"]) + level(run, "mining") + structures.mining_support(cell, pivot)
+		var hp: float = world.soil_hp(cell)
 		var result := damage_soil(cell, soil, "player", run, true)
 		shot["soil_damaged"] = result.get("ok", false)
 		shot["soil_destroyed"] = result.get("destroyed", false)
+		shot["contact_damage"] = maxf(0.0, hp - float(result["hp"])) if shot["soil_damaged"] else 0.0
+		shot["hard_blocker"] = result.get("reason") == "tower_foundation"
 		if world.is_cell_visible(cell):
 			if shot["soil_damaged"]:
 				impact_cue = "soil_break" if shot["soil_destroyed"] else "soil"
@@ -618,7 +649,7 @@ func _apply_player_contact(shot: Dictionary, rule: Dictionary, run: Dictionary, 
 			impact_cue = "wall"
 		elif terrain["kind"] in ["ground", "water"]:
 			impact_cue = "ground"
-	shot["impact_cue"] = impact_cue if world.is_position_visible(impact) else ""
+	shot["impact_cue"] = impact_cue if shot["contact_visible"] else ""
 
 
 func _fire_pellet_fan(shot: Dictionary, rule: Dictionary, run: Dictionary,
@@ -671,12 +702,17 @@ func _fire_pellet_fan(shot: Dictionary, rule: Dictionary, run: Dictionary,
 
 	var cue := ""
 	var audio_variant := ""
+	var contacts: Array[Dictionary] = []
 	for ray: Dictionary in rays:
 		var ray_cue: String = ray["impact_cue"]
 		if _impact_priority(ray_cue) > _impact_priority(cue):
 			cue = ray_cue
 			audio_variant = String(ray.get("impact_audio_variant", ""))
 		_draw_player_ray(ray)
+		contacts.append({"id": ray["contact_id"], "kind": ray["kind"], "impact": Rules.write_position(ray["impact"]),
+			"fraction": ray["contact_fraction"], "damage": ray["contact_damage"], "hard_blocker": ray["hard_blocker"],
+			"visible": ray["contact_visible"]})
+	shot["pellet_contacts"] = contacts
 	shot["feedback_cue"] = cue
 	shot["impact_audio_variant"] = audio_variant
 
