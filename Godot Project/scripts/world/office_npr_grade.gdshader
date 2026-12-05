@@ -19,9 +19,13 @@ void fragment() {
 	float luma = luminance(world);
 	float high = max(world.r, max(world.g, world.b));
 	float chroma = high - min(world.r, min(world.g, world.b));
+	float bright_paint = smoothstep(0.56, 0.80, luma);
+	float cool_signal = smoothstep(0.035, 0.18, min(world.g, world.b) - world.r)
+		* smoothstep(0.35, 0.58, luma);
+	float signal_keep = max(bright_paint, cool_signal);
 	// Preserve the void, fog floor, and high-visibility combat colors.
 	float amount = strength * smoothstep(0.045, 0.185, luma)
-		* mix(1.0, 0.17, smoothstep(0.24, 0.65, chroma));
+		* mix(1.0, 0.17, smoothstep(0.24, 0.65, chroma)) * (1.0 - 0.85 * signal_keep);
 	float tone = smoothstep(0.035, 0.955, luma);
 	float paint_step = floor(tone * 8.0 + 0.5) / 8.0;
 	vec3 ink = texture(tone_ramp, vec2(mix(tone, paint_step, strength * 0.68), 0.5)).rgb;
@@ -36,7 +40,7 @@ void fragment() {
 	vec3 pigment = mix(world, graded, amount);
 	// Terrain trims and table legs share the line language without another world pass.
 	// Work on the lit side of a contour, so the empty fog side never acquires an edge.
-	if (luma > 0.14) {
+	if (luma > 0.14 && signal_keep < 0.999) {
 		vec2 at = SCREEN_PIXEL_SIZE * edge_radius;
 		float adjacent = min(
 			min(luminance(texture(world_screen, SCREEN_UV + vec2(at.x, 0.0)).rgb),
@@ -45,7 +49,7 @@ void fragment() {
 				luminance(texture(world_screen, SCREEN_UV - vec2(0.0, at.y)).rgb)));
 		float contour = smoothstep(0.10, 0.31, luma - adjacent);
 		float chromatic_keep = 1.0 - 0.72 * smoothstep(0.32, 0.68, chroma);
-		pigment = mix(pigment, vec3(0.12, 0.093, 0.155), contour * chromatic_keep * edge_ink * strength);
+		pigment = mix(pigment, vec3(0.12, 0.093, 0.155), contour * chromatic_keep * edge_ink * strength * (1.0 - signal_keep));
 	}
 	COLOR = vec4(clamp(pigment, vec3(0.0), vec3(1.0)), 1.0);
 }
