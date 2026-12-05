@@ -20,6 +20,7 @@ const AiBehaviorDiagnostics := preload("res://scripts/actors/ai_behavior_diagnos
 const Controls = preload("res://scripts/core/control_bindings.gd")
 const Guide = preload("res://scripts/core/field_guide.gd")
 const FieldCameraFollow = preload("res://scripts/core/field_camera_follow.gd")
+const FieldShake = preload("res://scripts/core/field_shake.gd")
 const OfficeNprView := preload("res://scripts/world/office_npr.gd")
 const FIELD_AIM_TINT := Color("#e9bf78")
 const PLACE_OK_TINT := Color("#85e1b0")
@@ -92,6 +93,7 @@ var offsets := FIELD_VIEW_OFFSET
 var field_camera_yaw := FIELD_VIEW_YAW
 var field_camera_focus_offset := FIELD_VIEW_LOOK_NORTH
 var _field_camera_follow := FieldCameraFollow.new()
+var _field_shake := FieldShake.new()
 var capture
 var observer: Node
 var ai_diagnostics: AiBehaviorDiagnostics
@@ -410,6 +412,7 @@ func enter_field(saved:Dictionary={}) -> bool:
 	combat.setup(world,run)
 	combat.forces.diagnostics=ai_diagnostics
 	combat.funds_changed.connect(hud.show_funds_change)
+	combat.shake_requested.connect(_field_shake.add)
 	combat.profile_timing=capture!=null
 	sync_combat_options()
 	if not saved.is_empty() and not combat.restore(saved.combat):
@@ -427,6 +430,8 @@ func enter_field(saved:Dictionary={}) -> bool:
 	session.add_child(actor)
 	actor.position=point(run.player)
 	_field_camera_follow.reset(actor.position)
+	# 新战斗开始时清空残留的创伤值，避免读档后莫名震动。
+	_field_shake.reset()
 	previous_player_position=actor.position
 	var saved_aim: Array = run.get("aim", run.player)
 	aim=point(saved_aim)
@@ -666,6 +671,8 @@ func resume_saved() -> void:
 func transition(target:String) -> void:
 	if transition_active: return
 	clear_input()
+	# 场景切换时清空震动，避免残留的创伤值带到下一个场景。
+	_field_shake.reset()
 	if run.phase!=target: run.pending_from=phase
 	phase=target
 	run.phase=target
@@ -988,7 +995,11 @@ func update_field_camera(delta: float, mouse: Vector2, pointer_in_field: bool) -
 	if camera_lead.distance_squared_to(desired) < 0.000004:
 		camera_lead = desired
 	var camera_base := _field_camera_follow.smooth_follow(actor.position, delta, paused_sim)
-	camera.position = camera_base + field_camera_focus_offset + camera_lead + offsets
+	# Apply a short translation to the rendered camera before sampling the pointer.
+	# Construction, menus and pause use the resting camera transform.
+	_field_shake.advance(delta)
+	var shake := _field_shake.offset() * 0.55 if pointer_in_field and mode == "fire" else Vector3.ZERO
+	camera.position = camera_base + field_camera_focus_offset + camera_lead + offsets + shake
 
 func update_actor_aim(pos: Vector3) -> void:
 	var target := shot_target()
@@ -1508,8 +1519,15 @@ func sync_combat_options() -> void:
 	opts.float_density=3 if opts.get("sparse_text",false) else 12
 	opts.float_font=32 if opts.get("large_text",false) else 27
 	combat.options=opts
+	# 减少屏幕震动：创伤值按比例缩减并完全关闭 roll（防晕眩）。
+	_field_shake.set_accessible(opts.get("low_shake",false))
 	if is_instance_valid(field_feedback) and field_feedback.has_method("apply_options"):
 		field_feedback.apply_options()
+
+## 累加一次镜头震动。amount 为 0..1 的创伤值。
+func add_shake(amount: float) -> void:
+	_field_shake.add(amount)
+
 
 func apply_audio_options() -> void:
 	var opts: Dictionary=profile.get("options",{})

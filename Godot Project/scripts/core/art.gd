@@ -324,10 +324,12 @@ static func pose_device(actor: Node3D, view: Camera3D, elapsed: float) -> void:
 	mount.rotation.z = 0.09 + 0.07 * sin(elapsed * 3.1)
 
 
-static func pulse_device(actor: Node3D, id: String, amount: float) -> void:
+static func pulse_device(actor: Node3D, id: String, amount: float, kick := Vector2.ZERO) -> void:
 	var active: StringName = PLAYER_WEAPON_NODES.get(id, &"Pistol")
 	var device := actor.get_node(NodePath("DeviceMount/%s" % active)) as Node3D
 	device.scale = Vector3.ONE * (1.0 + 0.09 * amount)
+	device.rotation.x = kick.x * amount
+	device.rotation.y = kick.y * amount
 
 
 static func pose_movement(actor: Node3D, planar_velocity: Vector3, elapsed: float) -> void:

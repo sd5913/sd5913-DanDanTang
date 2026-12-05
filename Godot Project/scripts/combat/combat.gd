@@ -7,8 +7,10 @@ signal funds_changed(source: String, delta: int)
 signal shot_fired(origin: Vector3, impact: Vector3)
 signal player_shot_resolved(shot: Dictionary)
 signal player_soil_hit(cell: Vector2i, destroyed: bool)
+signal shake_requested(amount: float)
 
 const Rules := preload("res://scripts/combat/combat_rules.gd")
+const ShotFeel := preload("res://scripts/combat/shot_feel.gd")
 const Structures := preload("res://scripts/combat/structures.gd")
 const Forces := preload("res://scripts/actors/forces.gd")
 const Visuals := preload("res://scripts/combat/combat_visuals.gd")
@@ -572,11 +574,16 @@ func _apply_player_contact(shot: Dictionary, rule: Dictionary, run: Dictionary, 
 		if shot["hit_visible"]:
 			impact_cue = "camp"
 	elif not target.is_empty():
-		forces.damage_enemy(target, float(rule["damage"]) * pellet_hits, "player", pivot, run)
+		var enemy: Dictionary = forces.units.get(target, {})
+		var damage := float(rule["damage"]) * pellet_hits
+		var taken := minf(float(enemy.get("hp", 0.0)), damage)
+		forces.damage_enemy(target, damage, "player", pivot, run)
 		shot["kind"] = "enemy"
 		shot["killed"] = not forces.units.has(target)
 		if shot["hit_visible"]:
 			impact_cue = "kill" if shot["killed"] else "body_hit"
+			if impact_cue == "body_hit":
+				shot["impact_audio_variant"] = ShotFeel.enemy_audio(taken, String(enemy.get("kind", "")))
 	elif terrain.get("kind") == "soil":
 		var cell: Vector2i = terrain["cell"]
 		var soil := float(rule["soil"]) + level(run, "mining") + structures.mining_support(cell, pivot)
@@ -647,12 +654,15 @@ func _fire_pellet_fan(shot: Dictionary, rule: Dictionary, run: Dictionary,
 		_apply_player_contact(contact["ray"], rule, run, contact["hits"])
 
 	var cue := ""
+	var audio_variant := ""
 	for ray: Dictionary in rays:
 		var ray_cue: String = ray["impact_cue"]
 		if _impact_priority(ray_cue) > _impact_priority(cue):
 			cue = ray_cue
+			audio_variant = String(ray.get("impact_audio_variant", ""))
 		_draw_player_ray(ray)
 	shot["feedback_cue"] = cue
+	shot["impact_audio_variant"] = audio_variant
 
 
 func _pellet_contact_group(target: String, terrain: Dictionary) -> Variant:
@@ -738,13 +748,14 @@ func damage_player(amount: float, origin: Vector3, run: Dictionary, cause: Strin
 		record_metric("demon_hit_player_or_building")
 	if float(run["hp"]) <= 3.0:
 		alert(run, "player_low", origin, OfficeText.line("生命濒危"))
-	visuals.damage_text(player_point(run) + Vector3.UP * 0.50, amount, tick, Color("f68172"))
+	visuals.damage_text(player_point(run) + Vector3.UP * 0.50, amount, tick,
+		visuals.float_style_color("player"), 0.0, "player")
 
 
-func damage_structure(id: String, amount: float, run: Dictionary, cause: String = "") -> void:
+func damage_structure(id: String, amount: float, run: Dictionary, cause: String = "", origin := Vector3.INF) -> void:
 	if profile_timing and amount > 0.0 and structures.by_id.get(id, {}).get("kind") == "wall":
 		record_first_metric_tick("first_wall_hit_tick")
-	structures.damage(id, amount, run, cause)
+	structures.damage(id, amount, run, cause, origin)
 
 
 func consume_explosive(cell: Vector2i, id: String, run: Dictionary) -> Dictionary:
@@ -903,7 +914,7 @@ func resolve_bolt(job: Dictionary, previous: Vector3, aim: Vector3, block: Dicti
 		var trace_cell: Vector2i = block.get("cell", Rules.NO_CELL)
 		var contact: bool = block.get("kind") == "building" and world.building_at(trace_cell) == id
 		if (finished and block.is_empty()) or contact:
-			damage_structure(id, damage, run)
+			damage_structure(id, damage, run, "", job["from"])
 			return true
 	var enemy: Dictionary = forces.units.get(id, {})
 	if not enemy.is_empty():
@@ -985,6 +996,16 @@ func register_reveal(area: Dictionary) -> void:
 
 func reduce_flash() -> bool:
 	return bool(options.get("low_flash", false))
+
+
+## 累加一次镜头震动。amount 为 0..1 的创伤值。
+##
+## 由主场景连接 shake_requested 信号转接到创伤值累加器。
+## 没有连接时（例如单元测试）不产生任何效果。
+func add_shake(amount: float) -> void:
+	if amount <= 0.0:
+		return
+	shake_requested.emit(amount)
 
 
 func float_density() -> int:

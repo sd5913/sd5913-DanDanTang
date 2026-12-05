@@ -754,12 +754,13 @@ func card_for(structure: Dictionary, preferred: Vector3 = Rules.DEFAULT_POSE) ->
 		"content_id": Rules.BUILDINGS[structure["kind"]]["id"], "position": Rules.write_position(game.drop_location(drop_cell, preferred))}
 
 
-func damage(id: String, amount: float, run: Dictionary, cause: String = "") -> void:
+func damage(id: String, amount: float, run: Dictionary, cause: String = "", origin := Vector3.INF) -> void:
 	var structure: Dictionary = by_id.get(id, {})
 	if structure.is_empty() or amount <= 0.0:
 		return
 	if cause == "demon":
 		game.record_metric("demon_hit_player_or_building")
+	var before := float(structure["hp"]) + float(structure["high_hp"])
 	if bool(structure["highland"]):
 		var absorbed := minf(amount, float(structure["high_hp"]))
 		structure["high_hp"] = float(structure["high_hp"]) - absorbed
@@ -770,7 +771,24 @@ func damage(id: String, amount: float, run: Dictionary, cause: String = "") -> v
 	if structure["kind"] == "wall":
 		game.record_metric("wall_hits")
 	var effect_at: Vector3 = world.surface_center(structure["cell"]) if structure["support"] == "soil" else at
-	game.visuals.structure_feedback(effect_at + Vector3.UP * 0.28, game.tick, float(structure["hp"]) <= 0.0)
+	if structure.has("door_axis") and world.is_cell_visible(structure["cell"]):
+		var center: Vector3 = world.door_center(structure["cell"], int(structure["door_axis"]))
+		effect_at = center.move_toward(at, 0.04)
+	var destroyed := float(structure["hp"]) <= 0.0
+	# 按材质区分的受击反馈：墙是木头、基地是布料、塔按装置形态。
+	# 只有塔才有 form；墙与基地用 kind 本身。
+	var form := String(structure["kind"])
+	if structure["kind"] == "tower":
+		form = String(structure.get("form", "form.basic"))
+	# 剩余生命比例：低于 30% 时伤害数字转红，濒毁必须一眼可见。
+	var health_ratio := 1.0
+	var max_hp := float(structure.get("max_hp", 0.0))
+	if max_hp > 0.0:
+		health_ratio = float(structure["hp"]) / max_hp
+	var taken := before - float(structure["hp"]) - float(structure["high_hp"])
+	if taken > 0.0:
+		game.visuals.structure_impact(String(structure["kind"]), form, effect_at + Vector3.UP * 0.28,
+			origin, structure["cell"], id, taken, destroyed, game.tick, health_ratio)
 	if float(structure["hp"]) > 0.0:
 		game.alert(run, messages[0], at, messages[1])
 		return
