@@ -28,6 +28,13 @@ func _initialize() -> void:
 		quit(1)
 		return
 	output.store_line("\nNoto Sans SC — SIL Open Font License 1.1\n" + font_license)
+	var cabin_license := FileAccess.get_file_as_string("res://assets/ui/fonts/Cabin-OFL.txt")
+	if cabin_license.is_empty():
+		output.close()
+		push_error("Cannot read the bundled Cabin font licence.")
+		quit(1)
+		return
+	output.store_line("\nCabin — SIL Open Font License 1.1\n" + cabin_license)
 	var jet_license := FileAccess.get_file_as_string("res://assets/third_party/pixelfx_water_jet/LICENSE.txt")
 	if jet_license.is_empty():
 		output.close()

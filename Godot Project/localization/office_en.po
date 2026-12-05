@@ -938,6 +938,18 @@ msgstr "Build Your First Defense"
 msgid "建造"
 msgstr "Build"
 
+msgid "建造列表 · %s 预览基础塔"
+msgstr "Build menu · %s previews the basic tower"
+
+msgid "调度详情"
+msgstr "Dispatch details"
+
+msgid "收起"
+msgstr "Collapse"
+
+msgid "已离营 %d/%d"
+msgstr "Departed %d/%d"
+
 msgid "建造 · 回收"
 msgstr "Furniture Salvage"
 

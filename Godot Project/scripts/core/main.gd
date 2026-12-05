@@ -1684,6 +1684,7 @@ func objective_view() -> Dictionary:
 						if objective.is_empty():
 							objective=Guide.view(profile,int(run.gold),int(costs.tower.cost),int(costs.base.cost))
 						if objective.is_empty(): objective=guide_field_detail()
+				if not objective.is_empty(): objective.is_guide=true
 				if objective.is_empty():
 					objective=Guide.hint(OfficeText.line("开辟路线"),OfficeText.line("毁营解锁北站 · 也可用基地电台提前撤离"))
 	var hint_id := str(objective.get("id",""))
@@ -1693,10 +1694,15 @@ func objective_view() -> Dictionary:
 	if not hint_id.is_empty() and clock - guide_hint_tick >= Guide.NUDGE_SECONDS * Engine.physics_ticks_per_second:
 		var detail := Guide.nudge(hint_id, uses_directional_doors())
 		if not detail.is_empty(): objective.detail=detail
+	var event_suffix := ""
 	if s.camp_tick>=0 and s.demon=="WAIT":
-		objective.detail+=OfficeText.line("  ·  天魔 %d 秒后预警") % seconds_left(int(s.due)-clock)
+		event_suffix=OfficeText.line("  ·  天魔 %d 秒后预警") % seconds_left(int(s.due)-clock)
 	elif s.demon in ["WARNING","LANDING"]:
-		objective.detail+=OfficeText.line("  ·  天魔降临预警")
+		event_suffix=OfficeText.line("  ·  天魔降临预警")
+	if not event_suffix.is_empty():
+		objective.base_detail=objective.detail
+		objective.event_detail=event_suffix.strip_edges().trim_prefix("·").strip_edges()
+		objective.detail+=event_suffix
 	return objective
 
 func pending_research_hint() -> Dictionary:

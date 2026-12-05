@@ -1,5 +1,7 @@
 extends Control
 
+signal active_panel_changed
+
 const OfficeText := preload("res://scripts/ui/office_text.gd")
 
 const Content := preload("res://scripts/progression/progression_content.gd")
@@ -77,6 +79,8 @@ var _ui_scale := 1.0
 var _window_width := 494.0
 var _field_top := 0.0
 var _context_top := 0.0
+var _context_inset := 0.0
+var _field_bottom_inset := 0.0
 
 
 func setup(p_host: Node) -> void:
@@ -148,7 +152,8 @@ func show_panel(id: String) -> void:
 	if not PANEL_NAMES.has(id):
 		return
 	cancel_targeting()
-	if id != _active:
+	var changed_panel := id != _active
+	if changed_panel:
 		_selected = ""
 		_scroll.scroll_vertical = 0
 	var service_tabs := id in ["research", "workshop"] or (id == "devices" and _active in ["research", "workshop"])
@@ -176,6 +181,8 @@ func show_panel(id: String) -> void:
 			_backpack.hide()
 		_queue_refresh(true)
 	show()
+	if changed_panel:
+		active_panel_changed.emit()
 
 
 func _switch_tab(id: String) -> void:
@@ -192,29 +199,37 @@ func apply_scale(scale: float) -> void:
 	_queue_refresh(true)
 
 
-func set_window_limits(left_top: float, right_top: float) -> void:
-	if _field_top == left_top and _context_top == right_top:
+func set_window_limits(left_top: float, right_top: float, right_inset: float, bottom_inset: float) -> void:
+	if _field_top == left_top and _context_top == right_top and _context_inset == right_inset \
+			and _field_bottom_inset == bottom_inset:
 		return
 	_field_top = left_top
 	_context_top = right_top
+	_context_inset = right_inset
+	_field_bottom_inset = bottom_inset
 	_layout()
+
+
+func field_window_right() -> float:
+	return ExpeditionTheme.SCREEN_MARGIN * _ui_scale + minf(494.0 * _ui_scale, size.x * .44)
 
 
 func _layout() -> void:
 	if not is_instance_valid(_window) or size.x < 1.0:
 		return
 	var margin := ExpeditionTheme.SCREEN_MARGIN * _ui_scale
-	var width := minf(494.0 * _ui_scale, size.x * .44)
+	var width := field_window_right() - margin
 	var in_field: bool = host.phase == "FIELD"
 	_window.offset_left = margin
 	_window.offset_right = margin + width
 	_window.offset_top = minf(maxf(192.0 * _ui_scale, _field_top), size.y * .43) if in_field else margin
-	_window.offset_bottom = -margin - (95.0 * _ui_scale if in_field else 0.0)
+	_window.offset_bottom = -maxf(margin, _field_bottom_inset) if in_field else -margin
 	var contextual_width := minf(344.0 * _ui_scale, size.x * .28)
-	_context_window.offset_left = -margin - contextual_width
-	_context_window.offset_right = -margin
+	var right_inset := maxf(margin, _context_inset) if in_field else margin
+	_context_window.offset_left = -right_inset - contextual_width
+	_context_window.offset_right = -right_inset
 	_context_window.offset_top = minf(maxf(310.0 * _ui_scale, _context_top), size.y * .52)
-	_context_window.offset_bottom = -margin - 120.0 * _ui_scale
+	_context_window.offset_bottom = -maxf(margin, _field_bottom_inset) if in_field else -margin - 120.0 * _ui_scale
 	if width != _window_width:
 		_window_width = width
 		_bag_signature = ""
