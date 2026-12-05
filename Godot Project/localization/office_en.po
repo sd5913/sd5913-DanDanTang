@@ -2823,6 +2823,12 @@ msgstr "Staff Terminal"
 msgid "工作站"
 msgstr "Workstations"
 
+msgid "出击准备"
+msgstr "Ready to clock in"
+
+msgid "安全屋服务"
+msgstr "Hideout services"
+
 msgid "设备图鉴"
 msgstr "Device Catalog"
 

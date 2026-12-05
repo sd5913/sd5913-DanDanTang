@@ -28,6 +28,7 @@ const RESEARCH_POOL_DETAILS := {
 var host: Node
 var _growth := Growth.new()
 var _window: PanelContainer
+var _close: Button
 var _context_window: PanelContainer
 var _target: WorldTarget
 var _title: Label
@@ -81,6 +82,7 @@ var _field_top := 0.0
 var _context_top := 0.0
 var _context_inset := 0.0
 var _field_bottom_inset := 0.0
+var _home_workspace := Rect2()
 
 
 func setup(p_host: Node) -> void:
@@ -103,8 +105,8 @@ func setup(p_host: Node) -> void:
 	var header := _row(column)
 	_title = _label(header, "", 30, TEAL)
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var close := _button(header, "×", _hide_panel)
-	_bind_locale_text(close, &"tooltip_text", func() -> String: return OfficeText.line("关闭面板"))
+	_close = _button(header, "×", _hide_panel)
+	_bind_locale_text(_close, &"tooltip_text", func() -> String: return OfficeText.line("关闭面板"))
 	_tabs = HFlowContainer.new()
 	column.add_child(_tabs)
 	for id: String in PANEL_NAMES:
@@ -153,6 +155,7 @@ func show_panel(id: String) -> void:
 		return
 	cancel_targeting()
 	var changed_panel := id != _active
+	var opening := not visible
 	if changed_panel:
 		_selected = ""
 		_scroll.scroll_vertical = 0
@@ -162,11 +165,14 @@ func show_panel(id: String) -> void:
 	_notice.hide()
 	_title.text = OfficeText.line(PANEL_NAMES[id])
 	var allowed := ["backpack", "devices", "warehouse", "maintenance", "shelter_research", "collection", "archive"]
-	if host.phase == "FIELD":
+	var in_field: bool = host.phase == "FIELD"
+	if in_field:
 		allowed = ["workshop", "research", "devices", "collection"] if service_tabs else ["backpack", "devices", "collection", "archive"]
+	_close.focus_mode = Control.FOCUS_CLICK if in_field else Control.FOCUS_ALL
 	for tab: Button in _tabs.get_children():
 		tab.visible = String(tab.name) in allowed
 		tab.theme_type_variation = &"SelectedButton" if tab.name == id else &"Button"
+		tab.focus_mode = _close.focus_mode
 	if id == "backpack":
 		prepare_backpack()
 		_workshop.hide()
@@ -181,6 +187,8 @@ func show_panel(id: String) -> void:
 			_backpack.hide()
 		_queue_refresh(true)
 	show()
+	if opening and not in_field:
+		_close.grab_focus()
 	if changed_panel:
 		active_panel_changed.emit()
 
@@ -214,6 +222,11 @@ func field_window_right() -> float:
 	return ExpeditionTheme.SCREEN_MARGIN * _ui_scale + minf(494.0 * _ui_scale, size.x * .44)
 
 
+func set_home_workspace(rect: Rect2) -> void:
+	_home_workspace = rect
+	_layout()
+
+
 func _layout() -> void:
 	if not is_instance_valid(_window) or size.x < 1.0:
 		return
@@ -224,6 +237,12 @@ func _layout() -> void:
 	_window.offset_right = margin + width
 	_window.offset_top = minf(maxf(192.0 * _ui_scale, _field_top), size.y * .43) if in_field else margin
 	_window.offset_bottom = -maxf(margin, _field_bottom_inset) if in_field else -margin
+	if not in_field and _home_workspace.has_area():
+		width = _home_workspace.size.x
+		_window.offset_left = _home_workspace.position.x
+		_window.offset_right = _home_workspace.end.x
+		_window.offset_top = _home_workspace.position.y
+		_window.offset_bottom = _home_workspace.end.y - size.y
 	var contextual_width := minf(344.0 * _ui_scale, size.x * .28)
 	var right_inset := maxf(margin, _context_inset) if in_field else margin
 	_context_window.offset_left = -right_inset - contextual_width

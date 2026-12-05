@@ -2807,6 +2807,12 @@ msgstr "员工工作台"
 msgid "工作站"
 msgstr "工作站"
 
+msgid "出击准备"
+msgstr "出击准备"
+
+msgid "安全屋服务"
+msgstr "安全屋服务"
+
 msgid "设备图鉴"
 msgstr "设备图鉴"
 

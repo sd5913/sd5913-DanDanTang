@@ -20,6 +20,14 @@ const NOTICE_PAPER := Color("#e8dec9")
 const NOTICE_INK := Color("#20302e")
 const NOTICE_DETAIL := Color("#3e514b")
 const DISPATCH_INK := Color("#edc08a")
+const DESK := Color("#25262d")
+const PAPER := Color("#f1e7e6")
+const PAPER_INK := Color("#32333a")
+const PAPER_MUTED := Color("#5a515d")
+const PAPER_BLUE := Color("#4f4fac")
+const PAPER_RED := Color("#a3485c")
+const PAPER_EDGE := Color("#c5b8bc")
+const PAUSE_NOTE := preload("res://assets/ui/hud/pause-paper-note.png")
 const BODY := 24
 const SMALL := 18
 const HEADING := 32
@@ -51,6 +59,9 @@ static func build(scale: float) -> Theme:
 	_panel(theme, &"AlertSurface", Color("#402b2b"), Color(DANGER, 0.85), 7, 18, 9, scale)
 	_panel(theme, &"IntranetSurface", Color(PANEL, 0.99), EDGE, 8, 18, 14, scale)
 	_panel(theme, &"NoticePaper", NOTICE_PAPER, Color("#b4a58a"), 5, 23, 16, scale)
+	_panel(theme, &"DeskPaper", PAPER, Color.TRANSPARENT, 3, 25, 20, scale)
+	_panel(theme, &"DeskSurface", Color("#33343e"), Color("#646075"), 3, 15, 12, scale)
+	_panel(theme, &"DeskStatus", Color("#e6dbdc"), Color.TRANSPARENT, 3, 14, 9, scale)
 	var employee := _panel(theme, &"EmployeeSurface", Color("#19342e", 0.97), Color("#639181"), 7, 14, 10, scale)
 	employee.border_width_left = maxi(2, roundi(3.0 * scale))
 	var dispatch := _panel(theme, &"DispatchSurface", Color("#2d2826", 0.98), Color("#8e7056"), 7, 15, 9, scale)
@@ -67,6 +78,15 @@ static func build(scale: float) -> Theme:
 	_button(theme, &"SelectedButton", Color("#55432e"), FOCUS, TEXT, scale)
 	_button(theme, &"ItemButton", RAISED, EDGE, TEXT, scale, 3, 2)
 	_button(theme, &"SelectedItemButton", Color("#55432e"), FOCUS, TEXT, scale, 3, 2)
+	_button(theme, &"DeskPrimary", PAPER_BLUE, PAPER_BLUE, PAPER, scale, 16, 7)
+	_button(theme, &"DeskButton", Color("#e6dbdc"), PAPER_EDGE, PAPER_INK, scale, 11, 6)
+	_button(theme, &"DeskLink", PAPER, PAPER_EDGE, PAPER_MUTED, scale, 9, 4)
+	theme.set_font("font", "DeskPrimary", _weighted_typeface(650))
+	_paper_note(theme, &"PausePrimary", PAPER_BLUE, PAPER, scale)
+	_paper_note(theme, &"PauseNote", PAPER, PAPER_INK, scale)
+	_paper_note(theme, &"PauseDanger", PAPER_RED, PAPER, scale)
+	theme.set_type_variation(&"PauseLanguagePaper", &"PanelContainer")
+	theme.set_stylebox("panel", "PauseLanguagePaper", theme.get_stylebox("normal", "PauseNote"))
 	for type: StringName in [&"CheckButton", &"CheckBox", &"OptionButton", &"LineEdit"]:
 		theme.set_color("font_color", type, TEXT)
 		theme.set_color("font_focus_color", type, TEXT)
@@ -87,6 +107,7 @@ static func build(scale: float) -> Theme:
 	theme.set_constant("separation", "VBoxContainer", roundi(8 * scale))
 	for axis: StringName in [&"h_separation", &"v_separation"]:
 		theme.set_constant(axis, "HFlowContainer", roundi(8 * scale))
+		theme.set_constant(axis, "GridContainer", roundi(8 * scale))
 	return theme
 
 
@@ -238,3 +259,32 @@ static func _focus(scale: float) -> StyleBoxFlat:
 	box.set_border_width_all(maxi(2, roundi(scale * 2)))
 	box.draw_center = false
 	return box
+
+
+static func _paper_note(theme: Theme, type: StringName, color: Color, ink: Color, scale: float) -> void:
+	theme.set_type_variation(type, &"Button")
+	var states := {
+		"normal": color,
+		"hover": color.darkened(.08) if color == PAPER else color.lightened(.10),
+		"pressed": color.darkened(.16),
+		"hover_pressed": color.darkened(.12),
+		"disabled": Color("#b6aeb0"),
+	}
+	for state: String in states:
+		var paper := StyleBoxTexture.new()
+		paper.texture = PAUSE_NOTE
+		paper.modulate_color = states[state]
+		paper.set_texture_margin(SIDE_LEFT, 32)
+		paper.set_texture_margin(SIDE_RIGHT, 15)
+		paper.set_texture_margin(SIDE_TOP, 13)
+		paper.set_texture_margin(SIDE_BOTTOM, 27)
+		paper.set_content_margin(SIDE_LEFT, 26.0 * scale)
+		paper.set_content_margin(SIDE_RIGHT, 19.0 * scale)
+		paper.set_content_margin(SIDE_TOP, 9.0 * scale)
+		paper.set_content_margin(SIDE_BOTTOM, 13.0 * scale)
+		theme.set_stylebox(state, type, paper)
+	var focus := _focus(scale)
+	focus.set_expand_margin(SIDE_LEFT, -8.0)
+	theme.set_stylebox("focus", type, focus)
+	for state: String in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
+		theme.set_color(state, type, ink)

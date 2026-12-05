@@ -824,7 +824,11 @@ func _input(event:InputEvent) -> void:
 				observer.record_feel("key", {"action":str(action), "pressed":event.pressed})
 
 func _unhandled_input(event:InputEvent) -> void:
-	if phase!="FIELD" or warming_frames>0: return
+	if warming_frames > 0: return
+	if phase != "FIELD":
+		if event.is_action_pressed(&"cancel_action") and hud.dismiss():
+			get_viewport().set_input_as_handled()
+		return
 	var modal: bool = paused_sim or hud.panels.visible or hud.blocks_world_shortcuts()
 	if event is InputEventKey and event.pressed and not event.echo:
 		if modal and not event.is_action_pressed(&"cancel_action"):
