@@ -59,7 +59,7 @@ func assign_expedition(roster: Array, tick: int, district: int = -1) -> void:
 			allocation_cursor = region
 			if plans.size() == MAX_SECTIONS:
 				break
-	if signals.is_empty():
+	if not has_pending_reports():
 		var lead := dispatch_plan(district, origin)
 		if not lead.is_empty():
 			plans.append(lead)
@@ -85,6 +85,13 @@ func assign_expedition(roster: Array, tick: int, district: int = -1) -> void:
 		assign(unit, plans[section], tick, false)
 
 
+func has_pending_reports() -> bool:
+	for report: Dictionary in signals.values():
+		if not report["surveyed"]:
+			return true
+	return false
+
+
 func open_regions() -> Array[int]:
 	var regions: Array[int] = []
 	for key: String in signals:
@@ -104,21 +111,27 @@ func restore(signals_saved: Dictionary, cursor: int) -> void:
 
 
 func recheck_terrain(ids: Array, units: Dictionary, tick: int) -> void:
-	if signals.is_empty() or tick < next_retry_at:
+	if tick < next_retry_at:
 		return
 	if retry_queue.is_empty():
 		if revision_checked == world.terrain_revision:
 			return
 		revision_checked = world.terrain_revision
 		retry_queue = open_regions()
+		for id: String in ids:
+			var unit: Dictionary = units.get(id, {})
+			if unit.get("duty") != "raid" or not ongoing(unit):
+				continue
+			var region: int = unit["expedition_task"]["region"]
+			if region >= 0 and region not in retry_queue:
+				retry_queue.append(region)
 		if retry_queue.is_empty():
 			return
-	# Check one announced region at a time as doors or solid terrain change.
-	# Other sections retain their assignments and no remote building is read.
+	# Check one district at a time when doors or solid terrain change.
+	# This includes assigned searches whose destination was never a paid report.
 	var region: int = retry_queue.pop_front()
 	next_retry_at = tick + TERRAIN_RETRY_TICKS
-	if not signals[str(region)]["surveyed"]:
-		retask_expedition(ids, units, region, tick, true)
+	retask_expedition(ids, units, region, tick, true)
 
 
 func dispatch_plan(district: int, origin: Vector2i) -> Dictionary:
@@ -149,7 +162,7 @@ func dispatch_plan(district: int, origin: Vector2i) -> Dictionary:
 
 
 func redirect_dispatch(ids: Array, units: Dictionary, district: int, tick: int) -> bool:
-	if not signals.is_empty() or district < 0:
+	if has_pending_reports() or district < 0:
 		return false
 	var available: Array[Dictionary] = []
 	var has_lead := false
@@ -250,6 +263,8 @@ func survey_route(region: int, origin: Vector2i) -> Array[Vector2i]:
 
 
 func retask_expedition(ids: Array, units: Dictionary, region: int, tick: int, terrain_retry: bool = false) -> void:
+	var report: Dictionary = signals.get(str(region), {})
+	var pending_report := not report.is_empty() and not bool(report["surveyed"])
 	var active_here := false
 	var available: Array[Dictionary] = []
 	for id: String in ids:
@@ -263,7 +278,7 @@ func retask_expedition(ids: Array, units: Dictionary, region: int, tick: int, te
 				return
 			active_here = true
 		var same_after_change := terrain_retry and same_region
-		var ordinary: bool = not task["retargeted"] and (not ongoing(unit) or int(task["revision"]) == 0)
+		var ordinary: bool = pending_report and not task["retargeted"] and (not ongoing(unit) or int(task["revision"]) == 0)
 		if (same_after_change or ordinary) and tick < int(task["deadline"]) \
 				and not unit.has("field_site") and String(unit["siege"]).is_empty() \
 				and (unit["swing"] as Dictionary).is_empty() and tick - int(unit["observed"]) >= Rules.MEMORY_TICKS:
@@ -284,18 +299,28 @@ func retask_expedition(ids: Array, units: Dictionary, region: int, tick: int, te
 		var route := survey_route(region, origin)
 		if route.is_empty():
 			continue
-		if int(prior["region"]) == region and ongoing(lead) \
-				and route.all(func(point: Vector2i) -> bool: return point in prior["route"]):
-			continue
-		var plan := {"region": region, "revision": signals[str(region)]["revision"], "route": route}
+		if int(prior["region"]) == region and ongoing(lead):
+			var old_route: Array = prior["route"]
+			var new_probes := not route.all(func(point: Vector2i) -> bool: return point in old_route)
+			# Removing an inaccessible branch may leave a strict subset of the
+			# original survey. The next waypoint must still be reachable.
+			if not pending_report or not new_probes:
+				var current_point: Vector2i = old_route[int(prior["cursor"])]
+				if current_point in route or (world.is_walkable(current_point)
+						and world.ground_route_exists(origin, current_point, BODY_RADIUS)):
+					continue
+		var plan := {"region": region, "revision": report["revision"] if pending_report else prior["revision"],
+			"route": route, "dispatch_lead": not pending_report and bool(prior.get("dispatch_lead", false))}
 		for unit: Dictionary in available:
 			if unit["squad"] != section:
 				continue
 			var old: Dictionary = unit["expedition_task"]
-			assign(unit, plan, tick, true)
+			assign(unit, plan, tick, pending_report or bool(old["retargeted"]))
 			var current: Dictionary = unit["expedition_task"]
 			current["deadline"] = old["deadline"]
 			current["gate_retried"] = old.get("gate_retried", false)
+			unit.erase("move_to")
+			unit.erase("move_wait")
 		return
 
 func assign(unit: Dictionary, plan: Dictionary, tick: int, retargeted: bool) -> void:
