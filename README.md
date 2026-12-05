@@ -24,6 +24,8 @@ I designed excavation to create an opening for both sides. I kept towers usable 
 
 ## Development status
 
+Management Dispatch separates the active wave roster, staff who physically left camp, and the reserves preparing the next wave. After a regular mission ends, Management HQ rests for 30 seconds before its next regular deployment. A real attack on Management HQ can shorten the break.
+
 The native Windows playtest supports the expedition loop from a fresh start through construction, research, waves, and helicopter extraction. New floors use a single desk per destructible tile, with a matching chair and office-specific decor. Existing expeditions keep their recorded layouts. Nearby walls and high furniture fade when they would hide an already visible subject. Defenses include the Printer Tower, Water Cooler Shotgun, Coffee Maker Extractor, Monitor Lookout, Typewriter Gatling and Projector Sniper. Use Y to preview an office door on a new floor, and Q to rotate its marked blocking edge. Point at a nearby door frame or leaf and press E to open or close it. If someone is in the doorway, wait until it is clear and try again. The interface and contextual field guide are available in English and Simplified Chinese.
 
 The current main branch gives the office a hand-painted comic look. Plaster and tile stay neutral, with slate and lavender brushwork. Wood keeps muted ochre and brown strokes. Bold outlines and colored hard-edged shadows define the office. The HUD and combat markers retain their own colors.
