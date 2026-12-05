@@ -2987,3 +2987,73 @@ msgstr "Officer"
 msgctxt "wave_compact"
 msgid "维修员"
 msgstr "Tech"
+
+
+msgid "附近有战斗，脱战后才能进入建造模式。"
+msgstr "Build mode opens once combat is clear."
+
+msgid "战斗已开始，已退出建造模式。"
+msgstr "Combat started. Build mode closed."
+
+msgid "预算还差 %d"
+msgstr "Need %d more funds"
+
+msgid "需要 %d 预算"
+msgstr "Costs %d funds"
+
+msgid "%s 放置 · %s · 使用库存"
+msgstr "%s to place · %s · From inventory"
+
+msgid "选择建筑"
+msgstr "Choose a structure"
+
+msgid "悬停查看库存和预算，点击进入放置预览。"
+msgstr "Hover to check stock and cost. Click to preview placement."
+
+msgid "%s 切换建造模式"
+msgstr "%s toggles build mode"
+
+msgid "左键拆除附近设施"
+msgstr "Left-click to salvage the nearby structure"
+
+msgid "建造模式 · 时间暂停  /  %s 打开轮盘  /  %s 拆除  /  %s 返回探索"
+msgstr "Build mode · Time frozen  /  %s Wheel  /  %s Salvage  /  %s Exit"
+
+msgid "建造模式 · %s 取消预览"
+msgstr "Build mode · %s cancels preview"
+
+msgid "建造模式 · %s 关闭轮盘"
+msgstr "Build mode · %s closes wheel"
+
+msgid "放到地面，可再次拾取。"
+msgstr "Drop at your feet. You can pick it up again."
+
+msgid "拖动整理 · %s 旋转 · %s 取消 · 战场仍在继续"
+msgstr "Drag to move · %s rotate · %s cancel · Time is live"
+
+msgid "把 %s 放到脚边的地面？"
+msgstr "Drop %s at your feet?"
+
+msgid "松手放到这里"
+msgstr "Release to place here"
+
+msgid "格子不可用 · 松手保留原位"
+msgstr "Invalid space · Item stays where it was"
+
+msgid "现有经费够建据点和打印机塔。按 %s 进入建造，然后用 %s 打开轮盘。"
+msgstr "You have enough funds for an HQ and printer tower. Press %s for build mode, then %s for the wheel."
+
+msgid "%s 进入建造，%s 打开轮盘。打印机塔需 %d 经费，据点需 %d 经费。"
+msgstr "%s build mode, %s wheel. A printer tower costs %d funds and an HQ costs %d."
+
+msgid "%s 进入建造，%s 打开轮盘。选打印机塔后点击可建位置，花费 %d 预算。"
+msgstr "%s build mode, %s wheel. Pick a printer tower, then choose a legal spot. Cost: %d funds."
+
+msgid "脱战后按 %s 进入建造，%s 打开轮盘。左键选建筑，再左键确认落点。按 %s 选择要拆除的设施。"
+msgstr "When clear of combat, press %s for build mode and %s for the wheel. Left-click a structure to preview it, then click a spot to place it. Press %s to salvage."
+
+msgid "预览办公室门时按 %s 旋转，使标线横断来路。"
+msgstr "Press %s during the door preview to rotate the line across the approach."
+
+msgid "可挖 · %s 阶土层   耐久 %s   单发 %s   预计 %d 发    ·   左键开采  /  T 建造"
+msgstr "Salvageable · Tier %s furniture · HP %s · Damage %s · Est. %d shots · Left click to salvage / T to build"

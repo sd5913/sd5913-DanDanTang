@@ -61,15 +61,17 @@ func run_case() -> void:
 		var before := position_now()
 		var tick: int = game.run.tick
 		if surface == "build":
-			game.hud._toggle_build_picker()
-			check(game.hud._build_picker.visible, "Build picker really opened.")
+			game.toggle_construction()
+			game.hud.open_build_wheel()
+			check(game.construction_active and game.hud._build_wheel.visible, "Build mode opened the wheel.")
 		else:
 			game.hud.open_panel("backpack")
 			check(game.hud.panels.visible and game.hud.panels.active_panel() == "backpack", "Backpack really opened.")
 		advance(3)
 		var during := position_now()
 		check(before.distance_to(during) > 0.07, "Holding movement continues immediately through opening " + surface)
-		check(game.run.tick == tick + 3 and game.combat.tick == game.run.tick, "The simulation advances with the menu open.")
+		var expected: int = tick if surface == "build" else tick + 3
+		check(game.run.tick == expected and game.combat.tick == expected, "Only build mode freezes world time.")
 		Input.action_release(&"move_down")
 		Input.action_press(&"move_up")
 		advance(3)
@@ -86,7 +88,7 @@ func run_case() -> void:
 		cancel.keycode = KEY_ESCAPE
 		cancel.pressed = true
 		game._unhandled_input(cancel)
-		check(not game.hud.panels.visible and not game.hud._build_picker.visible, "Esc closes the game menu.")
+		check(not game.hud.panels.visible and not game.hud._build_wheel.visible, "Esc closes the game menu.")
 		var before_close := position_now()
 		advance(3)
 		check(position_now().distance_to(before_close) > 0.07, "Closing the menu keeps the held direction.")
@@ -94,6 +96,9 @@ func run_case() -> void:
 		Input.action_press(&"move_up")
 		advance(3)
 		Input.action_release(&"move_up")
+		if surface == "build":
+			game.toggle_construction()
+			check(not game.construction_active and game.mode == "fire", "Leaving construction restores exploration.")
 		Input.action_press(&"move_down")
 	Input.action_release(&"move_down")
 	var cursor := position_now()

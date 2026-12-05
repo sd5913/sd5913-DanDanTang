@@ -146,8 +146,8 @@ func placement_check(cell: Vector2i, kind: String) -> Dictionary:
 	return Rules.result(true)
 
 
-func deploy_card(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dictionary:
-	var site := deployment_site(cell, card, run)
+func deploy_card(cell: Vector2i, card: Dictionary, run: Dictionary, extension := Vector2i.ZERO) -> Dictionary:
+	var site := deployment_site(cell, card, run, false, extension)
 	if not site["ok"]:
 		return site
 	var kind: String = site["kind"]
@@ -174,7 +174,8 @@ func _recovered_paid_hq(card: Dictionary) -> bool:
 	return origin_map.size() == 2 and origin_map[0].begins_with("expedition.") and origin_map[1].is_valid_int()
 
 
-func deployment_site(cell: Vector2i, card: Dictionary, run: Dictionary, preview: bool = false) -> Dictionary:
+func deployment_site(cell: Vector2i, card: Dictionary, run: Dictionary, preview: bool = false,
+		extension := Vector2i.ZERO) -> Dictionary:
 	var kind: String = String(card.get("kind", ""))
 	var id: String = String(card.get("id", ""))
 	if not Rules.BUILDINGS.has(kind) or id.is_empty() or by_id.has(id):
@@ -183,6 +184,11 @@ func deployment_site(cell: Vector2i, card: Dictionary, run: Dictionary, preview:
 	var form := String(state.get("form", "form.basic"))
 	if kind == "tower" and not meets_requirements(form, run):
 		return Rules.result(false, OfficeText.line("当前远征的塔型研究等级不足"))
+	if kind == "wall" and extension != Vector2i.ZERO:
+		var adjusted := check_site(kind, cell, run, preview, extension)
+		if adjusted.ok:
+			adjusted.merge({"id": id, "kind": kind, "cell": cell, "form": form})
+		return adjusted
 	var extent := Vector2i.ZERO
 	if state.has("extent"):
 		var saved: Variant = state["extent"]
@@ -339,6 +345,15 @@ func toggle_door(cell: Vector2i, run: Dictionary) -> Dictionary:
 
 
 func recover(cell: Vector2i, run: Dictionary) -> Dictionary:
+	var validation := recovery_check(cell, run)
+	if not validation.ok:
+		return validation
+	var structure: Dictionary = by_cell.get(cell, {})
+	structure["recover_at"] = game.tick + Rules.SALVAGE_TICKS
+	return {"ok": true, "pending": true, "id": structure["id"]}
+
+
+func recovery_check(cell: Vector2i, run: Dictionary) -> Dictionary:
 	var structure: Dictionary = by_cell.get(cell, {})
 	if structure.is_empty() or not near(cell, run):
 		return Rules.result(false, OfficeText.line("回收目标必须在可接近的可见八邻格"))
@@ -346,8 +361,7 @@ func recover(cell: Vector2i, run: Dictionary) -> Dictionary:
 		return Rules.result(false, OfficeText.line("已经在回收"))
 	if not attached_cells(String(structure["id"])).is_empty():
 		return Rules.result(false, OfficeText.line("先拆下元素模块"))
-	structure["recover_at"] = game.tick + Rules.SALVAGE_TICKS
-	return {"ok": true, "pending": true, "id": structure["id"]}
+	return Rules.result(true)
 
 
 func near(cell: Vector2i, run: Dictionary) -> bool:

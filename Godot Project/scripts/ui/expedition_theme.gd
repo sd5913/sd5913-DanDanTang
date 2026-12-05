@@ -62,6 +62,7 @@ static func build(scale: float) -> Theme:
 	_panel(theme, &"DeskPaper", PAPER, Color.TRANSPARENT, 3, 25, 20, scale)
 	_panel(theme, &"DeskSurface", Color("#33343e"), Color("#646075"), 3, 15, 12, scale)
 	_panel(theme, &"DeskStatus", Color("#e6dbdc"), Color.TRANSPARENT, 3, 14, 9, scale)
+	_panel(theme, &"InventoryPaper", Color("#d3c9c7"), Color.TRANSPARENT, 6, 15, 11, scale)
 	var employee := _panel(theme, &"EmployeeSurface", Color("#19342e", 0.97), Color("#639181"), 7, 14, 10, scale)
 	employee.border_width_left = maxi(2, roundi(3.0 * scale))
 	var dispatch := _panel(theme, &"DispatchSurface", Color("#2d2826", 0.98), Color("#8e7056"), 7, 15, 9, scale)
@@ -82,6 +83,10 @@ static func build(scale: float) -> Theme:
 	_button(theme, &"DeskButton", Color("#e6dbdc"), PAPER_EDGE, PAPER_INK, scale, 11, 6)
 	_button(theme, &"DeskLink", PAPER, PAPER_EDGE, PAPER_MUTED, scale, 9, 4)
 	theme.set_font("font", "DeskPrimary", _weighted_typeface(650))
+	theme.set_type_variation(&"PaperItemButton", &"Button")
+	for state: String in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		theme.set_stylebox(state, "PaperItemButton", StyleBoxEmpty.new())
+	theme.set_stylebox("focus", "PaperItemButton", _focus(scale))
 	_paper_note(theme, &"PausePrimary", PAPER_BLUE, PAPER, scale)
 	_paper_note(theme, &"PauseNote", PAPER, PAPER_INK, scale)
 	_paper_note(theme, &"PauseDanger", PAPER_RED, PAPER, scale)

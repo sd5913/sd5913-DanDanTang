@@ -17,6 +17,7 @@ const KEYS := {
 	&"build_wall": [KEY_Y],
 	&"rotate_wall": [KEY_Q],
 	&"build_base": [KEY_U],
+	&"build_recover": [KEY_X],
 	&"throw_explosive": [KEY_G],
 	&"signal": [KEY_F],
 	&"quick_save": [KEY_F5],

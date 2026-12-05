@@ -138,12 +138,7 @@ var _weapons: Array[FieldHudWeapon] = []
 var _field_controls: VBoxContainer
 var _backpack_button: FieldHudIcon
 var _build_button: FieldHudIcon
-var _build_picker: PanelContainer
-var _build_items: VBoxContainer
-var _build_signature := 0
-var _build_subtitle: Label
-var _build_scroll: ScrollContainer
-var _build_choices: VBoxContainer
+var _build_wheel: Control
 const FUNDS_FEEDBACK_SECONDS := 1.25
 const FUNDS_FEEDBACK_LABELS := {
 	"mining": "办公物资回收 +%d",
@@ -352,8 +347,7 @@ func setup(game: Node, panel_script: Script) -> void:
 	_field_controls.minimum_size_changed.connect(_layout_right_side, CONNECT_DEFERRED)
 	_field_controls.resized.connect(_layout_right_panels, CONNECT_DEFERRED)
 	_equip_box.resized.connect(_layout_right_panels, CONNECT_DEFERRED)
-	_build_choices.minimum_size_changed.connect(_layout_build_picker)
-	_build_picker.visibility_changed.connect(_refresh_hud_buttons)
+	_build_wheel.visibility_changed.connect(_refresh_hud_buttons)
 	inspection_box.visibility_changed.connect(_layout_field_notes)
 	panels.visibility_changed.connect(refresh, CONNECT_DEFERRED)
 	panels.visibility_changed.connect(_sync_home_workspace)
@@ -613,16 +607,16 @@ func _setup_field() -> void:
 		host.action_caption(&"backpack"), Vector2(54, 52), 32.0, 1.3)
 	_backpack_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 	_field_controls.add_child(_backpack_button)
-	_backpack_button.pressed.connect(open_panel.bind("backpack"))
+	_backpack_button.pressed.connect(toggle_backpack)
 	bind_locale_text(_backpack_button, &"tooltip_text", func() -> String: return OfficeText.line("打开背包 · ") + host.action_caption(&"backpack"))
 	_build_button = FieldHudIcon.new()
 	_build_button.setup(KEYCAP_SQUARE, _shortcut_font,
 		host.action_caption(&"build_tower"), Vector2(54, 48), 32.0, 1.3)
 	_build_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 	_field_controls.add_child(_build_button)
-	_build_button.pressed.connect(_toggle_build_picker)
+	_build_button.pressed.connect(host.toggle_construction)
 	bind_locale_text(_build_button, &"tooltip_text", func() -> String:
-		return OfficeText.line("建造列表 · %s 预览基础塔") % host.action_caption(&"build_tower"))
+		return OfficeText.line("%s 切换建造模式") % host.action_caption(&"build_tower"))
 	_pointer_surfaces.append(_backpack_button)
 	_pointer_surfaces.append(_build_button)
 
@@ -650,31 +644,12 @@ func _setup_field() -> void:
 	_funds_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_funds_box.hide()
 
-	_build_picker = _field_surface(&"HudSurface", Vector4(1, 0, 1, 0))
-	_build_choices = _scroll_contents(_build_picker, 8)
-	_build_scroll = _build_choices.get_parent() as ScrollContainer
-	for entry: Array in [["tower", "基础塔"], ["wall", "围墙"], ["base", "基地"]]:
-		var kind := String(entry[0])
-		var mode := "build_" + kind
-		var title := String(entry[1])
-		var choice := button(_build_choices, "", _choose_build.bind(mode), false, kind)
-		bind_locale_text(choice, &"text", func() -> String:
-			var label_text := OfficeSkin.form_name("form.basic") if kind == "tower" else OfficeText.line(title)
-			if kind == "wall" and is_instance_valid(host.world) and host.world.recipe_version() >= 7:
-				label_text = OfficeText.line("办公室门")
-			return OfficeText.line("%s  %d 金") % [label_text, Rules.BUILDINGS[kind].cost])
-		bind_locale_text(choice, &"tooltip_text", func() -> String:
-			var detail := OfficeSkin.building_description(kind, "form.basic")
-			if kind == "wall" and is_instance_valid(host.world) and host.world.recipe_version() < 7:
-				detail = OfficeText.line("公司提倡开放式办公，你仍然可以设防。\n关闭后阻挡通行；可打开让单位通过。")
-			var placement := FieldGuide.build_tip(kind, host.uses_directional_doors())
-			return "%s\n%s\n%s" % [host.action_caption(StringName(mode)), detail, placement])
-	_locale_button(_build_choices, "回收", _choose_build.bind("recover"), false, "reclaim")
-	_build_subtitle = locale_label(_build_choices, "可部署实物", ExpeditionTheme.SMALL, DIM)
-	_build_subtitle.hide()
-	_build_items = group(_build_choices, true, 5)
-	_build_items.hide()
-	_build_picker.hide()
+	_build_wheel = preload("res://scripts/ui/build_wheel.gd").new()
+	field.add_child(_build_wheel)
+	_build_wheel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_build_wheel.setup(host)
+	_build_wheel.picked.connect(host.choose_construction)
+	_pointer_surfaces.append(_build_wheel)
 
 	_inspection_setup()
 	_context_box = _field_surface(&"QuietSurface", Vector4(.5, 1, .5, 1))
@@ -1040,7 +1015,6 @@ func _layout_right_side() -> void:
 
 func _layout_right_panels() -> void:
 	_layout_field_notes()
-	_layout_build_picker()
 	var gap := 12.0 * ui_scale
 	panels.set_window_limits(_pause_button.get_rect().end.y + gap,
 		_map_box.get_rect().end.y + gap, root.size.x - _field_controls.position.x + gap,
@@ -1065,20 +1039,6 @@ func _layout_field_notes() -> void:
 	_place(_context_box, Vector4(-half_context, context_bottom - 68.0 * ui_scale, context_right, context_bottom))
 
 
-func _layout_build_picker() -> void:
-	if not _build_picker.visible:
-		return
-	var margin := _life_box.position.x
-	var gap := 12.0 * ui_scale
-	var right := -margin - _field_controls.size.x - gap
-	var top := _field_controls.position.y
-	var available := maxf(0.0, root.size.y - margin - top)
-	var padding := _build_picker.get_theme_stylebox("panel").get_minimum_size().y
-	var height := minf(_build_choices.get_combined_minimum_size().y + padding, available)
-	var width := minf(320.0 * ui_scale, root.size.x * .30)
-	_place(_build_picker, Vector4(right - width, top, right, top + height))
-
-
 func _place(control: Control, offsets: Vector4) -> void:
 	control.offset_left = offsets.x
 	control.offset_top = offsets.y
@@ -1091,49 +1051,21 @@ func _switch_weapon(slot: int) -> void:
 	refresh()
 
 
-func _toggle_build_picker() -> void:
-	host.clear_pointer_input()
-	if panels.visible:
-		panels.hide()
-	_build_picker.visible = not _build_picker.visible
-	if _build_picker.visible:
+func open_build_wheel() -> void:
+	if host.construction_active and not panels.visible and not blocks_world_shortcuts():
 		inspection_box.hide()
-		_refresh_build_items()
-		_layout_build_picker()
-		_build_scroll.scroll_vertical = 0
+		_context_box.hide()
+		_build_wheel.open()
 
 
-func _choose_build(mode: String) -> void:
-	_build_picker.hide()
-	host.select_mode(mode)
-
-
-func _refresh_build_items() -> void:
-	var cards: Array[Dictionary] = []
-	for item: Dictionary in host.run.get("items", {}).values():
-		if item.location == "bag" and item.kind in ["base", "tower", "wall"]:
-			cards.append({"id": item.id, "content_id": item.content_id, "kind": item.kind})
-	var signature := cards.hash()
-	if signature == _build_signature:
-		return
-	_build_signature = signature
-	for child: Node in _build_items.get_children():
-		_build_items.remove_child(child)
-		child.queue_free()
-	for card: Dictionary in cards:
-		var content_id := String(card.content_id)
-		var choice := button(_build_items, "", _place_card.bind(card.id), false, String(card.kind))
-		bind_locale_text(choice, &"text", func() -> String: return Content.label(content_id))
-		if card.kind == "base":
-			bind_locale_text(choice, &"tooltip_text", func() -> String: return OfficeText.line(FieldGuide.BASE_GRANT_NOTE))
-	_build_subtitle.visible = not cards.is_empty()
-	_build_items.visible = not cards.is_empty()
-	_layout_build_picker()
-
-
-func _place_card(id: String) -> void:
-	open_panel("backpack")
-	panels.focus_item(id)
+func toggle_backpack() -> void:
+	if panels.visible and panels.active_panel() == "backpack":
+		if not panels.cancel_targeting(true):
+			panels.hide()
+		host.clear_pointer_input()
+		refresh()
+	else:
+		open_panel("backpack")
 
 
 func _show_report() -> void:
@@ -1227,6 +1159,7 @@ func apply_options() -> void:
 		_layout_field()
 		_layout_home_language()
 		_layout_pause()
+		_build_wheel.layout()
 	_preferences.sync_options(prefs)
 	if prefs.get("low_flash", false):
 		danger.hide()
@@ -1249,11 +1182,13 @@ func ask_abandon() -> void:
 func open_panel(id: String) -> void:
 	if host.paused_sim:
 		return
+	if host.construction_active:
+		host.select_mode("fire")
 	if id == "backpack":
 		host.clear_pointer_input()
 	else:
 		host.clear_input()
-	_build_picker.hide()
+	_build_wheel.hide()
 	if home.visible and not panels.visible:
 		_home_panel_return = get_viewport().gui_get_focus_owner()
 	panels.show_panel(id)
@@ -1268,7 +1203,7 @@ func dismiss() -> bool:
 		var ids := {_license_box: "license", _help_box: "help", report_box: "report", settings_box: "settings"}
 		_hide_overlay(overlay, ids[overlay])
 		return true
-	var surfaces: Dictionary = {panels.active_panel(): panels, "build": _build_picker}
+	var surfaces: Dictionary = {panels.active_panel(): panels, "build": _build_wheel}
 	for id: String in surfaces:
 		var surface: Control = surfaces[id]
 		if surface.visible:
@@ -1337,7 +1272,7 @@ func show_commit_progress(target: String) -> void:
 	field.hide()
 	pause_box.hide()
 	panels.hide()
-	_build_picker.hide()
+	_build_wheel.hide()
 	settings_box.hide()
 	report_box.hide()
 	_help_box.hide()
@@ -1401,7 +1336,7 @@ func sync() -> void:
 	panels.prepare_backpack()
 	if not in_field or host.paused_sim:
 		panels.hide()
-		_build_picker.hide()
+		_build_wheel.hide()
 	if entering_pause:
 		_focus_visible.call_deferred(_pause_continue)
 	refresh()
@@ -1470,8 +1405,8 @@ func refresh() -> void:
 		_alert_icon.visible = urgent
 	if panels.visible:
 		panels.refresh()
-	if _build_picker.visible:
-		_refresh_build_items()
+	if _build_wheel.visible:
+		_build_wheel.refresh()
 	if started:
 		host.capture.last_hud += Time.get_ticks_usec() - started
 
@@ -1700,7 +1635,7 @@ func _refresh_hud_buttons() -> void:
 		BACKPACK_SELECTED if bag_open else BACKPACK_HOVER)
 	_build_button.set_shortcut_caption(host.action_caption(&"build_tower"))
 	var mode := String(host.mode)
-	var build_selected := _build_picker.visible or mode.begins_with("build_") or mode == "recover"
+	var build_selected: bool = host.construction_active or mode.begins_with("build_") or mode == "recover"
 	_build_button.set_art(BUILD_SELECTED if build_selected else BUILD_DEFAULT,
 		BUILD_SELECTED if build_selected else BUILD_HOVER)
 
@@ -1710,11 +1645,11 @@ func _refresh_context(run: Dictionary) -> void:
 	var visible_cell: bool = is_instance_valid(host.world) and host.world.is_cell_visible(host.selected)
 	if visible_cell:
 		structure = host.combat.building_summary(host.selected)
-	inspection_box.visible = structure.has("stats") and not panels.visible and not _build_picker.visible and not host.paused_sim
+	inspection_box.visible = structure.has("stats") and not panels.visible and not host.construction_active and not host.paused_sim
 	if inspection_box.visible:
 		inspection.show_tower(structure)
 	var words := ""
-	if not host.paused_sim and (not panels.visible or not panels.targeting_id().is_empty()):
+	if not host.paused_sim and not _build_wheel.visible and (not panels.visible or not panels.targeting_id().is_empty()):
 		var target: Dictionary = run.get("items", {}).get(panels.targeting_id(), {})
 		var blast_target: bool = host.mode == "explosive_target" or target.get("kind", "") == "explosive"
 		if blast_target and not visible_cell:
@@ -1724,6 +1659,14 @@ func _refresh_context(run: Dictionary) -> void:
 		elif String(host.mode).begins_with("build_") and not panels.visible:
 			var preview: Dictionary = host.build_preview(host.selected)
 			words = _build_preview_text(String(host.mode).trim_prefix("build_"), preview)
+			if host.construction_active:
+				words += "\n" + _construction_hint(false)
+		elif host.construction_active:
+			if host.mode == "recover":
+				var preview: Dictionary = host.recovery_preview(host.selected)
+				words = OfficeText.line("左键拆除附近设施") if preview.ok else String(preview.message)
+				words += "\n"
+			words += _construction_hint(host.mode == "construction")
 		elif host.mode != "fire" or not structure.is_empty() or host.aim_on_camp or host.events.s.get("flight", "") == "BOARDING_WINDOW":
 			words = host.context_text(structure)
 		elif visible_cell and host.world.cell_kind(host.selected) in ["soil", "rock"]:
@@ -1749,7 +1692,8 @@ func _build_preview_text(kind: String, preview: Dictionary) -> String:
 	if message.is_empty():
 		return message
 	var directional: bool = host.uses_directional_doors()
-	var tip := FieldGuide.build_tip(kind, directional)
+	var rotate_action := &"reload" if host.construction_active else &"rotate_wall"
+	var tip := FieldGuide.build_tip(kind, directional, rotate_action)
 	if bool(preview.get("ok", false)):
 		if kind == "wall" and directional:
 			return message
@@ -1757,7 +1701,17 @@ func _build_preview_text(kind: String, preview: Dictionary) -> String:
 	var title := OfficeSkin.form_name("form.basic") if kind == "tower" else Content.label("building." + kind)
 	if kind == "wall" and directional:
 		title = OfficeText.line("办公室门")
-	return OfficeText.line("%s · 所需经费 %d") % [title, int(preview.cost)] + "\n" + message + "\n" + tip
+	if int(preview.cost) > 0:
+		title = OfficeText.line("%s · 所需经费 %d") % [title, int(preview.cost)]
+	return title + "\n" + message + "\n" + tip
+
+
+func _construction_hint(ready: bool) -> String:
+	var mouse: String = host.action_caption(&"cancel_target")
+	if ready:
+		return OfficeText.line("建造模式 · 时间暂停  /  %s 打开轮盘  /  %s 拆除  /  %s 返回探索") % [
+			mouse, host.action_caption(&"build_recover"), host.action_caption(&"build_tower")]
+	return OfficeText.line("建造模式 · %s 取消预览") % mouse
 
 
 # Keep one visible receipt and batch repeated changes by presentation source.
@@ -1803,7 +1757,7 @@ func _refresh_funds_feedback(delta: float) -> void:
 		_funds_pending.erase(_funds_message)
 		_funds_remaining = FUNDS_FEEDBACK_SECONDS
 		_funds_dirty = true
-	_funds_box.visible = _funds_remaining > 0.0 and not commit_overlay.visible and not _build_picker.visible
+	_funds_box.visible = _funds_remaining > 0.0 and not commit_overlay.visible and not _build_wheel.visible
 	if _funds_dirty and not _funds_message.is_empty():
 		ExpeditionTheme.update_text(_funds_feedback, OfficeText.line(_funds_message) % _funds_amount)
 		_funds_dirty = false

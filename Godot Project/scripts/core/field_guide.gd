@@ -41,18 +41,19 @@ static func view(profile: Dictionary, gold: int, tower_cost: int, base_cost: int
 	if need_tower and need_base and gold >= maxi(tower_cost, base_cost):
 		if gold >= tower_cost + base_cost:
 			return hint(OfficeText.line("用开局经费布防"),
-				OfficeText.line("现有经费足够先建一个据点和一台打印机。%s 预览据点（%d 经费），%s 预览打印机塔（%d 经费）。") % [
-					Controls.caption(&"build_base"), base_cost, Controls.caption(&"build_tower"), tower_cost], -1.0, "build")
+				OfficeText.line("现有经费够建据点和打印机塔。按 %s 进入建造，然后用 %s 打开轮盘。") % [
+					Controls.caption(&"build_tower"), Controls.caption(&"cancel_target")], -1.0, "build")
 		return hint(OfficeText.line("选择布防起点"),
-			OfficeText.line("%s 预览打印机塔（%d 经费），掩护入口。%s 预览摸鱼据点（%d 经费），开启拨款。") % [
-				Controls.caption(&"build_tower"), tower_cost, Controls.caption(&"build_base"), base_cost], -1.0, "build")
+			OfficeText.line("%s 进入建造，%s 打开轮盘。打印机塔需 %d 经费，据点需 %d 经费。") % [
+				Controls.caption(&"build_tower"), Controls.caption(&"cancel_target"), tower_cost, base_cost], -1.0, "build")
 	if need_base and gold >= base_cost:
 		return hint(OfficeText.line("设立摸鱼据点"),
 			OfficeText.line("按 %s 在可见空地建造，花费 %d 预算。靠近后按 %s 打开工坊。") % [
 				Controls.caption(&"build_base"), base_cost, Controls.caption(&"interact")], -1.0, "base")
 	if need_tower and gold >= tower_cost:
 		return hint(OfficeText.line("架设打印机塔"),
-			OfficeText.line("按 %s 预览，在窄口旁点选可建位置。花费 %d 预算。") % [Controls.caption(&"build_tower"), tower_cost],
+			OfficeText.line("%s 进入建造，%s 打开轮盘。选打印机塔后点击可建位置，花费 %d 预算。") % [
+				Controls.caption(&"build_tower"), Controls.caption(&"cancel_target"), tower_cost],
 			-1.0, "tower")
 	if need_tower or need_base:
 		var cost := tower_cost if need_tower else base_cost
@@ -88,7 +89,7 @@ static func extraction_hint() -> Dictionary:
 		-1.0, "radio")
 
 
-static func build_tip(kind: String, directional_doors: bool) -> String:
+static func build_tip(kind: String, directional_doors: bool, rotate_action: StringName) -> String:
 	match kind:
 		"tower":
 			return OfficeText.line("放在可见空地或合适桌面，让打印机覆盖窄口。")
@@ -96,7 +97,7 @@ static func build_tip(kind: String, directional_doors: bool) -> String:
 			return OfficeText.line("选可见的平坦空地。靠近据点可研究和制造。")
 		"wall":
 			if directional_doors:
-				return OfficeText.line("选身边的可达空地。按 %s 旋转，让标线横断来路。") % Controls.caption(&"rotate_wall")
+				return OfficeText.line("选身边的可达空地。按 %s 旋转，让标线横断来路。") % Controls.caption(rotate_action)
 			return OfficeText.line("靠近窄口，把防御桌摆在可达空地。")
 	return ""
 
@@ -120,11 +121,10 @@ static func nudge(id: String, directional_doors: bool = false) -> String:
 
 
 static func help_topics(directional_doors: bool = false) -> Array[Dictionary]:
-	var build_detail := OfficeText.line("打印机塔 %s，防御桌 %s，摸鱼据点 %s。选身边可见格堵窄口或回收设施。") % [
-		Controls.caption(&"build_tower"), Controls.caption(&"build_wall"), Controls.caption(&"build_base")]
+	var build_detail := OfficeText.line("脱战后按 %s 进入建造，%s 打开轮盘。左键选建筑，再左键确认落点。按 %s 选择要拆除的设施。") % [
+		Controls.caption(&"build_tower"), Controls.caption(&"cancel_target"), Controls.caption(&"build_recover")]
 	if directional_doors:
-		build_detail = OfficeText.line("打印机塔 %s，办公室门 %s，摸鱼据点 %s。门预览时按 %s 旋转，让标线横断来路。") % [
-			Controls.caption(&"build_tower"), Controls.caption(&"build_wall"), Controls.caption(&"build_base"), Controls.caption(&"rotate_wall")]
+		build_detail += "\n" + OfficeText.line("预览办公室门时按 %s 旋转，使标线横断来路。") % Controls.caption(&"reload")
 	var topics: Array[Dictionary] = [
 		{"title": OfficeText.line("家具回收"),
 			"detail": OfficeText.line("用 %s/%s/%s/%s 移动，按住 %s 拆家具赚取办公预算。准星显示所需发数。") % [
