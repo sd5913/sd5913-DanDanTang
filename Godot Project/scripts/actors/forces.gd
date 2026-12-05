@@ -2300,7 +2300,8 @@ func apply_motion(unit: Dictionary, run: Dictionary) -> void:
 	if direction.length_squared() < 0.00001:
 		unit.erase("move_to")
 		return
-	var delta := direction.limit_length(speed * Rules.TICK_SECONDS * stride_ticks)
+	var stride := speed * Rules.TICK_SECONDS * stride_ticks
+	var delta := direction.limit_length(stride)
 	var sidesteps := _sidestep_left if serial % 2 == 0 else _sidestep_right
 	var motion := _move_with_sidestep_options(unit, position, delta, run, MAX_MOTION_STEP, traits, sidesteps)
 	if motion == MotionResult.ADVANCED:
@@ -2312,9 +2313,22 @@ func apply_motion(unit: Dictionary, run: Dictionary) -> void:
 	unit["crowd_since"] = since
 	if t >= since + CROWD_RETRY_TICKS and not unit.has("crowd_detour"):
 		unit["crowd_since"] = t
-		if choose_crowd_detour(unit, direction, traits, t, unit["goal"]):
+		var close_to_goal := Rules.planar_distance_squared(position, unit["goal"]) <= 1.20 ** 2
+		if choose_crowd_detour(unit, direction, traits, t, unit["goal"], false, stride if close_to_goal else 0.0):
 			unit["move_to"] = unit["crowd_detour"]["point"]
 			return
+		if close_to_goal and motion == MotionResult.BLOCKED \
+				and not can_stand(position + delta, float(traits["radius"]), unit["id"]):
+			# A nearby ally can block the first stride of an otherwise clear
+			# lane. A legal shoulder step gives pursuit room to turn back in.
+			var side := Vector3(-delta.z, 0.0, delta.x)
+			if serial % 2 == 0:
+				side = -side
+			var along := delta * 0.32
+			var step_length := delta.length()
+			if try_move(unit, (along + side).normalized() * step_length, run, MAX_MOTION_STEP) \
+					or try_move(unit, (along - side).normalized() * step_length, run, MAX_MOTION_STEP):
+				return
 	if diagnostics != null and motion == MotionResult.YIELDED:
 		diagnostics.note_block(unit, "crowd_yield_no_progress", t)
 	if motion == MotionResult.BLOCKED:
@@ -2353,7 +2367,7 @@ func active_crowd_waypoint(unit: Dictionary, goal: Vector3, tick: int) -> Varian
 
 
 func choose_crowd_detour(unit: Dictionary, direction: Vector3, traits: Dictionary, tick: int,
-		goal: Vector3 = Rules.DEFAULT_POSE, waiting_for_slot: bool = false) -> bool:
+		goal: Vector3 = Rules.DEFAULT_POSE, waiting_for_slot: bool = false, first_stride: float = 0.0) -> bool:
 	var position: Vector3 = unit["position"]
 	var radius := float(traits["radius"])
 	var cell: Vector2i = unit["cell"]
@@ -2377,6 +2391,8 @@ func choose_crowd_detour(unit: Dictionary, direction: Vector3, traits: Dictionar
 				or not _world.can_move(position, candidate, radius * TERRAIN_BODY_SCALE):
 			continue
 		candidate.y = float(_world.height_at_cell(slot, candidate))
+		if first_stride > 0.0 and not can_stand(position + offset * minf(first_stride, 0.74), radius, unit["id"]):
+			continue
 		if not can_stand(position.lerp(candidate, 0.5), radius, unit["id"]) \
 				or not can_stand(candidate, radius, unit["id"]):
 			continue
