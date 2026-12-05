@@ -2872,4 +2872,4 @@ msgid "%s已获得永久无限备弹，仍需正常装填。"
 msgstr "%s now has permanent unlimited spare supplies. Reload as usual."
 
 msgid "组件 %s"
-msgstr "Component %s"
+msgstr "Part %s"
