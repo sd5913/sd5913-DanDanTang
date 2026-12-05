@@ -29,6 +29,7 @@ const LANE_RETRY_TICKS := 45
 const LANE_SETTLE_TICKS := 105
 enum MotionResult { BLOCKED, YIELDED, ADVANCED }
 const PATROL_PROGRESS_TICKS := 190
+const LOCAL_PATROL_RADIUS := 3
 const RANGED_LEAD_LIMIT := 2.4
 const RANGED_AIM_ADJUSTMENT := 1.05
 const REPORT_REACH := 12.0
@@ -776,6 +777,7 @@ func depart(roster: Array, point: Vector3, angry: bool, duty: String, advance_ca
 		unit["duty"] = duty
 		unit["squad"] = group
 		unit["goal"] = point
+		unit.erase("local_patrol")
 		if duty == "evac":
 			unit["event_goal"] = point
 		elif advance_camp and duty == "raid":
@@ -1228,6 +1230,7 @@ func remember_field_site(unit: Dictionary, tick: int) -> void:
 	unit.erase("suspended_siege")
 	unit.erase("siege_retry_at")
 	unit["site_patrol"] = site_patrol(cell, unit["cell"])
+	unit.erase("local_patrol")
 	unit["route_index"] = 0
 	unit.erase("retired_site")
 	unit.erase("march_exit")
@@ -1333,6 +1336,7 @@ func resume_regional_patrol(unit: Dictionary, retired: Vector2i) -> void:
 	route.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
 		return current.distance_squared_to(a) < current.distance_squared_to(b))
 	unit["regional_patrol"] = route
+	unit.erase("local_patrol")
 	unit["route_index"] = 0
 	unit["patrol_wait"] = game.tick
 	unit.erase("patrol_check_at")
@@ -1576,22 +1580,39 @@ func patrol_investigation(unit: Dictionary) -> Vector3:
 		if _world.camp_contains(unit["cell"]):
 			return unit["march_exit"]
 		unit.erase("march_exit")
+	var excluded: Vector2i = unit.get("retired_site", Rules.NO_CELL)
+	var local: Dictionary = unit.get("local_patrol", {})
+	if not local.is_empty() and int(local["revision"]) != _world.terrain_revision:
+		unit.erase("local_patrol")
+		local = {}
 	var route: Array
-	if unit.has("site_patrol"):
+	if not local.is_empty():
+		route = local["points"]
+		if route.is_empty():
+			if diagnostics != null:
+				diagnostics.note_block(unit, "patrol_area_sealed", int(game.tick))
+			return unit["position"]
+	elif unit.has("site_patrol"):
 		route = unit["site_patrol"]
 	elif unit.has("regional_patrol"):
 		route = unit["regional_patrol"]
-		if route.is_empty():
-			return unit["position"]
 	else:
 		route = patrol_routes.get(unit.get("wandering_route", unit["squad"]), [])
-	var excluded: Vector2i = unit.get("retired_site", Rules.NO_CELL)
 	if route.is_empty():
-		var group_count := route_ids.size()
-		if group_count == 0:
-			return unit["position"] if _world.cell_at(unit["home"]) == excluded else unit["home"]
-		var district: String = route_ids[int(unit["serial"]) % group_count]
-		route = patrol_routes[district]
+		if unit["duty"] == "raid":
+			# When a raid has finished its assignment it must not inherit a
+			# randomly indexed patrol on another part of the map.
+			route = local_patrol_route(unit, excluded)
+			if route.is_empty():
+				return unit["position"]
+		elif unit.has("regional_patrol"):
+			return unit["position"]
+		else:
+			var group_count := route_ids.size()
+			if group_count == 0:
+				return unit["position"] if _world.cell_at(unit["home"]) == excluded else unit["home"]
+			var district: String = route_ids[int(unit["serial"]) % group_count]
+			route = patrol_routes[district]
 	var index := int(unit["route_index"]) % route.size()
 	if route[index] == excluded:
 		index = next_regional_index(route, index, excluded)
@@ -1613,6 +1634,15 @@ func patrol_investigation(unit: Dictionary) -> Vector3:
 			var unchecked: Array = unit["raid_unchecked"]
 			if waypoint in unchecked and (reached or not raid_can_investigate(unit, waypoint)):
 				unchecked.erase(waypoint)
+		if stalled and unit["duty"] == "raid" and not unit.has("local_patrol"):
+			var usable := false
+			for waypoint: Vector2i in route:
+				if waypoint != excluded and raid_can_investigate(unit, waypoint):
+					usable = true
+					break
+			if not usable:
+				var alternate := local_patrol_route(unit, excluded)
+				return _world.center(alternate[0]) if not alternate.is_empty() else pos
 		var next := (index + 1) % route.size()
 		if route[next] == excluded:
 			next = next_regional_index(route, next, excluded)
@@ -1620,6 +1650,39 @@ func patrol_investigation(unit: Dictionary) -> Vector3:
 		unit["patrol_wait"] = game.tick + 60
 		goal = _world.center(route[int(unit["route_index"])])
 	return goal
+
+
+func local_patrol_route(unit: Dictionary, excluded: Vector2i) -> Array[Vector2i]:
+	var origin: Vector2i = unit["cell"]
+	var visited := {origin: true}
+	var frontier: Array[Vector2i] = [origin]
+	var candidates: Array[Vector2i] = []
+	var radius := float(Rules.ENEMIES[unit["kind"]]["radius"]) * TERRAIN_BODY_SCALE
+	var facing := int(unit["serial"]) % Rules.DIRECTIONS.size()
+	var confined := bool(unit.get("local_defense", false))
+	while not frontier.is_empty():
+		var cell: Vector2i = frontier.pop_front()
+		var position: Vector3 = unit["position"] if cell == origin else _world.center(cell)
+		for index: int in Rules.DIRECTIONS.size():
+			var next := cell + Rules.DIRECTIONS[(facing + index) % Rules.DIRECTIONS.size()]
+			if visited.has(next) or absi(next.x - origin.x) + absi(next.y - origin.y) > LOCAL_PATROL_RADIUS:
+				continue
+			if not _world.is_walkable(next) or (confined and not _world.camp_contains(next)) \
+					or not _world.can_move(position, _world.center(next), radius):
+				continue
+			visited[next] = true
+			frontier.append(next)
+			if absi(next.x - excluded.x) + absi(next.y - excluded.y) > 1:
+				candidates.append(next)
+	# Prefer the outer points so units cover the nearby room, not one tile.
+	var points: Array[Vector2i] = []
+	points.assign(candidates.slice(maxi(0, candidates.size() - 4)))
+	unit["local_patrol"] = {"revision": _world.terrain_revision, "points": points}
+	unit["route_index"] = 0
+	unit["patrol_wait"] = game.tick
+	unit.erase("patrol_check_at")
+	unit.erase("patrol_check_pos")
+	return points
 
 
 func raid_can_investigate(unit: Dictionary, cell: Vector2i) -> bool:
@@ -2797,6 +2860,7 @@ func restore(data: Dictionary) -> bool:
 	blocker_revision = -1
 	lone_demon = ""
 	for unit: Dictionary in units.values():
+		unit.erase("local_patrol")
 		if unit["kind"] == "demon":
 			lone_demon = unit["id"]
 	restore_expedition_strategy(data)
