@@ -1,8 +1,8 @@
 # Slack Off: Office Siege
 
-**[Download the Windows playtest (ZIP)](https://github.com/sd5913/sd5913-DanDanTang/releases/download/windows-playtest-2026-12-04/Slack-Off-Office-Siege-Windows.zip)**
+**[Download the archived Windows playtest (ZIP)](https://github.com/sd5913/sd5913-DanDanTang/releases/download/windows-playtest-2026-12-04/Slack-Off-Office-Siege-Windows.zip)**
 
-Extract the ZIP, then double-click `ESTD.exe` in the extracted folder to play. The download is the published December 4 build. A local checkout may contain newer changes.
+Extract the ZIP, then double-click `ESTD.exe` in the extracted folder to play. This ZIP is the published December 4 build. For the latest `ESTD.exe`, use the [Git LFS checkout instructions](#play-on-windows).
 
 **Office-Themed Survival Tower Defense Roguelite**
 
@@ -23,6 +23,8 @@ Slack Off: Office Siege is a single-player, top-down Godot game developed for SD
 I designed excavation to create an opening for both sides. I kept towers usable on intact obstacles and open ground so defending a newly opened route gives the player a meaningful placement choice.
 
 ## Development status
+
+Towers have distinct outlet effects and sounds. Attacks on defenses produce material-specific fragments and impact audio. Player attacks still use floating communication devices and speech glyphs.
 
 Management Dispatch separates the active wave roster, staff who physically left camp, and the reserves preparing the next wave. After a regular mission ends, Management HQ rests for 30 seconds before its next regular deployment. A real attack on Management HQ can shorten the break.
 

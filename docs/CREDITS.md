@@ -7,7 +7,7 @@
 | `Zaysennn` | Project owner and maintainer. Sets the design scope, records gameplay observations, and maintains prototype checkpoints. |
 | `GAO-FM` | Initial README commit `8711147`. |
 | `ChiSang` | Submitted the v0.2 design document in `a327a9f`. |
-| `xiaomingtongxuegao` | Expanded the README in `a55e107`. |
+| `xiaomingtongxuegao` | Expanded the README in `a55e107`. Added layered combat feedback, procedural effect meshes and synthesized sound cues in `9cfbb78`. |
 
 Historical contributions are listed by the aliases and activities recorded in Git.
 
