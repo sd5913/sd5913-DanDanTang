@@ -16,6 +16,7 @@ const Evacuation := preload("res://scripts/core/evacuation.gd")
 const ExpeditionTheme := preload("res://scripts/ui/expedition_theme.gd")
 const PhoneCatalog := preload("res://scripts/ui/office_phone_catalog.gd")
 const ExpeditionOptions := preload("res://scripts/ui/expedition_options.gd")
+const ExpeditionReceipt := preload("res://scripts/ui/expedition_receipt.gd")
 const FieldHudHealth := preload("res://scripts/ui/field_hud_health.gd")
 const FieldHudIcon := preload("res://scripts/ui/field_hud_icon.gd")
 const FieldHudWeapon := preload("res://scripts/ui/field_hud_weapon.gd")
@@ -77,12 +78,15 @@ var panels: Control
 var notice_left := 0.0
 var refresh_clock := 0.0
 var confirm_box: ConfirmationDialog
+var _flight_confirm: ConfirmationDialog
 var legacy_row: HFlowContainer
+var _legacy_heading: Label
 var retry_button: Button
 var prepare_button: Button
 var report_button: Button
 var report_box: PanelContainer
-var report_text: Label
+var _receipt: ExpeditionReceipt
+var _report_warehouse: Button
 var _resume_button: Button
 var _deploy_button: Button
 var _end_button: Button
@@ -120,6 +124,10 @@ var _objective_stage: Label
 var _objective_route: TextureRect
 var _objective_detail: Label
 var _objective_progress: ProgressBar
+var _flight_steps: HBoxContainer
+var _flight_status: Array[PanelContainer] = []
+var _flight_labels: Array[Label] = []
+var _boarding_manifest: Label
 var _event_detail: Label
 var _guide_box: VBoxContainer
 var _guide_title: Label
@@ -426,6 +434,8 @@ func _setup_home() -> void:
 	for pair in [["仓库", "warehouse", "backpack"], ["整修", "maintenance", "repair"], ["研究", "shelter_research", "research"],
 			["收藏", "collection", "blueprint"], ["档案", "archive", "save"]]:
 		_home_service_button(pair[0], open_panel.bind(pair[1]), pair[2])
+	_legacy_heading = locale_label(home_box, "本次传承", 22, ExpeditionTheme.PAPER_INK)
+	_legacy_heading.hide()
 	legacy_row = flow(home_box)
 	var spacer := Control.new()
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -514,19 +524,35 @@ func _setup_field() -> void:
 	_objective_route.hide()
 	_objective_stage = label(objective_meta, "", ExpeditionTheme.SMALL, AMBER)
 	_objective_stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_flight_steps = group(objective_group, false, 4)
+	for source: String in ["电台", "信号", "守点", "登机"]:
+		var badge := area(_flight_steps, &"FlightStep", Vector4.ZERO, Vector4.ZERO)
+		badge.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var caption := locale_label(badge, source, 16, DIM)
+		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_flight_status.append(badge)
+		_flight_labels.append(caption)
+	_flight_steps.hide()
 	objective = label(objective_group, "", 24)
 	objective.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_objective_detail = label(objective_group, "", 19, DIM)
 	_objective_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_objective_progress = _progress(objective_group, &"ObjectiveProgress")
+	_boarding_manifest = label(objective_group, "", 17, ExpeditionTheme.PAPER)
+	_boarding_manifest.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_boarding_manifest.mouse_filter = Control.MOUSE_FILTER_PASS
+	_boarding_manifest.hide()
 	_event_detail = label(objective_group, "", 18, AMBER)
 	_event_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_field_actions = flow(objective_group)
 	_service_button = _locale_button(_field_actions, "基地服务", open_panel.bind("workshop"), false, "research")
-	_radio_button = _locale_button(_field_actions, "电台", func(): host.perform("radio", {}), false, "radio")
+	_radio_button = _locale_button(_field_actions, "呼叫撤离", func(): host.perform("radio", {}), false, "radio")
 	_signal_button = _locale_button(_field_actions, "信号", func(): host.perform("signal", {}), true)
+	bind_locale_text(_signal_button, &"text", func() -> String:
+		return OfficeText.line("发信号 · %s") % host.action_caption(&"signal"))
 	bind_locale_text(_signal_button, &"tooltip_text", func() -> String: return host.action_caption(&"signal"))
-	_abort_button = _locale_button(_field_actions, "中止航班", func(): host.perform("abort_flight", {}))
+	_abort_button = _locale_button(_field_actions, "中止航班", _ask_abort_flight)
 	_objective_box.hide()
 
 	_guide_box = group(field, true, 6)
@@ -784,6 +810,13 @@ func _setup_overlays() -> void:
 	bind_locale_text(confirm_box, &"ok_button_text", func() -> String: return OfficeText.line("确定"))
 	bind_locale_text(confirm_box, &"cancel_button_text", func() -> String: return OfficeText.line("取消"))
 	confirm_box.confirmed.connect(func(): host.perform("abandon", {}))
+	_flight_confirm = ConfirmationDialog.new()
+	_flight_confirm.exclusive = true
+	root.add_child(_flight_confirm)
+	bind_locale_text(_flight_confirm, &"dialog_text", func() -> String: return OfficeText.line("中止本次航班？守点进度将清零，可用新信号弹重新呼叫。"))
+	bind_locale_text(_flight_confirm, &"ok_button_text", func() -> String: return OfficeText.line("中止航班"))
+	bind_locale_text(_flight_confirm, &"cancel_button_text", func() -> String: return OfficeText.line("取消"))
+	_flight_confirm.confirmed.connect(func(): host.perform("abort_flight", {}))
 	_modal_backdrop = ColorRect.new()
 	_modal_backdrop.color = Color(ExpeditionTheme.BACKGROUND, .62)
 	_modal_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -796,21 +829,40 @@ func _setup_overlays() -> void:
 	_preferences = ExpeditionOptions.new()
 	settings.add_child(_preferences)
 	_preferences.setup(self, host)
-	report_box = area(root, &"IntranetSurface", Vector4(.22, .12, .78, .88), Vector4.ZERO)
-	var report := _overlay_contents(report_box, "远征复盘", "report")
-	report_text = label(report, "", 25)
-	report_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_setup_report()
 	_setup_help()
 	commit_overlay = ColorRect.new()
 	commit_overlay.color = Color(ExpeditionTheme.BACKGROUND, 0.67)
 	root.add_child(commit_overlay)
 	commit_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	commit_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
-	var commit_panel := area(commit_overlay, &"HudSurface", Vector4(.5, .5, .5, .5), Vector4(-260, -48, 260, 48))
-	commit_label = label(commit_panel, "", 26)
+	var commit_panel := area(commit_overlay, &"DeskPaper", Vector4(.29, .41, .71, .59), Vector4.ZERO)
+	var commit_contents := group(commit_panel, true, 14)
+	commit_contents.alignment = BoxContainer.ALIGNMENT_CENTER
+	commit_label = label(commit_contents, "", 26, ExpeditionTheme.PAPER_INK)
+	commit_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	commit_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	commit_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	var writing := _progress(commit_contents, &"ReceiptProgress")
+	writing.indeterminate = true
 	commit_overlay.hide()
+
+
+func _setup_report() -> void:
+	report_box = area(root, &"DeskPaper", Vector4(.19, .095, .81, .905), Vector4.ZERO)
+	var layout := group(report_box, true, 12)
+	var header := group(layout, false, 10)
+	var heading := locale_label(header, "远征复盘", 20, ExpeditionTheme.PAPER_MUTED)
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_report_warehouse = _sample_button(header, "整理仓库", _open_report_warehouse, &"DeskButton", "backpack")
+	var back := _sample_button(header, "返回安全屋", _hide_overlay.bind(report_box, "report"), &"DeskPrimary")
+	report_box.set_meta(&"back_button", back)
+	var contents := _scroll_contents(layout, 12)
+	_receipt = ExpeditionReceipt.new()
+	_receipt.hud = self
+	_receipt.add_theme_constant_override("separation", 12)
+	contents.add_child(_receipt)
+	report_box.hide()
 
 
 func _layout_pause() -> void:
@@ -1018,7 +1070,7 @@ func _layout_right_panels() -> void:
 	var gap := 12.0 * ui_scale
 	panels.set_window_limits(_pause_button.get_rect().end.y + gap,
 		_map_box.get_rect().end.y + gap, root.size.x - _field_controls.position.x + gap,
-		root.size.y - _equip_box.position.y + gap)
+		root.size.y - _equip_box.position.y + gap, _equip_box.position.x)
 
 
 func _layout_field_notes() -> void:
@@ -1069,8 +1121,21 @@ func toggle_backpack() -> void:
 
 
 func _show_report() -> void:
-	report_text.text = OfficeText.history(String(host.run.get("debrief", "")), Content.legacy_element_label)
+	_receipt.present(host.run)
+	_report_warehouse.visible = host.phase == "SHELTER"
+	if is_instance_valid(_home_primary):
+		report_box.set_meta(&"return_focus", _home_primary)
 	_show_overlay(report_box, "report")
+
+
+func _open_report_warehouse() -> void:
+	_hide_overlay(report_box, "report")
+	open_panel("warehouse")
+
+
+func show_results() -> void:
+	if not host.run.get("debrief", "").is_empty():
+		_show_report()
 
 
 func _show_help() -> void:
@@ -1226,7 +1291,13 @@ func blocks_world_pointer(pos: Vector2) -> bool:
 
 
 func blocks_world_shortcuts() -> bool:
-	return confirm_box.visible or commit_overlay.visible or _modal_backdrop.visible
+	return confirm_box.visible or _flight_confirm.visible or commit_overlay.visible or _modal_backdrop.visible
+
+
+func _ask_abort_flight() -> void:
+	host.clear_input()
+	_flight_confirm.popup_centered()
+	_flight_confirm.get_cancel_button().grab_focus.call_deferred()
 
 
 func cancel_pointer_interaction() -> bool:
@@ -1255,6 +1326,7 @@ func show_delivery(item_id: String) -> void:
 	var item: Dictionary = host.run.get("items", {}).get(item_id, {})
 	if item.get("location", "") != "ground":
 		return
+	panels.mark_station_delivery(item_id)
 	_range_preview.show_delivery(item_id)
 	notify(OfficeText.format("%s已交付到地面 · 靠近按 %s 拾取",
 		[Content.label(item.content_id), host.action_caption(&"interact")]))
@@ -1271,6 +1343,7 @@ func show_commit_progress(target: String) -> void:
 	home.hide()
 	field.hide()
 	pause_box.hide()
+	_flight_confirm.hide()
 	panels.hide()
 	_build_wheel.hide()
 	settings_box.hide()
@@ -1298,6 +1371,8 @@ func sync() -> void:
 		return
 	commit_overlay.hide()
 	var in_field: bool = host.phase == "FIELD"
+	if in_field and report_box.visible:
+		_hide_overlay(report_box, "report")
 	var entering_home := not home.visible and not in_field
 	if home.visible and in_field:
 		seed_edit.clear()
@@ -1327,8 +1402,10 @@ func sync() -> void:
 		for child: Node in legacy_row.get_children():
 			legacy_row.remove_child(child)
 			child.queue_free()
-		if host.phase == "RESULT":
-			for key: String in host.profile.get("pending_legacy_choices", []):
+		var choices: Array = host.profile.get("pending_legacy_choices", [])
+		_legacy_heading.visible = has_result and not choices.is_empty()
+		if _legacy_heading.visible:
+			for key: String in choices:
 				var choice := _sample_button(legacy_row, "", func(): host.perform("legacy_select", {"stat": key}), &"DeskButton")
 				bind_locale_text(choice, &"text", func() -> String:
 					return OfficeText.line("传承 ") + OfficeText.line(str(Content.STAT_NAMES.get(key, key))))
@@ -1372,7 +1449,7 @@ func refresh_locale() -> void:
 		var retrying: bool = not String(host.pending).is_empty() or saved.ends_with("_COMMIT_PENDING")
 		_update_home_text(retrying, retrying or saved in ["FIELD", "ARRIVAL"])
 	if report_box.visible:
-		report_text.text = OfficeText.history(String(host.run.get("debrief", "")), Content.legacy_element_label)
+		_receipt.present(host.run)
 	if _license_box.visible and not FileAccess.file_exists("res://assets/ui/fonts/OFL.txt"):
 		_license_text.text = OfficeText.line("字体许可文件尚未加载。")
 	if commit_overlay.visible:
@@ -1572,7 +1649,10 @@ func _refresh_objective(run: Dictionary) -> void:
 	_service_button.visible = near_base and not panels.visible
 	_radio_button.visible = near_base and flight == "IDLE"
 	_signal_button.visible = not host.paused_sim and host.events.can_signal() and host.landing_distance(host.point(run.player)) <= Evacuation.SIGNAL_RADIUS
+	_signal_button.disabled = _signal_button.visible and not host.has_signal_flare()
+	_signal_button.tooltip_text = OfficeText.line("需要一枚信号弹") if _signal_button.disabled else host.action_caption(&"signal")
 	_abort_button.visible = not host.paused_sim and flight in ["DEFENDING", "BOARDING_WINDOW"]
+	_refresh_evacuation(flight, near_base)
 	_field_actions.visible = _service_button.visible or _radio_button.visible or _signal_button.visible or _abort_button.visible
 	_objective_box.visible = objective.visible or _objective_detail.visible or _field_actions.visible or _event_detail.visible
 	var objective_style: StringName = &"AlertSurface" if flight in ["DEFENDING", "BOARDING_WINDOW"] else &"IntranetSurface"
@@ -1582,6 +1662,31 @@ func _refresh_objective(run: Dictionary) -> void:
 	_map_tracking.visible = not landing.is_empty()
 	if _map_tracking.visible:
 		ExpeditionTheme.update_text(_map_tracking, OfficeText.line("落点 · %d 格") % ceili(host.landing_distance(host.point(run.player))))
+
+
+func _refresh_evacuation(flight: String, near_base: bool) -> void:
+	var current := int({"IDLE": 0, "CALLED": 1, "ABORTED": 1, "DEFENDING": 2, "BOARDING_WINDOW": 3}.get(flight, -1))
+	_flight_steps.visible = current >= 0 and (near_base or flight != "IDLE")
+	if _flight_steps.visible:
+		for index: int in _flight_status.size():
+			var selected := index == current
+			var finished := index < current
+			_flight_status[index].theme_type_variation = &"FlightCurrent" if selected else (&"FlightDone" if finished else &"FlightStep")
+			_flight_labels[index].add_theme_color_override("font_color", ExpeditionTheme.PAPER if selected or finished else DIM)
+	_boarding_manifest.visible = flight == "BOARDING_WINDOW"
+	if not _boarding_manifest.visible:
+		return
+	var manifest: Dictionary = host.boarding_manifest()
+	var archive_count := 0
+	for count: Variant in manifest.new_knowledge.values():
+		archive_count += int(count)
+	var copy := OfficeText.line("带回 %d · 新归档 %d · 遗留 %d") % [manifest.carried.size(), archive_count, manifest.left.size()]
+	ExpeditionTheme.update_text(_boarding_manifest, copy)
+	_boarding_manifest.tooltip_text = "\n".join([
+		OfficeText.line("本次带回") + "  " + ExpeditionReceipt.manifest_line(ExpeditionReceipt.item_counts(manifest.carried, true)),
+		OfficeText.line("新归档知识") + "  " + ExpeditionReceipt.manifest_line(manifest.new_knowledge, true),
+		OfficeText.line("留在前线") + "  " + ExpeditionReceipt.manifest_line(ExpeditionReceipt.item_counts(manifest.left, true)),
+	])
 
 
 func _refresh_gear(run: Dictionary) -> void:

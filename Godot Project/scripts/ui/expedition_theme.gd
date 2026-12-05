@@ -28,6 +28,7 @@ const PAPER_BLUE := Color("#4f4fac")
 const PAPER_RED := Color("#a3485c")
 const PAPER_EDGE := Color("#c5b8bc")
 const PAUSE_NOTE := preload("res://assets/ui/hud/pause-paper-note.png")
+const STATION_TICKET := preload("res://assets/ui/hud/station-ticket.png")
 const BODY := 24
 const SMALL := 18
 const HEADING := 32
@@ -63,6 +64,11 @@ static func build(scale: float) -> Theme:
 	_panel(theme, &"DeskSurface", Color("#33343e"), Color("#646075"), 3, 15, 12, scale)
 	_panel(theme, &"DeskStatus", Color("#e6dbdc"), Color.TRANSPARENT, 3, 14, 9, scale)
 	_panel(theme, &"InventoryPaper", Color("#d3c9c7"), Color.TRANSPARENT, 6, 15, 11, scale)
+	_panel(theme, &"FlightCurrent", PAPER_BLUE, Color.TRANSPARENT, 4, 4, 3, scale)
+	_panel(theme, &"FlightDone", Color("#52546a"), Color.TRANSPARENT, 4, 4, 3, scale)
+	_panel(theme, &"FlightStep", Color("#30323b"), Color.TRANSPARENT, 4, 4, 3, scale)
+	_station_ticket(theme, scale)
+	_panel(theme, &"StationCard", Color("#25263b"), Color("#64638c"), 3, 12, 9, scale)
 	var employee := _panel(theme, &"EmployeeSurface", Color("#19342e", 0.97), Color("#639181"), 7, 14, 10, scale)
 	employee.border_width_left = maxi(2, roundi(3.0 * scale))
 	var dispatch := _panel(theme, &"DispatchSurface", Color("#2d2826", 0.98), Color("#8e7056"), 7, 15, 9, scale)
@@ -82,6 +88,9 @@ static func build(scale: float) -> Theme:
 	_button(theme, &"DeskPrimary", PAPER_BLUE, PAPER_BLUE, PAPER, scale, 16, 7)
 	_button(theme, &"DeskButton", Color("#e6dbdc"), PAPER_EDGE, PAPER_INK, scale, 11, 6)
 	_button(theme, &"DeskLink", PAPER, PAPER_EDGE, PAPER_MUTED, scale, 9, 4)
+	_button(theme, &"StationTab", PAPER, Color.TRANSPARENT, PAPER_INK, scale, 12, 5)
+	_button(theme, &"StationSelected", Color("#ebc866"), Color.TRANSPARENT, PAPER_INK, scale, 12, 5)
+	_button(theme, &"StationRow", Color("#414277"), Color("#666697"), PAPER, scale, 9, 4)
 	theme.set_font("font", "DeskPrimary", _weighted_typeface(650))
 	theme.set_type_variation(&"PaperItemButton", &"Button")
 	for state: String in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
@@ -105,6 +114,9 @@ static func build(scale: float) -> Theme:
 	theme.set_stylebox("fill", "ProgressBar", flat(CONFIRM, Color.TRANSPARENT, 2, 0, 0, scale))
 	theme.set_type_variation(&"ObjectiveProgress", &"ProgressBar")
 	theme.set_stylebox("fill", "ObjectiveProgress", flat(INFO, Color.TRANSPARENT, 2, 0, 0, scale))
+	theme.set_type_variation(&"ReceiptProgress", &"ProgressBar")
+	theme.set_stylebox("background", "ReceiptProgress", flat(PAPER_EDGE, Color.TRANSPARENT, 4, 0, 0, scale))
+	theme.set_stylebox("fill", "ReceiptProgress", flat(PAPER_BLUE, Color.TRANSPARENT, 4, 0, 0, scale))
 	theme.set_type_variation(&"DispatchProgress", &"ProgressBar")
 	theme.set_stylebox("background", "DispatchProgress", flat(Color("#201d1b"), Color("#8e7056"), 2, 0, 0, scale))
 	theme.set_stylebox("fill", "DispatchProgress", flat(DISPATCH_INK, Color.TRANSPARENT, 2, 0, 0, scale))
@@ -114,6 +126,19 @@ static func build(scale: float) -> Theme:
 		theme.set_constant(axis, "HFlowContainer", roundi(8 * scale))
 		theme.set_constant(axis, "GridContainer", roundi(8 * scale))
 	return theme
+
+
+static func _station_ticket(theme: Theme, scale: float) -> void:
+	var ticket := StyleBoxTexture.new()
+	ticket.texture = STATION_TICKET
+	ticket.set_texture_margin(SIDE_TOP, 16)
+	ticket.set_texture_margin(SIDE_BOTTOM, 16)
+	ticket.set_content_margin(SIDE_LEFT, 18.0 * scale)
+	ticket.set_content_margin(SIDE_RIGHT, 18.0 * scale)
+	ticket.set_content_margin(SIDE_TOP, 23.0 * scale)
+	ticket.set_content_margin(SIDE_BOTTOM, 20.0 * scale)
+	theme.set_type_variation(&"StationTicket", &"PanelContainer")
+	theme.set_stylebox("panel", "StationTicket", ticket)
 
 
 static func flat(color: Color, border: Color, radius: int, horizontal: int, vertical: int, scale: float = 1.0) -> StyleBoxFlat:

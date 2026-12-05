@@ -3057,3 +3057,118 @@ msgstr "Press %s during the door preview to rotate the line across the approach.
 
 msgid "可挖 · %s 阶土层   耐久 %s   单发 %s   预计 %d 发    ·   左键开采  /  T 建造"
 msgstr "Salvageable · Tier %s furniture · HP %s · Damage %s · Est. %d shots · Left click to salvage / T to build"
+
+
+msgid "安全撤离"
+msgstr "Evacuated"
+
+msgid "远征阵亡"
+msgstr "Fallen on duty"
+
+msgid "第 %d 阶 · 远征种子 %d"
+msgstr "Tier %d · Run seed %d"
+
+msgid "地图种子 %d"
+msgstr "Map seed %d"
+
+msgid "远征用时"
+msgstr "Run time"
+
+msgid "办公余额"
+msgstr "Funds left"
+
+msgid "本次带回"
+msgstr "Recovered"
+
+msgid "留在前线"
+msgstr "Left behind"
+
+msgid "遗失物资"
+msgstr "Items lost"
+
+msgid "仓库保留"
+msgstr "Kept in storage"
+
+msgid "入库 %d 件 · 待整理 %d 件"
+msgstr "%d stored · %d waiting to be sorted"
+
+msgid "新归档知识"
+msgstr "Knowledge archived"
+
+msgid "遗失的随身物资"
+msgstr "Carried items lost"
+
+msgid "战局统计"
+msgstr "Run statistics"
+
+msgid "本次传承"
+msgstr "Choose a legacy"
+
+msgid "%s 蓝图"
+msgstr "%s Blueprint"
+
+msgid "%s（已部署）"
+msgstr "%s (deployed)"
+
+msgid "整理仓库"
+msgstr "Open storage"
+
+msgid "未及时返回守点区"
+msgstr "Return deadline missed"
+
+msgid "已错过登机窗口"
+msgstr "Boarding window missed"
+
+msgid "守点"
+msgstr "Hold"
+
+msgid "登机"
+msgstr "Board"
+
+msgid "呼叫撤离"
+msgstr "Call for pickup"
+
+msgid "发信号 · %s"
+msgstr "Fire flare · %s"
+
+msgid "需要一枚信号弹"
+msgstr "A signal flare is required"
+
+msgid "中止本次航班？守点进度将清零，可用新信号弹重新呼叫。"
+msgstr "Abort this pickup? Hold progress will reset. Use a fresh flare to retry."
+
+msgid "带回 %d · 新归档 %d · 遗留 %d"
+msgstr "Recover %d · Archive %d · Leave %d"
+
+msgid "交付区可用"
+msgstr "Delivery space clear"
+
+msgid "交付区无空位"
+msgstr "Delivery space blocked"
+
+msgid "已离开服务范围"
+msgstr "Out of service range"
+
+msgid "办公经费 %d · %s"
+msgstr "Funds %d · %s"
+
+msgid "%s · 已领取"
+msgstr "%s · Collected"
+
+msgid "%s · 已交付到据点旁，靠近按 %s 拾取"
+msgstr "%s delivered beside the HQ · Approach and press %s to collect"
+
+msgid "消耗品"
+msgstr "Consumables"
+
+msgid "前往撤离落点使用，启动守点。"
+msgstr "Use at the landing zone to start the hold."
+
+msgid "用于修复受损防御设施。"
+msgstr "Repairs a damaged defense."
+
+msgid "投向已探索位置。"
+msgstr "Throw into an explored area."
+
+msgid "%s  ·  %d 经费"
+msgstr "%s · %d funds"

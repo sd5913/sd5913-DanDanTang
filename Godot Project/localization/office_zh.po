@@ -3041,3 +3041,118 @@ msgstr "预览办公室门时按 %s 旋转，使标线横断来路。"
 
 msgid "可挖 · %s 阶土层   耐久 %s   单发 %s   预计 %d 发    ·   左键开采  /  T 建造"
 msgstr "可拆 · %s 级家具 · 耐久 %s · 单发 %s · 预计 %d 发 · 左键拆除 / T 建造"
+
+
+msgid "安全撤离"
+msgstr "安全撤离"
+
+msgid "远征阵亡"
+msgstr "远征阵亡"
+
+msgid "第 %d 阶 · 远征种子 %d"
+msgstr "第 %d 阶 · 远征种子 %d"
+
+msgid "地图种子 %d"
+msgstr "地图种子 %d"
+
+msgid "远征用时"
+msgstr "远征用时"
+
+msgid "办公余额"
+msgstr "办公余额"
+
+msgid "本次带回"
+msgstr "本次带回"
+
+msgid "留在前线"
+msgstr "留在前线"
+
+msgid "遗失物资"
+msgstr "遗失物资"
+
+msgid "仓库保留"
+msgstr "仓库保留"
+
+msgid "入库 %d 件 · 待整理 %d 件"
+msgstr "入库 %d 件 · 待整理 %d 件"
+
+msgid "新归档知识"
+msgstr "新归档知识"
+
+msgid "遗失的随身物资"
+msgstr "遗失的随身物资"
+
+msgid "战局统计"
+msgstr "战局统计"
+
+msgid "本次传承"
+msgstr "本次传承"
+
+msgid "%s 蓝图"
+msgstr "%s蓝图"
+
+msgid "%s（已部署）"
+msgstr "%s（已部署）"
+
+msgid "整理仓库"
+msgstr "整理仓库"
+
+msgid "未及时返回守点区"
+msgstr "未及时返回守点区"
+
+msgid "已错过登机窗口"
+msgstr "已错过登机窗口"
+
+msgid "守点"
+msgstr "守点"
+
+msgid "登机"
+msgstr "登机"
+
+msgid "呼叫撤离"
+msgstr "呼叫撤离"
+
+msgid "发信号 · %s"
+msgstr "发信号 · %s"
+
+msgid "需要一枚信号弹"
+msgstr "需要一枚信号弹"
+
+msgid "中止本次航班？守点进度将清零，可用新信号弹重新呼叫。"
+msgstr "中止本次航班？守点进度将清零，可用新信号弹重新呼叫。"
+
+msgid "带回 %d · 新归档 %d · 遗留 %d"
+msgstr "带回 %d · 新归档 %d · 遗留 %d"
+
+msgid "交付区可用"
+msgstr "交付区可用"
+
+msgid "交付区无空位"
+msgstr "交付区无空位"
+
+msgid "已离开服务范围"
+msgstr "已离开服务范围"
+
+msgid "办公经费 %d · %s"
+msgstr "办公经费 %d · %s"
+
+msgid "%s · 已领取"
+msgstr "%s · 已领取"
+
+msgid "%s · 已交付到据点旁，靠近按 %s 拾取"
+msgstr "%s · 已交付到据点旁，靠近按 %s 拾取"
+
+msgid "消耗品"
+msgstr "消耗品"
+
+msgid "前往撤离落点使用，启动守点。"
+msgstr "前往撤离落点使用，启动守点。"
+
+msgid "用于修复受损防御设施。"
+msgstr "用于修复受损防御设施。"
+
+msgid "投向已探索位置。"
+msgstr "投向已探索位置。"
+
+msgid "%s  ·  %d 经费"
+msgstr "%s  ·  %d 经费"

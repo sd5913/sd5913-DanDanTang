@@ -68,6 +68,7 @@ func signal_flare(tick: int) -> bool:
 		return false
 	s.attempt += 1
 	s.flight = "DEFENDING"
+	s.erase("abort_reason")
 	s.hold = 0
 	s.outside = 0
 	s.board = 0
@@ -88,12 +89,13 @@ func _update_due() -> void:
 		s.due = s.grace_end
 		s.delay_applied = true
 
-func abandon_flight() -> void:
+func abandon_flight(reason: String = "manual") -> void:
 	if s.flight not in ["DEFENDING","BOARDING_WINDOW"]:
 		return
 	if s.attempt == s.first_attempt:
 		s.revoked = true
 	s.flight = "ABORTED"
+	s.abort_reason = reason
 	s.hold = 0
 	s.board = 0
 	_update_due()
@@ -121,11 +123,11 @@ func step(tick: int, distance: float, wounded: bool, alive: bool, boarding: bool
 		else:
 			s.outside += 1
 			if s.outside >= RETURN_TICKS:
-				abandon_flight()
+				abandon_flight("left_area")
 				effects.append("aborted")
 	elif s.flight == "BOARDING_WINDOW":
 		if tick >= s.window_end:
-			abandon_flight()
+			abandon_flight("missed_window")
 			effects.append("aborted")
 		elif boarding and distance <= BOARD_RADIUS and not wounded:
 			s.board += 1

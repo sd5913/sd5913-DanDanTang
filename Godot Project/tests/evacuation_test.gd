@@ -17,7 +17,9 @@ func _initialize() -> void:
 	e.signal_flare(17999)
 	check(e.s.due == 32999 and e.s.delay_applied, "last eligible tick")
 	e.abandon_flight()
+	check(e.s.abort_reason == "manual", "the UI can distinguish a manual abort")
 	e.signal_flare(18000)
+	check(not e.s.has("abort_reason"), "a new signal clears the previous abort reason")
 	check(e.s.due == 18000 and e.step(18000,1,false,true,false).has("warning"), "no renewed protection")
 	check(e.step(18500,1,false,true,false).has("demon") and not e.step(18501,1,false,true,false).has("demon"), "one demon")
 	e.reset("m2")
@@ -38,7 +40,7 @@ func _initialize() -> void:
 	e.s.board = 299
 	check(e.step(12301,0,false,false,true) == ["death"], "lethal first")
 	e.step(15000,8,false,true,false)
-	check(e.s.flight == "ABORTED","boarding window expires regardless of position")
+	check(e.s.flight == "ABORTED" and e.s.abort_reason == "missed_window","boarding window expires regardless of position")
 	e.reset("early")
 	e.radio([0,0])
 	e.camp_fell(0)
@@ -64,7 +66,7 @@ func _initialize() -> void:
 	for i in 999: e.step(201+i,6,false,true,false)
 	check(e.s.hold==100 and e.s.flight=="DEFENDING","outside defense freezes progress for up to 999 ticks")
 	e.step(1200,6,false,true,false)
-	check(e.s.flight=="ABORTED" and e.s.revoked,"1000 outside ticks abort")
+	check(e.s.flight=="ABORTED" and e.s.revoked and e.s.abort_reason == "left_area","1000 outside ticks abort")
 	check(Event.validate_snapshot(e.s,"before"),"saved aborted event is valid")
 	var invalid:Dictionary=e.s.duplicate(true)
 	invalid.version=900

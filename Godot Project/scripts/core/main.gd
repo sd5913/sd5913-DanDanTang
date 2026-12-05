@@ -19,6 +19,7 @@ const Observer = preload("res://scripts/core/observation.gd")
 const AiBehaviorDiagnostics := preload("res://scripts/actors/ai_behavior_diagnostics.gd")
 const Controls = preload("res://scripts/core/control_bindings.gd")
 const Guide = preload("res://scripts/core/field_guide.gd")
+const ExpeditionReceipt := preload("res://scripts/ui/expedition_receipt.gd")
 const FieldCameraFollow = preload("res://scripts/core/field_camera_follow.gd")
 const FieldShake = preload("res://scripts/core/field_shake.gd")
 const OfficeNprView := preload("res://scripts/world/office_npr.gd")
@@ -757,6 +758,7 @@ func finish_transition(wait:bool=false) -> void:
 		summary=run.get("summary","")
 		hud.clear_notice()
 		hud.sync()
+		hud.show_results()
 
 func prepare_transition_outcome(target:String) -> Dictionary:
 	var new_run:=run.duplicate(true)
@@ -764,9 +766,13 @@ func prepare_transition_outcome(target:String) -> Dictionary:
 	var next_phase:="SHELTER"
 	var outcome:Dictionary={}
 	var field_items: Array[Dictionary] = []
+	var manifest := {}
+	var ending := ""
 	match target:
 		"EXTRACT_COMMIT_PENDING":
-			field_items=growth.settlement_preview(run,profile,combat.structures.by_id).left
+			manifest = growth.settlement_preview(run, profile, combat.structures.by_id)
+			field_items = manifest.left
+			ending = "evacuated"
 			outcome=growth.archive(new_run,new_profile,str(run.map_instance_id)+"/extract",combat.structures.by_id)
 			if outcome.get("ok",false): Guide.record(new_profile,"archive")
 			if int(run.tier)==3 and run.camp_destroyed: new_profile.completed_tier_three=true
@@ -778,17 +784,18 @@ func prepare_transition_outcome(target:String) -> Dictionary:
 			new_run.tier+=1
 			next_phase="ARRIVAL"
 		"DEATH_COMMIT_PENDING":
-			field_items=growth.settlement_preview(new_run,new_profile).carried
+			manifest = growth.settlement_preview(run, profile)
+			field_items = manifest.carried
+			ending = "abandoned" if run.has("end_reason") else "defeated"
 			growth.end_expedition(new_run,new_profile,"")
 			next_phase="RESULT"
-			var causes:Dictionary={"soldier":OfficeText.line("步兵"),"heavy":OfficeText.line("重装兵"),"ranged":OfficeText.line("远程兵"),"medic":OfficeText.line("支援兵"),"boss":OfficeText.line("攻城巨兽"),"demon":OfficeText.line("天魔"),"pioneer":OfficeText.line("破土先锋")}
-			var cause:String=causes.get(run.get("last_damage_source",""),OfficeText.line("敌方单位"))
-			var end_reason := String(new_run.get("end_reason", OfficeText.line("被 %s 击倒") % cause))
+			var end_reason := String(new_run.get("end_reason", ExpeditionReceipt.defeat_reason(String(run.get("last_damage_source", "")))))
 			new_run.summary=OfficeText.line("远征结束 · 第 %d 阶 · 种子 %d\n%s。随身物资遗失 %d 件，仓库保留 %d 件。") % [run.tier,run.seed,end_reason,field_items.size(),new_profile.warehouse.size()]
 	if not outcome.get("ok",true):
 		return outcome
-	if next_phase in ["SHELTER","RESULT"]:
+	if not ending.is_empty():
 		new_run.debrief=str(new_run.summary)+"\n\n"+make_debrief(run,outcome.get("receipt",{}),field_items)
+		new_run.debrief_data = ExpeditionReceipt.capture(run, ending, manifest, outcome.get("receipt", {}), new_profile.warehouse.size())
 	new_run.phase=next_phase
 	new_run.erase("pending_from")
 	var data:Dictionary={"profile":new_profile,"run":new_run,"world":{},"combat":{},"phase":next_phase,"events":{}}
@@ -1306,7 +1313,9 @@ func physics_step() -> void:
 				else:
 					events.s.demon="WAIT"
 					events.s.due=int(run.tick)+100
-			"arrived": combat.alert(run,"evacuation_arrived",world.center(Vector2i(events.s.landing[0],events.s.landing[1])),OfficeText.line("直升机已抵达 · 到落点长按 %s 登机") % action_caption(&"interact"))
+			"arrived":
+				hud.clear_notice()
+				combat.alert(run,"evacuation_arrived",world.center(Vector2i(events.s.landing[0],events.s.landing[1])),OfficeText.line("直升机已抵达 · 到落点长按 %s 登机") % action_caption(&"interact"))
 			"aborted": combat.alert(run,"evacuation_aborted",pos,OfficeText.line("本次航班已中止 · 回到落点使用新信号弹"))
 
 func check_demon_entrance(pos:Vector3) -> void:
@@ -1352,11 +1361,7 @@ func make_debrief(state:Dictionary,receipt:Dictionary,field_items:Array[Dictiona
 	lines.append(OfficeText.line("首次破墙 %s") % (OfficeText.line("%d 分 %02d 秒") % [breach/6000,(breach/100)%60] if breach>=0 else OfficeText.line("未发生")))
 	lines.append(OfficeText.line("阵地损失   ")+(OfficeText.line("、").join(lost) if not lost.is_empty() else OfficeText.line("无")))
 	lines.append(OfficeText.line("实战塔型   ")+(OfficeText.line("、").join(built) if not built.is_empty() else OfficeText.line("无")))
-	var fields := {}
-	for item: Dictionary in field_items:
-		var id := str(item.get("content_id",""))
-		if id == "building.tower": id = str(item.get("state",{}).get("form","form.basic"))
-		fields[id]=int(fields.get(id,0))+1
+	var fields := ExpeditionReceipt.item_counts(field_items)
 	if receipt.is_empty():
 		lines.append(OfficeText.line("遗失的随身物资   ")+debrief_counts(fields))
 		lines.append(OfficeText.line("此前归档的知识与留在安全屋的库存可在整备时使用。"))
@@ -1713,7 +1718,7 @@ func interact(pos:Vector3,cell:Vector2i) -> Dictionary:
 		return result(true,OfficeText.line("物资已开启 · 背包放不下的物品留在原地"))
 	if near_base():
 		hud.open_panel("workshop")
-		return result(true,OfficeText.line("基地服务"))
+		return result(true,"")
 	if world.inside(cell): return combat.command("interact",cell,run)
 	return result(false,OfficeText.line("靠近物资、基地或北站，再按 E"))
 
@@ -1780,8 +1785,11 @@ func objective_view() -> Dictionary:
 				objective=Guide.hint(OfficeText.line("到落点登机"),OfficeText.line("前往核心并长按 %s · 窗口剩 %d 秒") % [key,remaining])
 		"CALLED","ABORTED":
 			var title:=OfficeText.line("撤离位置已标记") if s.flight=="CALLED" else OfficeText.line("航班已中止")
-			var has_flare: bool = run.items.values().any(func(item:Dictionary) -> bool:
-				return item.content_id == "item.signal" and growth.item_available(run,item.id))
+			if s.get("abort_reason") == "left_area":
+				title = OfficeText.line("未及时返回守点区")
+			elif s.get("abort_reason") == "missed_window":
+				title = OfficeText.line("已错过登机窗口")
+			var has_flare := has_signal_flare()
 			if not has_flare:
 				objective=Guide.hint(title,OfficeText.line("先从基地制造并拾取%s信号弹，再到标记的核心。") % (OfficeText.line("新") if s.flight=="ABORTED" else ""))
 			elif distance<=EventScript.SIGNAL_RADIUS:
@@ -1833,6 +1841,16 @@ func objective_view() -> Dictionary:
 		objective.event_detail=event_suffix.strip_edges().trim_prefix("·").strip_edges()
 		objective.detail+=event_suffix
 	return objective
+
+func has_signal_flare() -> bool:
+	for item: Dictionary in run.get("items", {}).values():
+		if item.content_id == "item.signal" and growth.item_available(run, item.id):
+			return true
+	return false
+
+
+func boarding_manifest() -> Dictionary:
+	return growth.settlement_preview(run, profile, combat.structures.by_id)
 
 func pending_research_hint() -> Dictionary:
 	if not near_base():
@@ -1934,12 +1952,7 @@ func context_text(selected_structure:Dictionary) -> String:
 	if aim_on_camp: return OfficeText.line("敌营   生命 %s / %s  ·  左键射击") % [run.get("camp_hp",0),run.get("camp_max_hp",0)]
 	if mode=="lookout_target": return OfficeText.line("选择照明落点   ·   左键施放   右键取消")
 	if events.s.get("flight","")=="BOARDING_WINDOW":
-		var preview:Dictionary=growth.settlement_preview(run,profile,combat.structures.by_id)
-		var names:Array[String]=[]
-		for item in preview.carried:
-			names.append(Content.label(item.content_id))
-		return OfficeText.line("登机 %d%%  ·  将带回 %s  ·  留在地图 %d 件物资及已部署设施") % [
-			int(100.0*events.s.board/EventScript.BOARD_TICKS),OfficeText.line("、").join(names) if not names.is_empty() else OfficeText.line("无"),preview.left.size()]
+		return ""
 	if not world.is_cell_visible(selected): return ""
 	if selected==world.cell_at(world.north_position()):
 		if int(run.tier)>=3: return OfficeText.line("第三阶北站 · 最终带回需乘直升机")
