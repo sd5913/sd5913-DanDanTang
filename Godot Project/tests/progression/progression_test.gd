@@ -168,7 +168,7 @@ func _rewards_and_ground_info() -> void:
 			and detail.contains("永久 0/4") and detail.contains("本次 0/4"), "source danger %d controls physical shape and display" % danger)
 	_check(Content.reward_rarity("item.signal", 4) == 1, "source danger does not resize ordinary consumables")
 	var component := _drop(run, "blueprint.smg.i", "inspect.part")
-	_check(growth.ground_item_info(component, run, profile).contains("试用冲锋枪"), "new component shows immediate trial")
+	_check(growth.ground_item_info(component, run, profile).contains(String(tr(" · 拾取获得试用冲锋枪"))), "new component shows immediate trial")
 	_collect(run, profile, component.id)
 	_cmd("item_drop", {"id": component.id}, run, profile)
 	_check(growth.ground_item_info(component, run, profile).contains(String(tr(" · 此来源试用已领"))), "re-pick inspection does not promise repeat ammo")
