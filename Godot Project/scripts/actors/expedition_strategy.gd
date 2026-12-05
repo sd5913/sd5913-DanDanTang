@@ -219,7 +219,7 @@ func assigned_report_is_actionable(ids: Array, units: Dictionary) -> bool:
 			continue
 		var task: Dictionary = unit["expedition_task"]
 		var report: Dictionary = signals.get(str(task["region"]), {})
-		if int(task["revision"]) > 0 and not report.is_empty() and not bool(report["surveyed"]):
+		if not report.is_empty() and int(task["revision"]) == int(report["revision"]) and not bool(report["surveyed"]):
 			return true
 	return false
 
