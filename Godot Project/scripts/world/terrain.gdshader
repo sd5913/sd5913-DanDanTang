@@ -609,6 +609,7 @@ void fragment() {
 				bool desk = original && ((office_mesh.y >= 13.0 && office_mesh.y < 16.0)
 					|| (office_mesh.y >= 20.0 && office_mesh.y < 24.0));
 				bool timber = desk && tint.r - tint.b > 0.065;
+				bool chair = original && (office_mesh.y < 13.0 || office_mesh.y == 24.0);
 				int paint_palette = OFFICE_PAINT_OBJECT;
 				float material_paint = 0.64;
 				float paint_seed = surface * 3.17;
@@ -626,17 +627,43 @@ void fragment() {
 					paint_palette = OFFICE_PAINT_PLASTER;
 					material_paint = 1.0;
 				}
+				bool structural_wall = surface == 6.0 && !original;
+				bool common_wood = timber && (office_mesh.y == 13.0 || office_mesh.y == 14.0
+					|| office_mesh.y == 20.0 || office_mesh.y == 21.0);
 				vec3 pigment = office_npr_albedo(tint, office_npr_strength);
-				lit_tint = office_npr_paint(pigment, brush_uv, paint_seed,
-					material_paint * office_npr_strength, paint_palette) * finish;
+				vec3 painted = office_npr_paint_surface(pigment, brush_uv, paint_seed,
+					material_paint * office_npr_strength, paint_palette, structural_wall || common_wood);
+				if (desk || chair) {
+					// Keep the grain and colored seats. Reduce bright furniture competing with field cues.
+					float value = dot(painted, OFFICE_PAINT_LUMA);
+					float quiet_chroma = desk ? 0.09 : 0.16;
+					float bright_finish = smoothstep(0.28, 0.68, value);
+					painted = mix(painted, vec3(value), quiet_chroma * office_npr_strength);
+					painted *= 1.0 - (desk ? 0.047 : 0.035) * bright_finish * office_npr_strength;
+				}
 				if (office_npr_strength > 0.0 && surface < 0.5 && top) {
 					portal_light = office_threshold_light(sample_at);
+					// FloorPlan corridor and service corridor receive the existing contact mask.
+					float corridor_contact = (zone == 1.0 || zone == 12.0) ? floor_edge.x : 0.0;
+					painted = office_npr_local_accent(painted, corridor_contact * 0.46,
+						portal_light * 0.55, office_npr_strength);
+				} else if (structural_wall && !top) {
+					// Tie the local cool ramp to the wall base and the existing painted key direction.
+					float recess = 1.0 - smoothstep(0.15, 1.42, face_height(terrain_point, terrain_view.g));
+					float key_side = smoothstep(-0.40, 0.44, dot(normal, vec3(-0.44, 0.77, 0.46)));
+					float corner_shade = recess * mix(0.94, 0.40, key_side);
+					painted = office_npr_local_accent(painted, corner_shade, 0.0, office_npr_strength);
+					finish *= 1.0 - 0.047 * corner_shade * office_npr_strength;
 				}
+				lit_tint = painted * finish;
 				lit_normal = normal;
 				float fixture_tag = fixture ? office_mesh.y : 0.0;
 				lit_roughness = office_look_roughness(surface, fixture_tag, roughness, zone);
 				lit_metallic = office_look_metallic(surface, original, metallic);
 				lit_specular = surface == 7.0 ? 0.42 : office_look_specular(surface, fixture_tag, lit_metallic, lit_roughness);
+				if (desk || chair) {
+					lit_specular *= 1.0 - 0.17 * office_npr_strength;
+				}
 			} else {
 				shaded = original ? office_asset_light(tint, normal, office_camera_back, roughness, metallic) * finish
 					: tint * light * finish;

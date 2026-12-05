@@ -216,7 +216,7 @@ vec3 office_npr_apply_pigment(vec3 source, vec2 mark, int palette, float opacity
 
 // World and object units are in metres. The coarse, offset stencils stay put
 // during camera motion, while the shorter stroke follows the same grain.
-vec3 office_npr_paint(vec3 color, vec2 brush_uv, float seed, float gain, int palette) {
+vec3 office_npr_paint_surface(vec3 color, vec2 brush_uv, float seed, float gain, int palette, bool broad_strokes) {
 	if (gain <= 0.0) {
 		return color;
 	}
@@ -232,10 +232,39 @@ vec3 office_npr_paint(vec3 color, vec2 brush_uv, float seed, float gain, int pal
 		// Wall daubs vary over broad panels, avoiding machine-straight bands.
 		sheet += vec2(sin(sheet.y * 4.7 + seed), sin(sheet.x * 3.8 - seed)) * vec2(0.082, 0.046);
 	}
-	vec2 bed = office_npr_brush_mark(sheet, vec2(1.72, 4.40), seed);
+	vec2 bed_density = vec2(1.72, 4.40);
+	float bed_relief = relief;
+	float stroke_coverage = 0.53;
+	// Shift a little relief into the broader layer on selected walls and desks.
+	if (broad_strokes && (palette == OFFICE_PAINT_WOOD || palette == OFFICE_PAINT_PLASTER)) {
+		bool wood = palette == OFFICE_PAINT_WOOD;
+		bed_density = vec2(wood ? 1.50 : 1.40, 4.05);
+		bed_relief *= wood ? 1.04 : 1.05;
+		stroke_coverage = wood ? 0.46 : 0.44;
+	}
+	vec2 bed = office_npr_brush_mark(sheet, bed_density, seed);
 	vec2 stroke = office_npr_brush_mark(sheet + vec2(0.183, -0.077), vec2(3.42, 10.40), seed + 9.3);
-	vec3 painted = office_npr_apply_pigment(base, bed, palette, coverage, relief, hue);
-	return office_npr_apply_pigment(painted, stroke, palette, coverage * 0.53, relief * 0.59, hue * 0.76);
+	vec3 painted = office_npr_apply_pigment(base, bed, palette, coverage, bed_relief, hue);
+	return office_npr_apply_pigment(painted, stroke, palette, coverage * stroke_coverage, relief * 0.59, hue * 0.76);
+}
+
+vec3 office_npr_paint(vec3 color, vec2 brush_uv, float seed, float gain, int palette) {
+	return office_npr_paint_surface(color, brush_uv, seed, gain, palette, false);
+}
+
+// Terrain authorizes the receiver and supplies cues from existing edge or door data.
+vec3 office_npr_local_accent(vec3 color, float cool_mask, float warm_mask, float strength) {
+	if (max(cool_mask, warm_mask) <= 0.0 || strength <= 0.0) {
+		return color;
+	}
+	float warm = clamp(warm_mask, 0.0, 1.0);
+	float cool = clamp(cool_mask, 0.0, 1.0) * (1.0 - warm);
+	vec3 hue = vec3(-0.026, 0.000, 0.036) * cool + vec3(0.039, 0.014, -0.024) * warm;
+	float value = dot(color, OFFICE_PAINT_LUMA);
+	float value_shift = 0.012 * warm - 0.005 * cool;
+	vec3 accent = hue + vec3(value_shift - dot(hue, OFFICE_PAINT_LUMA));
+	float weight = clamp(strength, 0.0, 1.0) * smoothstep(0.045, 0.26, value);
+	return clamp(color + accent * weight, vec3(0.0), vec3(1.0));
 }
 
 // Width here is an interior pigment accent. The true silhouette uses the
