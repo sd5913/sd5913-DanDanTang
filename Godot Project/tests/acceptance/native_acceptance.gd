@@ -816,18 +816,15 @@ func manifest_checks() -> void:
 	game.run.discovered["element.fire"] = {"current-first": true, "current-second": true}
 	game.hud.open_panel("collection")
 	await process_frame
-	var fire_row: Array[String] = []
-	for child: Node in game.hud.panels._body.get_children():
-		if child is GridContainer:
-			var columns := child.get_children()
-			for i: int in range(0, columns.size() - 3, 4):
-				if columns[i].text == String(tr("火")):
-					fire_row.assign([columns[i + 1].text, columns[i + 2].text])
-					break
+	var body: Control = game.hud.panels._body
+	var collection: Node = body.find_child("CollectionProgress", true, false)
+	var fire_row := collection.get_node_or_null("element_fire") if collection != null else null
 	if Content.ELEMENTS_ENABLED:
-		check(fire_row == ["1/4", "2/4"], "collection distinguishes historical sources from two current expedition readings")
+		check(fire_row != null and collection.get_node("element_fire_archived").text == "1/4" \
+			and collection.get_node("element_fire_observed").text == "2/4",
+			"collection distinguishes historical sources from two current expedition readings")
 	else:
-		check(fire_row.is_empty() and game.growth.knowledge_count("element.fire", game.run, game.profile) == 3,
+		check(collection != null and fire_row == null and game.growth.knowledge_count("element.fire", game.run, game.profile) == 3,
 			"the collection omits elemental knowledge and keeps all three existing sources")
 
 
