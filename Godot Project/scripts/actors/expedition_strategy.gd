@@ -73,6 +73,17 @@ func assign_expedition(roster: Array, tick: int, district: int = -1) -> void:
 			break
 		if not plans.any(func(plan: Dictionary) -> bool: return plan["region"] == region):
 			append_plan(plans, region, origin, 0)
+	if plans.size() < wanted:
+		# The camp district can be all enclosed ground, and map patrols need
+		# not be connected to its access corridor. Use nearby walkable offices
+		# to keep a real independent section available for later reports.
+		var nearby := world.reachable_district_floor(Rect2i(origin - Vector2i(12, 12), Vector2i(25, 25)), origin, BODY_RADIUS)
+		for cell: Vector2i in nearby:
+			var region := region_at(cell)
+			if not plans.any(func(plan: Dictionary) -> bool: return plan["region"] == region):
+				append_plan(plans, region, origin, 0)
+				if plans.size() == wanted:
+					break
 	var group: String = bodies[0]["squad"]
 	for index: int in bodies.size():
 		var unit: Dictionary = bodies[index]

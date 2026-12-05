@@ -100,6 +100,8 @@ func first_release_floor() -> void:
 	check(hud.phase == "marching" and hud.active == 25 and hud.released == 25 and hud.required == 35 \
 		and hud.wave == 1 and hud.next_wave == 2 and camp.raid.size() == 25 and not camp.fifty,
 		"the first regular wave has 25 real members and the HUD already forecasts 35 for the second")
+	check(hud.raid_living == 25 and hud.raid_assigned == 25 and hud.raid_departed == 0 \
+		and hud.departure_block == "active_raid", "issuing orders does not report a physical departure or free the next wave")
 	var first_roster: Array = camp.raid.duplicate()
 	var stored: Dictionary = JSON.parse_string(JSON.stringify(ctx.combat.snapshot()))
 	check(Combat.validate_snapshot(stored) and ctx.combat.restore(stored) and forces.camp.raid == first_roster \
@@ -109,6 +111,13 @@ func first_release_floor() -> void:
 	forces.step_camp(ctx.run)
 	check(forces.camp.phase == "fighting" and forces.wave_hud_state().active == 25,
 		"quiet elapsed time never marks an unexecuted investigation complete")
+	for id: String in first_roster:
+		forces.strategy.finish(forces.units[id]["expedition_task"], false, "incomplete_search")
+	forces.step_camp(ctx.run)
+	hud = forces.wave_hud_state()
+	check(forces.camp.phase == "fighting" and forces.camp.rest_until == 0 \
+		and hud.raid_assigned == 25 and hud.raid_departed == 0,
+		"failed investigations in the camp keep their orders and never start rest")
 	free_session(ctx)
 
 
@@ -132,6 +141,8 @@ func later_rosters_and_rest() -> void:
 		var before: Dictionary = forces.wave_hud_state()
 		check(before.rest_ticks == 1 and before.required == case.y and before.next_wave == case.x + 1 and camp.raid.is_empty(),
 			"wave %d must wait for the final rest tick even with all %d actual reserves" % [case.x + 1, case.y])
+		check(before.garrison == case.y and before.departure_block == "rest" and before.raid_assigned == 0,
+			"full reserves are still waiting at the final rest tick")
 		ctx.run.tick += 1
 		ctx.combat.tick = ctx.run.tick
 		forces.step_camp(ctx.run)
