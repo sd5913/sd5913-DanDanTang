@@ -23,6 +23,7 @@ func run() -> void:
 	scout_and_save()
 	sealed_exit()
 	direct_guard_hit()
+	raised_tower_defense()
 	print("CAMP_RECON ", {"checks": checks, "failures": failures})
 	quit(0 if failures == 0 else 1)
 
@@ -284,3 +285,27 @@ func direct_guard_hit() -> void:
 			and forces.camp.alarm.last_hit == context.run.tick and forces.camp.raid.is_empty(),
 			"an actual pistol hit to a local resident puts both genuine guards on the same defense")
 	free_session(context)
+
+func raised_tower_defense() -> void:
+	var ctx := session(7, 271828)
+	var tower_cell := Vector2i(24, 118)
+	var player_cell := Vector2i(21, 119)
+	if not place(ctx, "tower", tower_cell, player_cell) or not fill_guards(ctx, 7):
+		free_session(ctx)
+		return
+	var tower: Dictionary = ctx.combat.structures.by_cell[tower_cell]
+	var guards: Array = ctx.forces.garrison().duplicate()
+	var start: Vector3 = guards[0]["position"]
+	var hp := float(ctx.run.hp)
+	ctx.forces.camp.next_at = int(ctx.run.tick) + 1200
+	ctx.combat.profile_timing = true
+	for tick in range(850):
+		advance(ctx)
+		if float(ctx.run.hp) < hp:
+			break
+	check(tower["support"] == "soil" and int(ctx.combat.metrics.get("tower_shots", 0)) > 0
+		and ctx.forces.camp.alarm.get("source") == "tower",
+		"real fire from the paid elevated tower alerts camp defenders")
+	check(Rules.planar_distance(guards[0]["position"], start) >= 1.0 and float(ctx.run.hp) < hp,
+		"camp defenders reach and damage the sighted player during elevated tower fire")
+	free_session(ctx)

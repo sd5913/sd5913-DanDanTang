@@ -877,10 +877,13 @@ func refresh_camp_alarm(contact: Vector3, origin: Vector3, source: String, attac
 	alarm["last_hit"] = game.tick
 	var blocker := _world.trace_hostile_ray(contact, origin) if origin.is_finite() else {}
 	var known := origin.is_finite() and blocker.is_empty()
-	alarm["point"] = origin if known else blocker.get("position", contact)
-	alarm["source"] = source if known else "contact"
-	alarm["id"] = attacker_id if known else ""
-	alarm["seen"] = game.tick
+	# Every hit keeps the alarm active. A blocked ray does not erase a recent
+	# confirmed lead for the whole camp.
+	if known or first_hit or alarm["source"] == "contact" or game.tick - int(alarm["seen"]) >= Rules.MEMORY_TICKS:
+		alarm["point"] = origin if known else blocker.get("position", contact)
+		alarm["source"] = source if known else "contact"
+		alarm["id"] = attacker_id if known else ""
+		alarm["seen"] = game.tick
 	if game.profile_timing:
 		game.record_metric("camp_alarm_started" if first_hit else "camp_alarm_refreshed")
 	if not first_hit:
@@ -1462,12 +1465,7 @@ func chosen_target(unit: Dictionary, self_defense: bool) -> Dictionary:
 			if _world.camp_contains(_world.cell_at(sighting)):
 				return {"kind": "player", "id": "player", "point": sighting}
 		return {}
-	if unit["duty"] == "defense":
-		var alarm: Dictionary = camp["alarm"]
-		if alarm.get("source") == "tower":
-			var tower: Dictionary = game.structures.by_id.get(alarm["id"], {})
-			if not tower.is_empty():
-				return {"kind": "structure", "id": tower["id"], "point": alarm["point"], "cell": tower["cell"]}
+	var alarm: Dictionary = camp["alarm"] if unit["duty"] == "defense" else {}
 	var current: Dictionary = game.structures.by_id.get(unit["siege"], {})
 	if not current.is_empty() and not self_defense:
 		var cell: Vector2i = current["cell"]
@@ -1491,13 +1489,39 @@ func chosen_target(unit: Dictionary, self_defense: bool) -> Dictionary:
 				return {"kind": "enemy", "id": rival["id"], "point": rival_point}
 	if sees and tracks:
 		return {"kind": "player", "id": "player", "point": unit.get("seen_player_position", unit["last_seen"])}
+	if alarm.get("source") == "tower" and not self_defense:
+		var tower_target := camp_alarm_tower_target(unit, String(alarm["id"]))
+		if not tower_target.is_empty():
+			return tower_target
 	if age < Rules.MEMORY_TICKS + SEARCH_TICKS:
-		if unit["duty"] == "defense":
-			var alarm: Dictionary = camp["alarm"]
-			if not alarm.is_empty() and int(alarm["seen"]) > int(unit["observed"]):
-				return {}
+		if not alarm.is_empty() and alarm["source"] != "tower" and int(alarm["seen"]) > int(unit["observed"]):
+			return {}
 		return search_last_observation(unit, tracks)
 	return {}
+
+
+func camp_alarm_tower_target(unit: Dictionary, id: String) -> Dictionary:
+	var tower: Dictionary = game.structures.by_id.get(id, {})
+	if tower.get("kind") != "tower" or siege_retry_pending(unit, id, int(game.tick)):
+		return {}
+	var cell: Vector2i = tower["cell"]
+	var point: Vector3 = _world.center(cell)
+	if unit["kind"] == "ranged":
+		var from := aim_position(unit)
+		var aim := structure_aim(unit, tower, from)
+		if from.distance_squared_to(aim) <= Rules.RANGED_RANGE ** 2 and visible_structure(from, aim, cell, "tower"):
+			return {"kind": "structure", "id": id, "point": point, "cell": cell}
+	# Diggers may route through the furniture supporting an elevated tower.
+	if not camp_defense_route_exists(unit, cell):
+		return {}
+	unit["siege"] = id
+	return {"kind": "structure", "id": id, "point": point, "cell": cell}
+
+
+func camp_defense_route_exists(unit: Dictionary, cell: Vector2i) -> bool:
+	var traits: Dictionary = Rules.ENEMIES[unit["kind"]]
+	var grade := 4 if float(traits["dig"]) > 0.0 else 0
+	return _world.ground_route_exists(unit["cell"], cell, float(traits["radius"]) * TERRAIN_BODY_SCALE, grade, true)
 
 
 func search_last_observation(unit: Dictionary, chase: bool) -> Dictionary:
@@ -1533,7 +1557,16 @@ func mission(unit: Dictionary) -> Vector3:
 	if int(unit.get("alarm_until", -1)) >= game.tick:
 		return unit["alarm"]
 	if unit["duty"] == "defense" and not camp["alarm"].is_empty():
-		return camp["alarm"]["point"]
+		var alarm: Dictionary = camp["alarm"]
+		var point: Vector3 = alarm["point"]
+		# A tower that was eligible would already be a tactical target. Search
+		# nearby reachable floor when the report itself cannot be acted on.
+		if alarm["source"] != "tower" and camp_defense_route_exists(unit, _world.cell_at(point)):
+			return point
+		var patrol: Dictionary = unit.get("local_patrol", {})
+		if patrol.get("revision", -1) != _world.terrain_revision:
+			local_patrol_route(unit, Rules.NO_CELL)
+		return patrol_investigation(unit)
 	if unit["duty"] == "returning":
 		return unit.get("return_to", unit["home"])
 	if unit["kind"] == "boss":
