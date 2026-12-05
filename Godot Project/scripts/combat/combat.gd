@@ -958,13 +958,18 @@ func drop_boss_reward(run: Dictionary, position: Vector3, source: String) -> voi
 	var site_id := String(forces.boss_site.get("id", "red.siege"))
 	var rewards: Array = forces.boss_site.get("reward_ids", []).duplicate()
 	rewards.append("item.title.warden")
+	var first_component := rewards.size()
+	rewards.append_array(Content.component_rewards_for_site(site_id))
 	for index: int in rewards.size():
 		var id: String = rewards[index]
 		var kind := "title" if id == "item.title.warden" else Content.kind_for(id)
 		if kind.is_empty():
 			continue
-		drop_card(run, {"kind": kind, "content_id": id, "source_id": "%s.combat.%s.%d" % [run.get("map_instance_id", "map.local"), source, index],
-			"position": Rules.write_position(position + Vector3(float(index) * 0.11, 0.0, 0.0)), "rarity": Content.reward_rarity(id, 4)})
+		var reward := {"kind": kind, "content_id": id, "source_id": "%s.combat.%s.%d" % [run.get("map_instance_id", "map.local"), source, index],
+			"position": Rules.write_position(position + Vector3(float(index) * 0.11, 0.0, 0.0)), "rarity": Content.reward_rarity(id, 4)}
+		if index >= first_component:
+			reward["requires_unarchived_part"] = true
+		drop_card(run, reward)
 	if not run.has("consumed_sites"):
 		run["consumed_sites"] = {}
 	run["consumed_sites"][site_id] = true

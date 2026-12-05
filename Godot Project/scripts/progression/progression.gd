@@ -52,6 +52,9 @@ func setup(run: Dictionary, profile: Dictionary) -> void:
 		pistol.state = _weapon_state(Content.PISTOL_MAGAZINE, -1)
 		run.items[id] = pistol
 		run.equipped["1"] = id
+	for inventory: Dictionary in [run.items, profile.warehouse, profile.staging]:
+		for item: Dictionary in inventory.values():
+			_apply_device_entitlement(item, profile)
 
 
 # Existing staging keeps these owned items out of both grids while preserving
@@ -219,11 +222,13 @@ func add_drop(run: Dictionary, spec: Dictionary) -> Dictionary:
 	return item
 
 
-func receive_drops(run: Dictionary, _profile: Dictionary) -> Array:
+func receive_drops(run: Dictionary, profile: Dictionary) -> Array:
 	var drops: Array = run.get("combat_drops", [])
 	var ids: Array = []
 	for value: Variant in drops:
 		var drop: Dictionary = value
+		if drop.get("requires_unarchived_part", false) and Content.part_archived(profile, drop.content_id):
+			continue
 		var item := add_drop(run, drop)
 		if not item.is_empty():
 			ids.append(item.id)
@@ -276,8 +281,11 @@ func ground_item_info(item: Dictionary, run: Dictionary, profile: Dictionary) ->
 					detail = OfficeText.line("拾取补充 %d 发备弹") % Content.AMMO_PACK_ROUNDS
 			else:
 				var weapon_id := _weapon_for_ammo(id)
-				if _owned_weapon(run, weapon_id).is_empty():
+				var weapon := _owned_weapon(run, weapon_id)
+				if weapon.is_empty():
 					detail = OfficeText.line("背包或副武器栏中没有对应武器。")
+				elif int(weapon.state.get("reserve", 0)) < 0:
+					detail = OfficeText.line("当前备弹无限")
 				else:
 					detail = OfficeText.line("拾取补充 %d 发备弹") % int(CombatRules.weapon_definition(weapon_id).ammo_pack)
 		"capacity":
@@ -296,8 +304,11 @@ func ground_item_info(item: Dictionary, run: Dictionary, profile: Dictionary) ->
 
 
 func _component_detail(item: Dictionary, run: Dictionary, profile: Dictionary) -> String:
-	var recorded: bool = not profile.get("knowledge", {}).get(item.content_id, {}).is_empty()
-	var collection := OfficeText.line("永久已收藏") if recorded else OfficeText.line("带回安全屋研究")
+	var collection := OfficeText.line("永久已收藏") if Content.part_archived(profile, item.content_id) else OfficeText.line("带回安全屋研究")
+	# Smartphone trials remain tied to the old sources. Other devices keep
+	# their physical acquisition sites and use components for research only.
+	if Content.weapon_for_part(item.content_id) != "weapon.smg":
+		return collection
 	if run.get("trial_receipts", {}).has(item.source_id):
 		return collection + OfficeText.line(" · 此来源试用已领")
 	var smg := _owned_weapon(run, "weapon.smg")
@@ -306,6 +317,40 @@ func _component_detail(item: Dictionary, run: Dictionary, profile: Dictionary) -
 	if bool(profile.get("unlimited", {}).get("weapon.smg", false)) or int(smg.get("state", {}).get("reserve", 0)) < 0:
 		return collection + OfficeText.line(" · 已研究无限备弹")
 	return collection + (OfficeText.line(" · 拾取获得试用冲锋枪") if smg.is_empty() else OfficeText.line(" · 拾取补充 %d 发试用弹") % Content.TRIAL_AMMO)
+
+
+func device_research_status(weapon_id: String, run: Dictionary, profile: Dictionary) -> Dictionary:
+	var definition: Dictionary = Content.WEAPON_RESEARCH.get(weapon_id, {})
+	var parts: Array[Dictionary] = []
+	var indexed := {}
+	var archived_count := 0
+	for part_id: String in Content.weapon_parts(weapon_id):
+		var record := {
+			"id": part_id, "archived": Content.part_archived(profile, part_id),
+			"discovered": not run.get("discovered", {}).get(part_id, {}).is_empty(),
+			"carried": 0, "increment": 0,
+		}
+		indexed[part_id] = record
+		parts.append(record)
+		if record.archived:
+			archived_count += 1
+	if not indexed.is_empty():
+		for item: Dictionary in run.get("items", {}).values():
+			var part_id := String(item.get("content_id", ""))
+			if item.get("location") not in CARRIED_LOCATIONS or not indexed.has(part_id):
+				continue
+			var record: Dictionary = indexed[part_id]
+			record.carried += 1
+			if not record.archived and not String(item.get("source_id", "")).is_empty():
+				record.increment = 1
+	var default_owned := weapon_id == "weapon.pistol"
+	var unlimited := default_owned or bool(profile.get("unlimited", {}).get(weapon_id, false))
+	var legacy_claim := weapon_id == "weapon.smg" and unlimited and bool(profile.get("legacy_smg_claim", false))
+	var can_research: bool = run.get("phase", "") == "SHELTER" and (legacy_claim and not run.get("equipped", {}).has("2") \
+		or (not definition.is_empty() and not unlimited and archived_count == parts.size()))
+	return {"weapon_id": weapon_id, "research_id": definition.get("id", ""), "default_owned": default_owned,
+		"unlimited": unlimited, "legacy_claim": legacy_claim, "can_research": can_research,
+		"archived_count": archived_count, "parts": parts}
 
 
 func settlement_preview(run: Dictionary, profile: Dictionary, field_buildings: Dictionary = {}) -> Dictionary:
@@ -318,7 +363,10 @@ func settlement_preview(run: Dictionary, profile: Dictionary, field_buildings: D
 			continue
 		if item.location in CARRIED_LOCATIONS:
 			carried.append(item)
-			if item.kind in KNOWLEDGE_KINDS and not profile.knowledge.get(item.content_id, {}).has(item.source_id):
+			if item.kind == "weapon_part":
+				if not String(item.source_id).is_empty() and not Content.part_archived(profile, item.content_id):
+					archived[item.content_id] = 1
+			elif item.kind in KNOWLEDGE_KINDS and not profile.knowledge.get(item.content_id, {}).has(item.source_id):
 				archived[item.content_id] = int(archived.get(item.content_id, 0)) + 1
 		elif not field_buildings.has(item.id):
 			left.append(item)
@@ -350,7 +398,8 @@ func archive(run: Dictionary, profile: Dictionary, receipt_id: String, field_bui
 	for item: Dictionary in returned:
 		names.append(Content.label(item.content_id))
 		if item.kind in KNOWLEDGE_KINDS and not String(item.source_id).is_empty():
-			_register(profile.knowledge, item.content_id, item.source_id)
+			if item.kind != "weapon_part" or not Content.part_archived(profile, item.content_id):
+				_register(profile.knowledge, item.content_id, item.source_id)
 		elif item.kind == "title":
 			profile.titles[item.content_id] = true
 		elif item.location != "equipped":
@@ -659,9 +708,10 @@ func _pickup(item: Dictionary, run: Dictionary, profile: Dictionary) -> Dictiona
 		run.items.erase(item.id)
 		return _result(true, OfficeText.line("永久收藏已完成，重复碎片兑换 %d 金。") % Content.REDUNDANT_BLUEPRINT_GOLD)
 	Pack.place(item, "bag", placement)
+	_apply_device_entitlement(item, profile)
 	if item.kind in KNOWLEDGE_KINDS and not String(item.source_id).is_empty():
 		_register(run.discovered, item.content_id, item.source_id)
-	if item.kind == "weapon_part":
+	if item.kind == "weapon_part" and Content.weapon_for_part(item.content_id) == "weapon.smg":
 		_grant_trial(item, run, profile)
 	return {"ok": true, "id": item.id, "message": OfficeText.line("已拾取 %s。") % Content.label(item.content_id)}
 
@@ -699,8 +749,11 @@ func _pickup_weapon_ammo(item: Dictionary, run: Dictionary) -> Dictionary:
 		weapon = _owned_weapon(run, weapon_id)
 	if weapon.is_empty():
 		return _result(false, OfficeText.line("背包或副武器栏中没有对应武器。"))
+	var reserve := int(weapon.state.get("reserve", 0))
+	if reserve < 0:
+		return _result(false, OfficeText.line("当前备弹无限"))
 	var rounds := int(CombatRules.weapon_definition(weapon_id).ammo_pack)
-	weapon.state.reserve = maxi(0, int(weapon.state.get("reserve", 0))) + rounds
+	weapon.state.reserve = reserve + rounds
 	run.items.erase(item.id)
 	return _result(true, OfficeText.line("已为%s补充 %d 发备弹。") % [Content.label(weapon_id), rounds])
 
@@ -862,16 +915,18 @@ func _shelter_command(action: String, payload: Dictionary, run: Dictionary, prof
 			_spend(run, "shelter.repair", cost)
 			return _result(true, OfficeText.line("已整修 %s。") % Content.label(item.content_id))
 		"shelter_upgrade_weapon":
-			return _research_weapon(run, profile)
+			return _research_weapon(String(payload.get("weapon", "weapon.smg")), run, profile)
 	return _result(true, OfficeText.line("已更新物品归属。"))
 
 
-func _research_weapon(run: Dictionary, profile: Dictionary) -> Dictionary:
-	if bool(profile.unlimited.get("weapon.smg", false)):
-		# The former browser edition stored a permanent entitlement without a
-		# physical weapon. A migrated entitlement may issue one legacy instance.
-		if not bool(profile.get("legacy_smg_claim", false)):
-			return _result(false, OfficeText.line("冲锋枪无限备弹已研究。"))
+func _research_weapon(weapon_id: String, run: Dictionary, profile: Dictionary) -> Dictionary:
+	var parts := Content.weapon_parts(weapon_id)
+	if parts.is_empty():
+		return _result(false, OfficeText.line("该设备没有永久备弹研究。"))
+	if bool(profile.unlimited.get(weapon_id, false)):
+		# The former browser edition may issue its original smartphone once.
+		if weapon_id != "weapon.smg" or not bool(profile.get("legacy_smg_claim", false)):
+			return _result(false, OfficeText.line("%s已完成永久备弹研究。") % Content.label(weapon_id))
 		if run.equipped.has("2"):
 			return _result(false, OfficeText.line("请先腾出副武器位。"))
 		var legacy := _create_item(run, "weapon.smg", "weapon", "equipped")
@@ -879,15 +934,22 @@ func _research_weapon(run: Dictionary, profile: Dictionary) -> Dictionary:
 		_equip(legacy, run, profile)
 		profile.legacy_smg_claim = false
 		return _result(true, OfficeText.line("已领取旧版冲锋枪，备弹无限。"))
-	for part: String in Content.WEAPON_PARTS:
-		if profile.knowledge.get(part, {}).is_empty():
-			return _result(false, OfficeText.line("请带回冲锋枪组件 I、II、III。"))
-	profile.unlimited["weapon.smg"] = true
+	for part: String in parts:
+		if not Content.part_archived(profile, part):
+			return _result(false, OfficeText.line("请先归档%s的三种组件。") % Content.label(weapon_id))
+	profile.unlimited[weapon_id] = true
 	for inventory: Dictionary in [run.items, profile.warehouse, profile.staging]:
 		for item: Dictionary in inventory.values():
-			if item.content_id == "weapon.smg":
-				item.state.reserve = -1
-	return _result(true, OfficeText.line("冲锋枪无限备弹已研究。仍需装填。"))
+			if item.get("content_id") == weapon_id:
+				_apply_device_entitlement(item, profile)
+	return _result(true, OfficeText.line("%s已获得永久无限备弹，仍需正常装填。") % Content.label(weapon_id))
+
+
+func _apply_device_entitlement(item: Dictionary, profile: Dictionary) -> void:
+	var weapon_id := String(item.get("content_id", ""))
+	if item.get("kind") == "weapon" and Content.WEAPON_RESEARCH.has(weapon_id) \
+			and bool(profile.get("unlimited", {}).get(weapon_id, false)):
+		item.state.reserve = -1
 
 
 func _equip_item(id: String, run: Dictionary, profile: Dictionary) -> Dictionary:
@@ -913,8 +975,7 @@ func _unequip_item(slot: String, run: Dictionary) -> Dictionary:
 
 
 func _equip(item: Dictionary, run: Dictionary, profile: Dictionary) -> void:
-	if item.content_id == "weapon.smg" and bool(profile.unlimited.get("weapon.smg", false)):
-		item.state.reserve = -1
+	_apply_device_entitlement(item, profile)
 	Pack.move_to(item, "equipped")
 	run.equipped["2"] = item.id
 

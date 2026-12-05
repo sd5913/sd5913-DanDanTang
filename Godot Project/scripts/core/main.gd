@@ -243,6 +243,10 @@ func uses_directional_doors() -> bool:
 	return not is_instance_valid(world) or world.recipe_version() >= WorldScript.Layout.OFFICE_SINGLE_DESK_RECIPE_VERSION
 
 
+func can_use_device_research() -> bool:
+	return writable and phase == "SHELTER" and resume_data.get("phase", "") != "FIELD"
+
+
 func help_topics() -> Array[Dictionary]:
 	return Guide.help_topics(uses_directional_doors())
 
@@ -1535,11 +1539,14 @@ func interact(pos:Vector3,cell:Vector2i) -> Dictionary:
 		var rewards:Array=site.get("reward_ids",[]).duplicate()
 		if site.kind=="armory": rewards.append("item.smg_ammo")
 		rewards.append_array(GrowthScript.weapon_rewards_for_site(String(site.id)))
+		var first_component := rewards.size()
+		rewards.append_array(Content.component_rewards_for_site(String(site.id)))
 		if rewards.is_empty(): continue
 		for i in rewards.size():
-			if not Content.content_available(rewards[i]): continue
-			var rarity:int=Content.reward_rarity(rewards[i],int(site.get("zone",1)))
-			growth.add_drop(run,{"content_id":rewards[i],"source_id":"%s/%s/%d" % [run.map_instance_id,site.id,i],"rarity":rarity,"position":coords(world.center(site.cell))})
+			var reward: String = rewards[i]
+			if not Content.content_available(reward) or (i >= first_component and Content.part_archived(profile, reward)): continue
+			var rarity:int=Content.reward_rarity(reward,int(site.get("zone",1)))
+			growth.add_drop(run,{"content_id":reward,"source_id":"%s/%s/%d" % [run.map_instance_id,site.id,i],"rarity":rarity,"position":coords(world.center(site.cell))})
 		run.consumed_sites[site.id]=true
 		world.set_poi_consumed(site.id,true)
 		collect_visible(pos)
