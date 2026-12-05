@@ -2873,3 +2873,31 @@ msgstr "%s now has permanent unlimited spare supplies. Reload as usual."
 
 msgid "组件 %s"
 msgstr "Part %s"
+
+# Exact labels for previously formatted component names in saved withdrawal reports.
+msgid "办公室座机组件 Ⅰ"
+msgstr "Office Desk Phone Component Ⅰ"
+
+msgid "办公室座机组件 Ⅱ"
+msgstr "Office Desk Phone Component Ⅱ"
+
+msgid "办公室座机组件 Ⅲ"
+msgstr "Office Desk Phone Component Ⅲ"
+
+msgid "果系商务机组件 Ⅰ"
+msgstr "Orchard Pro Component Ⅰ"
+
+msgid "果系商务机组件 Ⅱ"
+msgstr "Orchard Pro Component Ⅱ"
+
+msgid "果系商务机组件 Ⅲ"
+msgstr "Orchard Pro Component Ⅲ"
+
+msgid "安卓旗舰终端组件 Ⅰ"
+msgstr "Droid Flagship Component Ⅰ"
+
+msgid "安卓旗舰终端组件 Ⅱ"
+msgstr "Droid Flagship Component Ⅱ"
+
+msgid "安卓旗舰终端组件 Ⅲ"
+msgstr "Droid Flagship Component Ⅲ"

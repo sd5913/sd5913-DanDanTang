@@ -2869,3 +2869,31 @@ msgstr "%s已获得永久无限备弹，仍需正常装填。"
 
 msgid "组件 %s"
 msgstr "组件 %s"
+
+# Exact labels for previously formatted component names in saved withdrawal reports.
+msgid "办公室座机组件 Ⅰ"
+msgstr "办公室座机组件 Ⅰ"
+
+msgid "办公室座机组件 Ⅱ"
+msgstr "办公室座机组件 Ⅱ"
+
+msgid "办公室座机组件 Ⅲ"
+msgstr "办公室座机组件 Ⅲ"
+
+msgid "果系商务机组件 Ⅰ"
+msgstr "果系商务机组件 Ⅰ"
+
+msgid "果系商务机组件 Ⅱ"
+msgstr "果系商务机组件 Ⅱ"
+
+msgid "果系商务机组件 Ⅲ"
+msgstr "果系商务机组件 Ⅲ"
+
+msgid "安卓旗舰终端组件 Ⅰ"
+msgstr "安卓旗舰终端组件 Ⅰ"
+
+msgid "安卓旗舰终端组件 Ⅱ"
+msgstr "安卓旗舰终端组件 Ⅱ"
+
+msgid "安卓旗舰终端组件 Ⅲ"
+msgstr "安卓旗舰终端组件 Ⅲ"
