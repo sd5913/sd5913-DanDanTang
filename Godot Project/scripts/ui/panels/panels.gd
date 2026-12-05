@@ -1207,7 +1207,7 @@ func _build_collection() -> void:
 	table.add_theme_constant_override("h_separation", 8)
 	table.add_theme_constant_override("v_separation", 7)
 	_body.add_child(table)
-	_collection_cell(table, "", INK)
+	_collection_cell(table, "", INK).custom_minimum_size.x = roundf(_window_width * 0.38)
 	_collection_cell(table, OfficeText.line("永久归档"), TEAL, 15)
 	_collection_cell(table, OfficeText.line("本次识读"), AMBER, 15)
 	_collection_cell(table, OfficeText.line("携带 / 增量"), DIM, 15)
@@ -1224,10 +1224,13 @@ func _build_collection() -> void:
 		if status.parts.is_empty():
 			continue
 		_collection_group(table, PhoneCatalog.name_for(id), PhoneCatalog.icon_for(id))
-		for part: Dictionary in status.parts:
+		var parts: Array = status.parts
+		for index in parts.size():
+			var part: Dictionary = parts[index]
 			var part_id := String(part.id)
+			var compact := OfficeText.line("组件 %s") % Content.COMPONENT_MARKS[index]
 			_collection_row(table, part_id, int(part.archived), int(part.discovered), 1,
-				int(part.carried), int(part.increment), PhoneCatalog.component_icon_for(part_id))
+				int(part.carried), int(part.increment), PhoneCatalog.component_icon_for(part_id), compact)
 	for id: String in profile.get("titles", {}):
 		_label(_body, Content.label(id), 20, TEAL)
 
@@ -1248,7 +1251,6 @@ func _collection_blueprint(table: GridContainer, id: String, run: Dictionary, pr
 func _collection_group(table: GridContainer, title: String, texture: Texture2D = null) -> void:
 	var row := _row(table, 5)
 	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.size_flags_stretch_ratio = 3.0
 	if texture != null:
 		_entry_icon(row, texture, 23.0)
 	_entry_name(row, title, 18, TEAL)
@@ -1257,14 +1259,16 @@ func _collection_group(table: GridContainer, title: String, texture: Texture2D =
 
 
 func _collection_row(table: GridContainer, id: String, archived: int, observed: int, cap: int,
-		carried: int, increment: int, texture: Texture2D = null) -> void:
+		carried: int, increment: int, texture: Texture2D = null, compact: String = "") -> void:
 	var row := _row(table, 5)
 	row.name = id.replace(".", "_")
 	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.size_flags_stretch_ratio = 3.0
 	if texture != null:
 		_entry_icon(row, texture, 21.0)
-	_entry_name(row, Content.label(id), 17)
+	var full_name := Content.label(id)
+	if not compact.is_empty():
+		row.tooltip_text = full_name
+	_entry_name(row, full_name if compact.is_empty() else compact, 17)
 	_collection_cell(table, "%d/%d" % [archived, cap], TEAL if archived == cap else INK).name = String(row.name) + "_archived"
 	_collection_cell(table, "%d/%d" % [observed, cap], AMBER if observed > 0 else DIM).name = String(row.name) + "_observed"
 	_collection_cell(table, "%d / %d" % [carried, increment], INK if carried > 0 else DIM).name = String(row.name) + "_carried"
