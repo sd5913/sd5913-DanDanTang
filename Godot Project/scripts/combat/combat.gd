@@ -91,7 +91,8 @@ func use_item(action: String, payload: Dictionary, run: Dictionary, profile: Dic
 		var form := String(card.get("state", {}).get("form", "form.basic"))
 		if kind == "tower" and not growth.form_eligible(form, run, profile):
 			return Rules.result(false, OfficeText.line("当前远征的蓝图识读或研究不满足该塔型"))
-		var deployment := deploy_card(cell, card, run)
+		var extension: Vector2i = payload.get("build_extension", Vector2i.ZERO)
+		var deployment := deploy_card(cell, card, run, extension)
 		if deployment["ok"]:
 			growth.mark_deployed(run, id)
 		return deployment
@@ -106,8 +107,8 @@ func use_item(action: String, payload: Dictionary, run: Dictionary, profile: Dic
 	return effect
 
 
-func deploy_card(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dictionary:
-	return structures.deploy_card(cell, card, run)
+func deploy_card(cell: Vector2i, card: Dictionary, run: Dictionary, extension := Vector2i.ZERO) -> Dictionary:
+	return structures.deploy_card(cell, card, run, extension)
 
 
 func apply_card(cell: Vector2i, card: Dictionary, run: Dictionary) -> Dictionary:

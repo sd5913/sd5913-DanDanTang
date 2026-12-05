@@ -2807,6 +2807,12 @@ msgstr "员工工作台"
 msgid "工作站"
 msgstr "工作站"
 
+msgid "出击准备"
+msgstr "出击准备"
+
+msgid "安全屋服务"
+msgstr "安全屋服务"
+
 msgid "设备图鉴"
 msgstr "设备图鉴"
 
@@ -2966,8 +2972,211 @@ msgctxt "wave_compact"
 msgid "维修员"
 msgstr "维修员"
 
+
+msgid "附近有战斗，脱战后才能进入建造模式。"
+msgstr "附近有战斗，脱战后才能进入建造模式。"
+
+msgid "战斗已开始，已退出建造模式。"
+msgstr "战斗已开始，已退出建造模式。"
+
+msgid "预算还差 %d"
+msgstr "预算还差 %d"
+
+msgid "需要 %d 预算"
+msgstr "需要 %d 预算"
+
+msgid "%s 放置 · %s · 使用库存"
+msgstr "%s 放置 · %s · 使用库存"
+
+msgid "选择建筑"
+msgstr "选择建筑"
+
+msgid "悬停查看库存和预算，点击进入放置预览。"
+msgstr "悬停查看库存和预算，点击进入放置预览。"
+
+msgid "%s 切换建造模式"
+msgstr "%s 切换建造模式"
+
+msgid "左键拆除附近设施"
+msgstr "左键拆除附近设施"
+
+msgid "建造模式 · 时间暂停  /  %s 打开轮盘  /  %s 拆除  /  %s 返回探索"
+msgstr "建造模式 · 时间暂停  /  %s 打开轮盘  /  %s 拆除  /  %s 返回探索"
+
+msgid "建造模式 · %s 取消预览"
+msgstr "建造模式 · %s 取消预览"
+
+msgid "建造模式 · %s 关闭轮盘"
+msgstr "建造模式 · %s 关闭轮盘"
+
+msgid "放到地面，可再次拾取。"
+msgstr "放到地面，可再次拾取。"
+
+msgid "拖动整理 · %s 旋转 · %s 取消 · 战场仍在继续"
+msgstr "拖动整理 · %s 旋转 · %s 取消 · 战场仍在继续"
+
+msgid "把 %s 放到脚边的地面？"
+msgstr "把 %s 放到脚边的地面？"
+
+msgid "松手放到这里"
+msgstr "松手放到这里"
+
+msgid "格子不可用 · 松手保留原位"
+msgstr "格子不可用 · 松手保留原位"
+
+msgid "现有经费够建据点和打印机塔。按 %s 进入建造，然后用 %s 打开轮盘。"
+msgstr "现有经费够建据点和打印机塔。按 %s 进入建造，然后用 %s 打开轮盘。"
+
+msgid "%s 进入建造，%s 打开轮盘。打印机塔需 %d 经费，据点需 %d 经费。"
+msgstr "%s 进入建造，%s 打开轮盘。打印机塔需 %d 经费，据点需 %d 经费。"
+
+msgid "%s 进入建造，%s 打开轮盘。选打印机塔后点击可建位置，花费 %d 预算。"
+msgstr "%s 进入建造，%s 打开轮盘。选打印机塔后点击可建位置，花费 %d 预算。"
+
+msgid "脱战后按 %s 进入建造，%s 打开轮盘。左键选建筑，再左键确认落点。按 %s 选择要拆除的设施。"
+msgstr "脱战后按 %s 进入建造，%s 打开轮盘。左键选建筑，再左键确认落点。按 %s 选择要拆除的设施。"
+
+msgid "预览办公室门时按 %s 旋转，使标线横断来路。"
+msgstr "预览办公室门时按 %s 旋转，使标线横断来路。"
+
+msgid "可挖 · %s 阶土层   耐久 %s   单发 %s   预计 %d 发    ·   左键开采  /  T 建造"
+msgstr "可拆 · %s 级家具 · 耐久 %s · 单发 %s · 预计 %d 发 · 左键拆除 / T 建造"
+
+
+msgid "安全撤离"
+msgstr "安全撤离"
+
+msgid "远征阵亡"
+msgstr "远征阵亡"
+
+msgid "第 %d 阶 · 远征种子 %d"
+msgstr "第 %d 阶 · 远征种子 %d"
+
+msgid "地图种子 %d"
+msgstr "地图种子 %d"
+
+msgid "远征用时"
+msgstr "远征用时"
+
+msgid "办公余额"
+msgstr "办公余额"
+
+msgid "本次带回"
+msgstr "本次带回"
+
+msgid "留在前线"
+msgstr "留在前线"
+
+msgid "遗失物资"
+msgstr "遗失物资"
+
+msgid "仓库保留"
+msgstr "仓库保留"
+
+msgid "入库 %d 件 · 待整理 %d 件"
+msgstr "入库 %d 件 · 待整理 %d 件"
+
+msgid "新归档知识"
+msgstr "新归档知识"
+
+msgid "遗失的随身物资"
+msgstr "遗失的随身物资"
+
+msgid "战局统计"
+msgstr "战局统计"
+
+msgid "本次传承"
+msgstr "本次传承"
+
+msgid "%s 蓝图"
+msgstr "%s蓝图"
+
+msgid "%s（已部署）"
+msgstr "%s（已部署）"
+
+msgid "整理仓库"
+msgstr "整理仓库"
+
+msgid "未及时返回守点区"
+msgstr "未及时返回守点区"
+
+msgid "已错过登机窗口"
+msgstr "已错过登机窗口"
+
+msgid "守点"
+msgstr "守点"
+
+msgid "登机"
+msgstr "登机"
+
+msgid "呼叫撤离"
+msgstr "呼叫撤离"
+
+msgid "发信号 · %s"
+msgstr "发信号 · %s"
+
+msgid "需要一枚信号弹"
+msgstr "需要一枚信号弹"
+
+msgid "中止本次航班？守点进度将清零，可用新信号弹重新呼叫。"
+msgstr "中止本次航班？守点进度将清零，可用新信号弹重新呼叫。"
+
+msgid "带回 %d · 新归档 %d · 遗留 %d"
+msgstr "带回 %d · 新归档 %d · 遗留 %d"
+
+msgid "交付区可用"
+msgstr "交付区可用"
+
+msgid "交付区无空位"
+msgstr "交付区无空位"
+
+msgid "已离开服务范围"
+msgstr "已离开服务范围"
+
+msgid "办公经费 %d · %s"
+msgstr "办公经费 %d · %s"
+
+msgid "%s · 已领取"
+msgstr "%s · 已领取"
+
+msgid "%s · 已交付到据点旁，靠近按 %s 拾取"
+msgstr "%s · 已交付到据点旁，靠近按 %s 拾取"
+
+msgid "消耗品"
+msgstr "消耗品"
+
+msgid "前往撤离落点使用，启动守点。"
+msgstr "前往撤离落点使用，启动守点。"
+
+msgid "用于修复受损防御设施。"
+msgstr "用于修复受损防御设施。"
+
+msgid "投向已探索位置。"
+msgstr "投向已探索位置。"
+
+msgid "%s  ·  %d 经费"
+msgstr "%s  ·  %d 经费"
+
 msgid "超出设备射程"
 msgstr "超出设备射程"
 
 msgid "瞄准点被遮挡"
 msgstr "瞄准点被遮挡"
+
+msgid "建造列表 · %s 预览基础塔"
+msgstr "建造列表 · %s 预览基础塔"
+
+msgid "调度详情"
+msgstr "调度详情"
+
+msgid "收起"
+msgstr "收起"
+
+msgid "已离营 %d/%d"
+msgstr "已离营 %d/%d"
+
+msgid "摸鱼据点"
+msgstr "摸鱼据点"
+
+msgid "防御桌"
+msgstr "防御桌"

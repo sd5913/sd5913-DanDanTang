@@ -28,7 +28,7 @@ Towers have distinct outlet effects and sounds. Attacks on defenses produce mate
 
 Management Dispatch separates the active wave roster, staff who physically left camp, and the reserves preparing the next wave. After a regular mission ends, Management HQ rests for 30 seconds before its next regular deployment. A real attack on Management HQ can shorten the break.
 
-The native Windows playtest supports the expedition loop from a fresh start through construction, research, waves, and helicopter extraction. New floors use a single desk per destructible tile, with a matching chair and office-specific decor. Existing expeditions keep their recorded layouts. Nearby walls and high furniture fade when they would hide an already visible subject. Defenses include the Printer Tower, Water Cooler Shotgun, Coffee Maker Extractor, Monitor Lookout, Typewriter Gatling and Projector Sniper. Use Y to preview an office door on a new floor, and Q to rotate its marked blocking edge. Point at a nearby door frame or leaf and press E to open or close it. If someone is in the doorway, wait until it is clear and try again. The interface and contextual field guide are available in English and Simplified Chinese.
+The native Windows playtest supports the expedition loop from a fresh start through construction, research, waves, and helicopter extraction. New floors use a single desk per destructible tile, with a matching chair and office-specific decor. Existing expeditions keep their recorded layouts. Nearby walls and high furniture fade when they would hide an already visible subject. Defenses include the Printer Tower, Water Cooler Shotgun, Coffee Maker Extractor, Monitor Lookout, Typewriter Gatling and Projector Sniper. Press T to enter construction mode outside combat, then right-click to open the build wheel. Y selects an office door directly, and Q or R rotates its marked blocking edge during preview. Point at a nearby door frame or leaf and press E to open or close it. If someone is in the doorway, wait until it is clear and try again. The interface and contextual field guide are available in English and Simplified Chinese.
 
 The current main branch gives the office a hand-painted comic look. Plaster and tile stay neutral, with slate and lavender brushwork. Wood keeps muted ochre and brown strokes. Bold outlines and colored hard-edged shadows define the office. The HUD and combat markers retain their own colors.
 
@@ -56,7 +56,10 @@ Choose **English** or **简体中文** in the upper-right corner of the main men
 | --- | --- |
 | WASD | Move relative to the screen |
 | Hold left mouse button | Shoot at terrain or enemies |
-| T / Y / U, then left-click | Place a tower / wall / base |
+| T, then right-click | Open the construction wheel outside combat |
+| Y / U, then left-click | Preview and place an office door / base |
+| Q or R in door preview | Rotate the marked blocking edge |
+| X in construction mode | Recover a nearby structure |
 | B or Tab | Open the backpack. Drag carried items onto a valid target. |
 | E | Interact. Point at a nearby barricade to open or close it. Hold for three uninterrupted seconds to board during the boarding window. |
 | R | Reload the active magazine-fed weapon |
@@ -65,7 +68,7 @@ Choose **English** or **简体中文** in the upper-right corner of the main men
 | F5 | Save a checkpoint |
 | Esc | Cancel the current action or pause |
 
-Use the radio to call for extraction, then go to the landing site and signal. The expedition continues with the build menu, backpack, or research panel open. You can keep moving with WASD in the build menu and backpack. Clicks on a panel stay in the interface, and the pause menu freezes the expedition.
+Use the radio to call for extraction, then go to the landing site and signal. The backpack and research panels keep the expedition clock running. Safe construction freezes the expedition clock and allows movement. Combat danger exits safe construction automatically. Clicks on a panel stay in the interface. The pause menu freezes the expedition.
 
 ## Run and build from source
 

@@ -90,7 +90,7 @@ func _draw_workstations() -> void:
 		if icon:
 			var edge := minf(monitor_size.y * .65, 26.0)
 			draw_texture_rect(icon, Rect2(at - Vector2.ONE * edge * .5, Vector2.ONE * edge), false, tint)
-		var caption := OfficeText.line(station.label)
+		var caption: String = host.hud.home_launch_caption() if station.action == "deploy" else OfficeText.line(station.label)
 		if station.action == "shelter_research" and OfficeText.locale() == OfficeText.ENGLISH:
 			caption = String(TranslationServer.translate(station.label, &"relief_sign"))
 		_draw_caption(face, caption, Vector2(at.x - label_width * .5, screen.position.y - 10.0),
@@ -110,7 +110,9 @@ func _draw_controls() -> void:
 		host.action_caption(&"move_down"), host.action_caption(&"move_right")]
 	var caption := OfficeText.line("%s 移动  ·  %s 使用终端") % [movement, interact]
 	if closest >= 0:
-		caption = "%s  %s" % [interact, OfficeText.line(stations[closest].label)]
+		var station: Dictionary = stations[closest]
+		var action: String = host.hud.home_launch_caption() if station.action == "deploy" else OfficeText.line(station.label)
+		caption = "%s  %s" % [interact, action]
 	_draw_caption(get_theme_default_font(), caption, Vector2(.065, .94) * size, size.x * .87,
 		roundi(20.0 * float(host.hud.ui_scale)), ExpeditionTheme.MUTED, HORIZONTAL_ALIGNMENT_LEFT)
 

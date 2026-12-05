@@ -34,7 +34,7 @@ func _process(delta:float) -> void:
 func activate(index:int) -> void:
 	if index<0: return
 	if stations[index].action=="deploy":
-		host.perform("deploy",{"seed":host.hud.seed_edit.text})
+		host.hud.activate_home_primary()
 	else:
 		host.hud.open_panel(stations[index].action)
 

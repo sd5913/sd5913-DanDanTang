@@ -61,15 +61,17 @@ func run_case() -> void:
 		var before := position_now()
 		var tick: int = game.run.tick
 		if surface == "build":
-			game.hud._toggle_build_picker()
-			check(game.hud._build_picker.visible, "Build picker really opened.")
+			game.toggle_construction()
+			game.hud.open_build_wheel()
+			check(game.construction_active and game.hud._build_wheel.visible, "Build mode opened the wheel.")
 		else:
 			game.hud.open_panel("backpack")
 			check(game.hud.panels.visible and game.hud.panels.active_panel() == "backpack", "Backpack really opened.")
 		advance(3)
 		var during := position_now()
 		check(before.distance_to(during) > 0.07, "Holding movement continues immediately through opening " + surface)
-		check(game.run.tick == tick + 3 and game.combat.tick == game.run.tick, "The simulation advances with the menu open.")
+		var expected: int = tick if surface == "build" else tick + 3
+		check(game.run.tick == expected and game.combat.tick == expected, "Only build mode freezes world time.")
 		Input.action_release(&"move_down")
 		Input.action_press(&"move_up")
 		advance(3)
@@ -86,7 +88,7 @@ func run_case() -> void:
 		cancel.keycode = KEY_ESCAPE
 		cancel.pressed = true
 		game._unhandled_input(cancel)
-		check(not game.hud.panels.visible and not game.hud._build_picker.visible, "Esc closes the game menu.")
+		check(not game.hud.panels.visible and not game.hud._build_wheel.visible, "Esc closes the game menu.")
 		var before_close := position_now()
 		advance(3)
 		check(position_now().distance_to(before_close) > 0.07, "Closing the menu keeps the held direction.")
@@ -94,6 +96,9 @@ func run_case() -> void:
 		Input.action_press(&"move_up")
 		advance(3)
 		Input.action_release(&"move_up")
+		if surface == "build":
+			game.toggle_construction()
+			check(not game.construction_active and game.mode == "fire", "Leaving construction restores exploration.")
 		Input.action_press(&"move_down")
 	Input.action_release(&"move_down")
 	var cursor := position_now()
@@ -115,7 +120,80 @@ func run_case() -> void:
 	advance(3)
 	check(game.paused_sim and position_now() == focus_play, "Focus loss pauses and clears held gameplay input.")
 	Input.action_release(&"move_down")
+	safe_build_reticle()
 	game.queue_free()
 	await process_frame
 	print("FIELD_MENU_MOVEMENT checks=", checks, " failures=", failures)
 	quit(1 if failures else 0)
+
+
+func safe_build_reticle() -> void:
+	# Use a fresh field after the focus-loss test. Keep the actual construction
+	# and combat owners in the same scene so both aim presentations are checked.
+	if game.paused_sim:
+		game.dispatch("pause", {})
+	game.select_mode("fire")
+	game.update_range_reticle(true, position_now(), 0.016)
+	check(game.aim_reticle.visible, "Exploration shows the actual weapon range guide.")
+	if not game.toggle_construction():
+		check(false, "A safe office allows construction mode.")
+		return
+	game.hud.open_build_wheel()
+	game.update_range_reticle(true, position_now(), 0.016)
+	check(game.hud._build_wheel.visible and not game.aim_reticle.visible, "The radial interface owns the field cursor.")
+	game.hud.dismiss()
+	game.choose_construction("wall")
+	var previous: Vector2i = game.wall_extension
+	var rotate := InputEventKey.new()
+	rotate.keycode = KEY_R
+	rotate.pressed = true
+	game._unhandled_input(rotate)
+	check(game.mode == "build_wall" and game.wall_extension == Vector2i(-previous.y, previous.x)
+		and not game.reload_pressed, "Construction rotates the office door without reloading.")
+	var cell: Vector2i = game.world.cell_at(position_now())
+	var destination := Vector2i(-1, -1)
+	for y in range(-1, 2):
+		for x in range(-1, 2):
+			var neighbor := cell + Vector2i(x, y)
+			if game.build_preview(neighbor).ok:
+				destination = neighbor
+				break
+		if destination != Vector2i(-1, -1):
+			break
+	if destination == Vector2i(-1, -1):
+		check(false, "The fixture provides a legal rotated door position.")
+		return
+	game.selected = destination
+	var funds: int = game.run.gold
+	var angle: int = game.CombatScript.Structures.DOOR_SPANS.find(game.wall_extension)
+	game._confirm_construction()
+	var door: Dictionary = game.combat.structures.by_cell.get(destination, {})
+	check(door.get("door_axis", -1) == angle and int(game.run.gold) == funds - game.CombatScript.Rules.BUILDINGS.wall.cost,
+		"The real placement charges funds and matches the rotated preview.")
+	if door.is_empty():
+		return
+	game.select_mode("recover")
+	check(game.recovery_preview(destination).ok, "The newly placed door is an eligible recovery target.")
+	game.aim = game.world.center(destination)
+	game.aim_visible = true
+	game.aim_available = true
+	game.update_build_views(true)
+	check(game.cursor.visible and game.cursor.material_override.albedo_color == game.PLACE_OK_TINT,
+		"Recovery retains its own visible eligibility feedback.")
+	game._confirm_construction()
+	check(game.mode == "fire" and not game.construction_active, "Recovery resumes the combat clock.")
+	advance(game.CombatScript.Rules.SALVAGE_TICKS + 1)
+	check(not game.combat.structures.by_cell.has(destination), "The actual recovery timer removes the door.")
+	game.update_range_reticle(true, position_now(), 0.016)
+	check(game.aim_reticle.visible, "The range guide returns as soon as fire mode resumes.")
+	if game.toggle_construction():
+		var threat: Dictionary = game.combat.forces.spawn_enemy("soldier", "merge_test", "patrol",
+			game.world.center(destination), "merge_test.threat")
+		check(not threat.is_empty(), "The map admits a real nearby soldier.")
+		if not threat.is_empty():
+			var clock: int = game.run.tick
+			advance(1)
+			check(not game.construction_active and game.mode == "fire" and int(game.run.tick) == clock + 1,
+				"New danger closes construction and resumes the combat clock.")
+	else:
+		check(false, "The fixture can enter safe construction before the enemy arrives.")

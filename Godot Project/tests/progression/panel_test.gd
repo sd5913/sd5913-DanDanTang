@@ -2,6 +2,7 @@ extends SceneTree
 
 const Panels := preload("res://scripts/ui/panels/panels.gd")
 const Growth := preload("res://scripts/progression/progression.gd")
+const Controls := preload("res://scripts/core/control_bindings.gd")
 
 var failures: Array[String] = []
 var checks := 0
@@ -13,6 +14,7 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	Controls.install()
 	root.size = Vector2i(1920, 1080)
 	var host := PanelHost.new()
 	root.add_child(host)
@@ -60,6 +62,8 @@ func _run() -> void:
 	_check(host.actions.is_empty() and host.run.items[host.wall_id].location == "bag"
 		and panel._notice.text == String(tr("未放置，物品保留在原位")),
 		"physical release on a HUD surface refuses transfer and reports that ownership is unchanged")
+	centre = current.get_global_rect().get_center()
+	_mouse_motion(centre, 0)
 	_mouse_button(centre, true)
 	_mouse_motion(centre + Vector2(27, 1), MOUSE_BUTTON_MASK_LEFT)
 	_mouse_motion(scene, MOUSE_BUTTON_MASK_LEFT)
@@ -71,13 +75,19 @@ func _run() -> void:
 		"drag release uses the physical card and projected viewport position: %s" % str(host.actions))
 	panel.show_panel("research")
 	await process_frame
-	_check(is_instance_valid(_find_button(panel, String(tr("研究 · %d 金")) % 50)), "research tab shows the actual first price")
+	var quote := host.growth.research_price(host.run, "tower")
+	var purchase := _find_button(panel, String(tr("研究 · %d 金")) % quote)
+	_check(is_instance_valid(purchase), "research tab shows the actual first price")
+	if not is_instance_valid(purchase):
+		_finish()
+		return
 	var research_row: Dictionary = panel._research_rows.tower
 	_check(not research_row.options.visible and host.run.research.pools.tower.pending.is_empty(),
 		"an unpaid pool has no candidate controls on screen")
-	_click(_find_button(panel, String(tr("研究 · %d 金")) % 50).get_global_rect().get_center())
+	_click(purchase.get_global_rect().get_center())
 	await process_frame
-	_check(host.run.gold == 70 and not host.run.research.pools.tower.pending.is_empty(), "research purchase uses normal panel action")
+	var after_research := 120 - quote
+	_check(host.run.gold == after_research and not host.run.research.pools.tower.pending.is_empty(), "research purchase uses normal panel action")
 	var pending: Array = host.run.research.pools.tower.pending.duplicate(true)
 	var shown := 0
 	for slot: Dictionary in research_row.slots:
@@ -89,7 +99,7 @@ func _run() -> void:
 	panel.show_panel("research")
 	await process_frame
 	_check(first_choice == panel._research_rows.tower.slots[0].button
-		and host.run.research.pools.tower.pending == pending and host.run.gold == 70,
+		and host.run.research.pools.tower.pending == pending and host.run.gold == after_research,
 		"closing and reopening a paid pool reuses candidate controls and leaves the original draw and payment intact")
 	panel.show_panel("workshop")
 	await process_frame
@@ -99,7 +109,8 @@ func _run() -> void:
 	_check(signal_button.is_visible_in_tree() and not signal_button.disabled, "workshop shows the available signal recipe")
 	_click(signal_button.get_global_rect().get_center())
 	await process_frame
-	_check(host.run.gold == 65 and host.run.items.values().any(func(item: Dictionary) -> bool: return item.content_id == "item.signal")
+	_check(host.run.gold == after_research - int(Panels.Content.CONSUMABLES["item.signal"])
+		and host.run.items.values().any(func(item: Dictionary) -> bool: return item.content_id == "item.signal")
 		and panel._workshop_rows["item.signal"].button.get_instance_id() == signal_id,
 		"manufacture delivers the actual signal and keeps the original button")
 	host.run.gold = 4

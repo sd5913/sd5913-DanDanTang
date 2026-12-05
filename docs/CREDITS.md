@@ -8,6 +8,7 @@
 | `GAO-FM` | Initial README commit `8711147`. |
 | `ChiSang` | Submitted the v0.2 design document in `a327a9f`. |
 | `xiaomingtongxuegao` | Expanded the README in `a55e107`. Added layered combat feedback, procedural effect meshes and synthesized sound cues in `9cfbb78`. |
+| `Chubeiliang233` | Integrated the paper HUD and backpack, radial construction, safehouse and phone interfaces, evacuation tracking and expedition receipts in the four commits ending at `6765069`. |
 
 Historical contributions are listed by the aliases and activities recorded in Git.
 
@@ -28,7 +29,7 @@ Retain the applicable copyright and license notices when redistributing third-pa
 
 ## Game assets and data
 
-The prototypes generate terrain, units, buildings and fog in code. R1 and R2 use Canvas 2D, and earlier browser builds use Phaser. The project supplies test layouts, procedural map rules, seeds and gameplay data. The browser uses system fonts. The native interface uses Noto Sans SC 2.004 under the SIL Open Font License 1.1 and original project SVG icons. [Font license](../Godot%20Project/assets/ui/fonts/OFL.txt) · [Icon provenance](../Godot%20Project/assets/ui/icons/NOTICE.txt)
+The prototypes generate terrain, units, buildings and fog in code. R1 and R2 use Canvas 2D, and earlier browser builds use Phaser. The project supplies test layouts, procedural map rules, seeds and gameplay data. The browser uses system fonts. The native interface uses Noto Sans SC 2.004 and Cabin under the SIL Open Font License 1.1, with original project icons. [Noto Sans SC license](../Godot%20Project/assets/ui/fonts/OFL.txt) and [Cabin license](../Godot%20Project/assets/ui/fonts/Cabin-OFL.txt) · [Icon provenance](../Godot%20Project/assets/ui/icons/NOTICE.txt)
 
 The browser synthesizes firing and extraction sounds with Web Audio. Godot generates native sound cues as PCM audio streams.
 

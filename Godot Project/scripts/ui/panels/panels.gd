@@ -1,6 +1,9 @@
 extends Control
 
+signal active_panel_changed
+
 const OfficeText := preload("res://scripts/ui/office_text.gd")
+const Controls := preload("res://scripts/core/control_bindings.gd")
 
 const Content := preload("res://scripts/progression/progression_content.gd")
 const Rules := preload("res://scripts/combat/combat_rules.gd")
@@ -8,6 +11,17 @@ const Growth := preload("res://scripts/progression/progression.gd")
 const Pack := preload("res://scripts/inventory/pack_grid.gd")
 const ExpeditionTheme := preload("res://scripts/ui/expedition_theme.gd")
 const PhoneCatalog := preload("res://scripts/ui/office_phone_catalog.gd")
+const INVENTORY_INK := Color("#46465e")
+const INVENTORY_CELL := Color("#b1a7a0")
+const INVENTORY_ACCENT := Color("#ebc866")
+const TRASH_ICON := preload("res://assets/ui/hud/inventory-trash.png")
+const CLOSE_ICON := preload("res://assets/ui/hud/inventory-close.png")
+const STATION_BARCODE := preload("res://assets/ui/hud/station-barcode.png")
+const BUILD_ICONS := {
+	"wall": preload("res://assets/ui/hud/build-wall-symbol.png"),
+	"base": preload("res://assets/ui/hud/build-base-symbol.png"),
+	"tower": preload("res://assets/ui/hud/build-tower-symbol.png"),
+}
 const INK := ExpeditionTheme.TEXT
 const DIM := ExpeditionTheme.MUTED
 const AMBER := ExpeditionTheme.FOCUS
@@ -26,6 +40,7 @@ const RESEARCH_POOL_DETAILS := {
 var host: Node
 var _growth := Growth.new()
 var _window: PanelContainer
+var _close: Button
 var _context_window: PanelContainer
 var _target: WorldTarget
 var _title: Label
@@ -42,15 +57,19 @@ var _bag_actions: HFlowContainer
 var _bag_buttons: Dictionary = {}
 var _bag_expansion_hint: Label
 var _bag_field_hint: Label
+var _bag_drag_hint: Label
 var _bag_ground: VBoxContainer
 var _bag_ground_signature := ""
 var _bag_signature := ""
 var _research: VBoxContainer
 var _research_empty: Label
-var _research_funds: Label
 var _research_rows: Dictionary = {}
 var _research_signature := ""
+var _research_pool := "tower"
+var _pool_tabs: Dictionary = {}
 var _workshop: VBoxContainer
+var _workshop_details: VBoxContainer
+var _craft_selected := "item.signal"
 var _workshop_rows: Dictionary = {}
 var _workshop_progress: Dictionary = {}
 var _workshop_price_cap := 0
@@ -77,6 +96,18 @@ var _ui_scale := 1.0
 var _window_width := 494.0
 var _field_top := 0.0
 var _context_top := 0.0
+var _context_inset := 0.0
+var _field_bottom_inset := 0.0
+var _dock_left := 0.0
+var _home_workspace := Rect2()
+var _station_context := false
+var _station_icon: TextureRect
+var _station_ledger: Label
+var _station_delivery: Label
+var _station_barcode: TextureRect
+var _delivery_item := ""
+var _delivery_map := ""
+var _delivery_position: Array = []
 
 
 func setup(p_host: Node) -> void:
@@ -97,21 +128,36 @@ func setup(p_host: Node) -> void:
 		theme = ExpeditionTheme.build(_ui_scale)
 	var column := _column(_window, 10)
 	var header := _row(column)
+	_station_icon = _station_art(header, BUILD_ICONS.base, Vector2(50, 38))
 	_title = _label(header, "", 30, TEAL)
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var close := _button(header, "×", _hide_panel)
-	_bind_locale_text(close, &"tooltip_text", func() -> String: return OfficeText.line("关闭面板"))
+	_close = _button(header, "×", _hide_panel)
+	_keep_inventory_art_colors(_close)
+	_bind_locale_text(_close, &"tooltip_text", func() -> String: return OfficeText.line("关闭面板"))
 	_tabs = HFlowContainer.new()
 	column.add_child(_tabs)
 	for id: String in PANEL_NAMES:
 		var tab := _button(_tabs, OfficeText.line(PANEL_NAMES[id]), _switch_tab.bind(id))
 		tab.name = id
+	_station_ledger = _label(column, "", 19, ExpeditionTheme.FOCUS)
+	_station_ledger.hide()
+	_station_delivery = _label(column, "", 18, ExpeditionTheme.PAPER)
+	_station_delivery.hide()
 	_notice = _label(column, "", 18, AMBER)
 	_notice.hide()
 	_scroll = ScrollContainer.new()
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	column.add_child(_scroll)
+	_station_barcode = _station_art(column, STATION_BARCODE, Vector2(118, 24))
+	_station_barcode.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_bag_field_hint = _label(column, "", ExpeditionTheme.SMALL, INVENTORY_INK)
+	_bag_field_hint.hide()
+	_bag_drag_hint = _label(column, "", ExpeditionTheme.SMALL, INVENTORY_INK)
+	_bag_drag_hint.hide()
+	_bind_locale_text(_bag_field_hint, &"text", func() -> String:
+		return OfficeText.line("拖动整理 · %s 旋转 · %s 取消 · 战场仍在继续") % [
+			Controls.caption(&"reload"), Controls.caption(&"cancel_action")])
 	_pages = _column(_scroll, 0)
 	_pages.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_body = _column(_pages, 9)
@@ -135,6 +181,7 @@ func setup(p_host: Node) -> void:
 	_dialog.file_selected.connect(_file_selected)
 	add_child(_dialog)
 	_confirm = ConfirmationDialog.new()
+	_confirm.exclusive = true
 	_confirm.confirmed.connect(_confirm_action)
 	add_child(_confirm)
 	_bind_locale_text(_confirm, &"ok_button_text", func() -> String: return OfficeText.line("确定"))
@@ -144,24 +191,49 @@ func setup(p_host: Node) -> void:
 	_layout()
 
 
-func show_panel(id: String) -> void:
+func show_panel(id: String, keep_station_tabs := false) -> void:
 	if not PANEL_NAMES.has(id):
 		return
 	cancel_targeting()
-	if id != _active:
+	var changed_panel := id != _active
+	var opening := not visible
+	if changed_panel:
 		_selected = ""
 		_scroll.scroll_vertical = 0
-	var service_tabs := id in ["research", "workshop"] or (id == "devices" and _active in ["research", "workshop"])
+	_station_context = host.phase == "FIELD" and (keep_station_tabs or id in ["research", "workshop"])
 	_active = id
 	_layout()
 	_notice.hide()
 	_title.text = OfficeText.line(PANEL_NAMES[id])
 	var allowed := ["backpack", "devices", "warehouse", "maintenance", "shelter_research", "collection", "archive"]
-	if host.phase == "FIELD":
-		allowed = ["workshop", "research", "devices", "collection"] if service_tabs else ["backpack", "devices", "collection", "archive"]
+	var in_field: bool = host.phase == "FIELD"
+	var paper := id == "backpack"
+	_window.theme_type_variation = &"StationTicket" if _station_context else (&"InventoryPaper" if paper else &"HudSurface")
+	_title.add_theme_color_override("font_color", ExpeditionTheme.PAPER if _station_context else (INVENTORY_INK if paper else TEAL))
+	_notice.add_theme_color_override("font_color", INVENTORY_INK if paper else AMBER)
+	_station_icon.visible = _station_context
+	_station_barcode.visible = _station_context
+	_station_ledger.visible = _station_context
+	_station_delivery.hide()
+	_bag_field_hint.visible = paper and in_field
+	_close.text = "" if paper else "×"
+	_close.icon = CLOSE_ICON if paper else null
+	_close.expand_icon = paper
+	_close.theme_type_variation = &"StationRow" if _station_context else (&"DeskLink" if paper else &"Button")
+	if in_field:
+		allowed = ["workshop", "research", "devices", "collection"] if _station_context else ["backpack", "devices", "collection", "archive"]
+	var tab_order: Array = ["workshop", "research", "collection", "devices"] if _station_context else PANEL_NAMES.keys()
+	for index: int in tab_order.size():
+		_tabs.move_child(_tabs.get_node(tab_order[index]), index)
+	_close.focus_mode = Control.FOCUS_CLICK if in_field else Control.FOCUS_ALL
 	for tab: Button in _tabs.get_children():
 		tab.visible = String(tab.name) in allowed
 		tab.theme_type_variation = &"SelectedButton" if tab.name == id else &"Button"
+		if paper:
+			tab.theme_type_variation = &"DeskPrimary" if tab.name == id else &"DeskButton"
+		elif _station_context:
+			tab.theme_type_variation = &"StationSelected" if tab.name == id else &"StationTab"
+		tab.focus_mode = _close.focus_mode
 	if id == "backpack":
 		prepare_backpack()
 		_workshop.hide()
@@ -176,11 +248,51 @@ func show_panel(id: String) -> void:
 			_backpack.hide()
 		_queue_refresh(true)
 	show()
+	if opening and not in_field:
+		_close.grab_focus()
+	if changed_panel:
+		active_panel_changed.emit()
 
 
 func _switch_tab(id: String) -> void:
 	if id != _active:
-		show_panel(id)
+		show_panel(id, _station_context)
+
+
+func _station_art(parent: Control, texture: Texture2D, bounds: Vector2) -> TextureRect:
+	var art := TextureRect.new()
+	art.texture = texture
+	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	art.custom_minimum_size = bounds
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(art)
+	art.hide()
+	return art
+
+
+func mark_station_delivery(item_id: String) -> void:
+	_delivery_item = item_id
+	_delivery_map = String(host.run.get("map_instance_id", ""))
+	_delivery_position = host.run.get("items", {}).get(item_id, {}).get("position", []).duplicate()
+	if visible and _station_context:
+		_refresh_station_header()
+
+
+func _refresh_station_header() -> void:
+	var near := _base_near()
+	var state := OfficeText.line("交付区可用") if _base_has_delivery(near) else OfficeText.line("交付区无空位")
+	if not near:
+		state = OfficeText.line("已离开服务范围")
+	ExpeditionTheme.update_text(_station_ledger, OfficeText.line("办公经费 %d · %s") % [int(host.run.get("gold", 0)), state])
+	var item: Dictionary = host.run.get("items", {}).get(_delivery_item, {})
+	_station_delivery.visible = _delivery_map == host.run.get("map_instance_id", "") and not item.is_empty()
+	if _station_delivery.visible:
+		var title := Content.label(item.content_id)
+		var copy := OfficeText.line("%s · 已领取") % title
+		if item.location == "ground" and host.point(item.position).is_equal_approx(host.point(_delivery_position)):
+			copy = OfficeText.line("%s · 已交付到据点旁，靠近按 %s 拾取") % [title, Controls.caption(&"interact")]
+		ExpeditionTheme.update_text(_station_delivery, copy)
 
 
 func apply_scale(scale: float) -> void:
@@ -192,11 +304,24 @@ func apply_scale(scale: float) -> void:
 	_queue_refresh(true)
 
 
-func set_window_limits(left_top: float, right_top: float) -> void:
-	if _field_top == left_top and _context_top == right_top:
+func set_window_limits(left_top: float, right_top: float, right_inset: float, bottom_inset: float, dock_left: float) -> void:
+	if _field_top == left_top and _context_top == right_top and _context_inset == right_inset \
+			and _field_bottom_inset == bottom_inset and _dock_left == dock_left:
 		return
 	_field_top = left_top
 	_context_top = right_top
+	_context_inset = right_inset
+	_field_bottom_inset = bottom_inset
+	_dock_left = dock_left
+	_layout()
+
+
+func field_window_right() -> float:
+	return ExpeditionTheme.SCREEN_MARGIN * _ui_scale + minf(494.0 * _ui_scale, size.x * .44)
+
+
+func set_home_workspace(rect: Rect2) -> void:
+	_home_workspace = rect
 	_layout()
 
 
@@ -204,17 +329,25 @@ func _layout() -> void:
 	if not is_instance_valid(_window) or size.x < 1.0:
 		return
 	var margin := ExpeditionTheme.SCREEN_MARGIN * _ui_scale
-	var width := minf(494.0 * _ui_scale, size.x * .44)
+	var width := field_window_right() - margin
 	var in_field: bool = host.phase == "FIELD"
 	_window.offset_left = margin
 	_window.offset_right = margin + width
 	_window.offset_top = minf(maxf(192.0 * _ui_scale, _field_top), size.y * .43) if in_field else margin
-	_window.offset_bottom = -margin - (95.0 * _ui_scale if in_field else 0.0)
+	var beside_dock := _station_context and margin + width + 12.0 * _ui_scale < _dock_left
+	_window.offset_bottom = -maxf(margin, _field_bottom_inset) if in_field and not beside_dock else -margin
+	if not in_field and _home_workspace.has_area():
+		width = _home_workspace.size.x
+		_window.offset_left = _home_workspace.position.x
+		_window.offset_right = _home_workspace.end.x
+		_window.offset_top = _home_workspace.position.y
+		_window.offset_bottom = _home_workspace.end.y - size.y
 	var contextual_width := minf(344.0 * _ui_scale, size.x * .28)
-	_context_window.offset_left = -margin - contextual_width
-	_context_window.offset_right = -margin
+	var right_inset := maxf(margin, _context_inset) if in_field else margin
+	_context_window.offset_left = -right_inset - contextual_width
+	_context_window.offset_right = -right_inset
 	_context_window.offset_top = minf(maxf(310.0 * _ui_scale, _context_top), size.y * .52)
-	_context_window.offset_bottom = -margin - 120.0 * _ui_scale
+	_context_window.offset_bottom = -maxf(margin, _field_bottom_inset) if in_field else -margin - 120.0 * _ui_scale
 	if width != _window_width:
 		_window_width = width
 		_bag_signature = ""
@@ -255,7 +388,7 @@ func targeting_id() -> String:
 		return _armed
 	var data: Variant = get_viewport().gui_get_drag_data()
 	if data is Dictionary and data.get("type") == "estd-item" and _can_target(String(data.id)):
-		return String(data.id)
+		return String(data.id) if _world_target_allowed(_drag_pointer) else ""
 	return ""
 
 
@@ -267,6 +400,7 @@ func cancel_targeting(show_feedback: bool = false) -> bool:
 	if cancel_drag:
 		get_viewport().gui_cancel_drag()
 	_target.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_clear_drag_feedback()
 	if was_active and show_feedback:
 		_show_notice(OfficeText.line("已取消，物品保留在原位"))
 	elif was_active:
@@ -281,13 +415,12 @@ func _input(event: InputEvent) -> void:
 		return
 	if _dragging and event is InputEventMouse:
 		_drag_pointer = event.position
+		_update_drag_feedback()
 	if event is InputEventKey and event.pressed and not event.echo:
 		if _dragging and event.is_action_pressed(&"reload"):
 			var data: Variant = get_viewport().gui_get_drag_data()
 			if data is Dictionary and data.get("type") == "estd-item":
-				data.rotated = not bool(data.rotated)
-				if is_instance_valid(_drag_icon):
-					_drag_icon.rotation = PI / 2.0 if data.rotated else 0.0
+				_rotate_drag(data)
 			get_viewport().set_input_as_handled()
 		elif event.is_action_pressed(&"cancel_action") and cancel_targeting(true):
 			get_viewport().set_input_as_handled()
@@ -301,6 +434,7 @@ func _notification(what: int) -> void:
 		var missed := _dragging and not get_viewport().gui_is_drag_successful()
 		_dragging = false
 		_drag_icon = null
+		_clear_drag_feedback()
 		_target.mouse_filter = Control.MOUSE_FILTER_IGNORE if _armed.is_empty() else Control.MOUSE_FILTER_STOP
 		if missed and is_visible_in_tree():
 			_show_notice(OfficeText.line("未放置，物品保留在原位"))
@@ -356,6 +490,8 @@ func _rebuild_if_changed() -> void:
 	# Godot has dispatched that release, even if the world changed meanwhile.
 	if _press_in_window and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		return
+	if _station_context:
+		_refresh_station_header()
 	if _active == "backpack":
 		prepare_backpack()
 		_refresh_force = false
@@ -366,8 +502,6 @@ func _rebuild_if_changed() -> void:
 		_body.hide()
 		_workshop.hide()
 		_research.show()
-		if _research_funds.visible:
-			ExpeditionTheme.update_text(_research_funds, OfficeText.line("经费数量 · %d") % int(host.run.get("gold", 0)))
 		if signature != _research_signature or _refresh_force:
 			_research_signature = signature
 			_update_research()
@@ -514,12 +648,6 @@ func prepare_backpack() -> void:
 func _setup_backpack() -> void:
 	_backpack = _column(_pages, 9)
 	_backpack.hide()
-	var equipment := HFlowContainer.new()
-	_backpack.add_child(equipment)
-	for slot: String in ["1", "2"]:
-		var weapon := _button(equipment, OfficeText.line("副武器位空"), _select_weapon.bind(slot))
-		weapon.expand_icon = true
-		_bag_weapons.append(weapon)
 	_bag_count = _label(_backpack, "", 20, DIM)
 	_bag_grid = _new_grid(_backpack, "bag")
 	# Expanded cells can carry one item in addition to the expansion card itself.
@@ -536,13 +664,22 @@ func _setup_backpack() -> void:
 		var control := _button(_bag_actions, "", _backpack_action.bind(kind), kind == "arm")
 		_bind_locale_text(control, &"text", func() -> String: return OfficeText.line(source))
 		_bag_buttons[kind] = control
+	_bag_buttons.drop.icon = TRASH_ICON
+	_bag_buttons.drop.expand_icon = true
+	_keep_inventory_art_colors(_bag_buttons.drop)
+	_bind_locale_text(_bag_buttons.drop, &"tooltip_text", func() -> String: return OfficeText.line("放到地面，可再次拾取。"))
 	_bag_expansion_hint = _locale_label(_backpack, "拖到相邻空格扩容。也可放在地面作一格储物箱。", 18, DIM)
+	var equipment := HFlowContainer.new()
+	_backpack.add_child(equipment)
+	for slot: String in ["1", "2"]:
+		var weapon := _button(equipment, OfficeText.line("副武器位空"), _select_weapon.bind(slot))
+		weapon.expand_icon = true
+		_bag_weapons.append(weapon)
 	var context_scroll := ScrollContainer.new()
 	context_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_context_window.add_child(context_scroll)
 	_bag_ground = _column(context_scroll, 8)
 	_bag_ground.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_bag_field_hint = _locale_label(_backpack, "战场仍在继续", ExpeditionTheme.SMALL, DIM)
 	_prepare_backpack_text()
 
 
@@ -571,10 +708,14 @@ func _select_weapon(slot: String) -> void:
 
 func _update_backpack(items: Dictionary, run: Dictionary, nearby: Array[Dictionary]) -> void:
 	var equipped: Dictionary = run.get("equipped", {})
+	for copy: Label in [_bag_count, _bag_detail, _bag_expansion_hint, _bag_field_hint]:
+		copy.add_theme_color_override("font_color", INVENTORY_INK)
+	for kind: String in _bag_buttons:
+		_bag_buttons[kind].theme_type_variation = &"DeskPrimary" if kind == "arm" else &"DeskButton"
 	for index: int in _bag_weapons.size():
 		var control := _bag_weapons[index]
 		var weapon: Dictionary = items.get(equipped.get(str(index + 1), ""), {})
-		var style: StringName = &"PrimaryButton" if not weapon.is_empty() and _selected == weapon.id else &"Button"
+		var style: StringName = &"DeskPrimary" if not weapon.is_empty() and _selected == weapon.id else &"DeskButton"
 		control.disabled = weapon.is_empty()
 		if control.theme_type_variation != style:
 			control.theme_type_variation = style
@@ -599,7 +740,6 @@ func _update_backpack(items: Dictionary, run: Dictionary, nearby: Array[Dictiona
 	_show_backpack_actions(item)
 	_sync_ground_boxes(nearby, item)
 	_context_window.visible = _active == "backpack" and _bag_ground.visible
-	_bag_field_hint.visible = host.phase == "FIELD"
 
 
 func _show_backpack_actions(item: Dictionary) -> void:
@@ -634,7 +774,9 @@ func _backpack_action(action: String) -> void:
 		"unequip": _dispatch("item_unequip", {"slot": 2})
 		"contract": _dispatch("item_expand", {"id": item.id, "remove": true})
 		"store": _dispatch("item_store", {"id": item.id})
-		"drop": _dispatch("item_drop", {"id": item.id})
+		"drop":
+			_ask(OfficeText.format("把 %s 放到脚边的地面？", [Content.label(item.content_id)]),
+				_dispatch.bind("item_drop", {"id": item.id}))
 
 
 func _nearby_contents(items: Dictionary) -> Array[Dictionary]:
@@ -700,6 +842,7 @@ func _new_grid(parent: Control, area: String) -> GridTarget:
 	surface.panels = self
 	surface.area = area
 	parent.add_child(surface)
+	surface.setup_preview()
 	return surface
 
 
@@ -718,14 +861,15 @@ func _sync_grid(surface: GridTarget, items: Dictionary) -> void:
 			cells[cell] = usable
 			extent = Vector2i(maxi(extent.x, x + 1), maxi(extent.y, y + 1))
 	var available := maxf(180.0, _window_width - 48.0 * _ui_scale)
-	var edge := minf(82.0 * _ui_scale, floorf(available / float(extent.x)))
-	surface.set_slots(cells, extent, edge, _ui_scale)
+	var paper := area == "bag"
+	var edge := minf((72.0 if paper else 82.0) * _ui_scale, floorf(available / float(extent.x)))
+	surface.set_slots(cells, extent, edge, _ui_scale, paper)
 	var count := 0
 	for item: Dictionary in items.values():
 		if not Content.item_available(item) or item.location not in [area, "capacity"] or (item.location == "capacity" and area != "bag"):
 			continue
 		var token := _add_grid_token(surface) if count == surface.tokens.size() else surface.tokens[count]
-		_present_grid_token(token, item, edge)
+		_present_grid_token(token, item, surface)
 		count += 1
 	for index: int in range(count, surface.tokens.size()):
 		var token := surface.tokens[index]
@@ -744,6 +888,8 @@ func _add_grid_token(surface: GridTarget) -> ItemToken:
 	surface.add_child(token)
 	surface.tokens.append(token)
 	token.pressed.connect(token.activate)
+	token.mouse_entered.connect(token.queue_redraw)
+	token.mouse_exited.connect(token.queue_redraw)
 	token.hide()
 	var contents := VBoxContainer.new()
 	contents.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -767,8 +913,9 @@ func _add_grid_token(surface: GridTarget) -> ItemToken:
 	return token
 
 
-func _present_grid_token(token: ItemToken, item: Dictionary, edge: float) -> void:
+func _present_grid_token(token: ItemToken, item: Dictionary, surface: GridTarget) -> void:
 	token.item_id = item.id
+	var edge := surface.edge
 	var is_expansion: bool = item.location == "capacity"
 	var words := OfficeText.line("扩容格") if is_expansion else _short_label(item)
 	if token.text != words:
@@ -776,15 +923,26 @@ func _present_grid_token(token: ItemToken, item: Dictionary, edge: float) -> voi
 		token.caption.text = words
 	token.tooltip_text = _describe_item(item)
 	var style: StringName = &"SelectedItemButton" if _selected == item.id else &"ItemButton"
+	token.paper = surface.paper and not is_expansion
+	token.paper_selected = _selected == item.id
+	token.paper_rotated = bool(item.get("rotated", false))
+	if token.paper:
+		style = &"PaperItemButton"
 	if token.theme_type_variation != style:
 		token.theme_type_variation = style
 	var footprint := Pack.dimensions(item, bool(item.get("rotated", false)))
 	var origin := Vector2(Pack.cell_of(item)) * edge
 	token.item_image.visible = not is_expansion
 	token.item_image.texture = ExpeditionTheme.icon(ExpeditionTheme.item_icon(item))
+	token.item_image.get_parent().visible = not token.paper
+	token.paper_texture = BUILD_ICONS.get(item.kind) if BUILD_ICONS.has(item.kind) else token.item_image.texture
+	token.paper_tint_icon = not PhoneCatalog.has(String(item.content_id))
+	token.caption.visible = not token.paper or token.paper_texture == null
+	if token.paper and token.paper_texture == null:
+		token.item_image.get_parent().show()
 	token.item_image.custom_minimum_size.y = 24.0 * _ui_scale
 	token.position = origin + Vector2(3, edge - 30.0 * _ui_scale) if is_expansion else origin
-	token.size = Vector2(edge - 10, 26.0 * _ui_scale) if is_expansion else Vector2(footprint) * edge - Vector2(4, 4)
+	token.size = Vector2(edge - 10, 26.0 * _ui_scale) if is_expansion else Vector2(footprint) * edge - Vector2.ONE * surface.gap()
 	token.z_index = 2 if is_expansion else 0
 	var rarity := int(item.get("rarity", 1))
 	token.rarity_badge.visible = rarity > 1
@@ -792,25 +950,33 @@ func _present_grid_token(token: ItemToken, item: Dictionary, edge: float) -> voi
 		ExpeditionTheme.update_text(token.rarity_badge, "II" if rarity == 2 else "III")
 		token.rarity_badge.offset_left = -token.rarity_badge.get_minimum_size().x - 7.0
 		token.rarity_badge.offset_top = 3.0
+	token.rarity_badge.add_theme_color_override("font_color", INVENTORY_INK if token.paper else AMBER)
 	token.show()
+	token.queue_redraw()
 
 
 func _build_research() -> void:
 	_research_empty = _locale_label(_research, "出击后，靠近完好的基地使用研究。", 22, DIM)
-	_research_funds = _label(_research, "", 20, AMBER)
+	var tabs := HFlowContainer.new()
+	_research.add_child(tabs)
 	for pool: String in Content.POOLS:
-		var section := _card(_research)
+		var tab := _button(tabs, "", _select_research_pool.bind(pool))
+		_bind_locale_text(tab, &"text", func() -> String: return OfficeText.line(Content.POOL_NAMES[pool]))
+		_pool_tabs[pool] = tab
+		var section := _card(_research, &"StationCard")
 		var row := _row(section)
 		var name := _locale_label(row, Content.POOL_NAMES[pool], 24, TEAL)
 		_bind_locale_text(name, &"tooltip_text", func() -> String: return OfficeText.line(String(RESEARCH_POOL_DETAILS[pool])))
 		name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var purchase := _button(row, "", _dispatch.bind("research_buy", {"pool": pool}), true)
+		purchase.theme_type_variation = &"StationSelected"
 		var status := _label(section, "", 19, DIM)
 		var options := _column(section, 8)
 		var slots: Array[Dictionary] = []
 		for index: int in 3:
 			var candidate := _card(options, &"QuietSurface")
 			var select := _button(candidate, "", _choose_candidate.bind(pool, index))
+			select.theme_type_variation = &"StationRow"
 			select.alignment = HORIZONTAL_ALIGNMENT_LEFT
 			var effect := _label(candidate, "", 19, DIM)
 			slots.append({"view": candidate.get_parent(), "button": select, "effect": effect, "id": ""})
@@ -824,14 +990,13 @@ func _update_research() -> void:
 	var research: Dictionary = run.get("research", {})
 	var field: bool = host.phase == "FIELD" and not research.is_empty()
 	_research_empty.visible = not field
-	_research_funds.visible = field
-	if field:
-		ExpeditionTheme.update_text(_research_funds, OfficeText.line("经费数量 · %d") % int(run.gold))
 	var near := _base_near()
 	var delivery := _base_has_delivery(near)
 	for pool: String in Content.POOLS:
 		var entry: Dictionary = _research_rows[pool]
-		entry.view.visible = field
+		entry.view.visible = field and pool == _research_pool
+		_pool_tabs[pool].visible = field
+		_pool_tabs[pool].theme_type_variation = &"StationSelected" if pool == _research_pool else &"StationTab"
 		if not field:
 			continue
 		var state: Dictionary = research.pools[pool]
@@ -865,7 +1030,7 @@ func _update_research() -> void:
 			if not stat.is_empty() and int(run.stats.get(stat, 0)) > 0:
 				learned.append("%s %d/%d" % [Content.label(id), run.stats[stat], int(rule.cap)])
 		var level_text := "  ·  ".join(learned)
-		if pool == "economy":
+		if pool == "economy" and "combat" in host and is_instance_valid(host.combat):
 			var rate: int = host.combat.structures.base_production_rate(run)
 			var cap := int(Content.RESEARCH["research.economy.production"].cap)
 			var rank := 1 + clampi(int(run.stats.get("production", 0)), 0, cap)
@@ -874,6 +1039,11 @@ func _update_research() -> void:
 		entry.levels.visible = not level_text.is_empty()
 		if entry.levels.visible:
 			ExpeditionTheme.update_text(entry.levels, level_text)
+
+
+func _select_research_pool(pool: String) -> void:
+	_research_pool = pool
+	_update_research()
 
 
 func _choose_candidate(pool: String, index: int) -> void:
@@ -950,9 +1120,11 @@ func _base_has_delivery(near: bool) -> bool:
 
 
 func _build_workshop() -> void:
-	_locale_section(_workshop, "基地制造")
+	_locale_section(_workshop, "消耗品")
+	_workshop_details = _column(_workshop, 6)
 	for id: String in Content.CONSUMABLES:
-		_craft_row(id, int(Content.CONSUMABLES[id]))
+		var hint := {"item.signal": "前往撤离落点使用，启动守点。", "item.repair": "用于修复受损防御设施。", "item.explosive": "投向已探索位置。"}
+		_craft_row(id, int(Content.CONSUMABLES[id]), String(hint.get(id, "")))
 	_locale_section(_workshop, "塔型改造")
 	for id: String in Content.FORMS:
 		var manufacture := _craft_row(id, int(Content.FORMS[id].price), String(Content.FORMS[id].effect))
@@ -962,6 +1134,8 @@ func _build_workshop() -> void:
 		_locale_section(_workshop, "元素补购")
 		for element: String in Content.ELEMENTS:
 			_craft_row("module." + element.get_slice(".", 1), Content.ELEMENT_PRICE)
+	_workshop.move_child(_workshop_details, -1)
+	_select_craft(_craft_selected)
 	_update_workshop()
 
 
@@ -1003,22 +1177,45 @@ func _update_workshop() -> void:
 
 
 func _craft_row(id: String, price: int, effect: String = "") -> Button:
-	var contents := _card(_workshop)
-	var row := _row(contents)
-	var title := _label(row, "", 20)
+	var selector := _button(_workshop, "", _select_craft.bind(id))
+	selector.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	selector.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	selector.icon = ExpeditionTheme.icon(ExpeditionTheme.item_icon({"content_id": id, "kind": Content.kind_for(id)}))
+	selector.expand_icon = true
+	_bind_locale_text(selector, &"text", func() -> String:
+		return OfficeText.line("%s  ·  %d 经费") % [Content.label(id), price])
+	var contents := _card(_workshop_details, &"StationCard")
+	var title := _label(contents, "", 23, ExpeditionTheme.PAPER)
 	_bind_locale_text(title, &"text", func() -> String: return Content.label(id))
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var manufacture := _button(row, "", _dispatch.bind("craft", {"id": id}))
-	_bind_locale_text(manufacture, &"text", func() -> String: return OfficeText.line("制造 · %d 金") % price)
 	if not effect.is_empty():
 		_locale_label(contents, effect, 19, DIM)
 	var info := _label(contents, "", 18, DIM)
-	info.visible = not effect.is_empty()
+	info.hide()
 	var place := _label(contents, "", 18, DIM)
 	var blocked := _label(contents, "", 18, AMBER)
-	_workshop_rows[id] = {"button": manufacture, "price": price, "info": info, "place": place, "blocked": blocked}
+	var manufacture := _button(contents, "", _dispatch.bind("craft", {"id": id}), true)
+	manufacture.theme_type_variation = &"StationSelected"
+	_bind_locale_text(manufacture, &"text", func() -> String: return OfficeText.line("制造 · %d 金") % price)
+	_workshop_rows[id] = {"button": manufacture, "selector": selector, "details": contents.get_parent(),
+		"price": price, "info": info, "place": place, "blocked": blocked}
 	_workshop_price_cap = maxi(_workshop_price_cap, price)
 	return manufacture
+
+
+func _select_craft(id: String) -> void:
+	_craft_selected = id
+	for item: String in _workshop_rows:
+		var entry: Dictionary = _workshop_rows[item]
+		var selected := item == id
+		entry.details.visible = selected
+		entry.selector.theme_type_variation = &"StationSelected" if selected else &"StationRow"
+	var selector: Button = _workshop_rows[id].selector
+	var destination := selector.get_index()
+	if _workshop_details.get_index() > destination:
+		destination += 1
+	_workshop.move_child(_workshop_details, destination)
+	if _workshop.is_visible_in_tree():
+		_scroll.ensure_control_visible.call_deferred(_workshop_rows[id].details)
 
 
 func _set_craft_available(entry: Dictionary, reason: String, gold: int, places: String) -> void:
@@ -1475,6 +1672,63 @@ func _start_drag(item_id: String, area: String, mouse_position: Vector2, edge: f
 	return {"type": "estd-item", "id": item_id, "area": area, "rotated": bool(item.get("rotated", false)), "offset": offset}
 
 
+func _drag_item(data: Dictionary) -> Dictionary:
+	var items: Dictionary = host.profile.get("warehouse", {}) if data.area == "warehouse" else host.run.get("items", {})
+	return items.get(data.id, {})
+
+
+func _rotate_drag(data: Dictionary) -> void:
+	var item := _drag_item(data)
+	var footprint := Pack.dimensions(item, bool(data.rotated))
+	if footprint.x == footprint.y:
+		return
+	var previous: Vector2i = data.offset
+	data.offset = Vector2i(previous.y, footprint.x - 1 - previous.x) if data.rotated else Vector2i(footprint.y - 1 - previous.y, previous.x)
+	data.rotated = not bool(data.rotated)
+	if is_instance_valid(_drag_icon):
+		_drag_icon.queue_redraw()
+	_update_drag_feedback()
+
+
+func _update_drag_feedback() -> void:
+	var data: Variant = get_viewport().gui_get_drag_data()
+	if not data is Dictionary or data.get("type") != "estd-item" or data.area != "bag":
+		return
+	var surface := _bag_grid
+	var local: Vector2 = surface.get_global_transform_with_canvas().affine_inverse() * _drag_pointer
+	var grid_rect := Rect2(Vector2.ZERO, surface.custom_minimum_size)
+	var over_grid := surface.is_visible_in_tree() and _scroll.get_global_rect().has_point(_drag_pointer) and grid_rect.has_point(local)
+	_bag_drag_hint.visible = over_grid
+	_bag_field_hint.visible = not over_grid and host.phase == "FIELD"
+	if not over_grid:
+		surface.show_destination(Rect2(), false)
+		return
+	var cell := Vector2i((local / surface.edge).floor()) - Vector2i(data.offset)
+	var items: Dictionary = host.run.get("items", {})
+	var item: Dictionary = items.get(data.id, {})
+	var valid := _valid_grid_destination(items, item, cell, data.rotated)
+	var footprint := Pack.dimensions(item, data.rotated)
+	surface.show_destination(Rect2(Vector2(cell) * surface.edge,
+		Vector2(footprint) * surface.edge - Vector2.ONE * surface.gap()), valid)
+	ExpeditionTheme.update_text(_bag_drag_hint, OfficeText.line("松手放到这里") if valid else OfficeText.line("格子不可用 · 松手保留原位"))
+	_bag_drag_hint.add_theme_color_override("font_color", INVENTORY_INK if valid else ExpeditionTheme.PAPER_RED)
+
+
+func _clear_drag_feedback() -> void:
+	if is_instance_valid(_bag_grid):
+		_bag_grid.show_destination(Rect2(), false)
+		_bag_drag_hint.hide()
+		_bag_field_hint.visible = _active == "backpack" and host.phase == "FIELD"
+
+
+func _valid_grid_destination(items: Dictionary, item: Dictionary, cell: Vector2i, rotated: bool) -> bool:
+	if item.is_empty():
+		return false
+	if item.kind == "capacity" and not Pack.pack_cells(items).has(cell):
+		return Pack.can_expand(items, cell)
+	return Pack.can_place(items, "bag", item, cell, rotated)
+
+
 func _grid_drop(area: String, position: Vector2, data: Dictionary, edge: float) -> void:
 	var cell := Vector2i(floori(position.x / edge), floori(position.y / edge))
 	var origin: Vector2i = cell - data.offset
@@ -1558,6 +1812,7 @@ func _ask(message: String, action: Callable) -> void:
 	_confirm_message = OfficeText.describe(message)
 	_confirm.dialog_text = OfficeText.render(_confirm_message)
 	_confirm.popup_centered()
+	_confirm.get_cancel_button().grab_focus.call_deferred()
 
 
 func _confirm_action() -> void:
@@ -1570,7 +1825,9 @@ func _confirm_action() -> void:
 func _dispatch(action: String, payload: Dictionary) -> Dictionary:
 	var reply: Dictionary = host.perform(action, payload)
 	var message := String(reply.get("message", ""))
-	if not message.is_empty():
+	if _station_context and reply.get("ok", false) and action in ["craft", "research_buy", "research_choose"]:
+		_notice.hide()
+	elif not message.is_empty():
 		_show_notice(message)
 	_queue_refresh(true)
 	return reply
@@ -1586,6 +1843,11 @@ func _style_button(control: Button, strong: bool, point_size: int) -> void:
 	ExpeditionTheme.size_text(control, point_size, _ui_scale)
 	control.theme_type_variation = &"PrimaryButton" if strong else &"Button"
 	control.focus_mode = Control.FOCUS_CLICK
+
+
+func _keep_inventory_art_colors(control: Button) -> void:
+	for state: String in ["icon_normal_color", "icon_pressed_color", "icon_hover_color", "icon_focus_color", "icon_hover_pressed_color"]:
+		control.add_theme_color_override(state, Color.WHITE)
 
 
 func _bind_locale_text(control: Node, property: StringName, content: Callable) -> void:
@@ -1657,20 +1919,54 @@ class ItemToken extends Button:
 	var item_image: TextureRect
 	var caption: Label
 	var rarity_badge: Label
+	var paper := false
+	var paper_selected := false
+	var paper_rotated := false
+	var paper_texture: Texture2D
+	var paper_tint_icon := true
 
 	func activate() -> void:
 		if not item_id.is_empty():
 			panels._select(item_id)
+
+	func _draw() -> void:
+		if not paper:
+			return
+		draw_rect(Rect2(Vector2.ZERO, size), INVENTORY_CELL)
+		var pointer := is_hovered()
+		var accent := INVENTORY_ACCENT if paper_selected else ExpeditionTheme.PAPER_BLUE
+		if paper_selected or pointer:
+			var span := size.x if paper_rotated else size.y
+			for step: int in 12:
+				var width := span / 24.0
+				var tone := Color(accent, float(12 - step) * .033)
+				var strip := Rect2(step * width, 0, width + 1, size.y)
+				if not paper_rotated:
+					strip = Rect2(0, size.y - (step + 1) * width, size.x, width + 1)
+				draw_rect(strip, tone)
+			var marker := Rect2(0, 0, 4, size.y) if paper_rotated else Rect2(0, size.y - 4, size.x, 4)
+			draw_rect(marker, accent)
+		if paper_texture:
+			var longest := maxf(paper_texture.get_width(), paper_texture.get_height())
+			var bounds := paper_texture.get_size() * (minf(size.x, size.y) * .76 / longest)
+			draw_set_transform(size * .5, PI * .5 if paper_rotated else 0.0)
+			var ink := ExpeditionTheme.PAPER_BLUE if paper_selected or pointer else INVENTORY_INK
+			draw_texture_rect(paper_texture, Rect2(-bounds * .5, bounds), false, ink if paper_tint_icon else Color.WHITE)
+			draw_set_transform(Vector2.ZERO)
 
 	func _get_drag_data(mouse_position: Vector2) -> Variant:
 		var grid := get_parent() as GridTarget
 		var payload: Dictionary = panels._start_drag(item_id, item_area, mouse_position, grid.edge)
 		if payload.is_empty():
 			return null
-		var preview := PanelContainer.new()
-		preview.theme = panels.get_parent().theme if panels.get_parent() is Control else panels.theme
-		preview.theme_type_variation = &"QuietSurface"
-		panels._label(preview, text, 22, AMBER)
+		var preview := DragGhost.new()
+		preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		preview.data = payload
+		preview.item = panels._drag_item(payload)
+		preview.edge = grid.edge
+		preview.gap = grid.gap()
+		preview.texture = paper_texture
+		preview.tint = INVENTORY_INK if paper_tint_icon else Color.WHITE
 		panels._drag_icon = preview
 		set_drag_preview(preview)
 		return payload
@@ -1683,21 +1979,57 @@ class ItemToken extends Button:
 		panels._grid_drop(item_area, grid.get_global_transform_with_canvas().affine_inverse() * panels._drag_pointer, data, grid.edge)
 
 
+class DragGhost extends Control:
+	var data: Dictionary
+	var item: Dictionary
+	var texture: Texture2D
+	var tint: Color
+	var edge: float
+	var gap: float
+
+	func _draw() -> void:
+		var footprint := Pack.dimensions(item, data.rotated)
+		var bounds := Vector2(footprint) * edge - Vector2.ONE * gap
+		var origin := -Vector2(data.offset) * edge - Vector2.ONE * (edge - gap) * .5
+		draw_rect(Rect2(origin, bounds), Color(INVENTORY_CELL, .82))
+		draw_rect(Rect2(origin, bounds), INVENTORY_ACCENT, false, 2.0)
+		if texture:
+			var icon := texture.get_size() * (edge * .61 / maxf(texture.get_width(), texture.get_height()))
+			draw_set_transform(origin + bounds * .5, PI * .5 if data.rotated else 0.0)
+			draw_texture_rect(texture, Rect2(-icon * .5, icon), false, tint)
+
+
 class GridTarget extends Control:
 	var panels: Control
 	var area := ""
 	var edge := 82.0
+	var paper := false
 	var tokens: Array[ItemToken] = []
 	var _slots: Dictionary = {}
 	var _slot_scale := 0.0
 	var _regular_slot: StyleBoxFlat
 	var _expansion_slot: StyleBoxFlat
+	var _preview_layer: Control
+	var _destination := Rect2()
+	var _destination_valid := false
 
-	func set_slots(slots: Dictionary, extent: Vector2i, pixel_edge: float, ui_scale: float) -> void:
-		if _slots == slots and edge == pixel_edge and _slot_scale == ui_scale:
+	func setup_preview() -> void:
+		_preview_layer = Control.new()
+		_preview_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_preview_layer.z_index = 3
+		add_child(_preview_layer)
+		_preview_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_preview_layer.draw.connect(_draw_destination)
+
+	func gap() -> float:
+		return edge * (8.0 / 56.0) if paper else 4.0
+
+	func set_slots(slots: Dictionary, extent: Vector2i, pixel_edge: float, ui_scale: float, use_paper: bool) -> void:
+		if _slots == slots and edge == pixel_edge and _slot_scale == ui_scale and paper == use_paper:
 			return
 		_slots = slots
 		edge = pixel_edge
+		paper = use_paper
 		if _slot_scale != ui_scale:
 			_slot_scale = ui_scale
 			_regular_slot = ExpeditionTheme.flat(ExpeditionTheme.RAISED.darkened(.24), ExpeditionTheme.EDGE, 9, 0, 0, ui_scale)
@@ -1705,19 +2037,37 @@ class GridTarget extends Control:
 		custom_minimum_size = Vector2(extent) * edge
 		queue_redraw()
 
+	func show_destination(rect: Rect2, valid: bool) -> void:
+		_destination = rect
+		_destination_valid = valid
+		_preview_layer.queue_redraw()
+
+	func _draw_destination() -> void:
+		var bounds := _destination.intersection(Rect2(Vector2.ZERO, custom_minimum_size - Vector2.ONE * gap()))
+		if not bounds.has_area():
+			return
+		var ink := Color("#409276") if _destination_valid else ExpeditionTheme.PAPER_RED
+		_preview_layer.draw_rect(bounds, Color(ink, .32))
+		_preview_layer.draw_rect(bounds, ink, false, 3.0)
+
 	func _draw() -> void:
 		if _slots.is_empty():
 			return
 		var font := get_theme_default_font()
 		var point_size := roundi(21.0 * _slot_scale)
-		var baseline := (edge - 4.0 - font.get_height(point_size)) * 0.5 + font.get_ascent(point_size)
+		var baseline := (edge - gap() - font.get_height(point_size)) * 0.5 + font.get_ascent(point_size)
 		for cell: Vector2i in _slots:
-			var rect := Rect2(Vector2(cell) * edge, Vector2.ONE * (edge - 4.0))
+			var rect := Rect2(Vector2(cell) * edge, Vector2.ONE * (edge - gap()))
 			var usable: bool = _slots[cell]
-			draw_style_box(_regular_slot if usable else _expansion_slot, rect)
+			if paper:
+				draw_rect(rect, INVENTORY_CELL if usable else Color("#bbb0ac"))
+				if not usable:
+					draw_rect(rect, Color("#958985"), false, 1.0)
+			else:
+				draw_style_box(_regular_slot if usable else _expansion_slot, rect)
 			if not usable:
 				var start := rect.position + Vector2(0, baseline)
-				draw_string(font, start, "+", HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, point_size, DIM)
+				draw_string(font, start, "+", HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, point_size, INVENTORY_INK if paper else DIM)
 
 	func _can_drop_data(_at_position: Vector2, data: Variant) -> bool:
 		return data is Dictionary and data.get("type", "") == "estd-item" and data.area == area

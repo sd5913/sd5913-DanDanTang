@@ -23,6 +23,7 @@ func setup(hud: CanvasLayer, host: Node) -> void:
 	var choices := ButtonGroup.new()
 	for scale: float in SCALES:
 		var choice: Button = hud.button(layout, "%d%%" % roundi(scale * 100.0), _scale_selected.bind(scale))
+		choice.focus_mode = Control.FOCUS_ALL
 		choice.custom_minimum_size.x = 94.0
 		choice.toggle_mode = true
 		choice.button_group = choices
