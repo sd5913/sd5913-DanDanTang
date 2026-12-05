@@ -120,9 +120,22 @@ static func make_syllable(pitch: float, duration: float, bend: float) -> AudioSt
 		var progress := float(index) / count
 		phase += TAU * pitch * (1.0 + bend * progress) / SOUND_MIX_RATE
 		var vowel := sin(phase) * 0.61 + sin(phase * 2.0) * 0.24 + sin(phase * 4.0) * 0.10
-		var envelope := smoothstep(0.0, 0.095, progress) * (1.0 - smoothstep(0.47, 1.0, progress))
+		var elapsed := float(index) / SOUND_MIX_RATE
+		var onset := smoothstep(0.0, 0.004, elapsed)
+		var envelope := onset * (1.0 - smoothstep(0.47, 1.0, progress))
 		bytes.encode_s16(index * 2, roundi(23000.0 * vowel * envelope))
 	return pcm_stream(bytes)
+
+
+static func shape_chatter(clip: AudioStreamWAV) -> void:
+	var bytes := clip.data
+	for index in bytes.size() >> 1:
+		var elapsed := float(index) / SOUND_MIX_RATE
+		# Keep the distinct onset and tail, leaving the middle for coincident contact sounds.
+		var contact_window := smoothstep(0.006, 0.012, elapsed) * (1.0 - smoothstep(0.050, 0.082, elapsed))
+		var sample := float(bytes.decode_s16(index * 2))
+		bytes.encode_s16(index * 2, roundi(sample * lerpf(1.0, 0.15, contact_window)))
+	clip.data = bytes
 
 
 static func sound_bank() -> Dictionary:
@@ -141,7 +154,7 @@ static func sound_bank() -> Dictionary:
 	var body_thump := make_tone(470.0, 0.060, 0.46, 0.51, 853)
 	var kill_first := make_tone(495.0, 0.071, -0.10, 0.10, 769)
 	var kill_second := make_tone(660.0, 0.103, -0.05, 0.11, 641)
-	return {
+	var bank := {
 		"hurt": make_tone(178.0, 0.12, 0.47, 0.32),
 		"pistol_shot": make_syllable(214.0, 0.105, 0.24),
 		"smg_shot": make_syllable(352.0, 0.062, -0.20),
@@ -177,6 +190,9 @@ static func sound_bank() -> Dictionary:
 			[body_thump, 0.018, 1.49]]),
 		"impact.kill": mix_impact([[body, 0.0, 0.79], [kill_first, 0.013, 0.85], [kill_second, 0.062, 0.78]]),
 	}
+	for id: String in WEAPON_SHOTS.values():
+		shape_chatter(bank[id])
+	return bank
 
 
 func setup(game: Node) -> void:
