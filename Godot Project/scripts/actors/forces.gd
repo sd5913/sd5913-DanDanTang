@@ -110,6 +110,7 @@ func setup(owner, run: Dictionary) -> void:
 		"next_at": game.tick + Rules.FIRST_PRODUCTION, "rest_until": 0, "production_block": "", "serial": 0,
 		"emergency": false, "responded": false, "signal_released": false, "frenzy": false,
 		"fifty": false, "raid": [], "wave_number": 0, "quiet_since": game.tick, "departed": 0, "last_release": 0, "supply_used": 0,
+		"raid_exits": {}, "raid_retry_at": 0, "rest_started_at": -1, "rest_shortened_at": -1,
 		"scouts": [], "scout_check_at": game.tick, "known_site": {}, "site_history": {}, "queue": [], "alarm": {}}
 	register_camp()
 	find_rally()
@@ -463,7 +464,7 @@ func step_camp(run: Dictionary) -> void:
 	var t: int = game.tick
 	update_camp_alarm()
 	if camp["phase"] == "fighting":
-		if t >= int(camp.get("dispatch_at", 0)) and not strategy.has_pending_reports():
+		if t >= int(camp.get("dispatch_at", 0)):
 			camp["dispatch_at"] = t + DISTRICT_REPORT_TICKS
 			var district := dispatch_district(run, t)
 			if district >= 0:
@@ -507,7 +508,7 @@ func step_camp(run: Dictionary) -> void:
 
 
 func dispatch_district(run: Dictionary, tick: int) -> int:
-	if strategy.has_pending_reports() or float(run.get("hp", 0.0)) <= 0.0 \
+	if float(run.get("hp", 0.0)) <= 0.0 \
 			or (not reports.is_empty() and tick - int(reports["seen"]) < Rules.MEMORY_TICKS):
 		return -1
 	# The command team receives only an office-sized district. Individual
@@ -525,21 +526,36 @@ func first_raid_wait(tick: int) -> int:
 
 
 func update_raid_lifecycle(tick: int) -> void:
+	var settled := {}
+	for id: String in camp["raid"]:
+		var member: Dictionary = units.get(id, {})
+		if strategy.completed(member) and not _world.camp_contains(member["cell"]):
+			settled[member["squad"]] = member["expedition_task"]
 	var active := false
+	var recover := tick >= int(camp["raid_retry_at"])
 	for id: String in camp["raid"]:
 		var member: Dictionary = units.get(id, {})
 		if member.get("duty") != "raid":
 			continue
-		var surveying := not (member.get("raid_unchecked", []) as Array).is_empty()
-		if strategy.has_assignment(member):
-			surveying = strategy.ongoing(member)
-		if surveying or raid_contact_pending(member, tick):
-			active = true
+		var task: Dictionary = member.get("expedition_task", {})
+		var section: Dictionary = settled.get(member["squad"], {})
+		var survey_complete: bool = strategy.completed(member) or (not section.is_empty() and not task.is_empty() \
+			and section["region"] == task["region"] and section["revision"] == task["revision"])
+		var cleared_site := int(member.get("last_field_site", {}).get("cleared_at", -1)) >= int(camp["quiet_since"])
+		var contact_pending := raid_contact_pending(member, tick)
+		if not contact_pending and (cleared_site or (survey_complete and not _world.camp_contains(member["cell"]))):
+			retire_raid_member(member)
 			continue
-		retire_raid_member(member)
+		active = true
+		if recover and not contact_pending and not strategy.ongoing(member) and not _world.camp_contains(member["cell"]):
+			camp["raid_retry_at"] = tick + ExpeditionStrategy.TERRAIN_RETRY_TICKS
+			recover = false
+			strategy.recover_section(member, camp["raid"], units, tick)
 	if not active:
 		camp["phase"] = "rest"
 		camp["rest_until"] = tick + Rules.REST_TICKS
+		camp["rest_started_at"] = tick
+		camp["rest_shortened_at"] = -1
 
 
 func retire_raid_member(member: Dictionary) -> void:
@@ -558,6 +574,7 @@ func retire_raid_member(member: Dictionary) -> void:
 		member["route_index"] = nearest
 	member.erase("raid_unchecked")
 	member.erase("move_to")
+	member.erase("march_exit")
 
 
 func raid_contact_pending(unit: Dictionary, tick: int) -> bool:
@@ -794,6 +811,8 @@ func depart(roster: Array, point: Vector3, angry: bool, duty: String, advance_ca
 	if advance_camp:
 		camp["phase"] = "fighting"
 		camp["raid"] = ids
+		camp["raid_exits"] = {}
+		camp["raid_retry_at"] = game.tick
 		camp["wave_number"] = int(camp["wave_number"]) + 1
 		camp["quiet_since"] = game.tick
 
@@ -839,7 +858,10 @@ func damage_camp(amount: float, origin: Vector3, run: Dictionary, source: String
 	if float(camp["hp"]) < maximum * 0.10:
 		set_frenzy(true)
 	if camp["phase"] == "rest":
-		camp["rest_until"] = maxf(float(game.tick), float(camp["rest_until"]) - actual / maximum * 10000.0)
+		var before := float(camp["rest_until"])
+		camp["rest_until"] = maxf(float(game.tick), before - actual / maximum * 10000.0)
+		if float(camp["rest_until"]) < before:
+			camp["rest_shortened_at"] = game.tick
 	refresh_camp_alarm(camp_point(), origin, source, attacker_id, run)
 
 
@@ -2548,6 +2570,9 @@ func _move_with_sidestep_options(unit: Dictionary, position: Vector3, delta: Vec
 			unindex(unit)
 			unit["cell"] = cell
 			index(unit)
+			if unit["duty"] == "raid" and _world.camp_contains(from_cell) and not _world.camp_contains(cell):
+				if id in camp["raid"] and not camp["raid_exits"].has(id):
+					camp["raid_exits"][id] = _step_tick if _stepping else int(game.tick)
 		if game.profile_timing and unit["source"] in ["pioneer", "main"]:
 			_profile_wave_arrival(unit, next)
 		if game.profile_timing and unit["duty"] == "defense" and not game.metrics.has("camp_defense_first_advance_tick") \
@@ -2780,6 +2805,7 @@ func wave_hud_state() -> Dictionary:
 	var phase := "destroyed"
 	var camp_state := "destroyed"
 	var active := 0
+	var raid_living := 0
 	var reserves := 0
 	var forecast := {}
 	var rest_ticks := 0
@@ -2788,6 +2814,8 @@ func wave_hud_state() -> Dictionary:
 	var fighting := false
 	for id: String in camp.get("raid", []):
 		var member: Dictionary = units.get(id, {})
+		if not member.is_empty() and float(member["hp"]) > 0.0:
+			raid_living += 1
 		if member.get("duty") != "raid":
 			continue
 		active += 1
@@ -2818,10 +2846,29 @@ func wave_hud_state() -> Dictionary:
 			var kind: String = queued[index] if index < queued.size() else next_camp_kind(index)
 			forecast[kind] = int(forecast.get(kind, 0)) + 1
 		camp_state = "defending" if defending else ("under_attack" if not camp["alarm"].is_empty() else "normal")
+	var first_gate := first_raid_wait(tick) if camp_alive() else 0
+	var production_block: String = camp["production_block"]
+	var departure_block := "none"
+	if camp_state == "destroyed":
+		departure_block = "camp_destroyed"
+	elif phase == "resting":
+		departure_block = "rest"
+	elif camp["phase"] == "fighting":
+		departure_block = "active_raid"
+	elif not camp["alarm"].is_empty():
+		departure_block = "camp_alarm"
+	elif first_gate > 0:
+		departure_block = "first_gate"
+	elif reserves < required:
+		departure_block = "capacity" if production_block == "active_capacity" else "mustering"
 	return {"wave": maxi(1, number + int(phase == "gathering")), "phase": phase, "active": active, "garrison": reserves,
 		"next_wave": number + 1, "required": required, "released": camp["raid"].size(),
-		"first_departure_wait_ticks": first_raid_wait(tick) if camp_alive() else 0,
-		"rest_ticks": rest_ticks, "forecast": forecast, "camp_state": camp_state}
+		"first_departure_wait_ticks": first_gate, "raid_living": raid_living, "raid_assigned": active,
+		"raid_departed": camp["raid_exits"].size(), "departure_block": departure_block,
+		"reinforcement_queued": camp["queue"].size(), "production_block": production_block,
+		"rest_ticks": rest_ticks, "forecast": forecast, "camp_state": camp_state,
+		"rest_started_tick": camp["rest_started_at"], "rest_shortening_tick": camp["rest_shortened_at"],
+		"last_departure_tick": int(camp["quiet_since"]) if number > 0 else -1}
 
 
 func state() -> Dictionary:
@@ -2858,6 +2905,15 @@ func restore(data: Dictionary) -> bool:
 		register_camp()
 		return false
 	restore_legacy_raid()
+	if not camp.has("raid_exits"):
+		camp["raid_exits"] = {}
+		for id: String in camp["raid"]:
+			if units.has(id) and not _world.camp_contains(units[id]["cell"]):
+				# Outside is established at load. Older saves don't give a crossing tick.
+				camp["raid_exits"][id] = -1
+	camp["raid_retry_at"] = camp.get("raid_retry_at", game.tick)
+	camp["rest_started_at"] = camp.get("rest_started_at", -1)
+	camp["rest_shortened_at"] = camp.get("rest_shortened_at", -1)
 	spawn_migrations = migrations
 	waves = data.get("waves", {})
 	reports = data.get("reports", {})

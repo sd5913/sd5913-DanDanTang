@@ -18,6 +18,7 @@ var _output: FileAccess
 var _records: Dictionary = {}
 var _requested_ids: Dictionary = {}
 var _witnesses: Dictionary = {}
+var _last_wave: Dictionary = {}
 var _last_watch := -1
 var _last_snapshot := -SNAPSHOT_TICKS
 var _rows := 0
@@ -38,7 +39,7 @@ func configure(output_path: String, selected_ids: Variant = []) -> bool:
 			if not name.is_empty():
 				_requested_ids[name] = true
 	_output.store_line(JSON.stringify({
-		"event": "header", "version": 1, "watch_ticks": WATCH_TICKS,
+		"event": "header", "version": 2, "watch_ticks": WATCH_TICKS,
 		"snapshot_ticks": SNAPSHOT_TICKS, "idle_threshold_ticks": LONG_IDLE_TICKS,
 		"movement_threshold_m": sqrt(MIN_PROGRESS_SQUARED), "row_limit": MAX_ROWS,
 		"requested_ids": _requested_ids.keys()
@@ -111,6 +112,7 @@ func sample(forces, run: Dictionary) -> void:
 	if _last_watch >= 0 and tick < _last_watch:
 		_records.clear()
 		_witnesses.clear()
+		_last_wave.clear()
 		_last_watch = -1
 		_last_snapshot = tick - SNAPSHOT_TICKS
 	if tick % WATCH_TICKS != 0 or tick == _last_watch:
@@ -120,6 +122,19 @@ func sample(forces, run: Dictionary) -> void:
 	if periodic:
 		_last_snapshot = tick
 	var lines := PackedStringArray()
+	var raid: Array = forces.camp["raid"]
+	var wave := {"number": forces.camp["wave_number"], "phase": forces.camp["phase"],
+		"births": forces.camp["serial"], "garrison": forces.garrison(true).size(),
+		"queued": forces.camp["queue"].size(), "production_block": forces.camp["production_block"],
+		"exits": forces.camp["raid_exits"].size(), "rest_until": forces.camp["rest_until"],
+		"rest_started_at": forces.camp["rest_started_at"], "rest_shortened_at": forces.camp["rest_shortened_at"]}
+	if wave != _last_wave:
+		var event := wave.duplicate()
+		event["event"] = "wave_lifecycle"
+		event["tick"] = tick
+		event["roster"] = raid
+		lines.append(JSON.stringify(event))
+		_last_wave = wave
 	_release_absent(forces.units, tick, lines)
 	for unit: Dictionary in forces.units.values():
 		var id := String(unit["id"])
@@ -133,7 +148,8 @@ func sample(forces, run: Dictionary) -> void:
 		var reason := _reason(unit, task, entry, tick, active)
 		var idle_ticks := tick - maxi(int(entry["last_progress"]), int(entry["last_successful_attack"]))
 		var idle: bool = active and idle_ticks >= LONG_IDLE_TICKS
-		var event := _snapshot_event(entry, reason, tick, idle, periodic and (_requested_ids.has(id) or _witnesses.has(id)))
+		var watch_raid := tick % 100 == 0 and id in raid
+		var event := _snapshot_event(entry, reason, tick, idle, periodic and (_requested_ids.has(id) or _witnesses.has(id) or watch_raid))
 		if not event.is_empty():
 			lines.append(JSON.stringify(_snapshot(event, forces, run, unit, task, entry, reason, tick, idle_ticks)))
 	if not lines.is_empty():
@@ -216,6 +232,7 @@ func _task(unit: Dictionary) -> Dictionary:
 		"cursor": cursor, "waypoint": _cell(route[cursor]) if cursor >= 0 and cursor < route.size() else null,
 		"waypoint_count": route.size(), "arrived": order.get("arrived", -1), "entered": order.get("entered", false),
 		"incomplete": order.get("incomplete", false), "done": order.get("done", false),
+		"issued_tick": order.get("issued", -1), "verified_points": order.get("verified", 0), "result": order.get("result", ""),
 		"coarse_report": order.get("dispatch_lead", false)}
 
 
@@ -305,6 +322,8 @@ func _snapshot(event: String, forces, run: Dictionary, unit: Dictionary, task: D
 	var slot_key := String(swing.get("slot", slot.get("key", "")))
 	return {"event": event, "tick": tick, "id": id, "squad": unit["squad"], "kind": unit["kind"],
 		"source": unit["source"], "hp": unit["hp"], "position": _point(position), "cell": _cell(unit["cell"]),
+		"regular_wave": forces.camp["wave_number"] if id in forces.camp["raid"] else 0,
+		"inside_camp": forces._world.camp_contains(unit["cell"]), "first_exit_tick": forces.camp["raid_exits"].get(id),
 		"task": task, "task_update": entry["task_update"],
 		"tactical_state": unit["phase"], "holds_target": unit.get("holds_target", false), "target": target,
 		"seen_tick": unit["visible_at"], "observed_tick": unit["observed"],

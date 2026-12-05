@@ -18,7 +18,7 @@ static func validate(value: Variant) -> bool:
 		return false
 	if int(data["serial"]) < 0 or int(data["tick"]) < 0 or not integer(data["drop_rng"], 0, 0xffffffff):
 		return false
-	if not valid_structures(data["structures"], int(data["version"])) or not valid_forces(data["forces"]) or not valid_jobs(data["jobs"]):
+	if not valid_structures(data["structures"], int(data["version"])) or not valid_forces(data["forces"], int(data["tick"])) or not valid_jobs(data["jobs"]):
 		return false
 	for id: Variant in data["fallback_weapons"]:
 		var weapon: Variant = data["fallback_weapons"][id]
@@ -106,7 +106,7 @@ static func valid_extent(value: Variant) -> bool:
 		and absi(int(value[0])) + absi(int(value[1])) == 1
 
 
-static func valid_forces(data: Dictionary) -> bool:
+static func valid_forces(data: Dictionary, tick: int = MAX_TICK) -> bool:
 	if not fields(data, [], [], ["rng"], ["units", "camp", "waves", "reports", "routes", "boss", "squad_notice", "kills"], ["rally"]):
 		return false
 	if not String(data["rng"]).is_valid_int() or str(int(data["rng"])) != data["rng"]:
@@ -131,6 +131,16 @@ static func valid_forces(data: Dictionary) -> bool:
 	if not ids(camp["raid"], Rules.RAIDER_LIMIT) or not cells(data["rally"]):
 		return false
 	if camp.has("wave_number") and not integer(camp["wave_number"], 0, MAX_TICK):
+		return false
+	var departures: Variant = camp.get("raid_exits", {})
+	if not departures is Dictionary or departures.size() > camp["raid"].size():
+		return false
+	for id: Variant in departures:
+		if id not in camp["raid"] or not integer(departures[id], -1, tick):
+			return false
+	if not integer(camp.get("raid_retry_at", 0), 0, MAX_TICK) \
+			or not integer(camp.get("rest_started_at", -1), -1, tick) \
+			or not integer(camp.get("rest_shortened_at", -1), -1, tick):
 		return false
 	var scouts: Variant = camp.get("scouts", [])
 	if not scouts is Array or not ids(scouts, Rules.CAMP_SCOUT_SIZE):
@@ -229,6 +239,10 @@ static func valid_expedition_task(value: Variant) -> bool:
 			or route.size() > ExpeditionStrategy.MAX_POINTS or (region < 0) != route.is_empty():
 		return false
 	if value.has("gate_retried") and not value["gate_retried"] is bool:
+		return false
+	if not integer(value.get("issued", 0), 0, MAX_TICK) or not integer(value.get("verified", 0), 0, route.size()):
+		return false
+	if value.has("result") and value["result"] not in ["assigned", "unreachable", "search_timeout", "incomplete_search", "surveyed"]:
 		return false
 	if not value["done"] and int(value["cursor"]) == route.size():
 		return false

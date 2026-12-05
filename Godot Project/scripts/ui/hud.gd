@@ -21,13 +21,23 @@ const DIM := ExpeditionTheme.MUTED
 const AMBER := ExpeditionTheme.FOCUS
 const TEAL := ExpeditionTheme.CONFIRM
 const WAVE_SAMPLE_TICKS := 15
+const WAVE_COMPACT_HEIGHT := 800.0
 const WAVE_PHASES := {
-	"gathering": "集结", "marching": "出征", "searching": "搜索",
+	"gathering": "集结", "marching": "出征", "searching": "查岗",
 	"fighting": "交战", "resting": "休整",
+}
+const RAID_PHASES := ["marching", "searching", "fighting"]
+const DEPARTURE_WAIT := {
+	"mustering": "驻军尚未集满", "active_raid": "等待本轮任务结束",
+	"camp_alarm": "营地警戒，暂缓出征", "capacity": "等待空缺编制",
 }
 const CAMP_WARNINGS := {"under_attack": "营地受袭", "defending": "营地防卫"}
 const WAVE_ROLES := {
 	"soldier": "步兵", "medium": "中型", "heavy": "重型", "ranged": "枪手", "sapper": "工兵",
+}
+
+const WAVE_COMPACT_ROLES := {
+	"soldier": "员工", "medium": "组长", "heavy": "强拆员", "ranged": "催工专员", "sapper": "维修员",
 }
 
 const LOCALE_BINDINGS := &"office_locale_bindings"
@@ -141,11 +151,15 @@ var _feedback_box: PanelContainer
 var _alert_box: PanelContainer
 var _alert_icon: TextureRect
 var _wave_box: PanelContainer
+var _wave_source: Label
 var _wave_heading: Label
 var _wave_strength: Label
+var _wave_muster: Label
+var _wave_wait: Label
 var _wave_forecast: Label
 var _wave_progress: ProgressBar
 var _wave_scene_id := 0
+var _wave_compact := false
 var _wave_sample_tick := -WAVE_SAMPLE_TICKS
 var _wave_destroyed := false
 var _wave_heading_color := INK
@@ -527,13 +541,21 @@ func _setup_field() -> void:
 
 func _setup_wave() -> void:
 	_wave_box = area(field, &"DispatchSurface", Vector4(.5, 0, .5, 0), Vector4.ZERO)
+	_wave_box.name = "WaveDispatch"
 	_wave_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var contents := group(_wave_box, true, 3)
-	var source := locale_label(contents, "管理部门调度", ExpeditionTheme.SMALL, ExpeditionTheme.DISPATCH_INK)
-	_wave_heading = label(contents, "", 26, INK)
-	_wave_strength = label(contents, "", 20, INK)
+	_wave_source = locale_label(contents, "管理部门调度", ExpeditionTheme.SMALL, ExpeditionTheme.DISPATCH_INK)
+	_wave_heading = label(contents, "", 25, INK)
+	_wave_heading.name = "WaveHeading"
+	_wave_strength = label(contents, "", 19, INK)
+	_wave_strength.name = "WaveRoster"
+	_wave_muster = label(contents, "", 18, INK)
+	_wave_muster.name = "WaveMuster"
+	_wave_wait = label(contents, "", ExpeditionTheme.SMALL, AMBER)
+	_wave_wait.name = "WaveWait"
 	_wave_forecast = label(contents, "", ExpeditionTheme.SMALL, DIM)
-	for line: Label in [source, _wave_heading, _wave_strength, _wave_forecast]:
+	_wave_forecast.name = "WaveForecast"
+	for line: Label in [_wave_source, _wave_heading, _wave_strength, _wave_muster, _wave_wait, _wave_forecast]:
 		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_wave_progress = _progress(contents, &"DispatchProgress")
 	_wave_progress.custom_minimum_size.y = 6
@@ -684,7 +706,13 @@ func _layout_field() -> void:
 		return
 	var screen := root.size
 	var top_scale := minf(ui_scale, maxf(1.0, screen.y / 660.0))
-	_apply_top_scale(top_scale)
+	var compact_wave := screen.y < WAVE_COMPACT_HEIGHT
+	var wave_density_changed := compact_wave != _wave_compact
+	_wave_compact = compact_wave
+	_apply_top_scale(top_scale, wave_density_changed)
+	if wave_density_changed:
+		_wave_source.visible = not compact_wave
+		_wave_sample_tick = -WAVE_SAMPLE_TICKS
 	var margin := ExpeditionTheme.SCREEN_MARGIN * ui_scale
 	var top_margin := ExpeditionTheme.SCREEN_MARGIN * top_scale
 	var objective_width := minf(446.0 * top_scale, screen.x * .38)
@@ -727,14 +755,15 @@ func _layout_field() -> void:
 	_layout_inventory()
 
 
-func _apply_top_scale(scale: float) -> void:
-	if is_equal_approx(scale, _top_scale):
+func _apply_top_scale(scale: float, wave_density_changed: bool) -> void:
+	if is_equal_approx(scale, _top_scale) and not wave_density_changed:
 		return
 	_top_scale = scale
 	var compact_theme := ExpeditionTheme.build(scale) if scale < ui_scale else null
 	for box: PanelContainer in [_objective_box, _wave_box, _map_box, _alert_box, _feedback_box]:
 		box.theme = compact_theme
-		ExpeditionTheme.resize_text_tree(box, scale)
+		var text_scale := maxf(1.0, scale * 0.94) if box == _wave_box and _wave_compact else scale
+		ExpeditionTheme.resize_text_tree(box, text_scale)
 
 
 func _fit_funds_title(width: float) -> void:
@@ -1178,55 +1207,85 @@ func _refresh_wave(run: Dictionary) -> void:
 	_wave_box.visible = destroyed or WAVE_PHASES.has(phase)
 	if not _wave_box.visible:
 		return
-	var active := maxi(0, int(view.get("active", 0)))
 	var heading := OfficeText.line("管理部门已停工")
-	var strength := OfficeText.line("在役 %d") % active if not destroyed or active > 0 else ""
+	var roster := ""
+	var muster := ""
+	var wait := ""
 	var forecast := ""
 	var tone := TEAL
-	var required := maxi(0, int(view.get("required", 0)))
+	var required := int(view.get("required", 0))
 	_wave_progress.visible = not destroyed and required > 0
 	if destroyed:
+		var assigned := int(view.get("raid_assigned", 0))
+		if assigned > 0:
+			roster = OfficeText.line("常规任务中 %d") % assigned
 		forecast = _wave_destroyed_events()
 	else:
 		var wave := int(view.get("wave", 0))
+		var next_wave := int(view.get("next_wave", 0))
 		heading = (OfficeText.line("第 %d 轮催工") % wave if wave > 0 else OfficeText.line("催工攻势")) + " · " + OfficeText.line(WAVE_PHASES[phase])
-		if CAMP_WARNINGS.has(camp):
-			heading += " · " + OfficeText.line(CAMP_WARNINGS[camp])
 		tone = ExpeditionTheme.DANGER if camp == "under_attack" else (AMBER if camp == "defending" else INK)
-		var released := int(view.get("released", 0))
-		if released > 0 and phase in ["marching", "searching", "fighting"]:
-			strength = OfficeText.line("在役 %d/%d") % [active, released]
-		var garrison := maxi(0, int(view.get("garrison", 0)))
+		if phase in RAID_PHASES and view.has("raid_living"):
+			roster = OfficeText.line("本轮存活 %d/%d · 在执行 %d · 已离营 %d") % [
+				view.raid_living, view.released, view.raid_assigned, view.raid_departed]
 		if required > 0:
-			strength += OfficeText.line("  ·  下批驻军 %d/%d") % [garrison, required]
-			var progress := clampf(float(garrison) / required, 0.0, 1.0)
+			var ready := int(view.get("garrison", 0))
+			muster = OfficeText.line("第 %d 轮集结 %d/%d") % [next_wave, ready, required] \
+				if phase != "gathering" and next_wave > 0 else OfficeText.line("待命驻军 %d/%d") % [ready, required]
+			var progress := clampf(float(ready) / required, 0.0, 1.0)
 			if _wave_progress.value != progress:
 				_wave_progress.value = progress
-		if phase == "resting":
-			var remaining := maxi(0, int(view.get("rest_ticks", 0)))
-			strength += OfficeText.line("  ·  剩余 %d 秒") % ceili(float(remaining) / Engine.physics_ticks_per_second)
-		elif phase == "gathering" and int(view.get("next_wave", 0)) == 1:
-			var first_wait := int(view.get("first_departure_wait_ticks", 0))
-			if first_wait > 0:
-				strength += OfficeText.line("  ·  最早 %d 秒后出征") % ceili(float(first_wait) / Engine.physics_ticks_per_second)
-		var roles: Dictionary = view.get("forecast", {})
-		var counts := PackedStringArray()
-		for kind: String in WAVE_ROLES:
-			var amount := int(roles.get(kind, 0))
-			if amount > 0:
-				counts.append("%s %d" % [OfficeText.line(WAVE_ROLES[kind]), amount])
-		if not counts.is_empty():
-			var next_wave := int(view.get("next_wave", 0))
-			var forecast_label := OfficeText.line("第 %d 轮预估  ") % next_wave if next_wave > 0 else OfficeText.line("预计  ")
-			forecast = forecast_label + "   ".join(counts)
+		wait = _wave_wait_text(view, phase, camp)
+		forecast = _wave_forecast_text(view.get("forecast", {}), next_wave)
 	ExpeditionTheme.update_text(_wave_heading, heading)
 	if tone != _wave_heading_color:
 		_wave_heading_color = tone
 		_wave_heading.add_theme_color_override("font_color", tone)
-	ExpeditionTheme.update_text(_wave_strength, strength)
-	ExpeditionTheme.update_text(_wave_forecast, forecast)
-	_wave_strength.visible = not strength.is_empty()
-	_wave_forecast.visible = not forecast.is_empty()
+	_set_wave_line(_wave_strength, roster)
+	_set_wave_line(_wave_muster, muster)
+	_set_wave_line(_wave_wait, wait)
+	_set_wave_line(_wave_forecast, forecast)
+
+
+func _wave_wait_text(view: Dictionary, phase: String, camp: String) -> String:
+	var details := PackedStringArray()
+	var first_wait := int(view.get("first_departure_wait_ticks", 0))
+	if phase == "gathering" and first_wait > 0:
+		details.append(OfficeText.line("最早 %d 秒后出征") % ceili(float(first_wait) / Engine.physics_ticks_per_second))
+	if phase == "resting":
+		var remaining := int(view.get("rest_ticks", 0))
+		details.append(OfficeText.line("休整 %d 秒") % ceili(float(remaining) / Engine.physics_ticks_per_second))
+	if CAMP_WARNINGS.has(camp):
+		details.append(OfficeText.line(CAMP_WARNINGS[camp]))
+	var departure := String(view.get("departure_block", "none"))
+	if DEPARTURE_WAIT.has(departure):
+		var reason: String = "暂缓出征" if _wave_compact and departure == "camp_alarm" and CAMP_WARNINGS.has(camp) else DEPARTURE_WAIT[departure]
+		details.append(OfficeText.line(reason))
+	var queued := int(view.get("reinforcement_queued", 0))
+	if queued > 0:
+		details.append(OfficeText.line("补员队列 %d" if _wave_compact else "排队补员 %d") % queued)
+	var production := String(view.get("production_block", "none"))
+	if production == "active_capacity" and departure != "capacity":
+		details.append(OfficeText.line("补员已达上限" if _wave_compact else "容量已满，补员暂停"))
+	return " · ".join(details)
+
+
+func _wave_forecast_text(roles: Dictionary, next_wave: int) -> String:
+	var counts := PackedStringArray()
+	for kind: String in WAVE_ROLES:
+		var amount := int(roles.get(kind, 0))
+		if amount > 0:
+			var role := String(TranslationServer.translate(WAVE_COMPACT_ROLES[kind], &"wave_compact")) if _wave_compact else OfficeText.line(WAVE_ROLES[kind])
+			counts.append("%s %d" % [role, amount])
+	if counts.is_empty():
+		return ""
+	var prefix := OfficeText.line("第 %d 轮预估  ") % next_wave if next_wave > 0 and not _wave_compact else OfficeText.line("预计  ")
+	return prefix + (" · " if _wave_compact else "   ").join(counts)
+
+
+func _set_wave_line(line: Label, value: String) -> void:
+	ExpeditionTheme.update_text(line, value)
+	line.visible = not value.is_empty()
 
 
 func _wave_destroyed_events() -> String:

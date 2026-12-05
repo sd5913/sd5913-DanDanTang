@@ -2897,3 +2897,71 @@ msgstr "安卓旗舰终端组件 Ⅱ"
 
 msgid "安卓旗舰终端组件 Ⅲ"
 msgstr "安卓旗舰终端组件 Ⅲ"
+
+msgid "查岗"
+msgstr "查岗"
+
+msgid "本轮存活 %d/%d · 在执行 %d · 已离营 %d"
+msgstr "本轮存活 %d/%d · 在执行 %d · 已离营 %d"
+
+msgid "待命驻军 %d/%d"
+msgstr "待命驻军 %d/%d"
+
+msgid "第 %d 轮集结 %d/%d"
+msgstr "第 %d 轮集结 %d/%d"
+
+msgid "休整 %d 秒"
+msgstr "休整 %d 秒"
+
+msgid "最早 %d 秒后出征"
+msgstr "最早 %d 秒后出征"
+
+msgid "等待本轮任务结束"
+msgstr "等待本轮任务结束"
+
+msgid "驻军尚未集满"
+msgstr "驻军尚未集满"
+
+msgid "营地警戒，暂缓出征"
+msgstr "营地警戒，暂缓出征"
+
+msgid "等待空缺编制"
+msgstr "等待空缺编制"
+
+msgid "排队补员 %d"
+msgstr "排队补员 %d"
+
+msgid "容量已满，补员暂停"
+msgstr "容量已满，补员暂停"
+
+msgid "常规任务中 %d"
+msgstr "常规任务中 %d"
+
+msgid "补员队列 %d"
+msgstr "补员队列 %d"
+
+msgid "补员已达上限"
+msgstr "补员已达上限"
+
+msgid "暂缓出征"
+msgstr "暂缓出征"
+
+msgctxt "wave_compact"
+msgid "员工"
+msgstr "员工"
+
+msgctxt "wave_compact"
+msgid "组长"
+msgstr "组长"
+
+msgctxt "wave_compact"
+msgid "强拆员"
+msgstr "强拆员"
+
+msgctxt "wave_compact"
+msgid "催工专员"
+msgstr "催工专员"
+
+msgctxt "wave_compact"
+msgid "维修员"
+msgstr "维修员"

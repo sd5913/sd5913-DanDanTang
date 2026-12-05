@@ -2901,3 +2901,71 @@ msgstr "Droid Flagship Component Ⅱ"
 
 msgid "安卓旗舰终端组件 Ⅲ"
 msgstr "Droid Flagship Component Ⅲ"
+
+msgid "查岗"
+msgstr "Searching"
+
+msgid "本轮存活 %d/%d · 在执行 %d · 已离营 %d"
+msgstr "Alive %d/%d · On task %d · Departed %d"
+
+msgid "待命驻军 %d/%d"
+msgstr "Garrison ready %d/%d"
+
+msgid "第 %d 轮集结 %d/%d"
+msgstr "Wave %d muster %d/%d"
+
+msgid "休整 %d 秒"
+msgstr "Rest %d s"
+
+msgid "最早 %d 秒后出征"
+msgstr "Earliest launch in %d s"
+
+msgid "等待本轮任务结束"
+msgstr "Waiting for current raid"
+
+msgid "驻军尚未集满"
+msgstr "Muster incomplete"
+
+msgid "营地警戒，暂缓出征"
+msgstr "Departure held by camp alert"
+
+msgid "等待空缺编制"
+msgstr "Waiting for unit slots"
+
+msgid "排队补员 %d"
+msgstr "Reinforcements queued %d"
+
+msgid "容量已满，补员暂停"
+msgstr "Reinforcements at unit cap"
+
+msgid "常规任务中 %d"
+msgstr "Regular raid on task %d"
+
+msgid "补员队列 %d"
+msgstr "Queued %d"
+
+msgid "补员已达上限"
+msgstr "Unit cap"
+
+msgid "暂缓出征"
+msgstr "Launch paused"
+
+msgctxt "wave_compact"
+msgid "员工"
+msgstr "Staff"
+
+msgctxt "wave_compact"
+msgid "组长"
+msgstr "Lead"
+
+msgctxt "wave_compact"
+msgid "强拆员"
+msgstr "Demo"
+
+msgctxt "wave_compact"
+msgid "催工专员"
+msgstr "Officer"
+
+msgctxt "wave_compact"
+msgid "维修员"
+msgstr "Tech"

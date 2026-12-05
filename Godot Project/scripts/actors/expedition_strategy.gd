@@ -51,15 +51,14 @@ func assign_expedition(roster: Array, tick: int, district: int = -1) -> void:
 	if bodies.is_empty():
 		return
 	bodies.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["serial"]) < int(b["serial"]))
-	var exits := world.camp_exit_cells()
-	var origin: Vector2i = bodies[0]["cell"] if exits.is_empty() else exits.back()
+	var origin: Vector2i = bodies[0]["cell"]
 	var plans: Array[Dictionary] = []
 	for region: int in open_regions():
 		if append_plan(plans, region, origin, int(signals[str(region)]["revision"])):
 			allocation_cursor = region
 			if plans.size() == MAX_SECTIONS:
 				break
-	if not has_pending_reports():
+	if plans.is_empty():
 		var lead := dispatch_plan(district, origin)
 		if not lead.is_empty():
 			plans.append(lead)
@@ -162,7 +161,7 @@ func dispatch_plan(district: int, origin: Vector2i) -> Dictionary:
 
 
 func redirect_dispatch(ids: Array, units: Dictionary, district: int, tick: int) -> bool:
-	if has_pending_reports() or district < 0:
+	if district < 0 or assigned_report_is_actionable(ids, units):
 		return false
 	var available: Array[Dictionary] = []
 	var has_lead := false
@@ -185,11 +184,6 @@ func redirect_dispatch(ids: Array, units: Dictionary, district: int, tick: int) 
 			continue
 		attempted[section] = true
 		var origin: Vector2i = lead["cell"]
-		if world.camp_contains(origin):
-			var exits := world.camp_exit_cells()
-			if exits.is_empty():
-				return false
-			origin = exits.back()
 		var plan := dispatch_plan(district, origin)
 		if plan.is_empty():
 			continue
@@ -204,6 +198,18 @@ func redirect_dispatch(ids: Array, units: Dictionary, district: int, tick: int) 
 			unit.erase("move_to")
 			unit.erase("move_wait")
 		return true
+	return false
+
+
+func assigned_report_is_actionable(ids: Array, units: Dictionary) -> bool:
+	for id: String in ids:
+		var unit: Dictionary = units.get(id, {})
+		if unit.get("duty") != "raid" or not ongoing(unit):
+			continue
+		var task: Dictionary = unit["expedition_task"]
+		var report: Dictionary = signals.get(str(task["region"]), {})
+		if int(task["revision"]) > 0 and not report.is_empty() and not bool(report["surveyed"]):
+			return true
 	return false
 
 
@@ -291,11 +297,6 @@ func retask_expedition(ids: Array, units: Dictionary, region: int, tick: int, te
 			continue
 		attempted[section] = true
 		var origin: Vector2i = lead["cell"]
-		if world.camp_contains(origin):
-			var exits := world.camp_exit_cells()
-			if exits.is_empty():
-				continue
-			origin = exits.back()
 		var route := survey_route(region, origin)
 		if route.is_empty():
 			continue
@@ -327,7 +328,8 @@ func assign(unit: Dictionary, plan: Dictionary, tick: int, retargeted: bool) -> 
 	unit["expedition_task"] = {"region": plan["region"], "revision": plan["revision"],
 		"route": plan["route"], "cursor": 0, "deadline": tick + MISSION_TICKS,
 		"probe_at": tick + PROGRESS_TICKS, "probe_from": unit["position"], "arrived": -1,
-		"entered": false, "incomplete": false, "done": plan["route"].is_empty(), "retargeted": retargeted}
+		"entered": false, "incomplete": false, "done": plan["route"].is_empty(), "retargeted": retargeted,
+		"verified": 0, "issued": tick, "result": "unreachable" if plan["route"].is_empty() else "assigned"}
 	if plan.get("dispatch_lead", false):
 		unit["expedition_task"]["dispatch_lead"] = true
 
@@ -344,27 +346,62 @@ func searching(unit: Dictionary) -> bool:
 	return ongoing(unit) and unit["expedition_task"]["entered"]
 
 
+func completed(unit: Dictionary) -> bool:
+	var task: Dictionary = unit.get("expedition_task", {})
+	return task.get("result") == "surveyed"
+
+
+func recover_section(lead: Dictionary, ids: Array, units: Dictionary, tick: int) -> void:
+	var prior: Dictionary = lead.get("expedition_task", {})
+	var origin: Vector2i = lead["cell"]
+	var previous_region := int(prior.get("region", -1))
+	var candidates: Array[int] = open_regions()
+	for region: int in ordinary_regions(origin):
+		if region not in candidates:
+			candidates.append(region)
+	# Prefer an unfinished paid lead. Otherwise rotate the region we just failed
+	# behind another reachable patrol, including a nearby office on this side.
+	if previous_region in candidates and not candidates.is_empty() and previous_region not in open_regions():
+		candidates.erase(previous_region)
+		candidates.append(previous_region)
+	var plans: Array[Dictionary] = []
+	for region: int in candidates:
+		var report: Dictionary = signals.get(str(region), {})
+		var revision := int(report.get("revision", 0)) if not report.get("surveyed", false) else 0
+		if append_plan(plans, region, origin, revision):
+			break
+	if plans.is_empty():
+		return
+	for id: String in ids:
+		var unit: Dictionary = units.get(id, {})
+		if unit.get("duty") != "raid" or unit["squad"] != lead["squad"] or ongoing(unit) or completed(unit):
+			continue
+		if unit.has("field_site") or not String(unit["siege"]).is_empty() or not unit["swing"].is_empty():
+			continue
+		assign(unit, plans[0], tick, false)
+		unit.erase("local_patrol")
+		unit.erase("move_to")
+		unit.erase("move_wait")
+
+
 func investigate(unit: Dictionary, tick: int) -> Variant:
-	if not ongoing(unit):
-		return null
 	var task: Dictionary = unit["expedition_task"]
-	if tick >= int(task["deadline"]):
-		finish(task, false)
-		return null
 	var current: Vector2i = unit["cell"]
 	var position: Vector3 = unit["position"]
-	if not task["entered"] and region_at(current) == int(task["region"]) and not world.camp_contains(current):
-		task["entered"] = true
 	if unit.has("march_exit"):
 		if world.camp_contains(current):
-			if stalled(task, position, tick):
-				if task.get("gate_retried", false) or not choose_alternative_gate(unit, current):
-					finish(task, false)
-					return null
+			if stalled(task, position, tick) and choose_alternative_gate(unit, current):
 				task["gate_retried"] = true
 			return unit["march_exit"]
 		unit.erase("march_exit")
 		reset_progress(task, position, tick)
+	if not ongoing(unit):
+		return null
+	if tick >= int(task["deadline"]):
+		finish(task, false, "search_timeout")
+		return null
+	if not task["entered"] and region_at(current) == int(task["region"]) and not world.camp_contains(current):
+		task["entered"] = true
 	var route: Array = task["route"]
 	var retired: Vector2i = unit.get("retired_site", Rules.NO_CELL)
 	while int(task["cursor"]) < route.size():
@@ -377,6 +414,7 @@ func investigate(unit: Dictionary, tick: int) -> Variant:
 					task["arrived"] = tick
 				if tick < int(task["arrived"]) + SEARCH_PAUSE:
 					return target
+				task["verified"] = int(task.get("verified", 0)) + 1
 			elif not stalled(task, position, tick):
 				task["arrived"] = -1
 				return target
@@ -395,7 +433,7 @@ func investigate(unit: Dictionary, tick: int) -> Variant:
 				continue
 		task["cursor"] = int(task["cursor"]) + 1
 		reset_progress(task, position, tick)
-	finish(task, task["entered"] and not task["incomplete"])
+	finish(task, task["entered"] and not task["incomplete"] and int(task.get("verified", 0)) > 0)
 	return null
 
 
@@ -427,8 +465,9 @@ func reset_progress(task: Dictionary, position: Vector3, tick: int) -> void:
 	task["arrived"] = -1
 
 
-func finish(task: Dictionary, surveyed: bool) -> void:
+func finish(task: Dictionary, surveyed: bool, failure: String = "incomplete_search") -> void:
 	task["done"] = true
+	task["result"] = "surveyed" if surveyed else failure
 	var report: Dictionary = signals.get(str(int(task["region"])), {})
 	if surveyed and not report.is_empty() and int(report["revision"]) == int(task["revision"]):
 		report["surveyed"] = true
