@@ -91,31 +91,84 @@ float office_look_contact_ao(float occlusion) {
 	return 1.0 - 0.32 * clamp(occlusion, 0.0, 1.0);
 }
 
-// Compress light incidence into broad ink, midtone and paper planes. The real
-// Godot shadow and distance attenuation remains authoritative at both extremes.
+
+// A paper light, a russet half-tone and two cool ink values. Gate the bands
+// with the actual shadow map so a removed caster cannot leave a painted shadow.
 float office_npr_direct_band(float cosine, float attenuation, float strength) {
 	float facing = clamp(cosine, 0.0, 1.0);
-	float bands = 0.20 * smoothstep(0.105, 0.162, facing)
-		+ 0.32 * smoothstep(0.355, 0.420, facing)
-		+ 0.40 * smoothstep(0.695, 0.765, facing);
+	float bands = 0.17 * smoothstep(0.108, 0.135, facing)
+		+ 0.24 * smoothstep(0.330, 0.359, facing)
+		+ 0.37 * smoothstep(0.586, 0.613, facing)
+		+ 0.22 * smoothstep(0.829, 0.854, facing);
 	float shadow = clamp(attenuation, 0.0, 1.0);
-	float hard_shadow = smoothstep(0.27, 0.73, shadow);
-	return mix(facing, bands, strength) * mix(shadow, hard_shadow, strength * 0.56);
+	float hard_shadow = smoothstep(0.437, 0.563, shadow);
+	return mix(facing, bands, strength) * mix(shadow, hard_shadow, strength * 0.93);
 }
 
-// Environmental paint is quieter than the high-chroma markings on actors and devices.
+// Keep the original hue relationships. Warm paper light comes from the key and
+// the shade hue comes from the blue-violet fill, leaving source inks identifiable.
 vec3 office_npr_albedo(vec3 albedo, float strength) {
 	float luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
 	float chroma = max(max(albedo.r, albedo.g), albedo.b) - min(min(albedo.r, albedo.g), albedo.b);
-	float muted = mix(0.27, 0.09, smoothstep(0.12, 0.53, chroma));
-	return mix(albedo, vec3(luma), muted * strength);
+	float neutral = 1.0 - smoothstep(0.10, 0.39, chroma);
+	vec3 pigment = mix(albedo, vec3(luma) * vec3(0.90, 0.93, 1.05), 0.25 * neutral);
+	return mix(albedo, pigment, strength);
 }
 
-// Stay inside the visible body surface. There is no outline silhouette outside
-// the mesh and no screen-space lookup capable of drawing through obstacles.
-float office_npr_body_ink(float view_facing, float strength) {
-	return 1.0 - 0.29 * strength * (1.0 - smoothstep(0.14, 0.41, view_facing));
+vec3 office_npr_pigment_light(vec3 light_color, float shadow, float strength) {
+	float edge = smoothstep(0.31, 0.69, shadow);
+	vec3 pigment = mix(vec3(0.68, 0.80, 1.20), vec3(1.10, 0.96, 0.85), edge);
+	return light_color * mix(vec3(1.0), pigment, strength);
 }
+
+float office_npr_brush_key(vec2 key) {
+	vec3 p = fract(vec3(key.xyx) * vec3(0.1031, 0.1030, 0.0973));
+	p += dot(p, p.yzx + 33.33);
+	return fract((p.x + p.y) * p.z);
+}
+
+// Brush grain goes along X. Offset each row then taper, tilt and break the
+// perimeter of each stroke. This creates coherent daubs rather than pixel noise.
+float office_npr_brush_mark(vec2 brush_uv, vec2 density, float seed) {
+	vec2 sheet = brush_uv * density;
+	sheet.y += sheet.x * 0.085;
+	float row = floor(sheet.y);
+	sheet.x += office_npr_brush_key(vec2(row + seed, 16.3 + seed)) * 0.94;
+	vec2 key = floor(sheet);
+	vec2 p = fract(sheet);
+	float ink = office_npr_brush_key(key + vec2(seed, seed * 1.41));
+	float tip = smoothstep(0.0, 0.23, min(p.x, 1.0 - p.x));
+	float drag = (fract(p.x * 3.0 + ink) - 0.5) * 0.070;
+	float center = 0.49 + (p.x - 0.5) * (ink - 0.50) * 0.36 + drag;
+	float width = mix(0.17, 0.43, ink) * (0.52 + 0.48 * tip);
+	float mask = 1.0 - smoothstep(width - 0.042, width + 0.048, abs(p.y - center));
+	float load = ink < 0.46 ? -(0.45 + ink) : (ink * 0.76 - 0.12);
+	return tip * mask * load;
+}
+
+// Coordinates are in metres on an oriented material plane. The two scales
+// make broad tone patches and smaller pulled strokes stay attached to objects.
+vec3 office_npr_paint(vec3 color, vec2 brush_uv, float seed, float gain) {
+	if (gain <= 0.0) {
+		return color;
+	}
+	float bed = office_npr_brush_mark(brush_uv, vec2(1.72, 4.40), seed);
+	float stroke = office_npr_brush_mark(brush_uv + vec2(0.183, -0.077), vec2(3.42, 10.40), seed + 9.3);
+	float paint = 0.80 * bed + 0.43 * stroke;
+	float lift = max(paint, 0.0) * gain;
+	float ink = max(-paint, 0.0) * gain;
+	vec3 rubbed = color * (1.0 + 0.39 * lift);
+	rubbed *= mix(vec3(1.0), vec3(0.47, 0.57, 0.83), min(ink, 0.78));
+	return rubbed + (lift * vec3(0.074, 0.040, 0.016) + ink * vec3(0.012, 0.006, 0.016))
+		* smoothstep(0.075, 0.26, max(max(color.r, color.g), color.b));
+}
+
+// Width here is an interior pigment accent. The true silhouette uses the
+// independently depth-tested drawing pass and this shader stays opaque.
+float office_npr_body_ink(float view_facing, float strength) {
+	return 1.0 - 0.25 * strength * (1.0 - smoothstep(0.09, 0.34, view_facing));
+}
+
 
 // The calling scene must provide a verified source edge and a currently known
 // receiver. size.x is the mouth half-width and size.y the inward range in metres.

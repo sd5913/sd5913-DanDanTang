@@ -345,6 +345,7 @@ func new_pickup(model: Mesh) -> MeshInstance3D:
 	marker.add_child(pivot)
 	var prop := Art.mesh_model(pivot, model)
 	prop.name = "VisualItem"
+	Art.OfficeOutline.draw_on(prop, &"pickup")
 	prop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var halo := Art.mesh_model(marker, pickup_halo)
 	halo.name = "GroundHalo"

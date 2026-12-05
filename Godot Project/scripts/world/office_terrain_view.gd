@@ -9,6 +9,9 @@ const FloorPlan := preload("res://scripts/world/office_floor_plan.gd")
 const RoomDressing := preload("res://scripts/world/office_room_dressing.gd")
 const Layout03 := preload("res://scripts/world/office_layout03_fixtures.gd")
 const BoundaryWalls := preload("res://scripts/world/office_boundary_walls.gd")
+const FURNITURE_INK := preload("res://scripts/world/office_furniture_outline.gdshader")
+const ORIGINAL_FURNITURE_BEGIN := 14
+const ORIGINAL_FURNITURE_END := 21
 const DRESSING_VEIL_THRESHOLD := RoomDressing.VEIL_HIDE_ALPHA
 const WINDOW_MARGIN := Vector2i(11, 11)
 const BATCH_CAPACITY := (WINDOW_MARGIN.x * 2 + 1) * (WINDOW_MARGIN.y * 2 + 1)
@@ -180,6 +183,14 @@ func setup(layout: Layout, material: ShaderMaterial) -> void:
 	if _single_desks:
 		batch_names.append_array(TABLE_NAMES)
 		batch_names.append_array(Layout03.CHAIR_BATCH_NAMES)
+	var ink: ShaderMaterial
+	if _replacement_texture:
+		ink = ShaderMaterial.new()
+		ink.shader = FURNITURE_INK
+		ink.set_shader_parameter("fog_map", _material.get_shader_parameter("fog_map"))
+		ink.set_shader_parameter("damage_map", _material.get_shader_parameter("damage_map"))
+		ink.set_shader_parameter("grid_dimensions", Vector2(Layout.WIDTH, Layout.HEIGHT))
+		ink.set_shader_parameter("fixture_tiles", _replacement_texture)
 	for index in meshes.size():
 		var batch := MultiMesh.new()
 		batch.transform_format = MultiMesh.TRANSFORM_3D
@@ -192,6 +203,8 @@ func setup(layout: Layout, material: ShaderMaterial) -> void:
 		instances.name = batch_names[index]
 		instances.multimesh = batch
 		instances.material_override = _material
+		if ink and ((index >= ORIGINAL_FURNITURE_BEGIN and index <= ORIGINAL_FURNITURE_END) or index >= SINGLE_DESK_START):
+			instances.material_overlay = ink
 		instances.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(instances)
 		_batches.append(batch)

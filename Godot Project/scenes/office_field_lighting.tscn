@@ -4,8 +4,8 @@
 background_mode = 1
 background_color = Color(0.30, 0.26, 0.22, 1)
 ambient_light_source = 2
-ambient_light_color = Color(0.81, 0.865, 1, 1)
-ambient_light_energy = 0.46
+ambient_light_color = Color(0.675, 0.735, 1, 1)
+ambient_light_energy = 0.37
 reflected_light_source = 2
 
 [node name="OfficePackLighting" type="Node3D"]
@@ -14,9 +14,9 @@ reflected_light_source = 2
 environment = SubResource("Environment_office")
 
 [node name="KeyLight" type="DirectionalLight3D" parent="."]
-rotation_degrees = Vector3(-55, -36, 0)
-light_color = Color(1, 0.928, 0.812, 1)
-light_energy = 0.78
+rotation_degrees = Vector3(-43, -47, 0)
+light_color = Color(1, 0.891, 0.744, 1)
+light_energy = 0.98
 shadow_enabled = true
 directional_shadow_mode = 0
 directional_shadow_max_distance = 26.0

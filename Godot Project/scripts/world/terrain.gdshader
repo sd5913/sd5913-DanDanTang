@@ -391,6 +391,7 @@ vec2 visible_floor_edge(vec2 square, vec2 sample_at) {
 }
 
 void fragment() {
+	ink_specular = 0.0;
 	vec2 square = fract(terrain_point.xz);
 	vec2 cell = floor(terrain_point.xz);
 	bool boundary = office_use_thin_boundaries && (office_mesh.y == 4.0 || office_mesh.y == 5.0);
@@ -599,7 +600,10 @@ void fragment() {
 						floor_edge = visible_floor_edge(square, sample_at);
 					}
 				}
-				lit_tint = office_npr_albedo(tint, office_npr_strength) * finish;
+				vec2 brush_uv = top ? terrain_point.xz : vec2(abs(normal.x) > 0.5 ? terrain_point.z : terrain_point.x, terrain_point.y);
+				float paint_coverage = surface < 2.0 ? 0.5 : (original && office_mesh.y < 13.0 ? 0.68 : 0.96);
+				vec3 pigment = office_npr_albedo(tint, office_npr_strength);
+				lit_tint = office_npr_paint(pigment, brush_uv, surface * 3.17, paint_coverage * office_npr_strength) * finish;
 				if (office_npr_strength > 0.0 && surface < 0.5 && top) {
 					portal_light = office_threshold_light(sample_at);
 				}
@@ -626,13 +630,13 @@ void fragment() {
 		ink_specular = lit_specular * reveal;
 		AO = office_look_contact_ao(floor_edge.x);
 		EMISSION = mix(fog_color, receiving_light ? vec3(0.0) : shaded, reveal);
-		EMISSION += vec3(0.20, 0.13, 0.063) * portal_light * reveal * office_npr_strength;
+		EMISSION += vec3(0.32, 0.16, 0.052) * portal_light * reveal * office_npr_strength;
 	}
 }
 
 void light() {
 	float direct = office_npr_direct_band(dot(NORMAL, LIGHT), ATTENUATION, office_npr_strength);
-	DIFFUSE_LIGHT += direct * LIGHT_COLOR / PI;
+	DIFFUSE_LIGHT += direct * office_npr_pigment_light(LIGHT_COLOR, ATTENUATION, office_npr_strength) / PI;
 	vec3 halfway = normalize(LIGHT + VIEW);
 	float gloss = pow(max(0.0, dot(NORMAL, halfway)), mix(44.0, 6.0, ROUGHNESS));
 	float highlight = mix(gloss, smoothstep(0.51, 0.67, gloss) * 0.7, office_npr_strength);

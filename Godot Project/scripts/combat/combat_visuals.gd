@@ -31,6 +31,7 @@ const PLAYER_REACTION_TRAVEL := 0.04
 const PLAYER_REACTION_COMPRESSION := 0.36
 const PLAYER_REACTION_TILT := 0.48
 const ENEMY_BODY_SHADER := preload("res://scripts/combat/enemy_body.gdshader")
+const OfficeOutline := preload("res://scripts/world/office_outline.gd")
 const BODY_IMPACT_TICKS := 18
 const BODY_IMPACT_FRAMES := ["body_hit", "body_hit_spread", "body_hit_tail"]
 const BODY_IMPACT_INK := Color("38241d")
@@ -152,6 +153,7 @@ func setup(owner) -> void:
 		var appearance := EnemyAppearance.new()
 		var batch := make_batch(enemy_model(role))
 		batch.material_override = body_material
+		OfficeOutline.draw_on(batch, &"employee")
 		appearance.mesh = batch.multimesh
 		var spec: Dictionary = Rules.ENEMIES[role]
 		var radius := float(spec["radius"])

@@ -758,7 +758,7 @@ func _cache(host: Node3D, color: Color, size: Vector3, tag: String = "") -> void
 	for side: float in [-1.0, 1.0]:
 		crate.block(Vector3(side * size.x * 0.26, size.y * 0.74, size.z * 0.51),
 			Vector3(size.x * 0.12, size.y * 0.47, 0.037), Art.CREAM, 0.11)
-	Art.mesh_model(host, crate.mesh())
+	Art.OfficeOutline.draw_on(Art.mesh_model(host, crate.mesh()), &"fixture")
 	var halo := Art.marker(color.lightened(0.18), maxf(size.x, size.z) + 0.16)
 	halo.name = "SupplyHalo"
 	halo.position.y = 0.026

@@ -7,17 +7,24 @@ uniform float strength = 0.58;
 uniform float palette_mix = 0.30;
 uniform float paper_amount = 0.018;
 uniform float hatch_amount = 0.037;
+uniform float edge_ink = 0.72;
+uniform float edge_radius = 2.25;
+
+float luminance(vec3 color_value) {
+	return dot(color_value, vec3(0.2126, 0.7152, 0.0722));
+}
 
 void fragment() {
 	vec3 world = texture(world_screen, SCREEN_UV).rgb;
-	float luma = dot(world, vec3(0.2126, 0.7152, 0.0722));
+	float luma = luminance(world);
 	float high = max(world.r, max(world.g, world.b));
 	float chroma = high - min(world.r, min(world.g, world.b));
 	// Preserve the void, fog floor, and high-visibility combat colors.
 	float amount = strength * smoothstep(0.045, 0.185, luma)
 		* mix(1.0, 0.17, smoothstep(0.24, 0.65, chroma));
 	float tone = smoothstep(0.035, 0.955, luma);
-	vec3 ink = texture(tone_ramp, vec2(tone, 0.5)).rgb;
+	float paint_step = floor(tone * 8.0 + 0.5) / 8.0;
+	vec3 ink = texture(tone_ramp, vec2(mix(tone, paint_step, strength * 0.68), 0.5)).rgb;
 	vec3 graded = mix(world, ink, palette_mix);
 	graded *= mix(0.88, 1.08, smoothstep(0.11, 0.76, luma));
 
@@ -26,5 +33,19 @@ void fragment() {
 	float hatch = step(0.80, fract((pixel.x + pixel.y) * 0.185));
 	float mid_shadow = smoothstep(0.15, 0.29, luma) * (1.0 - smoothstep(0.31, 0.56, luma));
 	graded += vec3(grain * paper_amount - hatch * hatch_amount * mid_shadow);
-	COLOR = vec4(clamp(mix(world, graded, amount), vec3(0.0), vec3(1.0)), 1.0);
+	vec3 pigment = mix(world, graded, amount);
+	// Terrain trims and table legs share the line language without another world pass.
+	// Work on the lit side of a contour, so the empty fog side never acquires an edge.
+	if (luma > 0.14) {
+		vec2 at = SCREEN_PIXEL_SIZE * edge_radius;
+		float adjacent = min(
+			min(luminance(texture(world_screen, SCREEN_UV + vec2(at.x, 0.0)).rgb),
+				luminance(texture(world_screen, SCREEN_UV - vec2(at.x, 0.0)).rgb)),
+			min(luminance(texture(world_screen, SCREEN_UV + vec2(0.0, at.y)).rgb),
+				luminance(texture(world_screen, SCREEN_UV - vec2(0.0, at.y)).rgb)));
+		float contour = smoothstep(0.10, 0.31, luma - adjacent);
+		float chromatic_keep = 1.0 - 0.72 * smoothstep(0.32, 0.68, chroma);
+		pigment = mix(pigment, vec3(0.12, 0.093, 0.155), contour * chromatic_keep * edge_ink * strength);
+	}
+	COLOR = vec4(clamp(pigment, vec3(0.0), vec3(1.0)), 1.0);
 }

@@ -564,6 +564,7 @@ func set_office_preview(kind: String, type: String, support: String, extent: Vec
 		OfficeStructureSkin.attach_primary_prop(office_preview_furniture, null, kind, type, support, extent, device, door_axis, base_level)
 		for part: MeshInstance3D in office_preview_furniture.find_children("*", "MeshInstance3D", true, false):
 			part.material_override = build_ghost.material_override
+			part.material_overlay = null
 			part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		office_preview_key = key
 	office_preview_furniture.show()

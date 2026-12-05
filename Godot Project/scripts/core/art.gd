@@ -3,6 +3,7 @@ extends RefCounted
 const OfficeActorDetails := preload("res://scripts/core/office_actor_details.gd")
 const OfficeActorInk := preload("res://scripts/core/office_actor_ink.gdshader")
 const OfficeDeviceInk := preload("res://scripts/core/office_device_ink.gdshader")
+const OfficeOutline := preload("res://scripts/world/office_outline.gd")
 
 const INK := Color("#253b46")
 const STEEL := Color("#50717a")
@@ -136,6 +137,8 @@ static func mesh_model(parent: Node3D, model: Mesh, receives_light := false) -> 
 	var view := MeshInstance3D.new()
 	view.mesh = model
 	view.material_override = lit_material if receives_light else baked_material
+	if receives_light:
+		OfficeOutline.draw_on(view, &"player")
 	view.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(view)
 	return view
@@ -191,6 +194,7 @@ static func explorer() -> Node3D:
 		suit.block(Vector3(side * 0.093, 0.412, -0.151), Vector3(0.076, 0.075, 0.12), CREAM)
 	OfficeActorDetails.append_explorer(suit)
 	var body := mesh_model(actor, suit.mesh(), true)
+	body.set_instance_shader_parameter(&"office_player_pigment", true)
 	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var mount := Node3D.new()
 	mount.name = "WeaponMount"

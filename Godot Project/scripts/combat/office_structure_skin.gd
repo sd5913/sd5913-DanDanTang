@@ -15,6 +15,14 @@ const TOWER_SCENES := {
 	"form.gatling": preload("res://assets/office_60s/props/typewriter.tscn"),
 	"form.sniper": preload("res://assets/isometric_office/props/projector.tscn"),
 }
+const DEVICE_PIGMENTS := {
+	"form.basic": Color(0.47, 0.75, 0.72, 0.46),
+	"form.shotgun": Color(0.36, 0.68, 0.77, 0.54),
+	"form.extractor": Color(0.83, 0.54, 0.33, 0.53),
+	"form.lookout": Color(0.52, 0.58, 0.79, 0.45),
+	"form.gatling": Color(0.68, 0.44, 0.48, 0.46),
+	"form.sniper": Color(0.79, 0.68, 0.40, 0.51),
+}
 const BASE_SEATS := [
 	preload("res://assets/isometric_office/props/red_office_chair.tscn"),
 	preload("res://assets/isometric_office/props/meeting_chair.tscn"),
@@ -144,6 +152,8 @@ static func _mount_tower(owner: Node3D, form: String) -> float:
 		false, maximum_height)
 	var device_mesh := owner.get_node(^"DeviceFurniture").get_child(0).get_node(^"Mesh") as MeshInstance3D
 	Art.style_office_device(device_mesh)
+	device_mesh.set_instance_shader_parameter(&"office_device_accent", DEVICE_PIGMENTS[form])
+	Art.OfficeOutline.draw_on(device_mesh, &"device")
 	if DEVICE_OPENINGS.has(form):
 		var opening := Marker3D.new()
 		opening.name = "DeviceOutlet"
@@ -158,6 +168,10 @@ static func _mount_directional_door(owner: Node3D, axis: int, state: String) -> 
 	var raw := DOOR.instantiate() as Node3D
 	var frame := raw.get_node(^"Frame") as MeshInstance3D
 	var leaf := raw.get_node(^"Door") as MeshInstance3D
+	Art.style_office_device(frame)
+	Art.style_office_device(leaf)
+	Art.OfficeOutline.draw_on(frame, &"door")
+	Art.OfficeOutline.draw_on(leaf, &"door")
 	var bounds := frame.transform * frame.mesh.get_aabb()
 	var leaf_bounds := leaf.transform * leaf.mesh.get_aabb()
 	var fit := 0.98 / bounds.size.x
