@@ -947,6 +947,9 @@ msgstr "Build Slacker HQ"
 msgid "建造 · 塔"
 msgstr "Build a Tower"
 
+msgid "建造 · 门"
+msgstr "Build an Office Door"
+
 msgid "建造 · 墙"
 msgstr "Build a Barricade"
 
@@ -2440,7 +2443,7 @@ msgid "霰弹塔"
 msgstr "Water Cooler Shotgun"
 
 msgid "靠近可见围墙才能开关门"
-msgstr "Get close to a visible barricade to open or close its gate"
+msgstr "Move closer to a visible door to open or close it"
 
 msgid "靠近可见图纸按 %s 拾取。在摸鱼据点的设备研究页付费后选一项，候选会保留。"
 msgstr "Get close to a visible blueprint and press %s to pick it up. Pay at Slacker HQ's Equipment Research tab, then choose an upgrade. Paid choices stay available."

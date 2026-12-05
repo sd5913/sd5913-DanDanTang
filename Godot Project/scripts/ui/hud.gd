@@ -1280,7 +1280,9 @@ func _refresh_gear(run: Dictionary) -> void:
 	ExpeditionTheme.update_text(_gold, OfficeText.line("经费 %d") % int(run.gold))
 	var mode := String(host.mode)
 	var build_word := OfficeText.line("建造")
-	if mode.begins_with("build_"):
+	if mode == "build_wall" and host.uses_directional_doors():
+		build_word = OfficeText.line("建造 · 门")
+	elif mode.begins_with("build_"):
 		build_word = {"build_tower": OfficeText.line("建造 · 塔"), "build_wall": OfficeText.line("建造 · 墙"), "build_base": OfficeText.line("建造 · 基地")}.get(mode, OfficeText.line("建造"))
 	elif mode == "recover":
 		build_word = OfficeText.line("建造 · 回收")
