@@ -154,7 +154,7 @@ vec2 office_npr_brush_mark(vec2 brush_uv, vec2 density, float seed) {
 // Value relief, hue drift, coverage and brush scale are tuned independently.
 vec4 office_npr_paint_controls(int palette) {
 	if (palette == OFFICE_PAINT_WOOD) {
-		return vec4(0.126, 0.42, 0.88, 0.96);
+		return vec4(0.164, 0.59, 0.89, 0.95);
 	}
 	if (palette == OFFICE_PAINT_PLASTER) {
 		return vec4(0.106, 0.36, 0.83, 0.67);
@@ -169,7 +169,7 @@ vec3 office_npr_surface_base(vec3 color, int palette, float strength) {
 	float value = dot(color, OFFICE_PAINT_LUMA);
 	if (palette == OFFICE_PAINT_WOOD) {
 		float warm_wood = smoothstep(0.055, 0.31, color.r - color.b) * smoothstep(0.07, 0.26, value);
-		vec3 quiet_wood = mix(color, vec3(value), 0.14) + vec3(-0.065, -0.005, 0.027) * warm_wood;
+		vec3 quiet_wood = mix(color, vec3(value), 0.16) + vec3(-0.083, 0.002, 0.044) * warm_wood;
 		return mix(color, max(vec3(0.0), quiet_wood), strength);
 	}
 	if (palette == OFFICE_PAINT_PLASTER || palette == OFFICE_PAINT_FLOOR) {

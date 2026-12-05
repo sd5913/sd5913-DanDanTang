@@ -37,6 +37,8 @@ uniform int office_lookdev_stage = 3;
 uniform vec4 office_fixture_window;
 
 varying vec3 terrain_point;
+varying vec3 fixture_paint_point;
+varying flat float fixture_paint_seed;
 varying vec3 face_normal;
 varying flat vec2 office_mesh;
 varying flat vec2 source_material;
@@ -68,6 +70,8 @@ float room_wall_height(vec2 owner) {
 
 void vertex() {
 	office_mesh = UV2;
+	fixture_paint_point = VERTEX;
+	fixture_paint_seed = office_npr_brush_key(MODEL_MATRIX[3].xz);
 	source_material = CUSTOM0.xy;
 	face_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	source_tangent = mat3(MODEL_MATRIX) * TANGENT;
@@ -601,24 +605,29 @@ void fragment() {
 					}
 				}
 				vec2 brush_uv = top ? terrain_point.xz : vec2(abs(normal.x) > 0.5 ? terrain_point.z : terrain_point.x, terrain_point.y);
+				// Recipes 5 and 6 use tags 13–15. Recipe 7 uses tags 20–23.
 				bool desk = original && ((office_mesh.y >= 13.0 && office_mesh.y < 16.0)
-					|| (office_mesh.y >= 22.0 && office_mesh.y < 24.0));
+					|| (office_mesh.y >= 20.0 && office_mesh.y < 24.0));
 				bool timber = desk && tint.r - tint.b > 0.065;
 				int paint_palette = OFFICE_PAINT_OBJECT;
 				float material_paint = 0.64;
+				float paint_seed = surface * 3.17;
 				if (surface < 2.0) {
 					paint_palette = OFFICE_PAINT_FLOOR;
 					material_paint = 1.0;
 				} else if (timber) {
 					paint_palette = OFFICE_PAINT_WOOD;
-					material_paint = top ? 1.0 : 0.84;
-					finish *= top ? 1.0 : 0.95;
+					material_paint = top ? 1.0 : 0.85;
+					brush_uv = top ? fixture_paint_point.xz : vec2(
+						fixture_paint_point.x + fixture_paint_point.z * 0.58, fixture_paint_point.y);
+					paint_seed += fixture_paint_seed * 17.0;
+					finish *= top ? 1.0 : mix(0.90, 0.96, roughness);
 				} else if (surface == 6.0 && !original) {
 					paint_palette = OFFICE_PAINT_PLASTER;
 					material_paint = 1.0;
 				}
 				vec3 pigment = office_npr_albedo(tint, office_npr_strength);
-				lit_tint = office_npr_paint(pigment, brush_uv, surface * 3.17,
+				lit_tint = office_npr_paint(pigment, brush_uv, paint_seed,
 					material_paint * office_npr_strength, paint_palette) * finish;
 				if (office_npr_strength > 0.0 && surface < 0.5 && top) {
 					portal_light = office_threshold_light(sample_at);
