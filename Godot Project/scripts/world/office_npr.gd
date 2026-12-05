@@ -11,7 +11,7 @@ const BASE_KEY_ENERGY := 0.68
 
 @export var grade_ramp: GradientTexture1D
 @export var default_strength := "strong"
-@export_range(0.0, 1.0) var palette_mix := 0.39
+@export_range(0.0, 1.0) var palette_mix := 0.30
 @export_range(0.0, 0.05, 0.001) var paper_amount := 0.013
 @export_range(0.0, 0.15, 0.005) var hatch_amount := 0.02
 @export_range(0.0, 1.0) var edge_ink := 0.72

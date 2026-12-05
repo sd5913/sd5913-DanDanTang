@@ -15,7 +15,7 @@ environment = SubResource("Environment_office")
 
 [node name="KeyLight" type="DirectionalLight3D" parent="."]
 rotation_degrees = Vector3(-43, -47, 0)
-light_color = Color(1, 0.891, 0.744, 1)
+light_color = Color(1, 0.945, 0.887, 1)
 light_energy = 0.98
 shadow_enabled = true
 directional_shadow_mode = 0

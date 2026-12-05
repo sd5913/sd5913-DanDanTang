@@ -31,6 +31,8 @@ void fragment() {
 	vec3 ink = texture(tone_ramp, vec2(mix(tone, paint_step, strength * 0.68), 0.5)).rgb;
 	vec3 matched_ink = clamp(ink + vec3(luma - luminance(ink)), vec3(0.0), vec3(1.0));
 	vec3 graded = mix(world, matched_ink, palette_mix);
+	float contrast = (smoothstep(0.18, 0.78, luma) - 0.5) * 0.078;
+	graded += vec3(contrast * smoothstep(0.07, 0.25, luma));
 
 	vec2 pixel = floor(FRAGCOORD.xy);
 	float grain = fract(sin(dot(floor(pixel * 0.5), vec2(12.9898, 78.233))) * 43758.5453) - 0.5;

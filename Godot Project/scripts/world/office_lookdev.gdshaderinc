@@ -117,7 +117,7 @@ vec3 office_npr_albedo(vec3 albedo, float strength) {
 
 vec3 office_npr_pigment_light(vec3 light_color, float shadow, float strength) {
 	float edge = smoothstep(0.31, 0.69, shadow);
-	vec3 pigment = mix(vec3(0.75, 0.83, 1.24), vec3(1.12, 0.98, 0.85), edge);
+	vec3 pigment = mix(vec3(0.73, 0.85, 1.21), vec3(1.035, 0.995, 0.955), edge);
 	return light_color * mix(vec3(1.0), pigment, strength);
 }
 
@@ -151,49 +151,91 @@ vec2 office_npr_brush_mark(vec2 brush_uv, vec2 density, float seed) {
 	return vec2(tip * mask, pigment);
 }
 
-vec3 office_npr_tube_color(int palette, float pigment) {
-	vec3 cool = vec3(0.25, 0.42, 0.68);
-	vec3 middle = vec3(0.35, 0.60, 0.53);
-	vec3 warm = vec3(0.94, 0.68, 0.47);
-	if (palette == OFFICE_PAINT_PLASTER) {
-		cool = vec3(0.43, 0.43, 0.76);
-		middle = vec3(0.44, 0.69, 0.59);
-		warm = vec3(1.00, 0.77, 0.58);
-	} else if (palette == OFFICE_PAINT_FLOOR) {
-		cool = vec3(0.42, 0.52, 0.76);
-		middle = vec3(0.50, 0.63, 0.63);
-		warm = vec3(0.88, 0.72, 0.61);
-	} else if (palette == OFFICE_PAINT_WOOD) {
-		cool = vec3(0.61, 0.33, 0.56);
-		middle = vec3(0.87, 0.43, 0.30);
-		warm = vec3(1.00, 0.71, 0.41);
+// Value relief, hue drift, coverage and brush scale are tuned independently.
+vec4 office_npr_paint_controls(int palette) {
+	if (palette == OFFICE_PAINT_WOOD) {
+		return vec4(0.126, 0.42, 0.88, 0.96);
 	}
-	vec3 color = mix(cool, middle, smoothstep(0.12, 0.52, pigment));
-	return mix(color, warm, smoothstep(0.48, 0.92, pigment));
+	if (palette == OFFICE_PAINT_PLASTER) {
+		return vec4(0.106, 0.36, 0.83, 0.67);
+	}
+	if (palette == OFFICE_PAINT_FLOOR) {
+		return vec4(0.082, 0.26, 0.76, 0.85);
+	}
+	return vec4(0.061, 0.23, 0.71, 1.0);
 }
 
-// Match the paint value to the surface so overlapping daubs retain the true
-// shadow bands. Warm bristle tips pick up a small amount of cream highlight.
-vec3 office_npr_apply_pigment(vec3 source, vec2 mark, int palette, float opacity, float tip_light) {
-	vec3 pigment = office_npr_tube_color(palette, mark.y);
-	float value = dot(source, OFFICE_PAINT_LUMA);
-	float bloom = tip_light * smoothstep(0.58, 0.96, mark.y);
-	vec3 matched = pigment + vec3(value - dot(pigment, OFFICE_PAINT_LUMA) + bloom);
-	return mix(source, clamp(matched, vec3(0.0), vec3(1.0)), mark.x * opacity);
+vec3 office_npr_surface_base(vec3 color, int palette, float strength) {
+	float value = dot(color, OFFICE_PAINT_LUMA);
+	if (palette == OFFICE_PAINT_WOOD) {
+		float warm_wood = smoothstep(0.055, 0.31, color.r - color.b) * smoothstep(0.07, 0.26, value);
+		vec3 quiet_wood = mix(color, vec3(value), 0.14) + vec3(-0.065, -0.005, 0.027) * warm_wood;
+		return mix(color, max(vec3(0.0), quiet_wood), strength);
+	}
+	if (palette == OFFICE_PAINT_PLASTER || palette == OFFICE_PAINT_FLOOR) {
+		float usable = smoothstep(0.10, 0.44, value);
+		vec3 neutral = mix(color, vec3(value), 0.16) + vec3(-0.027, 0.007, 0.024) * usable;
+		return mix(color, max(vec3(0.0), neutral), strength);
+	}
+	return color;
 }
 
-// Both scales are attached to the surface in metres. No screen noise or
-// dark multiply layer is involved in the material.
+// These colors are shifts from the surface. Their luma is removed separately
+// so wood, walls and tile can carry the same brush value under different hues.
+vec3 office_npr_pigment_bias(int palette, float pigment) {
+	vec3 cool = vec3(-0.065, -0.017, 0.093);
+	vec3 middle = vec3(-0.038, 0.057, 0.011);
+	vec3 warm = vec3(0.065, 0.019, -0.028);
+	if (palette == OFFICE_PAINT_PLASTER) {
+		cool = vec3(0.000, -0.042, 0.095); // Lavender.
+		middle = vec3(-0.063, 0.049, 0.018); // Gray-green.
+		warm = vec3(0.077, 0.038, 0.012); // Chalk, with little yellow.
+	} else if (palette == OFFICE_PAINT_FLOOR) {
+		cool = vec3(-0.051, -0.008, 0.082);
+		middle = vec3(-0.043, 0.031, 0.011);
+		warm = vec3(0.049, 0.028, -0.018);
+	} else if (palette == OFFICE_PAINT_WOOD) {
+		cool = vec3(-0.046, -0.033, 0.075); // Violet-brown.
+		middle = vec3(0.066, -0.026, -0.008); // Umber and red-brown.
+		warm = vec3(0.083, 0.058, 0.022); // Ochre tips.
+	}
+	vec3 bias = mix(cool, middle, smoothstep(0.08, 0.55, pigment));
+	bias = mix(bias, warm, smoothstep(0.56, 0.97, pigment));
+	return bias - vec3(dot(bias, OFFICE_PAINT_LUMA));
+}
+
+vec3 office_npr_apply_pigment(vec3 source, vec2 mark, int palette, float opacity, float relief, float hue) {
+	float key = mark.y;
+	// A bounded dark trough and dry light tips. Opacity and hue do not set either value.
+	float dark_ledge = 0.69 * (1.0 - smoothstep(0.12, 0.49, key));
+	float dry_tip = smoothstep(0.54, 0.92, key);
+	vec3 pigment = source + vec3((dry_tip - dark_ledge) * relief)
+		+ office_npr_pigment_bias(palette, key) * hue;
+	return mix(source, clamp(pigment, vec3(0.0), vec3(1.0)), mark.x * opacity);
+}
+
+// World and object units are in metres. The coarse, offset stencils stay put
+// during camera motion, while the shorter stroke follows the same grain.
 vec3 office_npr_paint(vec3 color, vec2 brush_uv, float seed, float gain, int palette) {
 	if (gain <= 0.0) {
 		return color;
 	}
-	float value = dot(color, OFFICE_PAINT_LUMA);
-	float pigment_strength = gain * (0.18 + 0.82 * smoothstep(0.07, 0.32, value));
-	vec2 bed = office_npr_brush_mark(brush_uv, vec2(1.72, 4.40), seed);
-	vec2 stroke = office_npr_brush_mark(brush_uv + vec2(0.183, -0.077), vec2(3.42, 10.40), seed + 9.3);
-	vec3 painted = office_npr_apply_pigment(color, bed, palette, 0.57 * pigment_strength, 0.026);
-	return office_npr_apply_pigment(painted, stroke, palette, 0.31 * pigment_strength, 0.044);
+	vec4 controls = office_npr_paint_controls(palette);
+	vec3 base = office_npr_surface_base(color, palette, gain);
+	float value = dot(base, OFFICE_PAINT_LUMA);
+	float headroom = smoothstep(0.045, 0.29, value);
+	float relief = controls.x * gain * headroom;
+	float hue = controls.y * gain * mix(0.35, 1.0, headroom);
+	float coverage = controls.z * gain;
+	vec2 sheet = brush_uv * controls.w;
+	if (palette == OFFICE_PAINT_PLASTER) {
+		// Wall daubs vary over broad panels, avoiding machine-straight bands.
+		sheet += vec2(sin(sheet.y * 4.7 + seed), sin(sheet.x * 3.8 - seed)) * vec2(0.082, 0.046);
+	}
+	vec2 bed = office_npr_brush_mark(sheet, vec2(1.72, 4.40), seed);
+	vec2 stroke = office_npr_brush_mark(sheet + vec2(0.183, -0.077), vec2(3.42, 10.40), seed + 9.3);
+	vec3 painted = office_npr_apply_pigment(base, bed, palette, coverage, relief, hue);
+	return office_npr_apply_pigment(painted, stroke, palette, coverage * 0.53, relief * 0.59, hue * 0.76);
 }
 
 // Width here is an interior pigment accent. The true silhouette uses the
