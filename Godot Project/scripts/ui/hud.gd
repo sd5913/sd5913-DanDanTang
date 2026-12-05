@@ -81,6 +81,7 @@ var commit_overlay: ColorRect
 var commit_label: Label
 var ui_scale := 1.0
 var _applied_scale := 0.0
+var _top_scale := 0.0
 
 var _objective_box: PanelContainer
 var _objective_stage: Label
@@ -289,7 +290,7 @@ func setup(game: Node, panel_script: Script) -> void:
 	root.resized.connect(_layout_field)
 	_objective_box.resized.connect(_layout_inventory)
 	_equip_box.resized.connect(_layout_field_notes, CONNECT_DEFERRED)
-	_build_box.resized.connect(_layout_build_picker, CONNECT_DEFERRED)
+	_build_box.resized.connect(_layout_field, CONNECT_DEFERRED)
 	_map_box.resized.connect(_layout_inventory)
 	_map_box.resized.connect(_layout_field_notes)
 	_map_box.resized.connect(_layout_build_picker)
@@ -682,41 +683,58 @@ func _layout_field() -> void:
 	if not is_instance_valid(_feedback_box):
 		return
 	var screen := root.size
+	var top_scale := minf(ui_scale, maxf(1.0, screen.y / 660.0))
+	_apply_top_scale(top_scale)
 	var margin := ExpeditionTheme.SCREEN_MARGIN * ui_scale
-	var objective_width := minf(446.0 * ui_scale, screen.x * .38)
+	var top_margin := ExpeditionTheme.SCREEN_MARGIN * top_scale
+	var objective_width := minf(446.0 * top_scale, screen.x * .38)
 	var side_width := minf(218.0 * ui_scale, screen.x * .19)
-	var equip_width := minf(514.0 * ui_scale, screen.x * .48)
-	var map_width := minf(182.0 * ui_scale, screen.x * .19)
-	_top_note_width = minf(490.0 * ui_scale, maxf(180.0, screen.x - 2.0 * (objective_width + margin + 20.0)))
+	var map_width := minf(182.0 * top_scale, screen.x * .19)
+	_top_note_width = minf(490.0 * top_scale, maxf(180.0, screen.x - 2.0 * (objective_width + top_margin + 20.0)))
 	var bottom_height := 105.0 * ui_scale
-	_place(_objective_box, Vector4(margin, margin, margin + objective_width, margin))
-	_place(_map_box, Vector4(-margin - map_width, margin, -margin, margin))
-	map.custom_minimum_size.y = minf(226.0 * ui_scale, screen.y * .27)
+	_place(_objective_box, Vector4(top_margin, top_margin, top_margin + objective_width, top_margin))
+	_place(_map_box, Vector4(-top_margin - map_width, top_margin, -top_margin, top_margin))
+	map.custom_minimum_size.y = minf(226.0 * top_scale, screen.y * .27)
 	_place(_life_box, Vector4(margin, -margin - 82.0 * ui_scale, margin + side_width, -margin))
-	_place(_equip_box, Vector4(-equip_width * .5, -margin - bottom_height, equip_width * .5, -margin))
 	var account_height := bottom_height + 17.0 * ui_scale
 	_place(_build_box, Vector4(-margin - side_width, -margin - account_height, -margin, -margin))
 	_fit_funds_title(side_width)
+	var half_screen := screen.x * .5
+	var dock_gap := 12.0 * ui_scale
+	var dock_left := _life_box.get_rect().end.x + dock_gap
+	var dock_right := _build_box.get_rect().position.x - dock_gap
+	var dock_space := maxf(0.0, 2.0 * minf(half_screen - dock_left, dock_right - half_screen))
+	var equip_width := minf(minf(514.0 * ui_scale, screen.x * .48), dock_space)
+	_place(_equip_box, Vector4(-equip_width * .5, -margin - bottom_height, equip_width * .5, -margin))
 	var funds_width := minf(400.0 * ui_scale, screen.x * .40)
 	var funds_bottom := -margin - account_height - 8.0 * ui_scale
 	_place(_funds_box, Vector4(-margin - funds_width, funds_bottom - 48.0 * ui_scale, -margin, funds_bottom))
-	var gap := 12.0 * ui_scale
-	var left := margin + objective_width + gap
-	var right := screen.x - margin - map_width - gap
-	var half_screen := screen.x * .5
+	var gap := 12.0 * top_scale
+	var left := top_margin + objective_width + gap
+	var right := screen.x - top_margin - map_width - gap
 	var centered_width := 2.0 * minf(half_screen - left, right - half_screen)
-	var width := minf(560.0 * ui_scale, maxf(0.0, right - left))
+	var width := minf(560.0 * top_scale, maxf(0.0, right - left))
 	var center := (left + right) * .5
-	if centered_width >= 280.0 * ui_scale:
+	if centered_width >= 280.0 * top_scale:
 		width = minf(width, centered_width)
 		center = half_screen
 	else:
 		center = clampf(half_screen, left + width * .5, right - width * .5)
-	_place(_wave_box, Vector4(center - half_screen - width * .5, margin, center - half_screen + width * .5, margin))
+	_place(_wave_box, Vector4(center - half_screen - width * .5, top_margin, center - half_screen + width * .5, top_margin))
 	_layout_top_alert()
 	_layout_field_notes()
 	_layout_build_picker()
 	_layout_inventory()
+
+
+func _apply_top_scale(scale: float) -> void:
+	if is_equal_approx(scale, _top_scale):
+		return
+	_top_scale = scale
+	var compact_theme := ExpeditionTheme.build(scale) if scale < ui_scale else null
+	for box: PanelContainer in [_objective_box, _wave_box, _map_box, _alert_box, _feedback_box]:
+		box.theme = compact_theme
+		ExpeditionTheme.resize_text_tree(box, scale)
 
 
 func _fit_funds_title(width: float) -> void:
@@ -729,17 +747,17 @@ func _fit_funds_title(width: float) -> void:
 	_funds_title.add_theme_font_size_override("font_size", font_size)
 
 func _layout_top_alert() -> void:
-	var top := ExpeditionTheme.SCREEN_MARGIN * ui_scale
+	var top := ExpeditionTheme.SCREEN_MARGIN * _top_scale
 	if _wave_box.is_visible_in_tree():
-		top = _wave_box.get_rect().end.y + 9.0 * ui_scale
+		top = _wave_box.get_rect().end.y + 9.0 * _top_scale
 	_place(_alert_box, Vector4(-_top_note_width * .5, top, _top_note_width * .5, top))
 	_layout_top_feedback()
 
 
 func _layout_top_feedback() -> void:
-	var top := _alert_box.get_rect().position.y + 61.0 * ui_scale
+	var top := _alert_box.get_rect().position.y + 61.0 * _top_scale
 	if _alert_box.is_visible_in_tree():
-		top = maxf(top, _alert_box.get_rect().end.y + 8.0 * ui_scale)
+		top = maxf(top, _alert_box.get_rect().end.y + 8.0 * _top_scale)
 	_place(_feedback_box, Vector4(-_top_note_width * .5, top, _top_note_width * .5, top))
 
 
@@ -761,6 +779,9 @@ func _layout_field_notes() -> void:
 		context_right = minf(context_right, inspect_left - screen.x * .5 - gap)
 	# Anchor to the actual equipment bar so wrapped instructions expand away from it.
 	var context_bottom := _equip_box.get_rect().position.y - screen.y - gap
+	var account := _build_box.get_rect()
+	if account.position.y < screen.y + context_bottom + gap:
+		context_right = minf(context_right, account.position.x - screen.x * .5 - gap)
 	_place(_context_box, Vector4(-half_context, context_bottom, context_right, context_bottom))
 
 
@@ -900,6 +921,7 @@ func apply_options() -> void:
 	ui_scale = ExpeditionTheme.scale_for(prefs)
 	if ui_scale != _applied_scale:
 		_applied_scale = ui_scale
+		_top_scale = 0.0
 		root.theme = ExpeditionTheme.build(ui_scale)
 		ExpeditionTheme.resize_text_tree(root, ui_scale)
 		panels.apply_scale(ui_scale)
