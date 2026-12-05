@@ -2965,3 +2965,9 @@ msgstr "催工专员"
 msgctxt "wave_compact"
 msgid "维修员"
 msgstr "维修员"
+
+msgid "超出设备射程"
+msgstr "超出设备射程"
+
+msgid "瞄准点被遮挡"
+msgstr "瞄准点被遮挡"

@@ -9,6 +9,7 @@ const StoreScript = preload("res://scripts/persistence/store.gd")
 const PanelScript = preload("res://scripts/ui/panels/panels.gd")
 const Interface = preload("res://scripts/ui/hud.gd")
 const Art = preload("res://scripts/core/art.gd")
+const AimRangeReticle := preload("res://scripts/combat/aim_range_reticle.gd")
 const OfficeStructureSkin := preload("res://scripts/combat/office_structure_skin.gd")
 const OfficeDevices := preload("res://scripts/combat/office_device_rules.gd")
 const EventScript = preload("res://scripts/core/evacuation.gd")
@@ -56,6 +57,7 @@ var mode := "fire"
 var camera:Camera3D
 var actor:Node3D
 var cursor:MeshInstance3D
+var aim_reticle: AimRangeReticle
 var build_ghost: MeshInstance3D
 var office_preview_furniture: Node3D
 var office_preview_key := ""
@@ -329,6 +331,7 @@ func discard_scene(retire_gradually:bool=false) -> void:
 	actor=null
 	camera=null
 	cursor=null
+	aim_reticle=null
 	build_ghost=null
 	office_preview_furniture=null
 	office_preview_key=""
@@ -453,6 +456,11 @@ func enter_field(saved:Dictionary={}) -> bool:
 	cursor=Art.marker(FIELD_AIM_TINT,0.75)
 	cursor.visible=false
 	session.add_child(cursor)
+	aim_reticle = AimRangeReticle.new()
+	aim_reticle.name = "AimRangeReticle"
+	session.add_child(aim_reticle)
+	aim_reticle.configure(world)
+	combat.player_shot_resolved.connect(on_aim_shot_resolved)
 	setup_build_views()
 	landing_ring=Art.marker(Color("#f2bc63"),EventScript.BOARD_RADIUS*2.0)
 	session.add_child(landing_ring)
@@ -468,6 +476,7 @@ func enter_field(saved:Dictionary={}) -> bool:
 		office_npr.set_field_active(ProjectSettings.get_setting("estd/presentation/office", false))
 	if DisplayServer.get_name()!="headless":
 		var scene_markers: Array[MeshInstance3D] = [cursor, landing_ring, hold_boundary, build_ghost]
+		scene_markers.append_array(aim_reticle.warmup_meshes())
 		if capture: capture.mark("effect warmup begin")
 		combat.visuals.prepare_effects(scene_markers)
 		if capture: capture.mark("effect warmup end")
@@ -528,7 +537,7 @@ func setup_build_views() -> void:
 
 func update_build_views(pointer_in_field: bool) -> void:
 	var placing := is_previewing_build()
-	cursor.visible = pointer_in_field and aim_available and aim_visible
+	cursor.visible = mode != "fire" and pointer_in_field and aim_available and aim_visible
 	if capture and cursor.visible and not captured_field_cursor:
 		captured_field_cursor = true
 		capture.mark("first visible field cursor")
@@ -567,14 +576,48 @@ func update_build_views(pointer_in_field: bool) -> void:
 		build_ghost.material_override.albedo_color = Color(tint, 0.43)
 	elif cursor.visible:
 		cursor.position = aim + Vector3.UP * 0.04
-		var obstructed := false
-		if mode == "fire" and shot_preview.get("blocked", false):
-			var impact: Vector3 = shot_preview.impact
-			var impact_cell: Vector2i = shot_preview.terrain.get("cell", world.cell_at(impact))
-			if world.is_cell_visible(impact_cell):
-				obstructed = true
-				cursor.position = impact + Vector3.UP * 0.045
-		cursor.material_override.albedo_color = PLACE_BLOCKED_TINT if obstructed else FIELD_AIM_TINT
+		cursor.material_override.albedo_color = FIELD_AIM_TINT
+
+
+func update_range_reticle(pointer_in_field: bool, player: Vector3, delta: float) -> void:
+	if mode != "fire" or not pointer_in_field or warming_frames > 0:
+		aim_reticle.hide_feedback()
+		return
+	var preview := shot_preview if aim_available else {}
+	var weapon: String = preview.get("weapon", preview_weapon)
+	if weapon.is_empty() or preview.is_empty():
+		weapon = combat.equipped_weapon_id(run, combat.weapon_record(run))
+	var range_m := float(preview.get("range_m", CombatScript.Rules.WEAPONS[weapon]["range"]))
+	var clamped := bool(preview.get("range_clamped", false))
+	var target: Vector3 = preview.get("aim_reach", Vector3.INF)
+	if not aim_visible and (not clamped or not target.is_finite() or not world.inside(world.cell_at(target))):
+		target = Vector3.INF
+	var blocker := visible_aim_blocker(preview)
+	aim_reticle.present(target, player, range_m, float(preview.get("range_ratio", 0.0)),
+		weapon, blocker, clamped, firing, delta, bool(combat.options.get("low_flash", false)))
+	if capture and target.is_finite() and not captured_field_cursor:
+		captured_field_cursor = true
+		capture.mark("first visible field cursor")
+
+
+func visible_aim_blocker(shot: Dictionary) -> Vector3:
+	if not shot.get("aim_blocked", false):
+		return Vector3.INF
+	var contact: Dictionary = shot["terrain"]
+	var impact: Vector3 = contact.get("position", Vector3.INF)
+	if not impact.is_finite() or not world.is_cell_visible(contact["cell"]):
+		return Vector3.INF
+	return impact
+
+
+func on_aim_shot_resolved(shot: Dictionary) -> void:
+	if mode != "fire" or not is_instance_valid(aim_reticle):
+		return
+	var cue: String = shot.get("feedback_cue", shot.get("impact_cue", ""))
+	if cue in ["body_hit", "kill", "camp", "soil", "soil_break"]:
+		return
+	if shot.get("range_clamped", false) or visible_aim_blocker(shot).is_finite():
+		aim_reticle.pulse_failure()
 
 
 func set_office_preview(kind: String, type: String, support: String, extent: Vector2i, device: String,
@@ -1060,6 +1103,7 @@ func _process(delta:float) -> void:
 	if not paused_sim:
 		Art.pose_movement(actor, velocity, presentation_time)
 	update_build_views(pointer_in_field)
+	update_range_reticle(pointer_in_field, pos, delta)
 	landing_ring.visible=false
 	hold_boundary.visible=false
 	helicopter.visible=false
@@ -1776,12 +1820,25 @@ func build_preview(cell: Vector2i) -> Dictionary:
 			message += "\n" + OfficeText.line("门关闭时只阻挡横穿标线的单位")
 	return {"ok":true,"message":message,"cost":cost}
 
+func fire_reach_hint() -> String:
+	if mode != "fire" or not aim_available or preview_target != shot_target() or shot_preview.is_empty():
+		return ""
+	if shot_preview.get("range_clamped", false):
+		return OfficeText.line("超出设备射程")
+	if visible_aim_blocker(shot_preview).is_finite():
+		return OfficeText.line("瞄准点被遮挡")
+	return ""
+
+
 func context_text(selected_structure:Dictionary) -> String:
 	if not world: return ""
 	if is_previewing_build():
 		return str(build_preview(selected).message)
 	if mode=="explosive_target": return OfficeText.line("瞄准炸药落点 · 左键投掷 · 右键取消")
-	if aim_on_camp: return OfficeText.line("敌营   生命 %s / %s  ·  左键射击") % [run.get("camp_hp",0),run.get("camp_max_hp",0)]
+	if aim_on_camp:
+		var reach_hint := fire_reach_hint()
+		if not reach_hint.is_empty(): return reach_hint
+		return OfficeText.line("敌营   生命 %s / %s  ·  左键射击") % [run.get("camp_hp",0),run.get("camp_max_hp",0)]
 	if mode=="lookout_target": return OfficeText.line("选择照明落点   ·   左键施放   右键取消")
 	if events.s.get("flight","")=="BOARDING_WINDOW":
 		var preview:Dictionary=growth.settlement_preview(run,profile,combat.structures.by_id)
@@ -1822,6 +1879,8 @@ func context_text(selected_structure:Dictionary) -> String:
 				return OfficeText.line("%s  ·  靠近后按 E 拾取") % growth.ground_item_info(item,run,profile)
 	var kind:String=world.cell_kind(selected)
 	if kind=="soil":
+		var reach_hint := fire_reach_hint()
+		if not reach_hint.is_empty(): return reach_hint
 		var estimate:Dictionary=combat.soil_shot_preview(selected,run)
 		var grade: int = world.soil_grade(selected)
 		return OfficeText.line("可挖 · %s 阶土层   耐久 %s   单发 %s   预计 %d 发    ·   左键开采  /  T 建塔") % [["I", "II", "III", "IV"][grade - 1], str(estimate.hp), str(estimate.damage), int(estimate.shots)]

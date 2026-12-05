@@ -489,7 +489,21 @@ func player_shot_path(run: Dictionary, picked: Vector3, weapon: String, yaw: flo
 	var distance := aim.length()
 	var near_pivot := distance < 0.01
 	var direction := Vector3(-sin(yaw), 0.0, -cos(yaw)) if near_pivot else aim / distance
-	return _trace_player_shot(pivot, target, direction, weapon, soil_pick, near_pivot, legacy)
+	var shot := _trace_player_shot(pivot, target, direction, weapon, soil_pick, near_pivot, legacy)
+	var range_m: float = shot["range_m"]
+	# Preserve the raw target and muzzle path for real shots. The display
+	# alone uses the same 3D endpoint when the picked point is farther away.
+	const RANGE_TOLERANCE := 0.0001
+	var reach: Vector3 = shot["end"] if distance > range_m else target
+	var terrain: Dictionary = shot["terrain"]
+	var impact: Vector3 = shot["impact"]
+	var picked_soil: bool = soil_pick and terrain.get("kind") == "soil" and terrain.get("cell") == cell
+	shot["aim_reach"] = reach
+	shot["range_ratio"] = minf(distance / range_m, 1.0)
+	shot["range_clamped"] = distance > range_m + RANGE_TOLERANCE
+	shot["aim_blocked"] = bool(shot["muzzle_blocked"]) or (not terrain.is_empty() and not picked_soil
+		and direction.dot(reach - impact) > RANGE_TOLERANCE)
+	return shot
 
 
 func _trace_player_shot(pivot: Vector3, target: Vector3, direction: Vector3, weapon: String,
@@ -505,7 +519,8 @@ func _trace_player_shot(pivot: Vector3, target: Vector3, direction: Vector3, wea
 		travel = maxf(0.0, travel * float(guard["fraction"]) - MUZZLE_CLEARANCE)
 	var origin := pivot + direction * travel
 	# Measure the maximum reach from the original pivot to retain the configured firing boundary.
-	var end := pivot + direction * float(Rules.WEAPONS[weapon]["range"])
+	var range_m := float(Rules.WEAPONS[weapon]["range"])
+	var end := pivot + direction * range_m
 	var terrain: Dictionary = guard if muzzle_blocked else world.trace_ray(origin, end)
 	var impact: Vector3 = terrain.get("position", end)
 	if muzzle_blocked:
@@ -514,7 +529,7 @@ func _trace_player_shot(pivot: Vector3, target: Vector3, direction: Vector3, wea
 	var blocked := muzzle_blocked or (not terrain.is_empty() and not aligned_soil and direction.dot(target - impact) > MUZZLE_CLEARANCE)
 	return {
 		"weapon": weapon, "target": target, "pivot": pivot, "origin": origin, "direction": direction,
-		"end": end, "impact": impact, "travel": travel, "near_pivot": near_pivot, "terrain": terrain,
+		"end": end, "range_m": range_m, "impact": impact, "travel": travel, "near_pivot": near_pivot, "terrain": terrain,
 		"kind": terrain.get("kind", "miss"), "blocked": blocked, "muzzle_blocked": muzzle_blocked,
 	}
 

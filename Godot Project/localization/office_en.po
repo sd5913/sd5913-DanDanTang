@@ -2969,3 +2969,9 @@ msgstr "Officer"
 msgctxt "wave_compact"
 msgid "维修员"
 msgstr "Tech"
+
+msgid "超出设备射程"
+msgstr "Beyond Device Range"
+
+msgid "瞄准点被遮挡"
+msgstr "Aim Point Obstructed"

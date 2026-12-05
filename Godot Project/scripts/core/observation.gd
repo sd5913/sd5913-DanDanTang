@@ -49,7 +49,7 @@ func _process(delta:float) -> void:
 				"camera":host.coords(host.camera.position), "lead":host.coords(host.camera_lead),
 				"mouse":[host.aim_mouse.x, host.aim_mouse.y] if host.aim_mouse.is_finite() else [],
 				"aim":host.coords(point), "aim_available":host.aim_available,
-				"cursor":host.coords(host.cursor.position) if host.cursor.visible else [],
+				"cursor":field_cursor(), "reticle":observe_reticle(),
 				"obstructed":host.shot_preview.get("blocked", false),
 				"backpack":host.hud.panels.visible, "paused":host.paused_sim
 			})
@@ -138,10 +138,33 @@ func _process(delta:float) -> void:
 		if feel_enabled:
 			state.feel={"camera":host.coords(host.camera.position), "camera_lead":host.coords(host.camera_lead),
 				"aim":host.coords(host.aim), "rendered_player":host.coords(host.actor.position),
-				"cursor":host.coords(host.cursor.position) if host.cursor.visible else [],
+				"cursor":field_cursor(), "reticle":observe_reticle(),
 				"aim_available":host.aim_available, "obstructed":host.shot_preview.get("blocked", false)}
 	writer=WorkerThreadPool.add_task(write_sample.bind(destination,JSON.stringify(state)),false,"Write isolated QA observation")
 	if host.capture: host.capture.last_observer+=Time.get_ticks_usec()-started
+
+func field_cursor() -> Array:
+	if host.cursor.visible:
+		return host.coords(host.cursor.position)
+	var ring := host.aim_reticle.get_node("AimRing") as MeshInstance3D
+	return host.coords(ring.global_position) if ring.is_visible_in_tree() else []
+
+
+func observe_reticle() -> Dictionary:
+	var view: Node3D = host.aim_reticle
+	if not view.visible:
+		return {}
+	var ring := view.get_node("AimRing") as MeshInstance3D
+	var reference := view.get_node("RangeReference") as MeshInstance3D
+	var blocker := view.get_node("VisibleBlocker") as MeshInstance3D
+	var color := (ring.material_override as StandardMaterial3D).albedo_color
+	return {"range": reference.scale.x, "center": host.coords(reference.global_position),
+		"target": host.coords(ring.global_position) if ring.is_visible_in_tree() else [],
+		"blocker": host.coords(blocker.global_position) if blocker.is_visible_in_tree() else [],
+		"ratio": host.shot_preview.get("range_ratio") if host.aim_available else null,
+		"clamped": host.aim_available and host.shot_preview.get("range_clamped", false),
+		"color": color.to_html(false)}
+
 
 func record_feel(event: String, data: Dictionary = {}) -> void:
 	if not feel_enabled:
