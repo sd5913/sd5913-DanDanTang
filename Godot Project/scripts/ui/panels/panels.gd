@@ -455,7 +455,7 @@ func _state_signature() -> String:
 				view.append(_base_has_delivery(near))
 		"devices":
 			view.append(_device_possession(run, profile))
-			view.append(bool(profile.get("unlimited", {}).get("weapon.smg", false)))
+			view.append(profile.get("unlimited", {}))
 		"workshop", "collection":
 			view.append(run.get("discovered", {}))
 			view.append(profile.get("knowledge", {}))
@@ -477,6 +477,8 @@ func _state_signature() -> String:
 			view.append(profile.get("unlimited", {}))
 			view.append(profile.get("knowledge", {}))
 			view.append(profile.get("legacy_smg_claim", false))
+			if _active == "shelter_research":
+				view.append([_can_use_device_research(), run.get("phase", ""), run.get("equipped", {}).has("2")])
 			view.append([run.get("hp", 0), run.get("max_hp", 0), run.get("gold", 0)])
 		"archive":
 			view.append(profile.get("receipts", {}))
@@ -1151,27 +1153,48 @@ func _build_maintenance() -> void:
 		_label(_body, OfficeText.line("仓库没有需要整修的设施。"), 20, DIM)
 
 
+func _can_use_device_research() -> bool:
+	return host.phase == "SHELTER" \
+		and (not host.has_method("can_use_device_research") or bool(host.can_use_device_research()))
+
+
 func _build_shelter_research() -> void:
 	var profile: Dictionary = host.profile
-	var card := _card(_body)
-	_label(card, PhoneCatalog.name_for("weapon.smg"), 26, TEAL)
-	_label(card, OfficeText.line("永久研究提供无限备弹，交战时仍需装填弹匣。"), 20, DIM)
-	var parts := 0
-	for part: String in Content.WEAPON_PARTS:
-		var archived: bool = not profile.get("knowledge", {}).get(part, {}).is_empty()
-		if archived:
-			parts += 1
-		_label(card, "%s · %s" % [Content.label(part), OfficeText.line("已归档") if archived else OfficeText.line("尚未归档")], 19, INK if archived else DIM)
-	var unlimited := bool(profile.get("unlimited", {}).get("weapon.smg", false))
-	var legacy_claim := bool(profile.get("legacy_smg_claim", false))
-	var button_text := OfficeText.line("领取旧版冲锋枪") if legacy_claim else OfficeText.line("研究无限备弹")
-	if unlimited and not legacy_claim:
-		_label(card, OfficeText.line("已研究 · 无限备弹"), 20, TEAL)
-		return
-	var research := _button(card, button_text, _dispatch.bind("shelter_upgrade_weapon", {}), true)
-	research.disabled = host.phase != "SHELTER" or (parts < Content.WEAPON_PARTS.size() and not legacy_claim)
-	if research.disabled:
-		_label(card, OfficeText.line("需要归档组件 %d/%d") % [parts, Content.WEAPON_PARTS.size()], 18, AMBER)
+	var run: Dictionary = host.run
+	var allowed := _can_use_device_research()
+	_label(_body, OfficeText.line("永久备弹研究"), 22, TEAL)
+	for id: String in PhoneCatalog.IDS:
+		var status := _growth.device_research_status(id, run, profile)
+		var card := _card(_body)
+		card.name = "DeviceResearch" + id.get_slice(".", 1).capitalize().replace(" ", "")
+		var identity := _device_identity(card, id)
+		_label(identity, PhoneCatalog.role_for(id), 18, AMBER)
+		if status.default_owned:
+			_label(card, OfficeText.line("已解锁 · 标配") + "  ·  " + OfficeText.line("∞ · 无需换弹"), 18, TEAL)
+			continue
+		var parts: Array = status.parts
+		_label(card, OfficeText.line("归档组件 %d/%d") % [int(status.archived_count), parts.size()], 19, INK)
+		for part: Dictionary in parts:
+			var part_id := String(part.id)
+			var row := _row(card, 6)
+			row.name = "Part" + part_id.get_slice(".", 2).capitalize()
+			_entry_icon(row, PhoneCatalog.component_icon_for(part_id), 26.0)
+			_entry_name(row, Content.label(part_id), 17)
+			var archived := bool(part.archived)
+			var label := _label(row, OfficeText.line("已归档") if archived else OfficeText.line("尚未归档"), 16, TEAL if archived else DIM)
+			label.name = "PartArchiveStatus"
+		_label(card, OfficeText.line("无限备用耗材。弹匣容量和装填时间不变。"), 17, DIM)
+		if status.unlimited and not status.legacy_claim:
+			_label(card, OfficeText.line("已完成研究"), 19, TEAL).name = "ResearchComplete"
+			continue
+		var source := "领取旧版冲锋枪" if status.legacy_claim else "永久研究"
+		var research := _button(card, OfficeText.line(source), _dispatch.bind("shelter_upgrade_weapon", {"weapon": id}), true)
+		research.name = "ResearchDevice"
+		research.disabled = not status.can_research or not allowed
+		if status.legacy_claim and allowed and not status.can_research and run.get("equipped", {}).has("2"):
+			research.tooltip_text = OfficeText.line("请先腾出副武器位。")
+		if research.disabled and not status.legacy_claim and int(status.archived_count) < parts.size():
+			_label(card, OfficeText.line("需先归档三个不同组件。"), 16, AMBER)
 
 
 func _build_collection() -> void:
@@ -1179,37 +1202,72 @@ func _build_collection() -> void:
 	var profile: Dictionary = host.profile
 	var packed := _knowledge_in_pack(run)
 	var table := GridContainer.new()
+	table.name = "CollectionProgress"
 	table.columns = 4
-	table.add_theme_constant_override("h_separation", 10)
-	table.add_theme_constant_override("v_separation", 6)
+	table.add_theme_constant_override("h_separation", 8)
+	table.add_theme_constant_override("v_separation", 7)
 	_body.add_child(table)
 	_collection_cell(table, "", INK)
-	_collection_cell(table, OfficeText.line("永久归档"), TEAL)
-	_collection_cell(table, OfficeText.line("本次识读"), AMBER)
-	_collection_cell(table, OfficeText.line("携带 / 增量"), DIM)
-	var catalogs := [{OfficeText.line("塔型"): Content.FORMS.keys()}, {PhoneCatalog.name_for("weapon.smg"): Content.WEAPON_PARTS}]
+	_collection_cell(table, OfficeText.line("永久归档"), TEAL, 15)
+	_collection_cell(table, OfficeText.line("本次识读"), AMBER, 15)
+	_collection_cell(table, OfficeText.line("携带 / 增量"), DIM, 15)
+	_collection_group(table, OfficeText.line("塔型"))
+	for id: String in Content.FORMS:
+		_collection_blueprint(table, id, run, profile, packed)
 	if Content.ELEMENTS_ENABLED:
-		catalogs.insert(1, {OfficeText.line("元素"): Content.ELEMENTS})
-	for catalog: Dictionary in catalogs:
-		for title: String in catalog:
-			_collection_cell(table, title, TEAL)
-			for index: int in range(3):
-				_collection_cell(table, "", TEAL)
-			for id: String in catalog[title]:
-				var cap := 1 if id in Content.WEAPON_PARTS else Content.KNOWLEDGE_REQUIRED
-				var permanent := mini(cap, _growth.knowledge_count(id, run, profile, false))
-				var expedition := mini(cap, run.get("discovered", {}).get(id, {}).size())
-				var carried: Array = packed.get(id, [])
-				var archive_ready := 0
-				for source: String in carried:
-					if not profile.get("knowledge", {}).get(id, {}).has(source):
-						archive_ready += 1
-				_collection_cell(table, Content.label(id), INK)
-				_collection_cell(table, "%d/%d" % [permanent, cap], INK)
-				_collection_cell(table, "%d/%d" % [expedition, cap], INK)
-				_collection_cell(table, "%d / %d" % [carried.size(), archive_ready], DIM)
+		_collection_group(table, OfficeText.line("元素"))
+		for id: String in Content.ELEMENTS:
+			_collection_blueprint(table, id, run, profile, packed)
+	_collection_group(table, OfficeText.line("通讯设备"))
+	for id: String in PhoneCatalog.IDS:
+		var status := _growth.device_research_status(id, run, profile)
+		if status.parts.is_empty():
+			continue
+		_collection_group(table, PhoneCatalog.name_for(id), PhoneCatalog.icon_for(id))
+		for part: Dictionary in status.parts:
+			var part_id := String(part.id)
+			_collection_row(table, part_id, int(part.archived), int(part.discovered), 1,
+				int(part.carried), int(part.increment), PhoneCatalog.component_icon_for(part_id))
 	for id: String in profile.get("titles", {}):
 		_label(_body, Content.label(id), 20, TEAL)
+
+
+func _collection_blueprint(table: GridContainer, id: String, run: Dictionary, profile: Dictionary, packed: Dictionary) -> void:
+	var cap := Content.KNOWLEDGE_REQUIRED
+	var archived := mini(cap, _growth.knowledge_count(id, run, profile, false))
+	var observed := mini(cap, run.get("discovered", {}).get(id, {}).size())
+	var carried: Array = packed.get(id, [])
+	var seal: Dictionary = profile.get("knowledge", {}).get(id, {})
+	var increment := 0
+	for source: String in carried:
+		if not seal.has(source):
+			increment += 1
+	_collection_row(table, id, archived, observed, cap, carried.size(), increment)
+
+
+func _collection_group(table: GridContainer, title: String, texture: Texture2D = null) -> void:
+	var row := _row(table, 5)
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.size_flags_stretch_ratio = 3.0
+	if texture != null:
+		_entry_icon(row, texture, 23.0)
+	_entry_name(row, title, 18, TEAL)
+	for index: int in range(3):
+		_collection_cell(table, "", TEAL)
+
+
+func _collection_row(table: GridContainer, id: String, archived: int, observed: int, cap: int,
+		carried: int, increment: int, texture: Texture2D = null) -> void:
+	var row := _row(table, 5)
+	row.name = id.replace(".", "_")
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.size_flags_stretch_ratio = 3.0
+	if texture != null:
+		_entry_icon(row, texture, 21.0)
+	_entry_name(row, Content.label(id), 17)
+	_collection_cell(table, "%d/%d" % [archived, cap], TEAL if archived == cap else INK).name = String(row.name) + "_archived"
+	_collection_cell(table, "%d/%d" % [observed, cap], AMBER if observed > 0 else DIM).name = String(row.name) + "_observed"
+	_collection_cell(table, "%d / %d" % [carried, increment], INK if carried > 0 else DIM).name = String(row.name) + "_carried"
 
 
 func _device_possession(run: Dictionary, profile: Dictionary) -> Dictionary:
@@ -1227,38 +1285,59 @@ func _device_possession(run: Dictionary, profile: Dictionary) -> Dictionary:
 
 func _build_devices() -> void:
 	var profile: Dictionary = host.profile
-	var possession := _device_possession(host.run, profile)
-	var unlocked_smg := bool(profile.get("unlimited", {}).get("weapon.smg", false))
+	var run: Dictionary = host.run
+	var possession := _device_possession(run, profile)
 	for id: String in PhoneCatalog.IDS:
+		var status := _growth.device_research_status(id, run, profile)
 		var card := _card(_body)
 		card.name = id.get_slice(".", 1)
-		var row := _row(card, 8)
-		var image := TextureRect.new()
-		image.texture = PhoneCatalog.icon_for(id)
-		image.custom_minimum_size = Vector2.ONE * 40.0 * _ui_scale
-		image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		image.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.add_child(image)
-		var identity := _column(row, 1)
-		identity.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_label(identity, PhoneCatalog.name_for(id), 23, TEAL)
+		var identity := _device_identity(card, id)
 		var rank := int(possession.get(id, 0))
-		var status: String = DEVICE_POSSESSION_LABELS[rank]
+		var label_key: String = DEVICE_POSSESSION_LABELS[rank]
 		if rank == 0:
-			if id == "weapon.pistol":
-				status = "已解锁 · 标配"
-			elif id == "weapon.smg" and unlocked_smg:
-				status = "已解锁 · 无限备弹"
-		_label(identity, OfficeText.line(status), 18, DIM if status == "待发现" else TEAL)
+			if status.default_owned:
+				label_key = "已解锁 · 标配"
+			elif status.unlimited:
+				label_key = "已解锁 · 无限备弹"
+		_label(identity, OfficeText.line(label_key), 18, DIM if label_key == "待发现" else TEAL)
+		if rank > 0 and status.unlimited and not status.default_owned:
+			_label(identity, OfficeText.line("已研究 · 无限备弹"), 17, TEAL)
 		_label(card, PhoneCatalog.role_for(id), 18, AMBER)
 		_label(card, PhoneCatalog.description_for(id), 18, DIM)
 
 
-func _collection_cell(table: GridContainer, value: String, color: Color) -> void:
-	var label := _label(table, value, 18, color)
-	label.autowrap_mode = TextServer.AUTOWRAP_OFF
+func _device_identity(card: VBoxContainer, id: String) -> VBoxContainer:
+	var row := _row(card, 8)
+	_entry_icon(row, PhoneCatalog.icon_for(id), 40.0)
+	var identity := _column(row, 1)
+	identity.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_label(identity, PhoneCatalog.name_for(id), 23, TEAL)
+	return identity
+
+
+func _entry_icon(parent: Control, texture: Texture2D, extent: float) -> void:
+	var icon := TextureRect.new()
+	icon.texture = texture
+	icon.custom_minimum_size = Vector2.ONE * extent * _ui_scale
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(icon)
+
+
+func _entry_name(row: HBoxContainer, text: String, point_size: int, hue: Color = INK) -> void:
+	var item := _label(row, text, point_size, hue)
+	item.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	item.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+
+func _collection_cell(table: GridContainer, value: String, color: Color, point_size: int = 17) -> Label:
+	var label := _label(table, value, point_size, color)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return label
 
 
 func _build_archive() -> void:

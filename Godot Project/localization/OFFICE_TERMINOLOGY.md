@@ -72,6 +72,29 @@ Pause and Resume are the controls for entering and leaving a Coffee Break. Deplo
 
 The Staff Terminal (员工工作台) presents the device catalog and existing staff services. Field Checkpoint is 办公区存档 and Equipment Room is 设备储藏室. The old weapon words are legacy display keys. Profiles and rule IDs continue to resolve them, and historical records can still be displayed in either language. Tier identifies progression, and tiles measure distance and placement.
 
+## Communication device research
+
+The Nokia Brick is standard issue and requires no research. Each of the four other devices needs its own components I, II, and III in the permanent archive. Completing the matching research grants unlimited spare supplies. Magazine size and reload time stay the same. The research panel, collection, catalog, and backpack share the device names above.
+
+| English component series | Simplified Chinese component series | Stable component IDs |
+| --- | --- | --- |
+| Smartphone Part I, II, III | 智能手机组件 I、II、III | `blueprint.smg.i`, `blueprint.smg.ii`, `blueprint.smg.iii` |
+| Office Desk Phone Component I, II, III | 办公室座机组件 I、II、III | `blueprint.shotgun.i`, `blueprint.shotgun.ii`, `blueprint.shotgun.iii` |
+| Orchard Pro Component I, II, III | 果系商务机组件 I、II、III | `blueprint.sniper_rifle.i`, `blueprint.sniper_rifle.ii`, `blueprint.sniper_rifle.iii` |
+| Droid Flagship Component I, II, III | 安卓旗舰终端组件 I、II、III | `blueprint.machine_gun.i`, `blueprint.machine_gun.ii`, `blueprint.machine_gun.iii` |
+
+| English | Simplified Chinese | Meaning in play |
+| --- | --- | --- |
+| Permanent Reserve Research | 永久备弹研究 | Employee Hideout research for a specific device |
+| Parts Archived | 归档组件 | Distinct components in the permanent archive |
+| Research Complete | 已完成研究 | Unlimited spare supplies are active for that device |
+| Archived | 永久归档 | Discoveries that survived settlement and entered the permanent archive |
+| This Run | 本次识读 | Knowledge acquired during the current run |
+| Carried / New | 携带 / 增量 | Current carried entries and distinct sources eligible to add to the permanent archive |
+| Communication Devices | 通讯设备 | Collection group for the four device component series |
+
+The three Smartphone Part display keys and their historical component IDs remain compatible with old profiles. Collection still lists the five specialist tower blueprint lines. Paid upgrades at a working Slacker HQ continue to use Equipment Research.
+
 ## Current devices and doors
 
 | English | 简体中文 | Mechanic |

@@ -48,6 +48,21 @@ const DEVICES := {
 	},
 }
 
+const COMPONENT_ICONS := {
+	"blueprint.smg.i": preload("res://assets/office_devices/part_smartphone_i.svg"),
+	"blueprint.smg.ii": preload("res://assets/office_devices/part_smartphone_ii.svg"),
+	"blueprint.smg.iii": preload("res://assets/office_devices/part_smartphone_iii.svg"),
+	"blueprint.shotgun.i": preload("res://assets/office_devices/part_office_desk_phone_i.svg"),
+	"blueprint.shotgun.ii": preload("res://assets/office_devices/part_office_desk_phone_ii.svg"),
+	"blueprint.shotgun.iii": preload("res://assets/office_devices/part_office_desk_phone_iii.svg"),
+	"blueprint.sniper_rifle.i": preload("res://assets/office_devices/part_orchard_pro_i.svg"),
+	"blueprint.sniper_rifle.ii": preload("res://assets/office_devices/part_orchard_pro_ii.svg"),
+	"blueprint.sniper_rifle.iii": preload("res://assets/office_devices/part_orchard_pro_iii.svg"),
+	"blueprint.machine_gun.i": preload("res://assets/office_devices/part_droid_flagship_i.svg"),
+	"blueprint.machine_gun.ii": preload("res://assets/office_devices/part_droid_flagship_ii.svg"),
+	"blueprint.machine_gun.iii": preload("res://assets/office_devices/part_droid_flagship_iii.svg"),
+}
+
 const CHATTER_SYMBOLS: Array[String] = ["!", "?", "@", "#", "%", "&", "*", "()", "_", "+", "=", "~", "."]
 const CHATTER_COLORS: Array[Color] = [
 	Color("#ffe6a0"), Color("#f5aeb1"), Color("#a2e7ed"), Color("#c4e4a1"),
@@ -74,6 +89,10 @@ static func description_for(id: String) -> String:
 
 static func icon_for(id: String) -> Texture2D:
 	return DEVICES.get(id, {}).get("icon") as Texture2D
+
+
+static func component_icon_for(id: String) -> Texture2D:
+	return COMPONENT_ICONS.get(id) as Texture2D
 
 
 static func model_for(id: String) -> PackedScene:

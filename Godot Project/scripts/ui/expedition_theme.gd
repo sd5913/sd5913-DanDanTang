@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Phone := preload("res://scripts/ui/office_phone_catalog.gd")
+const PHONE_COMPONENT_ICON_PREFIX := "phone-component:"
 const PHONE_ICON_PREFIX := "device/"
 
 const OfficeText := preload("res://scripts/ui/office_text.gd")
@@ -105,6 +106,8 @@ static func flat(color: Color, border: Color, radius: int, horizontal: int, vert
 static func icon(id: String) -> Texture2D:
 	if id.is_empty():
 		return null
+	if id.begins_with(PHONE_COMPONENT_ICON_PREFIX):
+		return Phone.component_icon_for(id.trim_prefix(PHONE_COMPONENT_ICON_PREFIX))
 	if id.begins_with(PHONE_ICON_PREFIX):
 		return Phone.icon_for(id.trim_prefix(PHONE_ICON_PREFIX))
 	if not _icons.has(id):
@@ -123,7 +126,9 @@ static func item_icon(item: Dictionary) -> String:
 			var device := "weapon." + content_id.trim_prefix("item.").trim_suffix("_ammo")
 			return PHONE_ICON_PREFIX + device if Phone.has(device) else "backpack"
 		"tower", "wall", "base": return String(item.kind)
-		"blueprint", "weapon_part", "form": return "blueprint"
+		"weapon_part":
+			return PHONE_COMPONENT_ICON_PREFIX + content_id if Phone.component_icon_for(content_id) != null else "blueprint"
+		"blueprint", "form": return "blueprint"
 		"repair": return "repair"
 		"signal": return "radio"
 		"capacity", "container": return "backpack"

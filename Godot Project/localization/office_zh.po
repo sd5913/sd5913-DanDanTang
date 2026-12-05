@@ -2827,3 +2827,42 @@ msgstr "已解锁 · 标配"
 
 msgid "已解锁 · 无限备弹"
 msgstr "已解锁 · 无限备用耗材"
+
+msgid "永久备弹研究"
+msgstr "永久备弹研究"
+
+msgid "已完成研究"
+msgstr "已完成研究"
+
+msgid "归档组件 %d/%d"
+msgstr "归档组件 %d/%d"
+
+msgid "需先归档三个不同组件。"
+msgstr "需先归档三个不同组件。"
+
+msgid "无限备用耗材。弹匣容量和装填时间不变。"
+msgstr "无限备用耗材。弹匣容量和装填时间不变。"
+
+msgid "标配设备，无需研究。"
+msgstr "标配设备，无需研究。"
+
+msgid "永久研究"
+msgstr "永久研究"
+
+msgid "通讯设备"
+msgstr "通讯设备"
+
+msgid "%s组件 %s"
+msgstr "%s组件 %s"
+
+msgid "该设备没有永久备弹研究。"
+msgstr "该设备没有永久备弹研究。"
+
+msgid "请先归档%s的三种组件。"
+msgstr "请先归档%s的三种组件。"
+
+msgid "%s已完成永久备弹研究。"
+msgstr "%s已完成永久备弹研究。"
+
+msgid "%s已获得永久无限备弹，仍需正常装填。"
+msgstr "%s已获得永久无限备弹，仍需正常装填。"
