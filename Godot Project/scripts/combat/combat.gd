@@ -678,6 +678,7 @@ static func _impact_priority(cue: String) -> int:
 
 func _draw_player_ray(shot: Dictionary) -> void:
 	shot["impact_usec"] = Time.get_ticks_usec()
+	shot["speech_origin"] = Art.speech_origin(shot["pivot"], shot["direction"])
 	visuals.shot(shot)
 	shot["visuals_usec"] = Time.get_ticks_usec()
 

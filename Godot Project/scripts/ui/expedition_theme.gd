@@ -1,5 +1,8 @@
 extends RefCounted
 
+const Phone := preload("res://scripts/ui/office_phone_catalog.gd")
+const PHONE_ICON_PREFIX := "device/"
+
 const OfficeText := preload("res://scripts/ui/office_text.gd")
 
 const BACKGROUND := Color("#101c22")
@@ -102,6 +105,8 @@ static func flat(color: Color, border: Color, radius: int, horizontal: int, vert
 static func icon(id: String) -> Texture2D:
 	if id.is_empty():
 		return null
+	if id.begins_with(PHONE_ICON_PREFIX):
+		return Phone.icon_for(id.trim_prefix(PHONE_ICON_PREFIX))
 	if not _icons.has(id):
 		var path := ICON_PATH + id + ".svg"
 		if ResourceLoader.exists(path, "Texture2D"):
@@ -112,12 +117,11 @@ static func icon(id: String) -> Texture2D:
 static func item_icon(item: Dictionary) -> String:
 	var content_id := String(item.get("content_id", ""))
 	match String(item.get("kind", "")):
-		"weapon", "ammo":
-			match content_id:
-				"weapon.shotgun", "item.shotgun_ammo": return "weapons/shotgun"
-				"weapon.sniper_rifle", "item.sniper_rifle_ammo": return "weapons/sniper"
-				"weapon.machine_gun", "item.machine_gun_ammo": return "weapons/machine_gun"
-			return "smg" if item.kind == "ammo" else content_id.get_slice(".", 1)
+		"weapon":
+			return PHONE_ICON_PREFIX + content_id if Phone.has(content_id) else ""
+		"ammo":
+			var device := "weapon." + content_id.trim_prefix("item.").trim_suffix("_ammo")
+			return PHONE_ICON_PREFIX + device if Phone.has(device) else "backpack"
 		"tower", "wall", "base": return String(item.kind)
 		"blueprint", "weapon_part", "form": return "blueprint"
 		"repair": return "repair"

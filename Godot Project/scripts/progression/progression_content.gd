@@ -1,5 +1,7 @@
 extends RefCounted
 
+const Phone := preload("res://scripts/ui/office_phone_catalog.gd")
+
 const OfficeText := preload("res://scripts/ui/office_text.gd")
 const WeaponRules := preload("res://scripts/combat/combat_rules.gd")
 
@@ -112,6 +114,8 @@ static func legacy_element_label(text: String) -> bool:
 	return false
 
 static func label(content_id: String) -> String:
+	if Phone.has(content_id):
+		return Phone.name_for(content_id)
 	if RESEARCH.has(content_id):
 		return OfficeText.line(String(STAT_NAMES.get(RESEARCH[content_id].stat, OfficeText.line("扩容"))))
 	return OfficeText.line(String(LABELS.get(content_id, content_id)))

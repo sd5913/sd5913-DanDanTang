@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Phone := preload("res://scripts/ui/office_phone_catalog.gd")
 const OfficeActorDetails := preload("res://scripts/core/office_actor_details.gd")
 const OfficeActorInk := preload("res://scripts/core/office_actor_ink.gdshader")
 const OfficeDeviceInk := preload("res://scripts/core/office_device_ink.gdshader")
@@ -14,7 +15,7 @@ const LEATHER := Color("#80604a")
 const PLAYER_BORE_HEIGHT := 0.46
 const PISTOL_BORE_LENGTH := 0.181
 const SMG_BORE_LENGTH := 0.238
-# Temporary held silhouettes stay within the existing SMG muzzle-clearance envelope.
+# Visual devices have their own mount. The retained bore geometry is for existing hit rules.
 const PLAYER_WEAPON_NODES := {
 	"weapon.pistol": &"Pistol",
 	"weapon.smg": &"SMG",
@@ -23,7 +24,10 @@ const PLAYER_WEAPON_NODES := {
 	"weapon.machine_gun": &"MachineGun",
 }
 const NEW_PLAYER_WEAPONS := ["weapon.shotgun", "weapon.sniper_rifle", "weapon.machine_gun"]
-const NEW_WEAPON_RECOIL := {"weapon.shotgun": 0.069, "weapon.sniper_rifle": 0.061, "weapon.machine_gun": 0.039}
+const DEVICE_FLOAT_SIDE := 0.40
+const DEVICE_FLOAT_HEIGHT := 0.66
+const SPEECH_HEIGHT := 0.555
+const SPEECH_FORWARD := 0.119
 
 static var baked_material: StandardMaterial3D
 static var lit_material: ShaderMaterial
@@ -196,15 +200,18 @@ static func explorer() -> Node3D:
 	var body := mesh_model(actor, suit.mesh(), true)
 	body.set_instance_shader_parameter(&"office_player_pigment", true)
 	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var mouth := Marker3D.new()
+	mouth.name = "SpeechOrigin"
+	mouth.position = Vector3(0.0, SPEECH_HEIGHT, -SPEECH_FORWARD)
+	actor.add_child(mouth)
 	var mount := Node3D.new()
-	mount.name = "WeaponMount"
-	mount.position.y = PLAYER_BORE_HEIGHT
+	mount.name = "DeviceMount"
+	mount.position = Vector3(DEVICE_FLOAT_SIDE, DEVICE_FLOAT_HEIGHT, 0.0)
 	actor.add_child(mount)
-	add_explorer_weapon(mount, "weapon.pistol")
-	add_explorer_weapon(mount, "weapon.smg").hide()
-	for id: String in NEW_PLAYER_WEAPONS:
-		add_explorer_weapon(mount, id).hide()
-	mount.set_meta(&"active_weapon", &"Pistol")
+	for id: String in Phone.IDS:
+		var device := attach_device(mount, id, 0.31)
+		device.name = PLAYER_WEAPON_NODES[id]
+	set_weapon(actor, "weapon.pistol")
 	explorer_shadow(actor)
 	var locator := marker(Color("#95cfb9"), 0.37)
 	var loop := locator.mesh as TorusMesh
@@ -255,76 +262,72 @@ static func weapon_muzzle_length(id: String) -> float:
 	return SMG_BORE_LENGTH if id == "weapon.smg" or id in NEW_PLAYER_WEAPONS else PISTOL_BORE_LENGTH
 
 
-static func add_explorer_weapon(mount: Node3D, id: String) -> Node3D:
-	var smg := id == "weapon.smg"
-	var weapon := Node3D.new()
-	weapon.name = PLAYER_WEAPON_NODES.get(id, &"Pistol")
-	mount.add_child(weapon)
-	var muzzle := Marker3D.new()
-	muzzle.name = "Muzzle"
-	muzzle.position.z = -weapon_muzzle_length(id)
-	weapon.add_child(muzzle)
-	if id in NEW_PLAYER_WEAPONS:
-		mesh_model(weapon, new_weapon_frame(id), true)
-		var feed := Geometry.new(false)
-		var accent := Color("#DA9D63") if id == "weapon.shotgun" else Color("#9B9FCF") if id == "weapon.sniper_rifle" else Color("#D6BE67")
-		feed.block(Vector3(0, 0.055, -0.041), Vector3(0.064, 0.017, 0.059), accent, 0.10)
-		mesh_model(weapon, feed.mesh(), true).name = "Slide"
-		return weapon
-	var frame := Geometry.new(false)
-	var receiver_length := 0.21 if smg else 0.14
-	frame.block(Vector3(0, -0.015, -0.045), Vector3(0.095, 0.09, receiver_length), INK, 0.12)
-	frame.block(Vector3(0, -0.087, -0.078), Vector3(0.068, 0.105 if smg else 0.071, 0.063), LEATHER)
-	var crown := muzzle.position + Vector3.BACK * 0.018
-	frame.tube(Vector3(0, 0, -0.05), crown, 0.031, STEEL)
-	frame.tube(crown, muzzle.position, 0.036, INK)
-	if not smg:
-		frame.block(Vector3(0, 0.002, -0.082), Vector3(0.084, 0.075, 0.16), Color("#c56554"), 0.23, 0.82)
-		for pod: float in [-0.152, -0.021]:
-			frame.block(Vector3(0, 0.015, pod), Vector3(0.136, 0.080, 0.058), CREAM, 0.20)
-	OfficeActorDetails.append_weapon(frame, id)
-	mesh_model(weapon, frame.mesh(), true)
-	var action := Geometry.new(false)
-	action.block(Vector3(0, 0.008, -0.064), Vector3(0.087, 0.04, receiver_length), STEEL)
-	action.block(Vector3(0, 0.031, -receiver_length * 0.51), Vector3(0.034, 0.012, 0.033), CREAM if smg else AMBER)
-	mesh_model(weapon, action.mesh(), true).name = "Slide"
-	return weapon
+static func speech_origin(pivot: Vector3, direction: Vector3) -> Vector3:
+	var facing := Vector3(direction.x, 0.0, direction.z).normalized()
+	return pivot + Vector3.UP * (SPEECH_HEIGHT - PLAYER_BORE_HEIGHT) + facing * SPEECH_FORWARD
 
 
-static func new_weapon_frame(id: String) -> ArrayMesh:
-	var model := Geometry.new(false)
-	OfficeActorDetails.append_player_weapon(model, id, weapon_muzzle_length(id))
-	return model.mesh()
+static func attach_device(parent: Node3D, id: String, span: float, outline: StringName = &"pickup") -> Node3D:
+	var device := Node3D.new()
+	parent.add_child(device)
+	var asset := Phone.model_for(id) as PackedScene
+	if asset == null:
+		return device
+	var model := asset.instantiate() as Node3D
+	var bounds := collect_device_bounds(model, Transform3D.IDENTITY, outline)
+	var extent := maxf(bounds.size.x, maxf(bounds.size.y, bounds.size.z))
+	if extent > 0.001:
+		var fit := span / extent
+		model.scale *= fit
+		model.position = (model.position - bounds.get_center()) * fit
+	device.add_child(model)
+	return device
+
+
+static func collect_device_bounds(node: Node3D, parent_pose: Transform3D, outline: StringName) -> AABB:
+	var pose := parent_pose * node.transform
+	var bounds := AABB()
+	if node is MeshInstance3D and node.mesh != null:
+		var view := node as MeshInstance3D
+		bounds = pose * view.get_aabb()
+		for index in view.mesh.get_surface_count():
+			var source := view.get_active_material(index) as StandardMaterial3D
+			if source != null and source.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED:
+				view.set_surface_override_material(index, _office_device_finish(source))
+		view.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		OfficeOutline.draw_on(view, outline)
+	for child in node.get_children():
+		if child is Node3D:
+			var child_bounds := collect_device_bounds(child, pose, outline)
+			if child_bounds.has_volume():
+				bounds = child_bounds if not bounds.has_volume() else bounds.merge(child_bounds)
+	return bounds
 
 
 static func set_weapon(actor: Node3D, id: String) -> void:
-	var mount := actor.get_node(^"WeaponMount") as Node3D
+	var mount := actor.get_node(^"DeviceMount") as Node3D
 	var active: StringName = PLAYER_WEAPON_NODES.get(id, &"Pistol")
 	for child: Node3D in mount.get_children():
 		child.visible = child.name == active
-	mount.set_meta(&"active_weapon", active)
 
 
-static func pose_weapon(actor: Node3D, direction: Vector3, travel: float = -1.0) -> void:
-	if direction.length_squared() <= 0.0001:
-		return
-	var mount := actor.get_node("WeaponMount") as Node3D
-	var planar := Vector2(direction.x, direction.z)
-	mount.rotation.x = atan2(direction.y, planar.length())
-	if planar.length_squared() > 0.000001:
-		mount.rotation.y = angle_difference(actor.rotation.y, atan2(-direction.x, -direction.z))
-	var active: StringName = mount.get_meta(&"active_weapon", &"Pistol")
-	var weapon := mount.get_node(NodePath(String(active))) as Node3D
-	var muzzle := weapon.get_node(^"Muzzle") as Marker3D
-	var length := -muzzle.position.z
-	weapon.position.z = length - clampf(travel, 0.0, length) if travel >= 0.0 else 0.0
+static func pose_device(actor: Node3D, view: Camera3D, elapsed: float) -> void:
+	var mount := actor.get_node(^"DeviceMount") as Node3D
+	var right := view.global_basis.x
+	right = Vector3(right.x, 0.0, right.z).normalized()
+	var camera_back := view.global_basis.z
+	var local_side := Basis(Vector3.UP, -actor.rotation.y) * right
+	mount.position = local_side * DEVICE_FLOAT_SIDE
+	mount.position.y = DEVICE_FLOAT_HEIGHT + 0.035 * sin(elapsed * TAU * 1.12)
+	mount.rotation.y = angle_difference(actor.rotation.y, atan2(camera_back.x, camera_back.z)) + 0.15 * sin(elapsed * 2.2)
+	mount.rotation.x = -0.22
+	mount.rotation.z = 0.09 + 0.07 * sin(elapsed * 3.1)
 
 
-static func recoil_weapon(actor: Node3D, id: String, amount: float) -> void:
+static func pulse_device(actor: Node3D, id: String, amount: float) -> void:
 	var active: StringName = PLAYER_WEAPON_NODES.get(id, &"Pistol")
-	var slide := actor.get_node(NodePath("WeaponMount/%s/Slide" % active)) as MeshInstance3D
-	var fallback := 0.040 if id == "weapon.smg" else 0.064
-	slide.position.z = amount * float(NEW_WEAPON_RECOIL.get(id, fallback))
+	var device := actor.get_node(NodePath("DeviceMount/%s" % active)) as Node3D
+	device.scale = Vector3.ONE * (1.0 + 0.09 * amount)
 
 
 static func pose_movement(actor: Node3D, planar_velocity: Vector3, elapsed: float) -> void:

@@ -6,6 +6,7 @@ const FieldGuide := preload("res://scripts/core/field_guide.gd")
 
 const Atlas := preload("res://scripts/ui/atlas.gd")
 const Relief := preload("res://scripts/ui/relief.gd")
+const OfficeHomeTerminal := preload("res://scripts/ui/office_home_terminal.gd")
 const TowerRange := preload("res://scripts/ui/tower_range.gd")
 const TowerInspection := preload("res://scripts/ui/tower_inspection.gd")
 const Rules := preload("res://scripts/combat/combat_rules.gd")
@@ -66,6 +67,8 @@ var _topic_labels: Array[Label] = []
 var _topic_titles: Array[Label] = []
 var _home_relief: Relief
 var _home_language_box: PanelContainer
+var _home_services: HFlowContainer
+var _home_catalog_button: Button
 var _language_pickers: Array[OptionButton] = []
 var _notice_message: Dictionary = {}
 var _license_box: PanelContainer
@@ -231,7 +234,8 @@ func _sync_language_picker(picker: OptionButton) -> void:
 
 func _layout_home_language() -> void:
 	var margin := ExpeditionTheme.SCREEN_MARGIN * ui_scale
-	_place(_home_language_box, Vector4(-margin - 228.0 * ui_scale, margin, -margin, margin + 58.0 * ui_scale))
+	var right := -maxf(home.size.x * 0.054, margin)
+	_place(_home_language_box, Vector4(right - 228.0 * ui_scale, margin, right, margin + 58.0 * ui_scale))
 
 
 func group(parent: Control, vertical: bool, spacing: int) -> BoxContainer:
@@ -297,42 +301,61 @@ func setup(game: Node, panel_script: Script) -> void:
 
 func _setup_home() -> void:
 	home = fill(root)
+	home.name = &"OfficeHome"
 	var back := ColorRect.new()
 	back.color = ExpeditionTheme.BACKGROUND
+	back.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	home.add_child(back)
 	back.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_home_relief = Relief.new()
-	home.add_child(_home_relief)
+
+	var workstations := area(home, &"IntranetSurface", Vector4(.545, .21, .946, .92), Vector4.ZERO)
+	workstations.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var workstation_box := group(workstations, true, 12)
+	locale_label(workstation_box, "工作站", 30)
+	_home_relief = OfficeHomeTerminal.new()
+	_home_relief.name = &"HomeWorkstations"
+	_home_relief.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	workstation_box.add_child(_home_relief)
 	_home_relief.setup(host)
-	_home_relief.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_home_relief.anchor_left = 0.49
-	var banner := area(home, &"IntranetSurface", Vector4(.065, .12, .50, .88), Vector4.ZERO)
-	home_box = _scroll_contents(banner, 14)
+
+	var banner := area(home, &"IntranetSurface", Vector4(.054, .112, .523, .92), Vector4.ZERO)
+	home_box = _scroll_contents(banner, 12)
+	locale_label(home_box, "员工工作台", 20, AMBER)
+	var title := locale_label(home_box, "摸鱼保卫战", 54)
+	title.name = &"HomeStaffTitle"
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
 	var notice := PanelContainer.new()
 	notice.theme_type_variation = &"NoticePaper"
 	notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	home_box.add_child(notice)
-	var notice_body := group(notice, true, 9)
-	var title := label(notice_body, String(ProjectSettings.get_setting("application/config/name")), 50, ExpeditionTheme.NOTICE_INK)
-	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	home_status = label(notice_body, "", 24, ExpeditionTheme.NOTICE_DETAIL)
+	home_status = label(notice, "", 23, ExpeditionTheme.NOTICE_DETAIL)
 	home_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	var seed_row := group(home_box, false, 14)
-	locale_label(seed_row, "地形种子", 20, DIM)
+
+	var launch_row := group(home_box, false, 14)
+	var launch_actions := group(launch_row, true, 6)
+	launch_actions.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	launch_actions.alignment = BoxContainer.ALIGNMENT_END
+	var seed_column := group(launch_row, true, 4)
+	locale_label(seed_column, "地形种子", 20, DIM)
 	seed_edit = LineEdit.new()
 	bind_locale_text(seed_edit, &"placeholder_text", func() -> String: return OfficeText.line("随机"))
-	seed_edit.custom_minimum_size = Vector2(190, 44)
-	seed_row.add_child(seed_edit)
-	_deploy_button = _locale_button(home_box, "出击   →", func(): host.perform("deploy", {"seed": seed_edit.text}), true)
-	_resume_button = _locale_button(home_box, "继续存档", func(): host.perform("resume", {}), true, "save")
+	seed_edit.custom_minimum_size = Vector2(200, 44)
+	seed_column.add_child(seed_edit)
+	_deploy_button = _locale_button(launch_actions, "出击   →", func(): host.perform("deploy", {"seed": seed_edit.text}), true)
+	_resume_button = _locale_button(launch_actions, "继续存档", func(): host.perform("resume", {}), true, "save")
+	_deploy_button.custom_minimum_size.y = 60
+	_resume_button.custom_minimum_size.y = 60
+
 	var divider := HSeparator.new()
 	divider.theme_type_variation = &"IntranetRule"
 	divider.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	home_box.add_child(divider)
-	var services := flow(home_box)
+	_home_services = flow(home_box)
+	_home_services.name = &"HomeServices"
 	for pair in [["仓库", "warehouse", "backpack"], ["整修", "maintenance", "repair"], ["研究", "shelter_research", "research"],
 			["收藏", "collection", "blueprint"], ["档案", "archive", "save"]]:
-		_locale_button(services, pair[0], open_panel.bind(pair[1]), false, pair[2])
+		_locale_button(_home_services, pair[0], open_panel.bind(pair[1]), false, pair[2])
 	var options := flow(home_box)
 	report_button = _locale_button(options, "远征复盘", _show_report)
 	_end_button = _locale_button(options, "结束远征", ask_abandon)
@@ -344,6 +367,14 @@ func _setup_home() -> void:
 	_home_language_box = area(home, &"HudSurface", Vector4(1, 0, 1, 0), Vector4.ZERO)
 	_home_language_box.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_add_language_picker(_home_language_box, &"HomeLanguage")
+	home.resized.connect(_layout_home_language)
+
+
+func add_home_catalog_button(action: Callable) -> Button:
+	if not is_instance_valid(_home_catalog_button):
+		_home_catalog_button = _locale_button(_home_services, "设备图鉴", action, false, "map")
+		_home_catalog_button.name = &"InventoryCatalog"
+	return _home_catalog_button
 
 
 func _setup_field() -> void:

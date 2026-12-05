@@ -1,6 +1,7 @@
 extends Node3D
 
 const Art := preload("res://scripts/core/art.gd")
+const Phone := preload("res://scripts/ui/office_phone_catalog.gd")
 const VOICE_COUNT := 4
 const FIRST_AMBIENT_VOICE := 1
 const Content := preload("res://scripts/progression/progression_content.gd")
@@ -13,7 +14,7 @@ const WEAPON_SHOTS := {
 	"weapon.sniper_rifle": "sniper_rifle_shot",
 	"weapon.machine_gun": "machine_gun_shot",
 }
-const RECOIL_DURATIONS := {
+const DEVICE_PULSE_DURATIONS := {
 	"weapon.smg": 0.075,
 	"weapon.shotgun": 0.155,
 	"weapon.sniper_rifle": 0.180,
@@ -58,9 +59,9 @@ var smg_impact_ready_at := 0
 var priority_impact_playing := false
 var sfx_gain := 1.0
 var marker_visibility := -1
-var recoil_weapon := ""
-var recoil_remaining := 0.0
-var recoil_duration := 0.0
+var pulsing_device := ""
+var pulse_remaining := 0.0
+var pulse_duration := 0.0
 
 
 static func make_tone(hz: float, length: float, fall: float, grain: float, noise_seed := 271) -> AudioStreamWAV:
@@ -110,6 +111,20 @@ static func mix_impact(layers: Array) -> AudioStreamWAV:
 	return pcm_stream(bytes)
 
 
+static func make_syllable(pitch: float, duration: float, bend: float) -> AudioStreamWAV:
+	var count := roundi(SOUND_MIX_RATE * duration)
+	var bytes := PackedByteArray()
+	bytes.resize(count * 2)
+	var phase := 0.0
+	for index in count:
+		var progress := float(index) / count
+		phase += TAU * pitch * (1.0 + bend * progress) / SOUND_MIX_RATE
+		var vowel := sin(phase) * 0.61 + sin(phase * 2.0) * 0.24 + sin(phase * 4.0) * 0.10
+		var envelope := smoothstep(0.0, 0.095, progress) * (1.0 - smoothstep(0.47, 1.0, progress))
+		bytes.encode_s16(index * 2, roundi(23000.0 * vowel * envelope))
+	return pcm_stream(bytes)
+
+
 static func sound_bank() -> Dictionary:
 	var confirm := make_tone(560.0, 0.077, -0.19, 0.14)
 	var dirt := make_tone(145.0, 0.084, 0.52, 0.49)
@@ -128,14 +143,14 @@ static func sound_bank() -> Dictionary:
 	var kill_second := make_tone(660.0, 0.103, -0.05, 0.11, 641)
 	return {
 		"hurt": make_tone(178.0, 0.12, 0.47, 0.32),
-		"pistol_shot": make_tone(188.0, 0.111, 0.73, 0.67),
-		"smg_shot": make_tone(360.0, 0.066, 0.51, 0.82),
-		"shotgun_shot": mix_impact([[make_tone(131.0, 0.146, 0.56, 0.58, 337), 0.0, 1.12],
-			[make_tone(462.0, 0.054, 0.56, 0.90, 911), 0.004, 0.74]]),
-		"sniper_rifle_shot": mix_impact([[make_tone(1184.0, 0.027, 0.58, 0.59, 499), 0.0, 0.78],
-			[make_tone(227.0, 0.181, 0.39, 0.34, 143), 0.005, 0.93]]),
-		"machine_gun_shot": mix_impact([[make_tone(266.0, 0.060, 0.44, 0.46, 337), 0.0, 0.96],
-			[make_tone(708.0, 0.024, 0.62, 0.76, 527), 0.014, 0.63]]),
+		"pistol_shot": make_syllable(214.0, 0.105, 0.24),
+		"smg_shot": make_syllable(352.0, 0.062, -0.20),
+		"shotgun_shot": mix_impact([[make_syllable(163.0, 0.149, -0.25), 0.0, 0.96],
+			[make_syllable(294.0, 0.105, 0.21), 0.022, 0.55]]),
+		"sniper_rifle_shot": mix_impact([[make_syllable(542.0, 0.048, -0.10), 0.0, 0.68],
+			[make_syllable(206.0, 0.161, -0.21), 0.027, 0.89]]),
+		"machine_gun_shot": mix_impact([[make_syllable(286.0, 0.045, -0.13), 0.0, 0.89],
+			[make_syllable(192.0, 0.036, -0.16), 0.026, 0.55]]),
 		"soil": make_tone(322.0, 0.091, 0.53, 0.74),
 		"soil_break": make_tone(152.0, 0.21, 0.32, 0.83),
 		"wall": make_tone(440.0, 0.097, 0.43, 0.31),
@@ -274,14 +289,14 @@ func shot(event: Dictionary) -> void:
 	var id: String = event["weapon"]
 	var rapid := id == "weapon.smg" or id == "weapon.machine_gun"
 	var tick: int = event["tick"]
-	if not recoil_weapon.is_empty() and recoil_weapon != id:
-		Art.recoil_weapon(host.actor, recoil_weapon, 0.0)
-	recoil_weapon = id
-	recoil_duration = float(RECOIL_DURATIONS.get(id, 0.120))
-	recoil_remaining = recoil_duration
-	Art.pose_weapon(host.actor, event["direction"], event["travel"])
-	Art.recoil_weapon(host.actor, id, 1.0)
-	event["recoil_usec"] = Time.get_ticks_usec()
+	if not pulsing_device.is_empty() and pulsing_device != id:
+		Art.pulse_device(host.actor, pulsing_device, 0.0)
+	pulsing_device = id
+	pulse_duration = float(DEVICE_PULSE_DURATIONS.get(id, 0.120))
+	pulse_remaining = pulse_duration
+	Art.pulse_device(host.actor, id, 1.0)
+	event["device_pulse_usec"] = Time.get_ticks_usec()
+	event["recoil_usec"] = event["device_pulse_usec"] # Existing feedback latency observers.
 	var sound_id: String = WEAPON_SHOTS.get(id, "pistol_shot")
 	event["audio_usec"] = Time.get_ticks_usec() if play_sound(sound_id, tick) else 0
 	var impact_cue := String(event.get("feedback_cue", event.get("impact_cue", "")))
@@ -291,10 +306,10 @@ func shot(event: Dictionary) -> void:
 func _process(delta: float) -> void:
 	if not is_instance_valid(host) or host.phase != "FIELD":
 		return
-	if recoil_remaining > 0.0:
-		recoil_remaining = maxf(0.0, recoil_remaining - delta)
-		var return_fraction := recoil_remaining / recoil_duration
-		Art.recoil_weapon(host.actor, recoil_weapon, return_fraction * return_fraction)
+	if pulse_remaining > 0.0:
+		pulse_remaining = maxf(0.0, pulse_remaining - delta)
+		var return_fraction := pulse_remaining / pulse_duration
+		Art.pulse_device(host.actor, pulsing_device, return_fraction * return_fraction)
 	if host.world.scouting_revision != marker_visibility:
 		refresh_ground()
 	if markers.is_empty():
@@ -371,17 +386,6 @@ func pickup_prop(item: Dictionary) -> Dictionary:
 	var key := kind
 	var asset: PackedScene
 	var path := NodePath("Mesh")
-	if kind == "weapon":
-		key = String(item.get("content_id", ""))
-		if not Art.NEW_PLAYER_WEAPONS.has(key):
-			return {}
-		if not mini_office_props.has(key):
-			var mesh := Art.new_weapon_frame(key)
-			var bounds := mesh.get_aabb()
-			var size := 0.32 / maxf(bounds.size.x, maxf(bounds.size.y, bounds.size.z))
-			var transform := Transform3D(Basis.from_scale(Vector3.ONE * size), -bounds.get_center() * size)
-			mini_office_props[key] = {"mesh": mesh, "transform": transform, "material": Art.lit_material}
-		return mini_office_props[key]
 	match kind:
 		"tower":
 			key = String(item.get("state", {}).get("form", "form.basic"))
@@ -431,7 +435,21 @@ func refresh_ground() -> void:
 			marker.set_meta(&"pickup_phase", float(posmod(id.hash(), 628)) * 0.01)
 			markers[id] = marker
 			animate_pickup(marker)
-		var prop := marker.get_node(^"FloatPivot/VisualItem") as MeshInstance3D
+		var pivot := marker.get_node(^"FloatPivot") as Node3D
+		var prop := pivot.get_node(^"VisualItem") as MeshInstance3D
+		var content_id := String(item.content_id)
+		var device_pickup := kind == "weapon" and Phone.has(content_id)
+		var device := pivot.get_node_or_null(^"CommunicationsDevice") as Node3D
+		if device_pickup and (device == null or device.get_meta(&"content_id") != content_id):
+			if device != null:
+				pivot.remove_child(device)
+				device.queue_free()
+			device = Art.attach_device(pivot, content_id, 0.31)
+			device.name = "CommunicationsDevice"
+			device.set_meta(&"content_id", content_id)
+		if device != null:
+			device.visible = device_pickup
+		prop.visible = not device_pickup
 		if prop.mesh != model:
 			prop.mesh = model
 		prop.transform = original.get("transform", Transform3D.IDENTITY)

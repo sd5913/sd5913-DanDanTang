@@ -156,6 +156,7 @@ func _ready() -> void:
 				get_tree().quit(2)
 				return
 	TranslationServer.set_locale(OfficeText.load_preference(_language_path, OS.get_locale()))
+	get_window().title = OfficeText.line("摸鱼保卫战")
 	OfficeText.prepare_display()
 	var lock:Dictionary=storage.open_profile()
 	writable=lock.get("ok",false) and lock.get("writable",true)
@@ -180,6 +181,7 @@ func _ready() -> void:
 	apply_audio_options()
 	add_child(hud)
 	hud.setup(self,PanelScript)
+	hud.add_home_catalog_button(hud.open_panel.bind("devices"))
 	growth.funds_changed.connect(hud.show_funds_change)
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--frame-capture="):
@@ -261,6 +263,7 @@ func set_player_locale(requested: String) -> void:
 		return
 	var changed := OfficeText.locale() != selected
 	TranslationServer.set_locale(selected)
+	get_window().title = OfficeText.line("摸鱼保卫战")
 	if changed and is_instance_valid(hud) and hud.is_node_ready():
 		hud.refresh_locale()
 		relocalize_active_alert()
@@ -988,7 +991,6 @@ func update_actor_aim(pos: Vector3) -> void:
 		var direction: Vector3 = shot_preview.get("direction", Vector3.ZERO)
 		if Vector2(direction.x, direction.z).length_squared() > 0.0001:
 			actor.rotation.y = atan2(-direction.x,-direction.z)
-		Art.pose_weapon(actor, direction, shot_preview.get("travel", -1.0))
 	else:
 		var facing := Vector3(aim.x-pos.x,0,aim.z-pos.z)
 		if facing.length_squared()>0.001: actor.rotation.y=atan2(-facing.x,-facing.z)
@@ -1025,8 +1027,10 @@ func _process(delta:float) -> void:
 		firing=false
 		pending_shot.clear()
 		aim_tick=-1
+	var presentation_time := (float(run.tick) + (Engine.get_physics_interpolation_fraction() if not paused_sim else 0.0)) * 0.01
+	Art.pose_device(actor, camera, presentation_time)
 	if not paused_sim:
-		Art.pose_movement(actor, velocity, (float(run.tick) + Engine.get_physics_interpolation_fraction()) * 0.01)
+		Art.pose_movement(actor, velocity, presentation_time)
 	update_build_views(pointer_in_field)
 	landing_ring.visible=false
 	hold_boundary.visible=false
