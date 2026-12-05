@@ -7,12 +7,15 @@ const Rules := preload("res://scripts/combat/combat_rules.gd")
 const Growth := preload("res://scripts/progression/progression.gd")
 const Pack := preload("res://scripts/inventory/pack_grid.gd")
 const ExpeditionTheme := preload("res://scripts/ui/expedition_theme.gd")
+const PhoneCatalog := preload("res://scripts/ui/office_phone_catalog.gd")
 const INK := ExpeditionTheme.TEXT
 const DIM := ExpeditionTheme.MUTED
 const AMBER := ExpeditionTheme.FOCUS
 const TEAL := ExpeditionTheme.CONFIRM
-const PANEL_NAMES := {"backpack": "背包", "research": "研究", "workshop": "制造", "warehouse": "仓库",
+const PANEL_NAMES := {"backpack": "背包", "devices": "设备图鉴", "research": "研究", "workshop": "制造", "warehouse": "仓库",
 	"collection": "收藏", "archive": "档案", "maintenance": "整修", "shelter_research": "研究"}
+const DEVICE_LOCATION_PRIORITY := {"staging": 1, "warehouse": 2, "bag": 3, "equipped": 4}
+const DEVICE_POSSESSION_LABELS := ["待发现", "暂存", "已入库", "已持有", "已装备"]
 const WORLD_ITEMS := ["wall", "tower", "base", "form", "module", "repair", "signal", "explosive", "capacity"]
 const RESEARCH_POOL_DETAILS := {
 	"player": "强化员工的生存、开路和武器操作。",
@@ -148,13 +151,14 @@ func show_panel(id: String) -> void:
 	if id != _active:
 		_selected = ""
 		_scroll.scroll_vertical = 0
+	var service_tabs := id in ["research", "workshop"] or (id == "devices" and _active in ["research", "workshop"])
 	_active = id
 	_layout()
 	_notice.hide()
 	_title.text = OfficeText.line(PANEL_NAMES[id])
-	var allowed := ["backpack", "warehouse", "maintenance", "shelter_research", "collection", "archive"]
+	var allowed := ["backpack", "devices", "warehouse", "maintenance", "shelter_research", "collection", "archive"]
 	if host.phase == "FIELD":
-		allowed = ["workshop", "research", "collection"] if id in ["research", "workshop"] else ["backpack", "collection", "archive"]
+		allowed = ["workshop", "research", "devices", "collection"] if service_tabs else ["backpack", "devices", "collection", "archive"]
 	for tab: Button in _tabs.get_children():
 		tab.visible = String(tab.name) in allowed
 		tab.theme_type_variation = &"SelectedButton" if tab.name == id else &"Button"
@@ -395,6 +399,7 @@ func _rebuild_if_changed() -> void:
 	match _active:
 		"warehouse": _build_warehouse()
 		"collection": _build_collection()
+		"devices": _build_devices()
 		"archive": _build_archive()
 		"maintenance": _build_maintenance()
 		"shelter_research": _build_shelter_research()
@@ -448,6 +453,9 @@ func _state_signature() -> String:
 				var near := _base_near()
 				view.append(near)
 				view.append(_base_has_delivery(near))
+		"devices":
+			view.append(_device_possession(run, profile))
+			view.append(bool(profile.get("unlimited", {}).get("weapon.smg", false)))
 		"workshop", "collection":
 			view.append(run.get("discovered", {}))
 			view.append(profile.get("knowledge", {}))
@@ -540,7 +548,8 @@ func _prepare_backpack_text() -> void:
 	_mark_backpack("text prepare begin")
 	ExpeditionTheme.prepare_label_glyphs(_title, OfficeText.line(PANEL_NAMES.backpack))
 	ExpeditionTheme.prepare_label_glyphs(_tabs.get_node("backpack"), OfficeText.line("背包收藏档案仓库×"))
-	ExpeditionTheme.prepare_label_glyphs(_bag_weapons[0], OfficeText.line("手枪   ∞ · 无需换弹"))
+	var starter_summary := "%s   %s" % [PhoneCatalog.name_for("weapon.pistol"), OfficeText.line("∞ · 无需换弹")]
+	ExpeditionTheme.prepare_label_glyphs(_bag_weapons[0], starter_summary)
 	ExpeditionTheme.prepare_label_glyphs(_bag_weapons[1], OfficeText.line("副武器位空0123456789 /"))
 	ExpeditionTheme.prepare_label_glyphs(_bag_count, OfficeText.line("已用 0123456789 / 格"))
 	ExpeditionTheme.prepare_label_glyphs(_bag_field_hint, _bag_field_hint.text)
@@ -567,11 +576,20 @@ func _update_backpack(items: Dictionary, run: Dictionary, nearby: Array[Dictiona
 		control.disabled = weapon.is_empty()
 		if control.theme_type_variation != style:
 			control.theme_type_variation = style
-		var words := OfficeText.line("副武器位空") if weapon.is_empty() else "%s   %s" % [
-			Content.label(weapon.content_id), ExpeditionTheme.weapon_ammo(weapon, int(run.get("tick", 0)))]
+		var id := String(weapon.get("content_id", ""))
+		var is_phone := PhoneCatalog.has(id)
+		var words := OfficeText.line("副武器位空")
+		if not weapon.is_empty():
+			var displayed_name := PhoneCatalog.name_for(id) if is_phone else Content.label(id)
+			words = "%s   %s" % [displayed_name, ExpeditionTheme.weapon_ammo(weapon, int(run.get("tick", 0)))]
 		if control.text != words:
 			control.text = words
-			control.icon = ExpeditionTheme.icon(ExpeditionTheme.item_icon(weapon))
+		var icon := PhoneCatalog.icon_for(id) if is_phone else ExpeditionTheme.icon(ExpeditionTheme.item_icon(weapon))
+		if control.icon != icon:
+			control.icon = icon
+		var tooltip := PhoneCatalog.description_for(id) if is_phone else ""
+		if control.tooltip_text != tooltip:
+			control.tooltip_text = tooltip
 	var occupied := Pack.occupied(items, "bag").size()
 	ExpeditionTheme.update_text(_bag_count, OfficeText.line("已用 %d / %d 格") % [occupied, Pack.pack_cells(items).size()])
 	_sync_grid(_bag_grid, items)
@@ -1136,7 +1154,7 @@ func _build_maintenance() -> void:
 func _build_shelter_research() -> void:
 	var profile: Dictionary = host.profile
 	var card := _card(_body)
-	_label(card, OfficeText.line("冲锋枪"), 26, TEAL)
+	_label(card, PhoneCatalog.name_for("weapon.smg"), 26, TEAL)
 	_label(card, OfficeText.line("永久研究提供无限备弹，交战时仍需装填弹匣。"), 20, DIM)
 	var parts := 0
 	for part: String in Content.WEAPON_PARTS:
@@ -1169,7 +1187,7 @@ func _build_collection() -> void:
 	_collection_cell(table, OfficeText.line("永久归档"), TEAL)
 	_collection_cell(table, OfficeText.line("本次识读"), AMBER)
 	_collection_cell(table, OfficeText.line("携带 / 增量"), DIM)
-	var catalogs := [{OfficeText.line("塔型"): Content.FORMS.keys()}, {OfficeText.line("冲锋枪"): Content.WEAPON_PARTS}]
+	var catalogs := [{OfficeText.line("塔型"): Content.FORMS.keys()}, {PhoneCatalog.name_for("weapon.smg"): Content.WEAPON_PARTS}]
 	if Content.ELEMENTS_ENABLED:
 		catalogs.insert(1, {OfficeText.line("元素"): Content.ELEMENTS})
 	for catalog: Dictionary in catalogs:
@@ -1192,6 +1210,49 @@ func _build_collection() -> void:
 				_collection_cell(table, "%d / %d" % [carried.size(), archive_ready], DIM)
 	for id: String in profile.get("titles", {}):
 		_label(_body, Content.label(id), 20, TEAL)
+
+
+func _device_possession(run: Dictionary, profile: Dictionary) -> Dictionary:
+	var possession: Dictionary = {}
+	for inventory: Dictionary in [run.get("items", {}), profile.get("warehouse", {}), profile.get("staging", {})]:
+		for item: Dictionary in inventory.values():
+			var priority := int(DEVICE_LOCATION_PRIORITY.get(item.get("location", ""), 0))
+			if priority == 0:
+				continue
+			var id := String(item.get("content_id", ""))
+			if PhoneCatalog.has(id) and priority > int(possession.get(id, 0)):
+				possession[id] = priority
+	return possession
+
+
+func _build_devices() -> void:
+	var profile: Dictionary = host.profile
+	var possession := _device_possession(host.run, profile)
+	var unlocked_smg := bool(profile.get("unlimited", {}).get("weapon.smg", false))
+	for id: String in PhoneCatalog.IDS:
+		var card := _card(_body)
+		card.name = id.get_slice(".", 1)
+		var row := _row(card, 8)
+		var image := TextureRect.new()
+		image.texture = PhoneCatalog.icon_for(id)
+		image.custom_minimum_size = Vector2.ONE * 40.0 * _ui_scale
+		image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		image.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(image)
+		var identity := _column(row, 1)
+		identity.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_label(identity, PhoneCatalog.name_for(id), 23, TEAL)
+		var rank := int(possession.get(id, 0))
+		var status: String = DEVICE_POSSESSION_LABELS[rank]
+		if rank == 0:
+			if id == "weapon.pistol":
+				status = "已解锁 · 标配"
+			elif id == "weapon.smg" and unlocked_smg:
+				status = "已解锁 · 无限备弹"
+		_label(identity, OfficeText.line(status), 18, DIM if status == "待发现" else TEAL)
+		_label(card, PhoneCatalog.role_for(id), 18, AMBER)
+		_label(card, PhoneCatalog.description_for(id), 18, DIM)
 
 
 func _collection_cell(table: GridContainer, value: String, color: Color) -> void:

@@ -14,6 +14,7 @@ const Alerts := preload("res://scripts/combat/alerts.gd")
 const Content := preload("res://scripts/progression/progression_content.gd")
 const Evacuation := preload("res://scripts/core/evacuation.gd")
 const ExpeditionTheme := preload("res://scripts/ui/expedition_theme.gd")
+const PhoneCatalog := preload("res://scripts/ui/office_phone_catalog.gd")
 const ExpeditionOptions := preload("res://scripts/ui/expedition_options.gd")
 const INK := ExpeditionTheme.TEXT
 const DIM := ExpeditionTheme.MUTED
@@ -441,6 +442,7 @@ func _setup_field() -> void:
 	for slot: int in [1, 2]:
 		var weapon := button(slots, "", _switch_weapon.bind(slot))
 		weapon.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		weapon.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		_weapons.append(weapon)
 	var bag := _locale_button(slots, "背包", open_panel.bind("backpack"), false, "backpack")
 	bind_locale_text(bag, &"tooltip_text", func() -> String: return OfficeText.line("打开背包 · ") + host.action_caption(&"backpack"))
@@ -1248,22 +1250,31 @@ func _refresh_gear(run: Dictionary) -> void:
 		var item: Dictionary = inventory.get(equipped.get(str(slot), ""), {})
 		var control := _weapons[index]
 		var key: String = host.action_caption(&"weapon_1" if slot == 1 else &"weapon_2")
-		var weapon_name := Content.label(String(item.content_id)) if not item.is_empty() else OfficeText.line("空槽")
-		var definition := Rules.weapon_definition(String(item.get("content_id", "")))
-		var caption: String = definition.get("hud_caption", "")
-		var button_name := weapon_name if caption.is_empty() else OfficeText.line(caption)
-		var title := "%s  %s" % [key, button_name] if not key.is_empty() else button_name
+		var id := String(item.get("content_id", ""))
+		var is_phone := PhoneCatalog.has(id)
+		var weapon_name := OfficeText.line("空槽")
+		if is_phone:
+			weapon_name = PhoneCatalog.name_for(id)
+		elif not item.is_empty():
+			weapon_name = Content.label(id)
+		var title := "%s  %s" % [key, weapon_name] if not key.is_empty() else weapon_name
 		if control.text != title:
 			control.text = title
-			control.icon = ExpeditionTheme.icon(ExpeditionTheme.item_icon(item))
-			var hint: String = definition.get("hint", "")
-			control.tooltip_text = weapon_name if hint.is_empty() else weapon_name + "\n" + OfficeText.line(hint)
+		var icon := PhoneCatalog.icon_for(id) if is_phone else ExpeditionTheme.icon(ExpeditionTheme.item_icon(item))
+		if control.icon != icon:
+			control.icon = icon
+		var tooltip := weapon_name
+		if is_phone:
+			tooltip += "\n%s\n%s" % [PhoneCatalog.role_for(id), PhoneCatalog.description_for(id)]
+		if control.tooltip_text != tooltip:
+			control.tooltip_text = tooltip
 		control.disabled = item.is_empty() or host.paused_sim
 		var style: StringName = &"SelectedButton" if slot == current else &"Button"
 		if control.theme_type_variation != style:
 			control.theme_type_variation = style
 		if slot == current:
-			ExpeditionTheme.update_text(_ammo, "%s   %s" % [weapon_name, ExpeditionTheme.weapon_ammo(item, int(run.tick))])
+			var summary := weapon_name if item.is_empty() else "%s   %s" % [weapon_name, ExpeditionTheme.weapon_ammo(item, int(run.tick))]
+			ExpeditionTheme.update_text(_ammo, summary)
 	ExpeditionTheme.update_text(_life, OfficeText.line("生命 %s / %s") % [String.num(float(run.hp), 1), String.num(float(run.max_hp), 1)])
 	_life_progress.value = float(run.hp) / maxf(1.0, float(run.max_hp))
 	ExpeditionTheme.update_text(_gold, OfficeText.line("经费 %d") % int(run.gold))
