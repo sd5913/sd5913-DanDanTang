@@ -29,6 +29,8 @@ const WOOD_LIMIT := 2
 const WOOD_DB := -4.0
 const ENEMY_DB := -5.0
 const KIA_DB := -4.0
+const KIA_SPACING_USEC := 280000
+const KIA_PENDING_LIMIT := 3
 const STEP_DB := -14.0
 const INJURY_DB := [-13.5, -16.0]
 const DEATH_DB := -2.5
@@ -48,6 +50,8 @@ var _injury_index := 0
 var _gain := 1.0
 var _death_played := false
 var _bus := &"Master"
+var _next_kia_usec := 0
+var _pending_kia := 0
 
 
 func _ready() -> void:
@@ -63,6 +67,8 @@ func _ready() -> void:
 	for i in WOOD_LIMIT:
 		wood_voices.append(_make_spatial("WoodBreak%d" % (i + 1), 3.0, 14.0))
 	kia_voice = _make_global("PlayerKillConfirmation")
+	kia_voice.max_polyphony = 2
+	set_process(false)
 	step_voice = _make_global("PlayerFootstep")
 	injury_voice = _make_global("PlayerInjury")
 	death_voice = _make_global("PlayerDeath")
@@ -92,7 +98,7 @@ func _make_spatial(voice_name: String, unit: float, distance: float) -> AudioStr
 func begin_field(position: Vector3, yaw: float) -> void:
 	for voice: AudioStreamPlayer3D in enemy_voices + wood_voices:
 		voice.stop()
-	kia_voice.stop()
+	stop_kill_confirmations()
 	step_voice.stop()
 	injury_voice.stop()
 	_step_metres = 0.0
@@ -120,9 +126,10 @@ func set_sfx_gain(gain: float) -> void:
 	injury_voice.volume_db = INJURY_DB[_injury_index] + trim
 	death_voice.volume_db = DEATH_DB + trim
 	if _gain == 0.0:
+		stop_kill_confirmations()
 		for voice: AudioStreamPlayer3D in enemy_voices + wood_voices:
 			voice.stop()
-		for voice: AudioStreamPlayer in [kia_voice, step_voice, injury_voice, death_voice]:
+		for voice: AudioStreamPlayer in [step_voice, injury_voice, death_voice]:
 			voice.stop()
 
 
@@ -147,7 +154,7 @@ func player_damaged(hp: float) -> void:
 		_step_metres = 0.0
 		injury_voice.stop()
 		step_voice.stop()
-		kia_voice.stop()
+		stop_kill_confirmations()
 		if _gain > 0.0:
 			_start_global(death_voice, "player_died", PLAYER_DEATH)
 	elif not _death_played and _gain > 0.0:
@@ -167,8 +174,32 @@ func enemy_died(position: Vector3, source: String) -> void:
 	var voice := _take_spatial(enemy_voices, position, player_kill)
 	if voice != null:
 		_start_spatial(voice, "enemy_death", ENEMY_DEATHS[_pick("enemy_death", ENEMY_DEATHS.size())], position, player_kill)
-	if player_kill and _gain > 0.0 and not _death_played and not kia_voice.playing:
-		_start_global(kia_voice, "enemy_kia", KIA)
+	if player_kill and _gain > 0.0 and not _death_played:
+		if _pending_kia == 0 and Time.get_ticks_usec() >= _next_kia_usec:
+			_play_kia()
+		else:
+			_pending_kia = mini(_pending_kia + 1, KIA_PENDING_LIMIT)
+			set_process(true)
+
+
+func stop_kill_confirmations() -> void:
+	_pending_kia = 0
+	_next_kia_usec = 0
+	set_process(false)
+	kia_voice.stop()
+
+
+func _process(_delta: float) -> void:
+	if Time.get_ticks_usec() < _next_kia_usec:
+		return
+	_pending_kia -= 1
+	set_process(_pending_kia > 0)
+	_play_kia()
+
+
+func _play_kia() -> void:
+	_next_kia_usec = Time.get_ticks_usec() + KIA_SPACING_USEC
+	_start_global(kia_voice, "enemy_kia", KIA)
 
 
 func _take_spatial(pool: Array[AudioStreamPlayer3D], point: Vector3, important: bool) -> AudioStreamPlayer3D:
@@ -201,7 +232,8 @@ func _pick(cue: String, count: int) -> int:
 
 
 func _start_global(voice: AudioStreamPlayer, cue: String, clip: AudioStream) -> void:
-	voice.stream = clip
+	if voice.stream != clip:
+		voice.stream = clip
 	voice.play()
 	played.emit({"cue": cue, "sample": clip.resource_path, "voice": String(voice.name),
 		"gain_db": voice.volume_db, "usec": Time.get_ticks_usec()})

@@ -33,6 +33,7 @@ func run_suite() -> void:
 	test_stream_formats()
 	test_wood()
 	test_enemy()
+	await test_rapid_kia()
 	test_footsteps()
 	await test_injury_and_death()
 	finish()
@@ -103,6 +104,51 @@ func test_enemy() -> void:
 	check(playing.size() == game.one_shots.ENEMY_LIMIT, "50 requests keep exactly six death voices")
 	check(events("enemy_death")[-1].position[0] < listener.x + 3.0, "a nearer death can evict a far voice")
 	check_pool("enemy_death", 4)
+
+
+func test_rapid_kia() -> void:
+	var forces: RefCounted = game.combat.forces
+	var oneshots = game.one_shots
+	var point: Vector3 = game.world.center(Vector2i(31, 122))
+	if not forces.spawn_reason("soldier", "patrol", "patrol", point).is_empty():
+		point = game.world.center(Vector2i(32, 122))
+	oneshots.begin_field(point, oneshots.listener.rotation.y)
+	var before := events("enemy_kia").size()
+	for source: String in ["player", "explosive", "tower", "player"]:
+		var unit: Dictionary = forces.spawn_enemy("soldier", "patrol", "patrol", point, "audio.test")
+		if not check(not unit.is_empty(), "rapid-kill fixture spawns a real enemy"):
+			return
+		forces.damage_enemy(unit.id, 999.0, source, point, game.run)
+		check(not forces.units.has(unit.id), "the rapid-kill fixture confirms the death")
+	check(events("enemy_kia").size() == before + 1, "only the first rapid kill sounds immediately")
+	await wait_real_seconds(1.15)
+	var cues := events("enemy_kia")
+	if check(cues.size() == before + 3, "all three rapid player kills sound; the tower kill stays silent"):
+		for i in range(before + 1, cues.size()):
+			check(int(cues[i].usec) - int(cues[i - 1].usec) >= 275000,
+				"confirmations have distinct audible onsets")
+	oneshots.begin_field(point, oneshots.listener.rotation.y)
+	before = events("enemy_kia").size()
+	for i in 12:
+		oneshots.enemy_died(point, "player")
+	check(events("enemy_kia").size() == before + 1, "first cue of a new burst plays immediately")
+	await wait_real_seconds(1.30)
+	check(events("enemy_kia").size() == before + 4, "a massive burst drains four cues without an old backlog")
+	check(oneshots.kia_voice.max_polyphony == 2, "at most two fading confirmations can overlap")
+	oneshots.enemy_died(point, "player")
+	oneshots.enemy_died(point, "player")
+	before = events("enemy_kia").size()
+	oneshots.set_sfx_gain(0.0)
+	oneshots.set_sfx_gain(1.0)
+	await wait_real_seconds(0.40)
+	check(events("enemy_kia").size() == before and not oneshots.kia_voice.playing,
+		"muting cancels current and queued confirmations")
+
+
+func wait_real_seconds(seconds: float) -> void:
+	var deadline := Time.get_ticks_usec() + int(seconds * 1000000.0)
+	while Time.get_ticks_usec() < deadline:
+		await process_frame
 
 
 func test_footsteps() -> void:

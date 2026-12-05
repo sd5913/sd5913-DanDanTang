@@ -349,6 +349,7 @@ func fresh_run(seed_value:int) -> void:
 	growth.apply_legacy(run,profile)
 
 func discard_scene(retire_gradually:bool=false) -> void:
+	one_shots.stop_kill_confirmations()
 	if office_npr:
 		office_npr.set_field_active(false)
 	interact_pointer = Vector2.INF
