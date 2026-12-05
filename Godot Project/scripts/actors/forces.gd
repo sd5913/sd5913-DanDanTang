@@ -462,7 +462,7 @@ func step_camp(run: Dictionary) -> void:
 	var t: int = game.tick
 	update_camp_alarm()
 	if camp["phase"] == "fighting":
-		if strategy.signals.is_empty() and t >= int(camp.get("dispatch_at", 0)):
+		if t >= int(camp.get("dispatch_at", 0)) and not strategy.has_pending_reports():
 			camp["dispatch_at"] = t + DISTRICT_REPORT_TICKS
 			var district := dispatch_district(run, t)
 			if district >= 0:
@@ -506,7 +506,7 @@ func step_camp(run: Dictionary) -> void:
 
 
 func dispatch_district(run: Dictionary, tick: int) -> int:
-	if not strategy.signals.is_empty() or float(run.get("hp", 0.0)) <= 0.0 \
+	if strategy.has_pending_reports() or float(run.get("hp", 0.0)) <= 0.0 \
 			or (not reports.is_empty() and tick - int(reports["seen"]) < Rules.MEMORY_TICKS):
 		return -1
 	# The command team receives only an office-sized district. Individual
