@@ -192,9 +192,11 @@ static func prepare_display() -> void:
 		for text: String in [String(chinese.get_message(key)), String(english.get_message(key)), History.ALIASES.get(key, "")]:
 			if not text.is_empty() and not versions.has(text):
 				versions.append(text)
-		for legacy: String in History.LEGACY_FUNDS.get(key, []):
-			if not versions.has(legacy):
-				versions.append(legacy)
+		for historical: Array in [History.LEGACY_FUNDS.get(key, []),
+				History.LEGACY_OFFICE_WORDING.get(key, [])]:
+			for legacy: String in historical:
+				if not versions.has(legacy):
+					versions.append(legacy)
 		for text in versions:
 			if not _aliases.has(text):
 				_aliases[text] = key

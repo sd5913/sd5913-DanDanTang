@@ -6,12 +6,12 @@ The official title is Slack Off: Office Siege. The Simplified Chinese title is �
 
 | English | Simplified Chinese | Meaning in play |
 | --- | --- | --- |
-| Clock In | 出击 | Enter the field for a new run |
-| Continue | 继续存档 | Resume the saved field checkpoint |
-| Coffee Break | 远征暂停 | Pause screen title |
+| Clock In | 开始摸鱼 | Enter the field for a new run |
+| Continue | 继续上次行动 | Resume the saved field checkpoint |
+| Coffee Break | 茶歇中 | Pause screen title |
 | Clock Out | 下班撤离 | Call for a helicopter, defend the landing zone, and board |
 | Clocked Out! | 安全撤离 | Successful extraction and settlement |
-| Overtime Won. | 远征结束 | A run ended without extraction |
+| Overtime Won. | 行动结束 | A run ended without extraction |
 | Employee Hideout | 员工藏身处 | Preparation, storage, and permanent progress |
 | Equipment Research | 设备研究 | Paid upgrades at a working Slacker HQ |
 | Furniture Salvage | 家具回收 | Break furniture to earn Department Funds |
@@ -60,7 +60,17 @@ Pause and Resume are the controls for entering and leaving a Coffee Break. Deplo
 | Long-Range Stapler | 远程订书机 | Sniper form |
 | Watch Switchboard | 值班电话台 | Lookout form |
 
-Pistol and SMG are the functional weapon names. Tier identifies progression, and tiles measure distance and placement. Stable IDs and archived wording stay with the versions that introduced them.
+## Player communication devices
+
+| Internal rule ID | English | Simplified Chinese | Field role |
+| --- | --- | --- | --- |
+| `weapon.pistol` | Nokia Brick | 诺基亚板砖 | Steady single shot |
+| `weapon.smg` | Smartphone | 智能手机 | Rapid fire |
+| `weapon.shotgun` | Office Desk Phone | 办公室座机 | Close spread |
+| `weapon.sniper_rifle` | Orchard Pro | 果系商务机 | Long-range precision |
+| `weapon.machine_gun` | Droid Flagship | 安卓旗舰终端 | Sustained fire |
+
+The Staff Terminal (员工工作台) presents the device catalog and existing staff services. Field Checkpoint is 办公区存档 and Equipment Room is 设备储藏室. The old weapon words are legacy display keys. Profiles and rule IDs continue to resolve them, and historical records can still be displayed in either language. Tier identifies progression, and tiles measure distance and placement.
 
 ## Current devices and doors
 

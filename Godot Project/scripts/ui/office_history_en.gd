@@ -143,3 +143,18 @@ const LEGACY_FUNDS := {
 	"需要受伤且持有 5 金。": ["须处于受伤状态，并持有 5 预算。", "You need to be injured and have 5 Budget."],
 	"靠近基地打开研究。付费后选择一项，本次候选会保留。": ["打开摸鱼据点的设备研究页。用办公预算购买，再选一项。", "Open Equipment Research at Slacker HQ. Spend Office Budget, then choose an upgrade."],
 }
+
+# Previous release wording persisted in reports or item summaries.
+const LEGACY_OFFICE_WORDING := {
+	" · 旧战局请在网页端恢复": [" · 旧行动请在网页端恢复"],
+	"安全撤离 · 第 %d 阶 · 种子 %d\n带回 %d 件：%s。遗留 %d 件。%s": ["下班撤离成功 · 第 %d 层 · 种子 %d\n带回 %d 件：%s。遗留 %d 件。%s"],
+	"实战塔型   ": ["已使用塔型："],
+	"网页收藏已迁移 · 本次原生远征从第一阶开始": ["网页收藏已迁移 · 本机行动从第 1 阶开始"],
+	"阵地损失   ": ["阵地损失："],
+	"霰弹枪": ["Shotgun"],
+	"狙击枪": ["Sniper Rifle"],
+	"机关枪": ["Machine Gun"],
+	"霰弹枪备弹": ["Shotgun Ammo"],
+	"狙击枪备弹": ["Sniper Rifle Ammo"],
+	"机关枪备弹": ["Machine Gun Ammo"],
+}

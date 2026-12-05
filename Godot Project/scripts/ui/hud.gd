@@ -326,13 +326,6 @@ func _setup_home() -> void:
 	title.name = &"HomeStaffTitle"
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
-	var notice := PanelContainer.new()
-	notice.theme_type_variation = &"NoticePaper"
-	notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	home_box.add_child(notice)
-	home_status = label(notice, "", 23, ExpeditionTheme.NOTICE_DETAIL)
-	home_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-
 	var launch_row := group(home_box, false, 14)
 	var launch_actions := group(launch_row, true, 6)
 	launch_actions.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -365,6 +358,13 @@ func _setup_home() -> void:
 	retry_button = _locale_button(home_box, "同种子再出击", func(): host.perform("deploy", {"seed": str(host.run.get("seed", 0))}))
 	prepare_button = _locale_button(home_box, "整备新远征", func(): host.perform("prepare_next", {"seed": seed_edit.text}))
 	legacy_row = flow(home_box)
+	var notice := PanelContainer.new()
+	notice.theme_type_variation = &"NoticePaper"
+	notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	home_box.add_child(notice)
+	home_status = label(notice, "", 23, ExpeditionTheme.NOTICE_DETAIL)
+	home_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
 	_home_language_box = area(home, &"HudSurface", Vector4(1, 0, 1, 0), Vector4.ZERO)
 	_home_language_box.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_add_language_picker(_home_language_box, &"HomeLanguage")

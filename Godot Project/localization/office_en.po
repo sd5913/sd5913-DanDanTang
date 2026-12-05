@@ -36,13 +36,13 @@ msgid " · 在基地旁领取"
 msgstr " · Pick up at Slacker HQ"
 
 msgid " · 已研究无限备弹"
-msgstr " · Unlimited reserve ammo unlocked"
+msgstr " · Unlimited spare supplies unlocked"
 
 msgid " · 拾取获得试用冲锋枪"
-msgstr " · Pick up a trial SMG"
+msgstr " · Pick up a trial Smartphone"
 
 msgid " · 拾取补充 %d 发试用弹"
-msgstr " · Pick up trial ammo (+%d)"
+msgstr " · Pick up %d units of trial supplies"
 
 msgid " · 旧战局请在网页端恢复"
 msgstr " · Resume the old run in the web build"
@@ -54,7 +54,7 @@ msgid " · 研究等级未达标"
 msgstr " · More Equipment Research required"
 
 msgid " · 腾出副武器位可试用"
-msgstr " · Free your secondary weapon slot to try the SMG"
+msgstr " · Free your secondary device slot to try it"
 
 msgid " 移动。"
 msgstr " to move."
@@ -123,7 +123,7 @@ msgid "%s确认建造 · %s · %d 金"
 msgstr "%s to build · %s · Required Funds %d"
 
 msgid "%s／%s 切换武器，%s 装填冲锋枪。围墙挡近身敌人，友军塔仍可隔墙射击。"
-msgstr "Switch weapons with %s or %s. Reload the SMG with %s. Barricades stop melee enemies, and your towers can fire over them."
+msgstr "Switch devices with %s or %s. Reload the Smartphone with %s. Barricades stop melee enemies, and your towers can fire over them."
 
 msgid "*.json ; ESTD 档案"
 msgstr "*.json ; ESTD Archives"
@@ -177,7 +177,7 @@ msgid "主动结束远征"
 msgstr "Ended the run voluntarily"
 
 msgid "主武器保持装备。"
-msgstr "Keep a primary weapon equipped."
+msgstr "Keep a primary device equipped."
 
 msgid "交战"
 msgstr "Engaged"
@@ -312,28 +312,28 @@ msgid "写入失败，仓库操作已撤回"
 msgstr "Couldn't save. Your storage changes were reverted."
 
 msgid "冲锋枪"
-msgstr "SMG"
+msgstr "Smartphone"
 
 msgid "冲锋枪备弹"
-msgstr "SMG Reserve Ammo"
+msgstr "Smartphone Spare Supplies"
 
 msgid "冲锋枪备弹 +%d。"
-msgstr "SMG reserve ammo +%d."
+msgstr "Smartphone spare supplies +%d."
 
 msgid "冲锋枪无限备弹已研究。"
-msgstr "Unlocked unlimited SMG reserve ammo."
+msgstr "Unlocked unlimited Smartphone spare supplies."
 
 msgid "冲锋枪无限备弹已研究。仍需装填。"
-msgstr "Unlocked unlimited SMG reserve ammo. Reload as usual."
+msgstr "Unlocked unlimited Smartphone spare supplies. Reload as usual."
 
 msgid "冲锋枪组件 I"
-msgstr "SMG Part I"
+msgstr "Smartphone Part I"
 
 msgid "冲锋枪组件 II"
-msgstr "SMG Part II"
+msgstr "Smartphone Part II"
 
 msgid "冲锋枪组件 III"
-msgstr "SMG Part III"
+msgstr "Smartphone Part III"
 
 msgid "冷却中"
 msgstr "On cooldown"
@@ -411,13 +411,13 @@ msgid "前线检查点已保存 · 可继续远征"
 msgstr "Field checkpoint saved · You can resume this run"
 
 msgid "副武器位空"
-msgstr "Secondary Slot Empty"
+msgstr "Empty secondary device slot"
 
 msgid "副武器位空0123456789 /"
-msgstr "Secondary Slot Empty0123456789 /"
+msgstr "Empty secondary device slot0123456789 /"
 
 msgid "副武器已放进背包。"
-msgstr "Moved your secondary weapon to your backpack."
+msgstr "Moved your secondary device to your backpack."
 
 msgid "加特林塔"
 msgstr "Typewriter Gatling"
@@ -894,7 +894,7 @@ msgid "已用 0123456789 / 格"
 msgstr "Used 0123456789 / Slots"
 
 msgid "已研究 · 无限备弹"
-msgstr "Unlocked · Unlimited Reserve Ammo"
+msgstr "Unlocked · Unlimited Spare Supplies"
 
 msgid "已经在回收"
 msgstr "Salvage already in progress"
@@ -912,7 +912,7 @@ msgid "已领取 %s。"
 msgstr "Claimed %s."
 
 msgid "已领取旧版冲锋枪，备弹无限。"
-msgstr "Claimed the legacy SMG with unlimited reserve ammo."
+msgstr "Claimed the legacy Smartphone with unlimited spare supplies."
 
 msgid "布防"
 msgstr "Build Defenses"
@@ -969,10 +969,10 @@ msgid "开采金币已入账"
 msgstr "Salvage Funds Received"
 
 msgid "当前冲锋枪已有无限备弹。"
-msgstr "This SMG already has unlimited reserve ammo."
+msgstr "This Smartphone already has unlimited spare supplies."
 
 msgid "当前备弹无限"
-msgstr "Unlimited reserve ammo"
+msgstr "Unlimited spare supplies"
 
 msgid "当前档案编号已改变。"
 msgstr "The active profile ID changed."
@@ -1029,7 +1029,7 @@ msgid "恢复真实耐久 %.1f · 高地额度 %.1f"
 msgstr "Durability +%.1f · High-ground armor +%.1f"
 
 msgid "战场仍在继续"
-msgstr "Fight Still Active"
+msgstr "Run Still Active"
 
 msgid "战斗"
 msgstr "Combat"
@@ -1038,10 +1038,10 @@ msgid "战斗收益已入账"
 msgstr "Performance Bonus Received"
 
 msgid "手枪"
-msgstr "Pistol"
+msgstr "Nokia Brick"
 
 msgid "手枪   ∞ · 无需换弹"
-msgstr "Pistol   ∞ · No Reload"
+msgstr "Nokia Brick   ∞ · No Reload"
 
 msgid "打印机塔"
 msgstr "Printer Tower"
@@ -1110,7 +1110,7 @@ msgid "拖到相邻空格扩容。也可放在地面作一格储物箱。"
 msgstr "Drag to an empty neighboring slot to expand your backpack. Drop it on the floor to place a one-slot crate."
 
 msgid "拾取补充 %d 发备弹"
-msgstr "Pick up reserve ammo (+%d)"
+msgstr "Pick up spare supplies (+%d)"
 
 msgid "拾取附近物资"
 msgstr "Collect Nearby"
@@ -1125,10 +1125,10 @@ msgid "按 %s 打开背包，将改造卡拖到可见的普通塔。"
 msgstr "Press %s to open your backpack. Drag a refit card onto a visible Basic Tower."
 
 msgid "按 %s 打开背包，拖到可见合法目标。松手失败会保留原物，队伍和敌人继续行动。"
-msgstr "Press %s to open your backpack. Drag a card onto a valid target in sight. An invalid drop keeps the card. The fight continues."
+msgstr "Press %s to open your backpack. Drag a card onto a valid target in sight. An invalid drop keeps the card. The run won't pause."
 
 msgid "按 %s 整理背包，战场仍在继续。"
-msgstr "Press %s to open your backpack. The fight continues."
+msgstr "Press %s to open your backpack. The run won't pause."
 
 msgid "按 %s 花 %d 金建在可见空地。靠近后按 %s 使用基地。"
 msgstr "Press %s to place Slacker HQ on visible floor for %d Funds. Get close and press %s to use its services."
@@ -1557,7 +1557,7 @@ msgid "步兵"
 msgstr "Office Staff"
 
 msgid "武器库"
-msgstr "Armory"
+msgstr "Equipment Room"
 
 msgid "毁营后可走北站继续深入。想把发现和物资带回安全屋，在基地呼叫电台，守点后实际登机。"
 msgstr "Destroy Management HQ to open North Station. To bring your loot back, radio for a helicopter from Slacker HQ, defend the landing zone, and board."
@@ -1593,7 +1593,7 @@ msgid "永久收藏已完成，重复碎片兑换 %d 金。"
 msgstr "Collection complete. Duplicate recycling earned %d Funds."
 
 msgid "永久研究提供无限备弹，交战时仍需装填弹匣。"
-msgstr "Permanent research gives you unlimited reserve ammo. Reload as usual."
+msgstr "Research unlocks unlimited spare supplies for the Smartphone. Reload as usual."
 
 msgid "没有可丢下的物品。"
 msgstr "There's nothing to drop."
@@ -1759,7 +1759,7 @@ msgid "研究强化"
 msgstr "Equipment Research"
 
 msgid "研究无限备弹"
-msgstr "Unlock Unlimited Reserve Ammo"
+msgstr "Unlock Unlimited Spare Supplies"
 
 msgid "研究类别无效。"
 msgstr "That Equipment Research category is invalid."
@@ -1951,7 +1951,7 @@ msgid "背包装不下 %s。"
 msgstr "%s won't fit in your backpack."
 
 msgid "背包装不下副武器。"
-msgstr "Your secondary weapon won't fit in your backpack."
+msgstr "Your secondary device won't fit in your backpack."
 
 msgid "背包装不下这件物品。"
 msgstr "This item won't fit in your backpack."
@@ -2038,7 +2038,7 @@ msgid "该格仍在清理，稍后重试"
 msgstr "This tile is still being cleared. Try again soon."
 
 msgid "该武器槽为空"
-msgstr "This weapon slot is empty"
+msgstr "This device slot is empty"
 
 msgid "该物品不在地面箱里。"
 msgstr "This item isn't in the floor crate."
@@ -2059,7 +2059,7 @@ msgid "请先出击"
 msgstr "Start a run first"
 
 msgid "请先卸下当前副武器。"
-msgstr "Unequip your secondary weapon first."
+msgstr "Unequip your secondary device first."
 
 msgid "请先取空地面箱。"
 msgstr "Empty the floor crate first."
@@ -2080,7 +2080,7 @@ msgid "请先继续已保存的前线远征"
 msgstr "Resume your saved run first"
 
 msgid "请先腾出副武器位。"
-msgstr "Free your secondary weapon slot first."
+msgstr "Free your secondary device slot first."
 
 msgid "请先预览有效的档案文件。"
 msgstr "Preview a valid save first."
@@ -2104,7 +2104,7 @@ msgid "请在野外选择一个未安装的扩容格。"
 msgstr "Select an unattached Expansion Slot in the field."
 
 msgid "请带回冲锋枪组件 I、II、III。"
-msgstr "Bring back SMG Parts I, II, and III."
+msgstr "Bring back Smartphone Parts I, II, and III."
 
 msgid "请确认处置仓库或暂存实物。"
 msgstr "Confirm you want to discard the items in storage or staging."
@@ -2134,7 +2134,7 @@ msgid "请选择照明落点"
 msgstr "Choose an area to scout"
 
 msgid "请选择背包里的武器。"
-msgstr "Select a weapon in your backpack."
+msgstr "Select a communications device in your backpack."
 
 msgid "请选择视野内的瞭望塔"
 msgstr "Select a Watch Switchboard in sight"
@@ -2398,7 +2398,7 @@ msgid "集结"
 msgstr "Mustering"
 
 msgid "需携带冲锋枪"
-msgstr "Requires an SMG"
+msgstr "Requires a Smartphone"
 
 msgid "需要 2×2 方阵或四格直线"
 msgstr "Form a 2 × 2 square or a line of four"
@@ -2428,7 +2428,7 @@ msgid "需要归档组件 %d/%d"
 msgstr "Parts Archived %d/%d"
 
 msgid "需要携带冲锋枪才能领取备弹。"
-msgstr "Carry an SMG to collect reserve ammo."
+msgstr "Carry a Smartphone to collect spare supplies."
 
 msgid "需要识读 4 份对应元素碎片。"
 msgstr "Study 4 matching Element Shards."
@@ -2479,7 +2479,7 @@ msgid "预计  "
 msgstr "Expected  "
 
 msgid "领取旧版冲锋枪"
-msgstr "Claim Legacy SMG"
+msgstr "Claim Legacy Smartphone"
 
 msgid "首次破墙 %s"
 msgstr "First wall breach · %s"
@@ -2611,31 +2611,31 @@ msgid "按 %s 预览办公室门，再按 %s 旋转。让标线横断来路。"
 msgstr "Press %s to preview an office door, then %s to rotate its marked edge across the route."
 
 msgid "霰弹枪"
-msgstr "Shotgun"
+msgstr "Office Desk Phone"
 
 msgid "狙击枪"
-msgstr "Sniper Rifle"
+msgstr "Orchard Pro"
 
 msgid "机关枪"
-msgstr "Machine Gun"
+msgstr "Droid Flagship"
 
 msgid "霰弹枪备弹"
-msgstr "Shotgun Ammo"
+msgstr "Office Desk Phone Spare Supplies"
 
 msgid "狙击枪备弹"
-msgstr "Sniper Rifle Ammo"
+msgstr "Orchard Pro Spare Supplies"
 
 msgid "机关枪备弹"
-msgstr "Machine Gun Ammo"
+msgstr "Droid Flagship Spare Supplies"
 
 msgid "背包或副武器栏中没有对应武器。"
-msgstr "You don't have a matching weapon in your backpack or secondary slot."
+msgstr "You don't have a matching device in your backpack or secondary slot."
 
 msgid "已为%s补充 %d 发备弹。"
-msgstr "%s reserve ammo replenished: %d."
+msgstr "%s spare supplies replenished: %d."
 
 msgid "%s／%s 切换已装备武器，%s 装填当前武器。补给点和武器库可找到新武器与备弹。"
-msgstr "%s / %s switches equipped weapons. %s reloads the current weapon. Find weapons and spare ammo in supply caches and the armory."
+msgstr "Switch devices with %s / %s. Reload the current device with %s. Find devices and spare supplies in supply caches and the equipment room."
 
 msgid "狙击"
 msgstr "Sniper"
@@ -2647,7 +2647,7 @@ msgid "远射程单发，适合重装目标。"
 msgstr "Long-range single shots for heavy targets."
 
 msgid "大弹匣持续射击，装填时间较长。"
-msgstr "Large magazine for sustained fire. Reloads take longer."
+msgstr "Sustained rapid fire with a longer reload."
 
 msgid "移动与瞄准"
 msgstr "Move and Aim"
@@ -2674,7 +2674,7 @@ msgid "在摸鱼据点旁按 %s 打开工坊，选设备研究。最低费用 %d
 msgstr "Press %s near Slacker HQ and open Equipment Research. Pay from %d Funds, then choose one upgrade."
 
 msgid "寻找武器与蓝图"
-msgstr "Find Weapons and Blueprints"
+msgstr "Find Communications Devices and Blueprints"
 
 msgid "探索办公室补给点。靠近可见的物资或蓝图，按 %s 拾取。"
 msgstr "Search office supply caches. Approach visible supplies or blueprints and press %s to pick them up."
@@ -2701,7 +2701,7 @@ msgid "%s · 所需经费 %d"
 msgstr "%s · %d Funds Required"
 
 msgid "强化员工的生存、开路和武器操作。"
-msgstr "Improve survival, salvaging, and weapon handling."
+msgstr "Improve survival, furniture salvaging, and device handling."
 
 msgid "提高防御塔火力和办公室门耐久。"
 msgstr "Improve tower firepower and door durability."
@@ -2747,3 +2747,87 @@ msgstr "  ·  Earliest launch in %d s"
 
 msgid "第 %d 轮预估  "
 msgstr "Wave %d forecast: "
+
+msgid "诺基亚板砖"
+msgstr "Nokia Brick"
+
+msgid "智能手机"
+msgstr "Smartphone"
+
+msgid "办公室座机"
+msgstr "Office Desk Phone"
+
+msgid "果系商务机"
+msgstr "Orchard Pro"
+
+msgid "安卓旗舰终端"
+msgstr "Droid Flagship"
+
+msgid "稳定单发"
+msgstr "Steady single shot"
+
+msgid "快速连发"
+msgstr "Rapid fire"
+
+msgid "近距群攻"
+msgstr "Close spread"
+
+msgid "远程精确"
+msgstr "Long-range precision"
+
+msgid "持续压制"
+msgstr "Sustained fire"
+
+msgid "基层员工最后的尊严。不用补话费，有话一句一句说。"
+msgstr "The last shred of rank-and-file dignity. Never needs a top-up, so take it one sentence at a time."
+
+msgid "群聊已静音。话可以快说，想插嘴的先排队。"
+msgstr "Group chat muted. Talk fast and tell interruptions to take a number."
+
+msgid "会议免提已打开。坐在近处的每个人都有机会听清。"
+msgstr "Speakerphone is on. Everyone within earshot gets the full agenda."
+
+msgid "审美很高端，批评很精准，报价同样直击部门经费。"
+msgstr "Premium taste, precise criticism, and a price that hits the department budget just as hard."
+
+msgid "消息还在刷屏。可以长时间压制，补话费时请耐心等候。"
+msgstr "The feed keeps scrolling. Sustained pressure, with a long wait for the next top-up."
+
+msgid "通讯设备图鉴"
+msgstr "Device Catalog"
+
+msgid "已解锁"
+msgstr "Unlocked"
+
+msgid "未解锁"
+msgstr "Locked"
+
+msgid "摸鱼保卫战"
+msgstr "Slack Off: Office Siege"
+
+msgid "员工工作台"
+msgstr "Staff Terminal"
+
+msgid "工作站"
+msgstr "Workstations"
+
+msgid "设备图鉴"
+msgstr "Device Catalog"
+
+msgid "待发现"
+msgstr "Unseen"
+
+msgid "已装备"
+msgstr "Equipped"
+
+msgid "已持有"
+msgstr "In Inventory"
+
+msgid "已入库"
+msgstr "In Storage"
+
+msgid "已解锁 · 标配"
+msgstr "Unlocked · Standard Issue"
+
+msgid "已解锁 · 无限备弹"
+msgstr "Unlocked · Unlimited Reserve"
