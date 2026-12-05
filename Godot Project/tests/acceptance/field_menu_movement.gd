@@ -138,18 +138,27 @@ func safe_build_reticle() -> void:
 	if not game.toggle_construction():
 		check(false, "A safe office allows construction mode.")
 		return
+	var wheel_button := InputEventMouseButton.new()
+	wheel_button.button_index = MOUSE_BUTTON_RIGHT
+	wheel_button.pressed = true
+	wheel_button.position = game.hud._map_box.get_global_rect().get_center()
+	game._unhandled_input(wheel_button)
+	check(not game.hud._build_wheel.visible, "A right click over the HUD map stays out of construction.")
 	game.hud.open_build_wheel()
 	game.update_range_reticle(true, position_now(), 0.016)
 	check(game.hud._build_wheel.visible and not game.aim_reticle.visible, "The radial interface owns the field cursor.")
 	game.hud.dismiss()
 	game.choose_construction("wall")
 	var previous: Vector2i = game.wall_extension
+	var preview = game.hud._range_preview
+	var before_rotation: Array = preview.construction_view_state()
 	var rotate := InputEventKey.new()
 	rotate.keycode = KEY_R
 	rotate.pressed = true
 	game._unhandled_input(rotate)
 	check(game.mode == "build_wall" and game.wall_extension == Vector2i(-previous.y, previous.x)
 		and not game.reload_pressed, "Construction rotates the office door without reloading.")
+	check(preview.construction_view_state() != before_rotation, "Rotation invalidates the frozen-clock canvas preview.")
 	var cell: Vector2i = game.world.cell_at(position_now())
 	var destination := Vector2i(-1, -1)
 	for y in range(-1, 2):

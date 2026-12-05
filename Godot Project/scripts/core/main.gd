@@ -1032,6 +1032,8 @@ func _unhandled_input(event:InputEvent) -> void:
 	if modal: return
 	if event is InputEventMouseButton and event.pressed:
 		if event.is_action_pressed(&"cancel_target"):
+			if not field_pointer_available(event.position):
+				return
 			if construction_active:
 				if mode == "construction": hud.open_build_wheel()
 				else: ready_construction()

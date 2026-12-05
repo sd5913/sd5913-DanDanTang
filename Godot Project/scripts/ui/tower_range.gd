@@ -13,6 +13,7 @@ var cached_cell:=Vector2i(-1,-1)
 var cached_mode:=""
 var cached_item:=""
 var last_draw_tick:=-100
+var construction_view: Array = []
 var blast_key:Array=[]
 var cached_blast:Dictionary={}
 var delivery_id := ""
@@ -22,12 +23,27 @@ func _process(_delta:float) -> void:
 	if not is_visible_in_tree() or not is_instance_valid(game.world): return
 	var tick:int=game.run.tick
 	var item_id:=targeting_id()
-	if tick<last_draw_tick or tick>=last_draw_tick+10 or game.selected!=cached_cell or game.mode!=cached_mode or item_id!=cached_item:
+	var build_view_changed := false
+	if game.construction_active:
+		# The combat clock is frozen while the camera, visibility and door preview can change.
+		var view := construction_view_state()
+		build_view_changed = view != construction_view
+		construction_view = view
+	elif not construction_view.is_empty():
+		construction_view.clear()
+		build_view_changed = true
+	if build_view_changed or tick<last_draw_tick or tick>=last_draw_tick+10 or game.selected!=cached_cell or game.mode!=cached_mode or item_id!=cached_item:
 		cached_cell=game.selected
 		cached_mode=game.mode
 		cached_item=item_id
 		last_draw_tick=tick
 		queue_redraw()
+
+func construction_view_state() -> Array:
+	return [game.wall_extension, game.camera.get_camera_transform(), get_viewport_rect().size,
+		game.world.terrain_revision, game.world.scouting_revision, game.paused_sim,
+		game.hud.blocks_world_pointer(get_viewport().get_mouse_position())]
+
 
 func _draw() -> void:
 	var capture=game.capture if is_instance_valid(game) else null
@@ -47,7 +63,7 @@ func draw_preview() -> void:
 		return
 	var is_building: bool = game.is_previewing_build() and not game.hud.panels.visible
 	if (game.mode == "build_wall" and is_building) or item.get("kind") == "wall":
-		draw_wall_neighbours()
+		draw_wall_neighbours(is_building and game.mode == "build_wall")
 	if not game.world.is_cell_visible(cell):
 		return
 	if not item.is_empty():
@@ -134,7 +150,7 @@ func draw_card_preview(cell: Vector2i, card: Dictionary) -> void:
 			draw_caption(cell, OfficeText.line("部署 ") + Content.label(card.content_id), ACTIVE)
 
 
-func draw_wall_neighbours() -> void:
+func draw_wall_neighbours(uses_build_preview: bool) -> void:
 	var player: Vector3 = game.point(game.run.player)
 	var origin: Vector2i = game.world.cell_at(player)
 	for y: int in range(-1, 2):
@@ -142,7 +158,9 @@ func draw_wall_neighbours() -> void:
 			var cell := origin + Vector2i(x, y)
 			if cell == origin or not game.world.is_cell_visible(cell):
 				continue
-			if game.combat.structures.check_site("wall", cell, game.run, true).ok:
+			var site: Dictionary = game.build_preview(cell) if uses_build_preview \
+				else game.combat.structures.check_site("wall", cell, game.run, true)
+			if site.ok:
 				draw_tile(cell, Color(ACTIVE, .36), 1.3)
 
 
