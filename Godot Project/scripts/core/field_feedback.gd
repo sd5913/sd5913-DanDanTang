@@ -1,6 +1,7 @@
 extends Node3D
 
 const Art := preload("res://scripts/core/art.gd")
+const ShotFeel := preload("res://scripts/combat/shot_feel.gd")
 const VOICE_COUNT := 4
 const FIRST_AMBIENT_VOICE := 1
 const Content := preload("res://scripts/progression/progression_content.gd")
@@ -13,24 +14,46 @@ const WEAPON_SHOTS := {
 	"weapon.sniper_rifle": "sniper_rifle_shot",
 	"weapon.machine_gun": "machine_gun_shot",
 }
-const RECOIL_DURATIONS := {
-	"weapon.smg": 0.075,
-	"weapon.shotgun": 0.155,
-	"weapon.sniper_rifle": 0.180,
-	"weapon.machine_gun": 0.085,
+# 防御塔的开火音效。塔不能占用 weapon_voice，那是玩家的前景声道。
+const TOWER_SHOTS := {
+	"form.basic": "tower_basic",
+	"form.shotgun": "tower_shotgun",
+	"form.gatling": "tower_gatling",
+	"form.sniper": "tower_sniper",
 }
 const SOUND_MIX_RATE := 22050
 const PICKUP_WARM_COUNT := 12
 const PICKUP_POOL_SIZE := 48
 const SOUND_SPACING := {"hurt": 9, "pistol_shot": 1, "smg_shot": 1, "soil": 10, "soil_break": 10,
 	"wall": 16, "breach": 10, "rock": 12, "ground": 12, "body_hit": 8, "kill": 15,
-	"shotgun_shot": 1, "sniper_rifle_shot": 1, "machine_gun_shot": 1}
+	"shotgun_shot": 1, "sniper_rifle_shot": 1, "machine_gun_shot": 1,
+	# 塔音效按形态独立限流，避免多塔同屏时刷屏。
+	"tower_basic": 12, "tower_shotgun": 8, "tower_gatling": 6, "tower_sniper": 10,
+	# 敌人受击按分档使用不同音色，各自独立限流。
+	"body_hit_light": 4, "body_hit_heavy": 6, "body_hit_armor": 10,
+	# 结构体受击按材质区分。
+	"structure_wood": 8, "structure_cloth": 8, "structure_device": 8,
+	"structure_groan": 14,
+	"tower_paper": 8, "tower_water": 8, "tower_coffee": 8,
+	"tower_glass": 10, "tower_gear": 8, "tower_prism": 10}
 const SOUND_LEVEL := {"hurt": -11.0, "pistol_shot": -14.0, "smg_shot": -16.0, "soil": -20.0, "soil_break": -14.0,
 	"wall": -17.0, "breach": -13.0, "rock": -20.0, "ground": -23.0, "body_hit": -20.0,
 	"kill": -16.0, "pickup": -16.0, "build": -17.0,
-	"shotgun_shot": -13.0, "sniper_rifle_shot": -14.0, "machine_gun_shot": -17.0}
+	"shotgun_shot": -13.0, "sniper_rifle_shot": -14.0, "machine_gun_shot": -17.0,
+	# 塔音效比玩家枪声低 6dB：塔是背景，玩家枪声是前景。
+	"tower_basic": -20.0, "tower_shotgun": -19.0, "tower_gatling": -22.0, "tower_sniper": -20.0,
+	"body_hit_light": -21.0, "body_hit_heavy": -18.0, "body_hit_armor": -17.0,
+	"structure_wood": -19.0, "structure_cloth": -19.0, "structure_device": -19.0,
+	"structure_groan": -17.0,
+	"tower_paper": -20.0, "tower_water": -20.0, "tower_coffee": -20.0,
+	"tower_glass": -19.0, "tower_gear": -20.0, "tower_prism": -20.0}
 const IMPACT_LEVEL := {"soil": -14.0, "soil_break": -10.0, "rock": -15.0, "wall": -15.0,
-	"camp": -14.0, "body_hit": -14.0, "kill": -10.0, "ground": -23.0}
+	"camp": -14.0, "body_hit": -14.0, "kill": -10.0, "ground": -23.0,
+	"body_hit_light": -16.0, "body_hit_heavy": -12.0, "body_hit_armor": -12.0,
+	"structure_wood": -15.0, "structure_cloth": -15.0, "structure_device": -15.0,
+	"structure_groan": -13.0,
+	"tower_paper": -15.0, "tower_water": -15.0, "tower_coffee": -15.0,
+	"tower_glass": -15.0, "tower_gear": -15.0, "tower_prism": -15.0}
 const SMG_IMPACT_SPACING := 18
 const SMG_IMPACT_ATTENUATION := 6.0
 const SMG_BODY_HIT_ATTENUATION := 2.0
@@ -61,6 +84,20 @@ var marker_visibility := -1
 var recoil_weapon := ""
 var recoil_remaining := 0.0
 var recoil_duration := 0.0
+# 顶枪角（度）。这是**当前已施加到武器上的偏移量**，不是开火瞬间的峰值 ——
+# 恢复过程中它会被逐步减小。pose_weapon 每帧都硬写 mount.rotation，所以偏移量
+# 必须由本类持有并每帧重新传入，否则顶枪会在下一帧被抹平。
+var recoil_kick_pitch := 0.0
+var recoil_kick_yaw := 0.0
+# 顶枪峰值（度），用于计算恢复进度。
+var recoil_kick_max_pitch := 0.0
+var recoil_kick_max_yaw := 0.0
+# 最近一次开火的方向/行程，用于每帧重新摆姿时保持瞄准一致。
+var recoil_last_direction := Vector3.ZERO
+var recoil_last_travel := -1.0
+var recoil_posed := false
+var muzzle_smoke_level := 0
+var muzzle_smoke_until := 0
 
 
 static func make_tone(hz: float, length: float, fall: float, grain: float, noise_seed := 271) -> AudioStreamWAV:
@@ -126,20 +163,101 @@ static func sound_bank() -> Dictionary:
 	var body_thump := make_tone(470.0, 0.060, 0.46, 0.51, 853)
 	var kill_first := make_tone(495.0, 0.071, -0.10, 0.10, 769)
 	var kill_second := make_tone(660.0, 0.103, -0.05, 0.11, 641)
+	# 敌人受击分档音色：轻击短促，暴击厚重，装甲带金属泛音。
+	var hit_light_low := make_tone(200.0, 0.050, 0.52, 0.42, 1301)
+	var hit_light_high := make_tone(900.0, 0.018, 0.44, 0.76, 1459)
+	var hit_heavy_low := make_tone(150.0, 0.100, 0.38, 0.44, 1511)
+	var hit_heavy_high := make_tone(1250.0, 0.024, 0.52, 0.72, 1613)
+	var hit_heavy_tail := make_tone(400.0, 0.120, -0.62, 0.20, 1697)
+	var armor_metal := make_tone(420.0, 0.090, 0.26, 0.30, 1741)
+	var armor_low := make_tone(130.0, 0.075, 0.40, 0.46, 1823)
+	var armor_bright := make_tone(1800.0, 0.040, 0.34, 0.52, 1879)
+	# 结构体受击音色：木质 / 布料 / 装置。
+	var wood_crack := make_tone(360.0, 0.058, 0.52, 0.60, 2011)
+	var wood_body := make_tone(168.0, 0.072, 0.46, 0.44, 2063)
+	var cloth_thud := make_tone(120.0, 0.082, 0.44, 0.72, 2113)
+	var cloth_ring := make_tone(520.0, 0.038, 0.50, 0.42, 2161)
+	var device_clank := make_tone(700.0, 0.056, 0.44, 0.46, 2213)
+	var device_low := make_tone(210.0, 0.066, 0.48, 0.38, 2267)
+	# 结构低鸣：建筑被撼动的沉闷共振。频率很低、衰减很慢。
+	var groan_core := make_tone(78.0, 0.34, 0.22, 0.20, 3121)
+	var groan_overtone := make_tone(157.0, 0.26, 0.28, 0.14, 3167)
+	var groan_creak := make_tone(640.0, 0.14, 0.46, 0.30, 3211)
+	# 塔受击音色：纸 / 水 / 咖啡 / 玻璃 / 齿轮 / 棱镜。
+	var paper_tear := make_tone(2400.0, 0.085, 0.56, 0.86, 2311)
+	var paper_body := make_tone(520.0, 0.050, 0.52, 0.52, 2357)
+	var water_burst := make_tone(3200.0, 0.090, 0.60, 0.90, 2411)
+	var water_body := make_tone(300.0, 0.062, 0.54, 0.62, 2467)
+	var coffee_pour := make_tone(150.0, 0.078, 0.40, 0.74, 2521)
+	var coffee_ceramic := make_tone(1650.0, 0.044, 0.50, 0.44, 2579)
+	var glass_crack := make_tone(2900.0, 0.062, 0.52, 0.72, 2633)
+	var glass_buzz := make_tone(4600.0, 0.038, 0.40, 0.40, 2687)
+	var gear_clank := make_tone(240.0, 0.066, 0.48, 0.52, 2741)
+	var gear_bright := make_tone(1800.0, 0.048, 0.46, 0.48, 2797)
+	var prism_shatter := make_tone(3400.0, 0.070, 0.54, 0.60, 2851)
+	var prism_hum := make_tone(1200.0, 0.090, -0.30, 0.18, 2909)
+	# 崩落尾巴：碎片落地/滑落的细碎声。
+	#
+	# 没有这一层，受击音听起来像"敲了一下"，而不是"打碎了"。
+	# 撞击音是瞬时的，尾巴说明后果还在继续。
+	var debris_wood := make_tone(760.0, 0.130, 0.66, 0.82, 3907)
+	var debris_soft := make_tone(300.0, 0.110, 0.62, 0.74, 3943)
+	var debris_metal := make_tone(1950.0, 0.110, 0.64, 0.80, 3979)
+	var debris_glass := make_tone(4200.0, 0.090, 0.62, 0.72, 4013)
+	var debris_grain := make_tone(1250.0, 0.100, 0.68, 0.86, 4051)
+	# 结构崩塌：木头/金属断裂 + 低频坍塌 + 碎屑落地。
+	var collapse_break := make_tone(520.0, 0.140, 0.58, 0.78, 4087)
+	var collapse_fall := make_tone(88.0, 0.400, 0.24, 0.42, 4133)
+	var collapse_rubble := make_tone(210.0, 0.320, 0.36, 0.76, 4177)
+	var collapse_debris := make_tone(1650.0, 0.180, 0.66, 0.82, 4219)
+	# 塔开火音色：送纸 / 水压 / 齿轮连射 / 光束贯穿。
+	var tower_paper_feed := make_tone(180.0, 0.080, 0.44, 0.40, 2953)
+	var tower_paper_shot := make_tone(2400.0, 0.160, 0.58, 0.84, 3001)
+	var tower_water_press := make_tone(150.0, 0.120, 0.44, 0.56, 3049)
+	var tower_water_jet := make_tone(3200.0, 0.180, 0.62, 0.88, 3109)
+	var tower_gear_burst := make_tone(200.0, 0.060, 0.44, 0.50, 3167)
+	var tower_gear_tick := make_tone(1800.0, 0.090, 0.54, 0.52, 3221)
+	var tower_beam_low := make_tone(90.0, 0.200, 0.30, 0.26, 3283)
+	var tower_beam_high := make_tone(5200.0, 0.050, 0.50, 0.44, 3337)
+	var tower_beam_hum := make_tone(1400.0, 0.250, -0.24, 0.16, 3391)
+	# 枪声：每把枪都是"瞬态脆响 + 低频共鸣 + 高频尾巴"三层。
+	# 瞬态在前 10ms 内给出"炸"的瞬间，低频给体量，高频给空气感。
+	#
+	# 低频共鸣必须**在 50ms 内衰减完** —— 否则它会盖住同一帧落地的
+	# 受击音，玩家就听不清"打中了什么"。敌人受击音从 12ms 开始，
+	# 所以枪声的低频要在那之前就让位。
+	var shot_crack := make_tone(900.0, 0.022, 0.60, 0.72, 3457)
+	var shot_body := make_tone(190.0, 0.070, 0.86, 0.42, 3511)
+	var shot_tail := make_tone(2400.0, 0.070, 0.60, 0.88, 3571)
+	var shot_crack_soft := make_tone(620.0, 0.018, 0.62, 0.76, 3631)
+	var shot_body_soft := make_tone(320.0, 0.042, 0.84, 0.60, 3691)
+	var shot_tail_soft := make_tone(1700.0, 0.048, 0.64, 0.86, 3739)
+	var shotgun_deep := make_tone(131.0, 0.092, 0.78, 0.58, 337)
+	var shotgun_crack := make_tone(462.0, 0.054, 0.56, 0.90, 911)
+	var shotgun_tail := make_tone(1500.0, 0.110, 0.58, 0.80, 3797)
+	var sniper_crack := make_tone(1184.0, 0.027, 0.58, 0.59, 499)
+	var sniper_body := make_tone(227.0, 0.110, 0.62, 0.34, 143)
+	var sniper_tail := make_tone(3400.0, 0.130, 0.56, 0.82, 3823)
+	var gun_deep := make_tone(266.0, 0.044, 0.70, 0.46, 337)
+	var gun_crack := make_tone(708.0, 0.024, 0.62, 0.76, 527)
+	var gun_tail := make_tone(2600.0, 0.055, 0.60, 0.84, 3847)
 	return {
 		"hurt": make_tone(178.0, 0.12, 0.47, 0.32),
-		"pistol_shot": make_tone(188.0, 0.111, 0.73, 0.67),
-		"smg_shot": make_tone(360.0, 0.066, 0.51, 0.82),
-		"shotgun_shot": mix_impact([[make_tone(131.0, 0.146, 0.56, 0.58, 337), 0.0, 1.12],
-			[make_tone(462.0, 0.054, 0.56, 0.90, 911), 0.004, 0.74]]),
-		"sniper_rifle_shot": mix_impact([[make_tone(1184.0, 0.027, 0.58, 0.59, 499), 0.0, 0.78],
-			[make_tone(227.0, 0.181, 0.39, 0.34, 143), 0.005, 0.93]]),
-		"machine_gun_shot": mix_impact([[make_tone(266.0, 0.060, 0.44, 0.46, 337), 0.0, 0.96],
-			[make_tone(708.0, 0.024, 0.62, 0.76, 527), 0.014, 0.63]]),
+		"pistol_shot": mix_impact([[shot_crack, 0.0, 0.92], [shot_body, 0.002, 1.0],
+			[shot_tail, 0.006, 0.44]]),
+		"smg_shot": mix_impact([[shot_crack_soft, 0.0, 0.84], [shot_body_soft, 0.001, 0.94],
+			[shot_tail_soft, 0.005, 0.40]]),
+		"shotgun_shot": mix_impact([[shotgun_crack, 0.0, 0.74], [shotgun_deep, 0.0, 1.12],
+			[shotgun_tail, 0.010, 0.56]]),
+		"sniper_rifle_shot": mix_impact([[sniper_crack, 0.0, 0.78], [sniper_body, 0.005, 0.93],
+			[sniper_tail, 0.012, 0.48]]),
+		"machine_gun_shot": mix_impact([[gun_crack, 0.0, 0.63], [gun_deep, 0.0, 0.96],
+			[gun_tail, 0.008, 0.42]]),
 		"soil": make_tone(322.0, 0.091, 0.53, 0.74),
 		"soil_break": make_tone(152.0, 0.21, 0.32, 0.83),
 		"wall": make_tone(440.0, 0.097, 0.43, 0.31),
-		"breach": make_tone(105.0, 0.20, 0.28, 0.83),
+		"breach": mix_impact([[collapse_break, 0.0, 0.92], [collapse_fall, 0.008, 1.0],
+			[collapse_rubble, 0.030, 0.84], [collapse_debris, 0.060, 0.52]]),
 		"rock": make_tone(653.0, 0.084, 0.56, 0.44),
 		"ground": make_tone(204.0, 0.065, 0.63, 0.88),
 		"body_hit": make_tone(273.0, 0.070, 0.69, 0.55),
@@ -161,6 +279,41 @@ static func sound_bank() -> Dictionary:
 		"impact.body_hit": mix_impact([[body_snap, 0.011, 1.23], [body_weight, 0.013, 0.39],
 			[body_thump, 0.018, 1.49]]),
 		"impact.kill": mix_impact([[body, 0.0, 0.79], [kill_first, 0.013, 0.85], [kill_second, 0.062, 0.78]]),
+		# 敌人受击分档。
+		"impact.body_hit_light": mix_impact([[hit_light_high, 0.0, 1.0], [hit_light_low, 0.003, 0.86]]),
+		"impact.body_hit_heavy": mix_impact([[hit_heavy_high, 0.0, 1.0], [hit_heavy_low, 0.004, 1.05],
+			[hit_heavy_tail, 0.026, 0.58]]),
+		"impact.body_hit_armor": mix_impact([[armor_bright, 0.0, 0.92], [armor_metal, 0.006, 1.02],
+			[armor_low, 0.010, 0.88]]),
+		# 结构体受击（按材质）。每层都是"撞击 + 材质共鸣 + 崩落尾巴"。
+		"impact.structure_wood": mix_impact([[wood_crack, 0.0, 0.94], [wood_body, 0.008, 0.82],
+			[debris_wood, 0.026, 0.46]]),
+		"impact.structure_cloth": mix_impact([[cloth_thud, 0.0, 1.0], [cloth_ring, 0.014, 0.46],
+			[debris_soft, 0.022, 0.30]]),
+		"impact.structure_device": mix_impact([[device_clank, 0.0, 0.90], [device_low, 0.007, 0.86],
+			[debris_metal, 0.024, 0.44]]),
+		# 结构低鸣：建筑被重击时的沉闷共振。与清脆的材质撞击音叠加。
+		"impact.structure_groan": mix_impact([[groan_core, 0.0, 1.0], [groan_overtone, 0.010, 0.72],
+			[groan_creak, 0.006, 0.34]]),
+		# 塔受击（按形态）。
+		"impact.tower_paper": mix_impact([[paper_tear, 0.0, 0.92], [paper_body, 0.010, 0.60],
+			[debris_grain, 0.024, 0.38]]),
+		"impact.tower_water": mix_impact([[water_burst, 0.0, 0.88], [water_body, 0.008, 0.74],
+			[debris_soft, 0.028, 0.32]]),
+		"impact.tower_coffee": mix_impact([[coffee_ceramic, 0.0, 0.86], [coffee_pour, 0.005, 0.90],
+			[debris_soft, 0.026, 0.28]]),
+		"impact.tower_glass": mix_impact([[glass_crack, 0.0, 0.94], [glass_buzz, 0.011, 0.48],
+			[debris_glass, 0.020, 0.50]]),
+		"impact.tower_gear": mix_impact([[gear_bright, 0.0, 0.88], [gear_clank, 0.005, 0.96],
+			[debris_metal, 0.022, 0.46]]),
+		"impact.tower_prism": mix_impact([[prism_shatter, 0.0, 0.90], [prism_hum, 0.014, 0.52],
+			[debris_glass, 0.024, 0.40]]),
+		# 塔开火。
+		"tower_basic": mix_impact([[tower_paper_feed, 0.0, 0.92], [tower_paper_shot, 0.012, 0.88]]),
+		"tower_shotgun": mix_impact([[tower_water_press, 0.0, 0.96], [tower_water_jet, 0.010, 0.84]]),
+		"tower_gatling": mix_impact([[tower_gear_burst, 0.0, 1.0], [tower_gear_tick, 0.008, 0.78]]),
+		"tower_sniper": mix_impact([[tower_beam_high, 0.0, 0.86], [tower_beam_low, 0.004, 0.94],
+			[tower_beam_hum, 0.016, 0.62]]),
 	}
 
 
@@ -266,6 +419,41 @@ func hurt() -> void:
 	sound("hurt")
 
 
+## 防御塔开火。塔不能占用 weapon_voice（那是玩家的前景声道），走环境轮转声道。
+func tower_shot(form: String, tick: int) -> bool:
+	var sound_id: String = TOWER_SHOTS.get(form, "")
+	if sound_id.is_empty():
+		return false
+	return play_sound(sound_id, tick)
+
+
+## 命中反馈音效。cue 使用 impact.* 的命名（不含前缀）。
+##
+## light/heavy 是敌人受击分档；armor 用于重甲单位。
+## structure_* 与 tower_* 是按材质区分的结构体受击。
+func impact_sound(cue: String, tick: int) -> bool:
+	if cue.is_empty() or not sounds.has("impact." + cue):
+		return false
+	if sfx_gain <= 0.0 or tick < int(sound_ready_at.get(cue, -1)):
+		return false
+	sound_ready_at[cue] = tick + int(SOUND_SPACING.get(cue, 8))
+	play_voice(voices[0], sounds["impact." + cue], float(IMPACT_LEVEL.get(cue, -16.0)))
+	return true
+
+
+## 累积一次创伤值震动。
+func shake(amount: float) -> void:
+	request_shake(amount)
+
+
+## 请求一次镜头震动。host 没有震动接口时静默跳过（例如单元测试的桩）。
+func request_shake(amount: float) -> void:
+	if amount <= 0.0 or not is_instance_valid(host):
+		return
+	if host.has_method("add_shake"):
+		host.add_shake(amount)
+
+
 func camera_offset() -> Vector3:
 	return Vector3.ZERO
 
@@ -274,16 +462,35 @@ func shot(event: Dictionary) -> void:
 	var id: String = event["weapon"]
 	var rapid := id == "weapon.smg" or id == "weapon.machine_gun"
 	var tick: int = event["tick"]
+	var feel := ShotFeel.weapon(id)
 	if not recoil_weapon.is_empty() and recoil_weapon != id:
 		Art.recoil_weapon(host.actor, recoil_weapon, 0.0)
 	recoil_weapon = id
-	recoil_duration = float(RECOIL_DURATIONS.get(id, 0.120))
+	# 顶枪回正时长来自 shot_feel.gd（毫秒）。狙击 380ms 的回正是它"重"的来源。
+	recoil_duration = float(feel.get("recoil_recover", 120)) / 1000.0
 	recoil_remaining = recoil_duration
-	Art.pose_weapon(host.actor, event["direction"], event["travel"])
+	# 顶枪峰值（度）来自 shot_feel.gd。
+	recoil_kick_max_pitch = float(feel.get("recoil_pitch", 0.0))
+	recoil_kick_max_yaw = float(feel.get("recoil_yaw", 0.0))
+	# 开火瞬间立刻施加满顶。pose_weapon 以**参数**接收偏移量，
+	# 所以这一帧写入的 mount.rotation 就是"瞄准角 + 顶枪角"。
+	recoil_kick_pitch = recoil_kick_max_pitch
+	recoil_kick_yaw = recoil_kick_max_yaw
+	recoil_last_direction = event["direction"]
+	recoil_last_travel = event["travel"]
+	recoil_posed = true
+	Art.pose_weapon(host.actor, recoil_last_direction, recoil_last_travel,
+		recoil_kick_pitch, recoil_kick_yaw)
 	Art.recoil_weapon(host.actor, id, 1.0)
 	event["recoil_usec"] = Time.get_ticks_usec()
 	var sound_id: String = WEAPON_SHOTS.get(id, "pistol_shot")
 	event["audio_usec"] = Time.get_ticks_usec() if play_sound(sound_id, tick) else 0
+	# 创伤值震动：轻武器几乎不晃（平方曲线），重武器明显。
+	request_shake(float(feel.get("trauma", 0.05)))
+	# 相机俯仰偏置（L3 层）：狙击顶镜头。它只改相机朝向，不改弹道。
+	var camera_pitch := float(feel.get("recoil_camera_pitch", 0.0))
+	if camera_pitch > 0.0 and host.has_method("add_shake_pitch"):
+		host.add_shake_pitch(camera_pitch)
 	var impact_cue := String(event.get("feedback_cue", event.get("impact_cue", "")))
 	event["impact_audio_cue"] = play_impact(impact_cue, rapid, tick)
 
@@ -295,6 +502,21 @@ func _process(delta: float) -> void:
 		recoil_remaining = maxf(0.0, recoil_remaining - delta)
 		var return_fraction := recoil_remaining / recoil_duration
 		Art.recoil_weapon(host.actor, recoil_weapon, return_fraction * return_fraction)
+		# 顶枪回位：前 25% 时间维持满顶（体现"顶住了"），剩余 75% 用 smoothstep 回正。
+		if recoil_kick_max_pitch != 0.0 or recoil_kick_max_yaw != 0.0:
+			var held := clampf(return_fraction / 0.75, 0.0, 1.0)
+			var falloff := 1.0 - smoothstep(0.0, 1.0, held)
+			recoil_kick_pitch = recoil_kick_max_pitch * falloff
+			recoil_kick_yaw = recoil_kick_max_yaw * falloff
+			# 每帧重新摆姿并带上当前顶枪角。pose_weapon 会硬写 mount.rotation，
+			# 不重新调用的话顶枪偏移会立刻消失。
+			if recoil_posed and is_instance_valid(host.actor):
+				Art.pose_weapon(host.actor, recoil_last_direction, recoil_last_travel,
+					recoil_kick_pitch, recoil_kick_yaw)
+	else:
+		recoil_kick_pitch = 0.0
+		recoil_kick_yaw = 0.0
+		recoil_posed = false
 	if host.world.scouting_revision != marker_visibility:
 		refresh_ground()
 	if markers.is_empty():

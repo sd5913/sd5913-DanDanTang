@@ -6,6 +6,7 @@ const WorldScript := preload("res://scripts/world/world.gd")
 const Content := preload("res://scripts/progression/progression_content.gd")
 
 const Rules := preload("res://scripts/combat/combat_rules.gd")
+const ShotFeel := preload("res://scripts/combat/shot_feel.gd")
 const Flight := preload("res://scripts/core/evacuation.gd")
 const ExpeditionStrategy := preload("res://scripts/actors/expedition_strategy.gd")
 const PLAN_TICKS := 4
@@ -1853,7 +1854,7 @@ func land_attack(unit: Dictionary, swing: Dictionary, run: Dictionary) -> void:
 					if structure.get("kind") == "wall":
 						game.record_metric(unit["source"] + "_wall_hits")
 						game.record_first_metric_tick(unit["source"] + "_first_wall_hit_tick")
-				game.damage_structure(id, wall, run)
+				game.damage_structure(id, wall, run, "", unit["position"])
 		"soil":
 			if touches_soil_face(unit, swing["cell"]):
 				var dug: Dictionary = game.damage_soil(swing["cell"], float(attrs["dig"]), "demon" if unit["kind"] == "demon" else "horde", run)
@@ -1984,7 +1985,7 @@ func resolve_major_attack(unit: Dictionary, swing: Dictionary, wall: float, atta
 					continue
 				point = _world.door_center(cell, building["door_axis"])
 			if lane_contact(source, end, point, width + 0.35) and visible_structure(from, point + Vector3.UP * 0.43, cell, building["kind"]):
-				game.damage_structure(building["id"], wall, run, String(unit["kind"]))
+				game.damage_structure(building["id"], wall, run, String(unit["kind"]), source)
 				break
 	var player: Vector3 = game.player_point(run)
 	if lane_contact(source, end, player, width) and _world.clear_hostile_ray(from, player + Vector3.UP * 0.43):
@@ -2398,10 +2399,24 @@ func damage_enemy(id: String, amount: float, source: String, origin: Vector3, ru
 			unit["last_strike"] = game.tick
 		if _world.clear_hostile_ray(point, origin):
 			remember(unit, origin, game.tick, "combat")
-	game.visuals.damage_text(point, damage, game.tick, Color(1.0, 0.61, 0.32), Rules.ENEMIES[unit["kind"]]["radius"])
+	var lethal := float(unit["hp"]) <= 0.0
+	var tier := ShotFeel.tier(damage, lethal)
+	var cell: Vector2i = unit["cell"]
+	# 伤害数字样式按分档区分：普通 / 暴击 / 击杀。
+	var style := "normal"
+	if tier == "critical":
+		style = "critical"
+	elif tier == "kill":
+		style = "kill"
+	game.visuals.damage_text(point, damage, game.tick, game.visuals.float_style_color(style),
+		Rules.ENEMIES[unit["kind"]]["radius"], style, cell, String(unit["id"]))
+	# 统一命中反馈管线。致命一击也**必须**走这里 —— 否则击杀时没有迸裂碎片、
+	# 没有创伤值震动，击杀的打击感反而比普通命中弱。
+	#
+	# 玩家开火已有 visuals.shot() 的精细路径，不重复触发。
+	if source != "player":
+		game.visuals.impact("enemy", tier, point, point - origin, cell, String(unit["id"]), unit["kind"])
 	if float(unit["hp"]) > 0.0:
-		if source != "player":
-			game.visuals.enemy_hit(point, game.tick)
 		return
 	game.visuals.enemy_fall(unit["position"], float(Rules.ENEMIES[unit["kind"]]["radius"]), game.tick, int(unit["serial"]), source == "player")
 	if source in ["player", "tower", "fire", "explosive"]:

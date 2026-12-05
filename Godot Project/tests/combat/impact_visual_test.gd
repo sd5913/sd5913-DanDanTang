@@ -63,6 +63,24 @@ func visual_shot(cue: String, position: Vector3, direction: Vector3, tick: int, 
 		"weapon": "weapon.pistol", "terrain": terrain, "hit_id": id, "hit_visible": not id.is_empty()}
 
 
+## 只统计"接触侧"效果 —— 即带 impact_cue 的表面/身体命中。
+##
+## 玩家开火现在还会生成枪口侧的特效（闪光、曳光、火星、冲击环），
+## 它们占用同一个共享 effects 池但**不**计入 direct_impact_count。
+## 池容量相关的断言必须只看接触侧效果，否则测的是枪口特效而不是命中反馈。
+func contact_effects(visuals: Visuals) -> Array[Dictionary]:
+	var found: Array[Dictionary] = []
+	for effect: Dictionary in visuals.effects:
+		if effect.has("impact_cue"):
+			found.append(effect)
+	return found
+
+
+## 统计枪口侧效果（无 impact_cue 的那部分）。
+func muzzle_effect_count(visuals: Visuals) -> int:
+	return visuals.effects.size() - contact_effects(visuals).size()
+
+
 func test_surface_pool() -> void:
 	var session := make_session()
 	var field: World = session.world
@@ -78,11 +96,16 @@ func test_surface_pool() -> void:
 	for cue: String in ["soil", "soil_break", "rock", "wall"]:
 		var event := visual_shot(cue, point, Vector3.RIGHT, combat.tick, terrain)
 		visuals.shot(event)
-		check(event.impact_fx_queued and not event.flash_queued and not event.tracer_queued,
-			"Reduced flash keeps one muted contact and suppresses the muzzle flash and tracer.")
+		check(event.impact_fx_queued and event.flash_queued and event.tracer_queued,
+			"Reduced flash keeps a muted contact with a dimmed muzzle flash and its tracer.")
 		if not event.impact_fx_queued:
 			continue
-		var effect: Dictionary = visuals.effects.back()
+		# 接触侧效果刚追加在末尾 —— 但开火还会追加枪口特效，所以要按 impact_cue 找**最新**的那个。
+		var effect: Dictionary = {}
+		for index: int in range(visuals.effects.size() - 1, -1, -1):
+			if visuals.effects[index].has("impact_cue"):
+				effect = visuals.effects[index]
+				break
 		var node: MeshInstance3D = effect.node
 		var coating: StandardMaterial3D = node.material_override
 		check(effect.origin == point and node.position.distance_to(point) < 0.007
@@ -92,25 +115,31 @@ func test_surface_pool() -> void:
 		nodes.append(node)
 	var surplus := visual_shot("soil", point, Vector3.RIGHT, combat.tick, terrain)
 	visuals.shot(surplus)
-	check(not surplus.impact_fx_queued and visuals.direct_impact_count == 4 and visuals.effects.size() == 4,
+	check(not surplus.impact_fx_queued and visuals.direct_impact_count == 4
+		and contact_effects(visuals).size() == 4,
 		"Four surface contacts share the transient pool and a fifth is refused.")
+	# 枪口特效（闪光/曳光/火星/冲击环）确实被生成了 —— 它们占用共享池但不计入命中槽位。
+	check(muzzle_effect_count(visuals) > 0,
+		"A shot also spawns muzzle-side feedback that shares the pool without consuming a contact slot.")
 	combat.tick += 22
 	visuals.advance_effects(false)
-	check(visuals.direct_impact_count == 0 and visuals.effects.is_empty(), "Expired contacts release all surface slots.")
+	check(visuals.direct_impact_count == 0 and contact_effects(visuals).is_empty(),
+		"Expired contacts release all surface slots.")
 	var next := visual_shot("soil", point, Vector3.RIGHT, combat.tick, terrain)
 	visuals.shot(next)
-	check(next.impact_fx_queued and visuals.effects.size() == 1 and nodes.has(visuals.effects[0].node),
+	check(next.impact_fx_queued and contact_effects(visuals).size() == 1
+		and nodes.has(contact_effects(visuals)[0].node),
 		"The next contact reuses a mesh node from the transient pool.")
 	field.tick_visibility(point, 0.1, combat.tick)
 	visuals._process(0.0)
 	check(field.is_position_visible(point) and not field.is_cell_visible(terrain.cell)
-		and visuals.direct_impact_count == 0 and visuals.effects.is_empty(),
+		and visuals.direct_impact_count == 0 and contact_effects(visuals).is_empty(),
 		"A visibility update recycles surface feedback when its terrain cell leaves current view.")
 	field.tick_visibility(center, 3.5, combat.tick)
 	next = visual_shot("ground", point, Vector3.RIGHT, combat.tick, terrain)
 	visuals.shot(next)
 	check(next.impact_fx_queued and not next.reaction_queued and visuals.direct_impact_count == 1
-		and visuals.effects[0].node.mesh == visuals.ring,
+		and contact_effects(visuals)[0].node.mesh == visuals.ring,
 		"A visible ground contact keeps a small neutral pulse and occupies one pooled surface slot.")
 	combat.tick += 8
 	visuals.advance_effects(false)
@@ -304,8 +333,9 @@ func test_body_impact_pool_and_visibility() -> void:
 	check(visuals.direct_impact_count == Visuals.MAX_DIRECT_IMPACTS, "Surface feedback can fill all direct impact slots.")
 	hit.tick = combat.tick
 	visuals.shot(hit)
-	check(hit.impact_fx_queued and visuals.direct_impact_count == Visuals.MAX_DIRECT_IMPACTS and visuals.effects.size() == 4
-		and visuals.effects[0].impact_cue == "rock",
+	check(hit.impact_fx_queued and visuals.direct_impact_count == Visuals.MAX_DIRECT_IMPACTS
+		and contact_effects(visuals).size() == 4
+		and contact_effects(visuals)[0].impact_cue == "rock",
 		"A body contact replaces the oldest contact within the shared direct impact limit.")
 	var kill := visual_shot("kill", contact, Vector3.RIGHT, combat.tick, {}, unit.id)
 	visuals.shot(kill)

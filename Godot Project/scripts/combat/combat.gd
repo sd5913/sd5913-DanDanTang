@@ -7,6 +7,7 @@ signal funds_changed(source: String, delta: int)
 signal shot_fired(origin: Vector3, impact: Vector3)
 signal player_shot_resolved(shot: Dictionary)
 signal player_soil_hit(cell: Vector2i, destroyed: bool)
+signal shake_requested(amount: float)
 
 const Rules := preload("res://scripts/combat/combat_rules.gd")
 const Structures := preload("res://scripts/combat/structures.gd")
@@ -737,13 +738,14 @@ func damage_player(amount: float, origin: Vector3, run: Dictionary, cause: Strin
 		record_metric("demon_hit_player_or_building")
 	if float(run["hp"]) <= 3.0:
 		alert(run, "player_low", origin, OfficeText.line("生命濒危"))
-	visuals.damage_text(player_point(run) + Vector3.UP * 0.50, amount, tick, Color("f68172"))
+	visuals.damage_text(player_point(run) + Vector3.UP * 0.50, amount, tick,
+		visuals.float_style_color("player"), 0.0, "player")
 
 
-func damage_structure(id: String, amount: float, run: Dictionary, cause: String = "") -> void:
+func damage_structure(id: String, amount: float, run: Dictionary, cause: String = "", origin := Vector3.INF) -> void:
 	if profile_timing and amount > 0.0 and structures.by_id.get(id, {}).get("kind") == "wall":
 		record_first_metric_tick("first_wall_hit_tick")
-	structures.damage(id, amount, run, cause)
+	structures.damage(id, amount, run, cause, origin)
 
 
 func consume_explosive(cell: Vector2i, id: String, run: Dictionary) -> Dictionary:
@@ -902,7 +904,7 @@ func resolve_bolt(job: Dictionary, previous: Vector3, aim: Vector3, block: Dicti
 		var trace_cell: Vector2i = block.get("cell", Rules.NO_CELL)
 		var contact: bool = block.get("kind") == "building" and world.building_at(trace_cell) == id
 		if (finished and block.is_empty()) or contact:
-			damage_structure(id, damage, run)
+			damage_structure(id, damage, run, "", job["from"])
 			return true
 	var enemy: Dictionary = forces.units.get(id, {})
 	if not enemy.is_empty():
@@ -979,6 +981,16 @@ func register_reveal(area: Dictionary) -> void:
 
 func reduce_flash() -> bool:
 	return bool(options.get("low_flash", false))
+
+
+## 累加一次镜头震动。amount 为 0..1 的创伤值。
+##
+## 由主场景连接 shake_requested 信号转接到创伤值累加器。
+## 没有连接时（例如单元测试）不产生任何效果。
+func add_shake(amount: float) -> void:
+	if amount <= 0.0:
+		return
+	shake_requested.emit(amount)
 
 
 func float_density() -> int:

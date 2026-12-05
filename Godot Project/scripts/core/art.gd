@@ -305,14 +305,23 @@ static func set_weapon(actor: Node3D, id: String) -> void:
 	mount.set_meta(&"active_weapon", active)
 
 
-static func pose_weapon(actor: Node3D, direction: Vector3, travel: float = -1.0) -> void:
+static func pose_weapon(actor: Node3D, direction: Vector3, travel: float = -1.0,
+		recoil_pitch := 0.0, recoil_yaw := 0.0) -> void:
+	# recoil_pitch / recoil_yaw 是顶枪偏置（度）。
+	#
+	# 顶枪必须作为**参数**而不是事后累加：`pose_weapon` 每帧都会被调用并硬写 mount.rotation，
+	# 任何"加上再减去"的写法都会被下一帧的硬写抹掉 —— 表现为顶枪只闪现一帧，
+	# 或者回位时把瞄准角一起减掉（枪口永久偏低）。
+	#
+	# 只改 WeaponMount 的局部旋转，**绝不**改弹道方向 —— 弹道由 shot.direction 决定，
+	# 点击射击契约要求瞄准点与命中点一致。
 	if direction.length_squared() <= 0.0001:
 		return
 	var mount := actor.get_node("WeaponMount") as Node3D
 	var planar := Vector2(direction.x, direction.z)
-	mount.rotation.x = atan2(direction.y, planar.length())
+	mount.rotation.x = atan2(direction.y, planar.length()) + deg_to_rad(recoil_pitch)
 	if planar.length_squared() > 0.000001:
-		mount.rotation.y = angle_difference(actor.rotation.y, atan2(-direction.x, -direction.z))
+		mount.rotation.y = angle_difference(actor.rotation.y, atan2(-direction.x, -direction.z)) + deg_to_rad(recoil_yaw)
 	var active: StringName = mount.get_meta(&"active_weapon", &"Pistol")
 	var weapon := mount.get_node(NodePath(String(active))) as Node3D
 	var muzzle := weapon.get_node(^"Muzzle") as Marker3D
@@ -325,6 +334,32 @@ static func recoil_weapon(actor: Node3D, id: String, amount: float) -> void:
 	var slide := actor.get_node(NodePath("WeaponMount/%s/Slide" % active)) as MeshInstance3D
 	var fallback := 0.040 if id == "weapon.smg" else 0.064
 	slide.position.z = amount * float(NEW_WEAPON_RECOIL.get(id, fallback))
+
+
+static func kick_weapon(actor: Node3D, id: String, pitch: float, yaw: float) -> void:
+	# 顶枪：武器在开火瞬间上抬并轻微偏摆。
+	#
+	# 只改 WeaponMount 的局部旋转，**绝不**改弹道方向 —— 弹道由 shot.direction 决定，
+	# 点击射击契约要求瞄准点与命中点一致。
+	var mount := actor.get_node_or_null(^"WeaponMount") as Node3D
+	if mount == null:
+		return
+	mount.rotation.x += deg_to_rad(pitch)
+	mount.rotation.y += deg_to_rad(yaw)
+
+
+static func recover_weapon(actor: Node3D, id: String, pitch: float, yaw: float, amount: float) -> void:
+	# 顶枪回位。amount 为 1..0 的回位比例。
+	#
+	# 已废弃：顶枪现在由 pose_weapon 的 recoil_pitch/recoil_yaw 参数实现。
+	# 保留此函数仅为兼容旧调用点，新代码不应使用 —— 累加式的回位会被
+	# pose_weapon 每帧的硬写抹掉，导致瞄准角被永久减掉。
+	push_error("Art.recover_weapon is deprecated; use pose_weapon's recoil parameters.")
+	var mount := actor.get_node_or_null(^"WeaponMount") as Node3D
+	if mount == null:
+		return
+	mount.rotation.x -= deg_to_rad(pitch) * amount
+	mount.rotation.y -= deg_to_rad(yaw) * amount
 
 
 static func pose_movement(actor: Node3D, planar_velocity: Vector3, elapsed: float) -> void:

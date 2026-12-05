@@ -19,6 +19,7 @@ const Observer = preload("res://scripts/core/observation.gd")
 const Controls = preload("res://scripts/core/control_bindings.gd")
 const Guide = preload("res://scripts/core/field_guide.gd")
 const FieldCameraFollow = preload("res://scripts/core/field_camera_follow.gd")
+const FieldShake = preload("res://scripts/core/field_shake.gd")
 const OfficeNprView := preload("res://scripts/world/office_npr.gd")
 const FIELD_AIM_TINT := Color("#e9bf78")
 const PLACE_OK_TINT := Color("#85e1b0")
@@ -90,7 +91,9 @@ var marker_meshes:Dictionary = {}
 var offsets := FIELD_VIEW_OFFSET
 var field_camera_yaw := FIELD_VIEW_YAW
 var field_camera_focus_offset := FIELD_VIEW_LOOK_NORTH
+var field_camera_pitch := 0.0
 var _field_camera_follow := FieldCameraFollow.new()
+var _field_shake := FieldShake.new()
 var capture
 var observer: Node
 var field_feedback
@@ -390,6 +393,7 @@ func enter_field(saved:Dictionary={}) -> bool:
 	session.add_child(combat)
 	combat.setup(world,run)
 	combat.funds_changed.connect(hud.show_funds_change)
+	combat.shake_requested.connect(_field_shake.add)
 	combat.profile_timing=capture!=null
 	sync_combat_options()
 	if not saved.is_empty() and not combat.restore(saved.combat):
@@ -407,6 +411,8 @@ func enter_field(saved:Dictionary={}) -> bool:
 	session.add_child(actor)
 	actor.position=point(run.player)
 	_field_camera_follow.reset(actor.position)
+	# 新战斗开始时清空残留的创伤值，避免读档后莫名震动。
+	_field_shake.reset()
 	previous_player_position=actor.position
 	var saved_aim: Array = run.get("aim", run.player)
 	aim=point(saved_aim)
@@ -646,6 +652,8 @@ func resume_saved() -> void:
 func transition(target:String) -> void:
 	if transition_active: return
 	clear_input()
+	# 场景切换时清空震动，避免残留的创伤值带到下一个场景。
+	_field_shake.reset()
 	if run.phase!=target: run.pending_from=phase
 	phase=target
 	run.phase=target
@@ -948,6 +956,9 @@ func configure_field_camera(pitch: float, yaw: float, perspective: bool) -> void
 	var focus := actor.position + field_camera_focus_offset
 	camera.position = focus + offsets
 	camera.look_at(focus, Vector3.UP)
+	# 记录基准俯仰角。狙击顶镜头会在此基础上叠加偏置，
+	# 每帧必须**设置**回基准 + 偏置，不能累加，否则俯仰会永久漂走。
+	field_camera_pitch = camera.rotation.x
 	aim_tick = -1
 
 func screen_direction(direction: Vector2) -> Vector3:
@@ -968,7 +979,21 @@ func update_field_camera(delta: float, mouse: Vector2, pointer_in_field: bool) -
 	if camera_lead.distance_squared_to(desired) < 0.000004:
 		camera_lead = desired
 	var camera_base := _field_camera_follow.smooth_follow(actor.position, delta, paused_sim)
-	camera.position = camera_base + field_camera_focus_offset + camera_lead + offsets
+	# 创伤值震动叠加在最后，且绝不回写 camera_lead（否则鼠标静止后画面永久漂移）。
+	_field_shake.advance(delta)
+	camera.position = camera_base + field_camera_focus_offset + camera_lead + offsets + _field_shake.offset()
+	# 俯仰偏置（狙击顶镜头）只改相机朝向，不动位置，也不影响瞄准点。
+	#
+	# 必须**设置**而不是累加 —— 相机的基准朝向只在 setup 时算一次，
+	# 每帧累加会让俯仰一路漂走再也回不来。
+	var bias := deg_to_rad(_field_shake.pitch_bias)
+	if not is_equal_approx(bias, 0.0):
+		camera.rotation.x = field_camera_pitch + bias
+	elif not is_equal_approx(camera.rotation.x, field_camera_pitch):
+		camera.rotation.x = field_camera_pitch
+	# 滚转（roll）来自震动的横向分量。只改相机朝向，不动位置。
+	# 低震动模式下 FieldShake.roll() 恒为 0，这里仍然赋值以保持状态同步。
+	camera.rotation.z = _field_shake.roll()
 
 func update_actor_aim(pos: Vector3) -> void:
 	var target := shot_target()
@@ -988,7 +1013,14 @@ func update_actor_aim(pos: Vector3) -> void:
 		var direction: Vector3 = shot_preview.get("direction", Vector3.ZERO)
 		if Vector2(direction.x, direction.z).length_squared() > 0.0001:
 			actor.rotation.y = atan2(-direction.x,-direction.z)
-		Art.pose_weapon(actor, direction, shot_preview.get("travel", -1.0))
+		# 必须带上当前顶枪角：pose_weapon 每帧硬写 mount.rotation，
+		# 不传偏移量就会把开火瞬间的顶枪抹平（顶枪只剩一帧）。
+		var recoil_pitch := 0.0
+		var recoil_yaw := 0.0
+		if is_instance_valid(field_feedback):
+			recoil_pitch = field_feedback.recoil_kick_pitch
+			recoil_yaw = field_feedback.recoil_kick_yaw
+		Art.pose_weapon(actor, direction, shot_preview.get("travel", -1.0), recoil_pitch, recoil_yaw)
 	else:
 		var facing := Vector3(aim.x-pos.x,0,aim.z-pos.z)
 		if facing.length_squared()>0.001: actor.rotation.y=atan2(-facing.x,-facing.z)
@@ -1487,8 +1519,19 @@ func sync_combat_options() -> void:
 	opts.float_density=3 if opts.get("sparse_text",false) else 12
 	opts.float_font=32 if opts.get("large_text",false) else 27
 	combat.options=opts
+	# 减少屏幕震动：创伤值按比例缩减并完全关闭 roll（防晕眩）。
+	_field_shake.set_accessible(opts.get("low_shake",false))
 	if is_instance_valid(field_feedback) and field_feedback.has_method("apply_options"):
 		field_feedback.apply_options()
+
+## 累加一次镜头震动。amount 为 0..1 的创伤值。
+func add_shake(amount: float) -> void:
+	_field_shake.add(amount)
+
+
+## 设置相机俯仰偏置（度）。狙击的"顶镜头"来自这里。
+func add_shake_pitch(degrees: float) -> void:
+	_field_shake.set_pitch_bias(degrees)
 
 func apply_audio_options() -> void:
 	var opts: Dictionary=profile.get("options",{})
