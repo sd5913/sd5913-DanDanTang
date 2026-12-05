@@ -146,7 +146,7 @@ func recheck_terrain(ids: Array, units: Dictionary, tick: int) -> void:
 
 func dispatch_plan(district: int, origin: Vector2i) -> Dictionary:
 	var origin_region := region_at(origin)
-	if district < 0 or district >= REGION_COUNT or district == origin_region:
+	if district < 0 or district >= REGION_COUNT:
 		return {}
 	var route := survey_route(district, origin)
 	if not route.is_empty():
@@ -291,15 +291,22 @@ func retask_expedition(ids: Array, units: Dictionary, region: int, tick: int, te
 		var task: Dictionary = unit["expedition_task"]
 		var same_region := int(task["region"]) == region
 		if ongoing(unit) and same_region:
-			if not terrain_retry:
-				return
 			active_here = true
+			if not terrain_retry:
+				# An ordinary patrol already investigating this office can accept
+				# the paid report without throwing away the ground it inspected.
+				if pending_report and int(task["revision"]) != int(report["revision"]):
+					task["revision"] = report["revision"]
+					task["retargeted"] = true
+				continue
 		var same_after_change := terrain_retry and same_region
 		var ordinary: bool = pending_report and not task["retargeted"] and (not ongoing(unit) or int(task["revision"]) == 0)
 		if (same_after_change or ordinary) and tick < int(task["deadline"]) \
 				and not unit.has("field_site") and String(unit["siege"]).is_empty() \
 				and (unit["swing"] as Dictionary).is_empty() and tick - int(unit["observed"]) >= Rules.MEMORY_TICKS:
 			available.append(unit)
+	if active_here and not terrain_retry:
+		return
 	var attempted: Dictionary = {}
 	for lead: Dictionary in available:
 		var section: String = lead["squad"]
