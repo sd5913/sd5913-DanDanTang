@@ -35,8 +35,10 @@ func run_scenarios() -> void:
 			"An allied wall allows fire through to the soil behind it.")
 		world.tick_visibility(start, 0.5, run.tick)
 		var blind := shoot(session, world.center(ore) + Vector3(0, Art.PLAYER_BORE_HEIGHT, 1))
-		check(blind.soil_damaged and blind.get("impact_cue") == "" and not blind.get("impact_fx_queued", false),
-			"A real off-scout soil hit emits no identifiable terrain cue.")
+		check(blind.soil_damaged and blind.get("contact_feedback") and not blind.get("contact_visible")
+			and blind.get("impact_cue") == "soil" and blind.get("impact_fx_queued", false)
+			and not world.is_cell_visible(blind.terrain.cell),
+			"A real off-scout soil hit has feedback without scouting the cell.")
 		world.tick_visibility(start, 3.5, run.tick)
 		rule_trace.append([wall.id, wall.structure.hp, run.gold])
 		combat.structures.remove_building(wall.structure)
@@ -71,13 +73,14 @@ func run_scenarios() -> void:
 			var visible_nonlethal := scouted and not lethal
 			world.tick_visibility(player, 8.0 if scouted else 0.5, run.tick)
 			var shot := shoot(session, aim)
-			var expected := "kill" if lethal else ("body_hit" if scouted else "")
+			var expected := "kill" if lethal else "body_hit"
 			check(shot.hit_id == unit.id and shot.get("impact_cue") == expected
 				and unit.hp == maxf(0.0, body_hp - hit_damage * (i + 1)) and combat.forces.units.has(unit.id) != lethal,
 				"Direct feedback follows confirmed damage, scouting, and actual death.")
 			check(shot.get("reaction_queued", false) == visible_nonlethal, "Only surviving scouted targets react.")
-			check(shot.get("impact_fx_queued", false) == visible_nonlethal,
-				"A visible nonlethal hit marks the enemy at contact. Hidden hits and kills omit this mark.")
+			check(shot.get("impact_fx_queued", false) == not lethal and shot.get("contact_feedback")
+				and shot.get("contact_visible") == scouted,
+				"Nonlethal contacts emit an impact, including hidden ones, without revealing their actor.")
 			rule_trace.append([unit.hp, combat.forces.units.has(unit.id), run.gold])
 		check(ambient_sounds.is_empty(), "A direct kill dispatches its sound only through the personal impact route.")
 

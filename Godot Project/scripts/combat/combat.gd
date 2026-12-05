@@ -427,6 +427,7 @@ func step_weapon(run: Dictionary, input: Dictionary) -> void:
 		return
 	shot["tick"] = tick
 	shot["input_usec"] = int(input.get("input_usec", 0))
+	shot["aim_scouted"] = bool(input.get("aim_scouted", false))
 	shot["accepted_usec"] = Time.get_ticks_usec()
 	shot["physics_frame"] = Engine.get_physics_frames()
 	shot["process_frame"] = Engine.get_process_frames()
@@ -587,6 +588,7 @@ func _find_player_contact(shot: Dictionary, candidates: Array[Dictionary]) -> vo
 	shot["contact_id"] = target
 	shot["contact_damage"] = 0.0
 	shot["hard_blocker"] = false
+	shot["contact_feedback"] = not target.is_empty() or not terrain.is_empty()
 	var object_visible := false
 	if target == "camp":
 		object_visible = world.is_cell_visible(forces.camp["cell"])
@@ -609,22 +611,28 @@ func _apply_player_contact(shot: Dictionary, rule: Dictionary, run: Dictionary, 
 	var impact: Vector3 = shot["impact"]
 	var target: String = shot["hit_id"]
 	var impact_cue := ""
+	var usually_visible := bool(shot["contact_visible"])
 	if target == "camp":
 		var hp := float(forces.camp["hp"])
-		forces.damage_camp(float(rule["damage"]) * pellet_hits, pivot, run)
-		shot["contact_damage"] = maxf(0.0, hp - float(forces.camp["hp"]))
+		forces.damage_camp(float(rule["damage"]) * pellet_hits, pivot, run, "player", "", usually_visible)
+		shot["contact_hp_before"] = hp
+		shot["contact_hp_remaining"] = float(forces.camp["hp"])
+		shot["contact_damage"] = maxf(0.0, hp - float(shot["contact_hp_remaining"]))
 		shot["kind"] = "camp"
-		if shot["hit_visible"]:
+		if shot["contact_damage"] > 0.0:
 			impact_cue = "camp"
 	elif not target.is_empty():
 		var enemy: Dictionary = forces.units.get(target, {})
 		var damage := float(rule["damage"]) * pellet_hits
-		var taken := minf(float(enemy.get("hp", 0.0)), damage)
-		forces.damage_enemy(target, damage, "player", pivot, run)
+		var hp := float(enemy.get("hp", 0.0))
+		var taken := minf(hp, damage)
+		forces.damage_enemy(target, damage, "player", pivot, run, "", usually_visible)
+		shot["contact_hp_before"] = hp
+		shot["contact_hp_remaining"] = float(enemy.get("hp", 0.0))
 		shot["contact_damage"] = taken
 		shot["kind"] = "enemy"
 		shot["killed"] = not forces.units.has(target)
-		if shot["hit_visible"]:
+		if taken > 0.0:
 			impact_cue = "kill" if shot["killed"] else "body_hit"
 			if impact_cue == "body_hit":
 				shot["impact_audio_variant"] = ShotFeel.enemy_audio(taken, String(enemy.get("kind", "")))
@@ -637,19 +645,20 @@ func _apply_player_contact(shot: Dictionary, rule: Dictionary, run: Dictionary, 
 		shot["soil_destroyed"] = result.get("destroyed", false)
 		shot["contact_damage"] = maxf(0.0, hp - float(result["hp"])) if shot["soil_damaged"] else 0.0
 		shot["hard_blocker"] = result.get("reason") == "tower_foundation"
-		if world.is_cell_visible(cell):
-			if shot["soil_damaged"]:
-				impact_cue = "soil_break" if shot["soil_destroyed"] else "soil"
-			elif result.get("reason") == "tower_foundation":
-				impact_cue = "wall"
-	elif not terrain.is_empty() and world.is_cell_visible(terrain["cell"]):
+		if shot["soil_damaged"]:
+			shot["contact_hp_before"] = hp
+			shot["contact_hp_remaining"] = float(result["hp"])
+			impact_cue = "soil_break" if shot["soil_destroyed"] else "soil"
+		elif shot["hard_blocker"]:
+			impact_cue = "wall"
+	elif not terrain.is_empty():
 		if terrain["kind"] == "rock":
 			impact_cue = "rock"
 		elif terrain["kind"] == "building":
 			impact_cue = "wall"
 		elif terrain["kind"] in ["ground", "water"]:
 			impact_cue = "ground"
-	shot["impact_cue"] = impact_cue if shot["contact_visible"] else ""
+	shot["impact_cue"] = impact_cue
 
 
 func _fire_pellet_fan(shot: Dictionary, rule: Dictionary, run: Dictionary,

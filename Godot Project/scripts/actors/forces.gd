@@ -863,13 +863,15 @@ func release_garrison(target: Vector3) -> int:
 	return actual.size()
 
 
-func damage_camp(amount: float, origin: Vector3, run: Dictionary, source: String = "player", attacker_id: String = "") -> void:
+func damage_camp(amount: float, origin: Vector3, run: Dictionary, source: String = "player", attacker_id: String = "",
+		show_damage_text := true) -> void:
 	if not camp_alive() or amount <= 0.0:
 		return
 	var maximum := float(camp["max_hp"])
 	var actual := minf(amount, float(camp["hp"]))
 	camp["hp"] = float(camp["hp"]) - actual
-	game.visuals.damage_text(camp_point(), actual, game.tick, Color(1.0, 0.84, 0.58))
+	if show_damage_text:
+		game.visuals.damage_text(camp_point(), actual, game.tick, Color(1.0, 0.84, 0.58))
 	if not camp_alive():
 		camp["phase"] = "destroyed"
 		camp["alarm"] = {}
@@ -2886,7 +2888,8 @@ func drop_carry(unit: Dictionary, run: Dictionary) -> void:
 	unit.erase("move_to")
 
 
-func damage_enemy(id: String, amount: float, source: String, origin: Vector3, run: Dictionary, attacker_id: String = "") -> void:
+func damage_enemy(id: String, amount: float, source: String, origin: Vector3, run: Dictionary, attacker_id: String = "",
+		show_damage_text := true) -> void:
 	var unit: Dictionary = units.get(id, {})
 	if unit.is_empty() or bool(unit["sleeping"]) or amount <= 0.0:
 		return
@@ -2930,8 +2933,9 @@ func damage_enemy(id: String, amount: float, source: String, origin: Vector3, ru
 		style = "critical"
 	elif tier == "kill":
 		style = "kill"
-	game.visuals.damage_text(point, damage, game.tick, game.visuals.float_style_color(style),
-		Rules.ENEMIES[unit["kind"]]["radius"], style, cell, String(unit["id"]))
+	if show_damage_text:
+		game.visuals.damage_text(point, damage, game.tick, game.visuals.float_style_color(style),
+			Rules.ENEMIES[unit["kind"]]["radius"], style, cell, String(unit["id"]))
 	# 统一命中反馈管线。致命一击也**必须**走这里 —— 否则击杀时没有迸裂碎片、
 	# 没有创伤值震动，击杀的打击感反而比普通命中弱。
 	#

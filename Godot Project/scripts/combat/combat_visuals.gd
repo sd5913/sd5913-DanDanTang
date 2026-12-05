@@ -491,8 +491,8 @@ func new_damage_label() -> Label3D:
 	return label
 
 
-func material(color: Color, vertex: bool = false) -> Material:
-	var key := color.to_html() + str(vertex)
+func material(color: Color, vertex: bool = false, no_depth := false) -> Material:
+	var key := color.to_html() + str(vertex) + str(no_depth)
 	if materials.has(key):
 		return materials[key]
 	var mat := StandardMaterial3D.new()
@@ -500,6 +500,7 @@ func material(color: Color, vertex: bool = false) -> Material:
 	mat.vertex_color_use_as_albedo = vertex
 	mat.roughness = 0.83
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.no_depth_test = no_depth
 	materials[key] = mat
 	return mat
 
@@ -1138,10 +1139,13 @@ func shot(event: Dictionary) -> void:
 	var body_hit := not String(event["hit_id"]).is_empty()
 	var fallback_visible := bool(event.get("hit_visible", false)) if body_hit else terrain_visible
 	var contact_visible := bool(event.get("contact_visible", fallback_visible)) and field_visible(impact)
-	# A concealed contact must not change the visible path. Only known terrain
-	# may replace the normal range endpoint before the speech is clipped to fog.
+	# An actual player contact alone can grant feedback beyond scouting.
+	var confirmed_contact := bool(event.get("contact_feedback", false)) and impact.is_finite() \
+		and (body_hit or not terrain.is_empty())
+	var show_contact := confirmed_contact or contact_visible
+	var hidden_contact := confirmed_contact and not contact_visible
 	var shown_impact: Vector3 = event["end"]
-	if contact_visible:
+	if show_contact:
 		shown_impact = impact
 	elif terrain_visible:
 		shown_impact = terrain_point
@@ -1172,15 +1176,22 @@ func shot(event: Dictionary) -> void:
 		# The shot supplies the mouth pose separately from its rule-ray origin.
 		var mouth: Vector3 = event.get("speech_origin", event["origin"])
 		var ray_origin: Vector3 = event.get("pivot", Vector3.INF)
-		duration = speech.flight(mouth, shown_impact, tick, pellet, weapon, reduced, ray_origin, contact_visible)
+		duration = speech.flight(mouth, shown_impact, tick, pellet, weapon, reduced, ray_origin, show_contact, confirmed_contact)
 		event["speech_queued"] = duration > 0
 		if duration > 0:
 			record_first_render("first_visible_speech_tick")
-	if pellet == 0 and not reduced and contact_visible and not cue.is_empty():
-		event["speech_impact_queued"] = speech.emphasis(impact, direction, tick, maxi(0, duration - 2))
-	if contact_visible and IMPACT_TICKS.has(cue):
+	if pellet == 0 and not reduced and show_contact and not cue.is_empty():
+		event["speech_impact_queued"] = speech.emphasis(impact, direction, tick, maxi(0, duration - 2), hidden_contact)
+	if show_contact and IMPACT_TICKS.has(cue):
 		var cell: Vector2i = forces.camp["cell"] if cue == "camp" else terrain.get("cell", Rules.NO_CELL)
-		event["impact_fx_queued"] = surface_impact(cue, impact, direction, cell, tick)
+		event["impact_fx_queued"] = surface_impact(cue, impact, direction, cell, tick, hidden_contact)
+	elif hidden_contact and cue in ["body_hit", "kill"]:
+		# A hidden employee gets a fixed mark at the touch, never a tracked body effect.
+		event["impact_fx_queued"] = surface_impact("blind_body", impact, direction, world.cell_at(impact), tick, true)
+	if hidden_contact and float(event.get("contact_damage", 0.0)) > 0.0:
+		var style := "structure" if String(event.get("kind", "")) == "soil" else ("kill" if cue == "kill" else "normal")
+		damage_text(impact, float(event["contact_damage"]), tick, float_style_color(style), 0.0, style,
+			world.cell_at(impact), str(event.get("contact_id", id)), true)
 
 
 func is_winding_up(unit: Dictionary) -> bool:
@@ -1247,21 +1258,28 @@ func place_body_impact(effect: Dictionary, point: Vector3, unit: Dictionary, tic
 	node.transform = Transform3D((view * Basis(Vector3.BACK, angle)).scaled_local(Vector3.ONE * size), point)
 
 
-func surface_impact(cue: String, point: Vector3, direction: Vector3, cell: Vector2i, tick: int) -> bool:
+func surface_impact(cue: String, point: Vector3, direction: Vector3, cell: Vector2i, tick: int,
+		hidden_contact := false) -> bool:
 	if direct_impact_count >= MAX_DIRECT_IMPACTS or effects.size() >= MAX_FX:
 		return false
-	if not field_visible(point) or not world.is_cell_visible(cell):
+	if not hidden_contact and (not field_visible(point) or not world.is_cell_visible(cell)):
 		return false
 	var contact := point - direction * 0.006
 	var pose: Transform3D
 	if cue == "ground":
 		pose = Transform3D(Basis.from_scale(Vector3(0.22, 0.0495, 0.22)), contact + Vector3.UP * 0.055)
+	elif cue == "blind_body":
+		var camera := get_viewport().get_camera_3d()
+		var view := camera.global_basis.orthonormalized() if camera else Basis.IDENTITY
+		pose = Transform3D(view.scaled_local(Vector3.ONE * 0.81), contact)
 	else:
 		var up := Vector3.BACK if absf(direction.y) > 0.94 else Vector3.UP
 		pose = Transform3D(Basis.looking_at(direction, up), contact)
-	var node := take_effect(impact_meshes.get(cue, ring), Color.WHITE, cue != "ground")
+	var mesh_key := "body_hit_matte" if cue == "blind_body" else cue
+	var node := take_effect(impact_meshes.get(mesh_key, ring), Color.WHITE, cue != "ground")
+	var life := BODY_IMPACT_TICKS if cue == "blind_body" else int(IMPACT_TICKS[cue])
 	var effect := {"node": node, "impact_cue": cue, "impact_pose": pose, "origin": point,
-		"visibility_cell": cell, "start": tick, "until": tick + int(IMPACT_TICKS[cue])}
+		"visibility_cell": cell, "start": tick, "until": tick + life, "hidden_contact": hidden_contact}
 	place_surface_impact(effect, tick)
 	effects.append(effect)
 	direct_impact_count += 1
@@ -1276,8 +1294,9 @@ func place_surface_impact(effect: Dictionary, tick: int) -> void:
 	var node: MeshInstance3D = effect["node"]
 	var pose: Transform3D = effect["impact_pose"]
 	var reduced: bool = game.reduce_flash()
+	var hidden_contact := bool(effect.get("hidden_contact", false))
 	if effect["impact_cue"] == "ground":
-		node.material_override = material(Color("a29282") if reduced else Color("c1a082"))
+		node.material_override = material(Color("a29282") if reduced else Color("c1a082"), false, hidden_contact)
 		if reduced:
 			pose.basis = pose.basis.scaled_local(Vector3.ONE * 0.82)
 		node.transform = pose
@@ -1286,7 +1305,7 @@ func place_surface_impact(effect: Dictionary, tick: int) -> void:
 	var spread := lerpf(0.78, 1.13, minf(progress * 3.0, 1.0)) * lerpf(1.0, 0.22, progress * progress)
 	if reduced:
 		spread *= 0.82
-	node.material_override = material(REDUCED_IMPACT_TINT if reduced else Color.WHITE, true)
+	node.material_override = material(REDUCED_IMPACT_TINT if reduced else Color.WHITE, true, hidden_contact)
 	pose.origin += pose.basis.z * (0.035 * progress)
 	pose.basis = pose.basis.scaled_local(Vector3(spread, spread * lerpf(1.0, 0.44, progress), spread))
 	node.transform = pose
@@ -2052,15 +2071,17 @@ func recycle_effect(node: MeshInstance3D) -> void:
 ## group 区分合并来源：同 group 同格才合并累加，不同来源各自显示。
 ## cell 传入时按格归置，保证同一格内的不同来源互不覆盖。
 func damage_text(position: Vector3, amount: float, tick: int, color: Color, body_radius := 0.0,
-		style := "normal", cell := Vector2i(-1, -1), target_id := "") -> void:
-	if game.float_density() <= 0 or not field_visible(position):
+		style := "normal", cell := Vector2i(-1, -1), target_id := "", hidden_contact := false) -> void:
+	if game.float_density() <= 0 or (not hidden_contact and not field_visible(position)):
 		return
 	var spec: Dictionary = FLOAT_STYLES.get(style, FLOAT_STYLES["normal"])
 	var group := group_for_style(style)
 	# 未指定格子时用世界坐标推导，保证浮字仍按位置归置。
 	var key := cell if cell.x >= 0 else world.cell_at(position)
 	var existing := floaters.get(key, {}) as Dictionary
-	if not existing.is_empty() and String(existing.get("group", "")) == group:
+	var same_visibility := bool(existing.get("hidden_contact", false)) == hidden_contact
+	var same_contact := not hidden_contact or String(existing.get("target", "")) == target_id
+	if not existing.is_empty() and String(existing.get("group", "")) == group and same_visibility and same_contact:
 		# 同来源同格合并累加，避免连续命中刷屏。
 		existing["amount"] = float(existing["amount"]) + amount
 		existing["node"].text = formatted_damage(float(existing["amount"]))
@@ -2083,6 +2104,7 @@ func damage_text(position: Vector3, amount: float, tick: int, color: Color, body
 	var font_size := maxi(8, roundi(float(game.float_font()) * float(spec["scale"])))
 	label.font_size = font_size
 	label.modulate = color
+	label.no_depth_test = hidden_contact
 	label.text = formatted_damage(amount)
 	# Billboard offsets are in glyph pixels. Clear the body and half the glyph, even from above.
 	label.offset.y = (body_radius + 0.12) / label.pixel_size + label.font_size * 0.5 if body_radius > 0.0 else 0.0
@@ -2094,7 +2116,7 @@ func damage_text(position: Vector3, amount: float, tick: int, color: Color, body
 	label.show()
 	floaters[key] = {"node": label, "amount": amount, "from": position, "base": base,
 		"start": tick, "until": tick + int(spec["life"]), "style": style, "group": group,
-		"pop": float(spec["pop"]), "lateral": lateral}
+		"pop": float(spec["pop"]), "lateral": lateral, "hidden_contact": hidden_contact, "target": target_id}
 	record_first_render("first_visible_damage_text_tick")
 
 
@@ -2225,7 +2247,8 @@ func advance_effects(changed_visibility: bool) -> void:
 				if not expired:
 					place_water_stream(node, clipped[0], clipped[1], effect["width"])
 			elif direct_impact:
-				expired = not field_visible(effect["origin"]) or not world.is_cell_visible(effect["visibility_cell"])
+				expired = not bool(effect.get("hidden_contact", false)) \
+					and (not field_visible(effect["origin"]) or not world.is_cell_visible(effect["visibility_cell"]))
 			else:
 				expired = not field_visible(effect.get("origin", node.position))
 		if expired:
@@ -2255,7 +2278,8 @@ func advance_effects(changed_visibility: bool) -> void:
 			node.scale = Vector3(scale, scale * (1.0 - progress * 0.75), scale)
 	for cell: Vector2i in floaters.keys():
 		var effect: Dictionary = floaters[cell]
-		if game.tick >= int(effect["until"]) or not field_visible(effect["from"]):
+		if game.tick >= int(effect["until"]) \
+				or (not bool(effect.get("hidden_contact", false)) and not field_visible(effect["from"])):
 			var label: Label3D = effect["node"]
 			label.hide()
 			label_pool.append(label)

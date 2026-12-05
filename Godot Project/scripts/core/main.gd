@@ -54,8 +54,19 @@ var profile:Dictionary = {}
 var run:Dictionary = {}
 var phase := "SHELTER"
 var paused_sim := false
-var firing := false
-var ui_owns_left := false
+enum FireOwner { IDLE, WORLD_HELD, UI_HELD }
+
+var fire_owner := FireOwner.IDLE
+var firing: bool:
+	get: return fire_owner == FireOwner.WORLD_HELD
+	set(held):
+		if held:
+			fire_owner = FireOwner.WORLD_HELD
+		elif fire_owner == FireOwner.WORLD_HELD:
+			fire_owner = FireOwner.IDLE
+var fire_pointer := Vector2.INF
+var last_fire_aim: Dictionary = {}
+var last_fire_route := Vector2i(-1, -1)
 var mode := "fire"
 var camera:Camera3D
 var actor:Node3D
@@ -221,9 +232,12 @@ func _exit_tree() -> void:
 func _notification(what:int) -> void:
 	if what == NOTIFICATION_WM_MOUSE_EXIT:
 		interact_pointer = Vector2.INF
-	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and phase=="FIELD":
+		if firing:
+			fire_pointer = Vector2(-1, -1)
+	if what in [NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_WM_WINDOW_FOCUS_OUT] and phase=="FIELD":
 		interact_pointer = Vector2.INF
-		if observer: observer.record_feel("focus_lost")
+		if observer and not paused_sim:
+			observer.record_feel("focus_lost", {"owner": FireOwner.keys()[fire_owner]})
 		paused_sim=true
 		clear_input()
 		if is_instance_valid(hud) and hud.is_node_ready(): hud.sync()
@@ -249,13 +263,20 @@ func clear_input() -> void:
 	suppress_held=true
 
 func clear_pointer_input() -> void:
-	firing=false
-	firing_press_us=0
-	pending_shot.clear()
+	clear_fire_input()
 	preview_origin=Vector3.INF
 	reload_pressed=false
 	if is_instance_valid(hud) and hud.is_node_ready() and hud.has_method("cancel_pointer_interaction"):
 		hud.cancel_pointer_interaction()
+
+
+func clear_fire_input() -> void:
+	fire_owner = FireOwner.IDLE
+	fire_pointer = Vector2.INF
+	firing_press_us = 0
+	last_fire_aim.clear()
+	last_fire_route = Vector2i(-1, -1)
+	pending_shot.clear()
 
 func action_caption(action: StringName) -> String:
 	return Controls.caption(action)
@@ -605,8 +626,6 @@ func update_range_reticle(pointer_in_field: bool, player: Vector3, delta: float)
 		# scout disk. Do not draw a depth-independent mark at that contact.
 		if not world.is_position_visible(aim):
 			target = Vector3.INF
-	elif not clamped or not target.is_finite() or not world.inside(world.cell_at(target)):
-		target = Vector3.INF
 	var blocker := visible_aim_blocker(preview)
 	aim_reticle.present(target, player, range_m, float(preview.get("range_ratio", 0.0)),
 		weapon, blocker, clamped, firing, delta, bool(combat.options.get("low_flash", false)))
@@ -856,8 +875,7 @@ func select_mode(next:String) -> void:
 		_construction_card_id = ""
 	mode=next
 	last_build_cell=Vector2i(-1,-1)
-	firing=false
-	pending_shot.clear()
+	clear_fire_input()
 	hud.dismiss()
 	hud.refresh()
 
@@ -949,26 +967,28 @@ func _exit_construction_for_combat() -> void:
 
 func _input(event:InputEvent) -> void:
 	if event.is_action_released(&"fire"):
-		if observer and observer.feel_enabled and firing: observer.record_feel("fire_release")
-		firing=false
-		firing_press_us=0
-		ui_owns_left=false
+		if observer and observer.feel_enabled and fire_owner != FireOwner.IDLE:
+			observer.record_feel("fire_release", {"owner": FireOwner.keys()[fire_owner]})
+		if firing:
+			get_viewport().set_input_as_handled()
+		fire_owner = FireOwner.IDLE
+		fire_pointer = Vector2.INF
+		firing_press_us = 0
+		last_fire_aim.clear()
 	if phase!="FIELD" or not is_instance_valid(hud) or not hud.is_node_ready(): return
 	if event is InputEventMouse:
 		interact_pointer = event.position
 	if event is InputEventMouseButton and event.is_action_pressed(&"fire"):
-		ui_owns_left=not field_pointer_available(event.position)
-		if ui_owns_left:
-			firing=false
-			pending_shot.clear()
+		var over_ui := not field_pointer_available(event.position)
+		fire_owner = FireOwner.UI_HELD if over_ui else FireOwner.IDLE
+		firing_press_us = Time.get_ticks_usec()
 		if observer and observer.feel_enabled:
-			firing_press_us=Time.get_ticks_usec()
-			observer.record_feel("fire_press", {"ui_consumed":ui_owns_left, "screen":[event.position.x, event.position.y]})
-	elif event is InputEventMouseMotion and (firing or not pending_shot.is_empty() or not guide_aimed):
-		if not field_pointer_available(event.position):
-			firing=false
-			pending_shot.clear()
-		elif not guide_aimed:
+			observer.record_feel("fire_press", {"ui_consumed":over_ui,
+				"owner": FireOwner.keys()[fire_owner], "screen":[event.position.x, event.position.y]})
+	elif event is InputEventMouseMotion:
+		if firing:
+			fire_pointer = event.position
+		if not guide_aimed and field_pointer_available(event.position):
 			guide_aimed=true
 			Guide.record(profile,"aim")
 	elif observer and observer.feel_enabled and event is InputEventKey and not event.echo:
@@ -1039,21 +1059,26 @@ func _unhandled_input(event:InputEvent) -> void:
 				else: ready_construction()
 			else:
 				select_mode("fire")
-		elif event.is_action_pressed(&"fire") and not ui_owns_left:
+		elif event.is_action_pressed(&"fire") and field_pointer_available(event.position):
 			update_aim(event.position)
+			if mode == "fire":
+				fire_owner = FireOwner.WORLD_HELD
+				fire_pointer = event.position
+				last_fire_route = Vector2i(-1, -1)
+				last_fire_aim = shot_input() if aim_available else {}
+				pending_shot = last_fire_aim.duplicate()
+				if observer and observer.feel_enabled:
+					observer.record_feel("field_accept", {"owner": "WORLD_HELD", "target":coords(shot_target()) if aim_available else [],
+						"mining":aim_mining, "aim_scouted": aim_visible})
+			elif aim_available:
+				if construction_active:
+					_confirm_construction()
+				else:
+					perform(mode,{"cell":selected})
 			if aim_available:
 				if capture and not captured_field_press:
 					captured_field_press = true
 					capture.mark("first accepted field pointer press")
-				if mode=="fire":
-					firing=true
-					pending_shot=shot_input()
-					if observer and observer.feel_enabled:
-						observer.record_feel("field_accept", {"target":coords(shot_target()), "mining":aim_mining})
-				elif construction_active:
-					_confirm_construction()
-				else:
-					perform(mode,{"cell":selected})
 		get_viewport().set_input_as_handled()
 
 func resolve_aim(mouse:Vector2) -> Vector3:
@@ -1092,8 +1117,7 @@ func sample_aim(mouse: Vector2) -> Dictionary:
 	if mode == "fire" and not camp_target and not is_visible and absf(dir.y) > 0.00001:
 		# A blind shot uses player height, without exposing the hidden surface through gun pitch.
 		var bore_height := point(run.player).y + Art.PLAYER_BORE_HEIGHT
-		var blind_target := origin + dir * ((bore_height - origin.y) / dir.y)
-		target = blind_target if world.inside(world.cell_at(blind_target)) else Vector3.INF
+		target = origin + dir * ((bore_height - origin.y) / dir.y)
 	return {"target":target, "camp":camp_target, "visible":camp_target or is_visible,
 		"mining":mode=="fire" and not camp_target and is_visible and world.pointer_hits_destructible(hit)}
 
@@ -1126,7 +1150,6 @@ func update_aim(mouse: Vector2) -> void:
 	aim_visible=resolved.visible
 	aim_available=hit.is_finite()
 	if not aim_available:
-		firing=false
 		selected=Vector2i(-1,-1)
 		last_build_cell=selected
 		return
@@ -1140,7 +1163,28 @@ func shot_target() -> Vector3:
 
 func shot_input() -> Dictionary:
 	return {"aim_world":shot_target(), "aim_mining":aim_mining,
-		"aim_yaw":actor.rotation.y, "input_usec":firing_press_us}
+		"aim_yaw":actor.rotation.y, "input_usec":firing_press_us, "aim_scouted":aim_visible}
+
+
+func held_fire_aim(pos: Vector3) -> Dictionary:
+	# Controlled replays can provide an already resolved aim without a mouse event.
+	if not fire_pointer.is_finite():
+		return shot_input() if aim_available else {"input_usec": firing_press_us}
+	var world_space := field_pointer_available(fire_pointer)
+	if world_space:
+		update_aim(fire_pointer)
+		if aim_available:
+			update_actor_aim(pos)
+			last_fire_aim = shot_input()
+	var valid := aim_available if world_space else not last_fire_aim.is_empty()
+	if observer and observer.feel_enabled:
+		var scouted := valid and bool(last_fire_aim.get("aim_scouted", false))
+		var route := Vector2i(int(world_space), int(scouted) if valid else -1)
+		if route != last_fire_route:
+			last_fire_route = route
+			observer.record_feel("fire_pointer_route", {"owner": "WORLD_HELD", "world_space": world_space,
+				"aim_scouted": scouted, "screen": [fire_pointer.x, fire_pointer.y]})
+	return last_fire_aim if valid else {}
 
 func configure_field_camera(pitch: float, yaw: float, perspective: bool) -> void:
 	field_camera_yaw = yaw
@@ -1220,7 +1264,7 @@ func _process(delta:float) -> void:
 	var pos:=point(run.player)
 	var velocity := (pos - previous_player_position) * 100.0 if not paused_sim else Vector3.ZERO
 	actor.position = pos if paused_sim else previous_player_position.lerp(pos, Engine.get_physics_interpolation_fraction())
-	var mouse := get_viewport().get_mouse_position()
+	var mouse := fire_pointer if firing and fire_pointer.is_finite() else get_viewport().get_mouse_position()
 	var pointer_in_field := field_pointer_available(mouse)
 	update_field_camera(delta, mouse, pointer_in_field)
 	world.update_foreground_view(camera, pos, delta)
@@ -1230,16 +1274,15 @@ func _process(delta:float) -> void:
 	if pointer_in_field:
 		update_aim(mouse)
 		if aim_available: update_actor_aim(pos)
-	else:
-		firing=false
-		pending_shot.clear()
+	elif not firing:
 		aim_tick=-1
 	var presentation_time := (float(run.tick) + (Engine.get_physics_interpolation_fraction() if not paused_sim else 0.0)) * 0.01
 	Art.pose_device(actor, camera, presentation_time)
 	if not paused_sim:
 		Art.pose_movement(actor, velocity, presentation_time)
 	update_build_views(pointer_in_field)
-	update_range_reticle(pointer_in_field, pos, delta)
+	var held_over_hud: bool = firing and not last_fire_aim.is_empty() and not hud.panels.visible and not hud.blocks_world_shortcuts()
+	update_range_reticle(pointer_in_field or held_over_hud, pos, delta)
 	landing_ring.visible=false
 	hold_boundary.visible=false
 	helicopter.visible=false
@@ -1292,25 +1335,25 @@ func physics_step() -> void:
 		if moved and not guide_moved:
 			guide_moved=true
 			Guide.record(profile,"move")
-	run.aim=coords(aim)
 	var nav_start:int=Time.get_ticks_usec() if capture else 0
 	world.tick_navigation()
 	world.tick_visibility(pos,vision_radius(),run.tick)
 	if capture: capture.last_nav+=Time.get_ticks_usec()-nav_start
 	if construction_active:
+		run.aim=coords(aim)
 		return
 	var combat_start:int=Time.get_ticks_usec() if capture else 0
-	var has_pressed_shot := not pending_shot.is_empty()
-	var fire: bool = (firing or has_pressed_shot) and not ui_owns_left and mode=="fire" \
-		and not modal and not hud.panels.visible and (aim_available or not suppress_held or has_pressed_shot)
-	var input := {"fire":fire, "reload":reload_pressed}
-	if fire:
-		# A press and release between two fixed steps still reaches the next step once.
-		if has_pressed_shot:
-			input.merge(pending_shot)
-		elif aim_available:
-			input.merge(shot_input())
+	var fire_allowed: bool = mode == "fire" and not modal and not hud.panels.visible and not transition_active
+	var intent: Dictionary = {}
+	if fire_allowed:
+		# Live holds sample this step's pointer. A completed short tap keeps its own point.
+		intent = held_fire_aim(pos) if firing else pending_shot
+	elif firing or not pending_shot.is_empty():
+		clear_fire_input()
+	var input := {"fire":not intent.is_empty(), "reload":reload_pressed}
+	input.merge(intent)
 	pending_shot.clear()
+	run.aim=coords(aim)
 	combat.step(run, input)
 	if capture: capture.last_combat+=Time.get_ticks_usec()-combat_start
 	if events.s.demon=="LANDING": check_demon_entrance(pos)

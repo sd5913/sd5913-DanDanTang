@@ -32,7 +32,7 @@ func warmup_label() -> Label3D:
 
 
 func flight(from: Vector3, to: Vector3, tick: int, pellet: int, weapon: String,
-		reduced: bool, ray_origin := Vector3.INF, show_contact := false) -> int:
+		reduced: bool, ray_origin := Vector3.INF, show_contact := false, confirmed_contact := false) -> int:
 	if not from.is_finite() or not to.is_finite():
 		return 0
 	var on_ray: bool = ray_origin.is_finite()
@@ -46,14 +46,15 @@ func flight(from: Vector3, to: Vector3, tick: int, pellet: int, weapon: String,
 			from = ray_origin
 		elif maxf(0.0, launch) + 0.28 < length:
 			join = ray_origin + axis * (maxf(0.0, launch) + 0.28)
-	if not world.is_position_visible(from):
+	if not confirmed_contact and not world.is_position_visible(from):
 		return 0
-	var finish := _visible_stop(from, join if join.is_finite() else to)
+	var first_stop := join if join.is_finite() else to
+	var finish := first_stop if confirmed_contact else _visible_stop(from, first_stop)
 	if not finish.is_finite():
 		return 0
 	var entry_length := 0.0
 	if join.is_finite() and finish == join:
-		var exit_point := _visible_stop(join, to)
+		var exit_point := to if confirmed_contact else _visible_stop(join, to)
 		if exit_point.is_finite() and exit_point != join:
 			entry_length = from.distance_to(join)
 			finish = exit_point
@@ -82,6 +83,8 @@ func flight(from: Vector3, to: Vector3, tick: int, pellet: int, weapon: String,
 		return 0
 	var effect: Dictionary = active.back()
 	effect["on_ray"] = on_ray
+	effect["confirmed_contact"] = confirmed_contact
+	effect.label.no_depth_test = confirmed_contact and not world.is_position_visible(from)
 	if show_contact and finish == to:
 		effect["contact_hold"] = CONTACT_HOLD_TICKS
 	if entry_length > 0.0:
@@ -102,12 +105,16 @@ func _visible_stop(from: Vector3, to: Vector3) -> Vector3:
 	return from.lerp(to, maxf(0.0, visible.y - 0.13 / length))
 
 
-func emphasis(point: Vector3, direction: Vector3, tick: int, delay: int) -> bool:
-	if not point.is_finite() or not direction.is_finite() or direction.is_zero_approx() or not world.is_position_visible(point):
+func emphasis(point: Vector3, direction: Vector3, tick: int, delay: int, hidden_contact := false) -> bool:
+	if not point.is_finite() or not direction.is_finite() or direction.is_zero_approx() \
+			or (not hidden_contact and not world.is_position_visible(point)):
 		return false
 	var glyph_point := point - direction.normalized() * 0.08 + Vector3.UP * 0.10
 	var key := hash(Vector2i(tick, 211))
-	return _queue(glyph_point, glyph_point, tick + delay, 13, key, 0.91, false, true)
+	if not _queue(glyph_point, glyph_point, tick + delay, 13, key, 0.91, false, true):
+		return false
+	active.back()["confirmed_contact"] = hidden_contact
+	return true
 
 
 func advance(tick: int) -> void:
@@ -148,9 +155,11 @@ func advance(tick: int) -> void:
 				point.y += 0.10 * arc
 			size *= 0.88 + arc * 0.15
 			angle = float(effect.lean) + sin(progress * PI * 1.7) * 0.20
-		if not world.is_position_visible(point):
+		var scouted := world.is_position_visible(point)
+		if not scouted and not bool(effect.get("confirmed_contact", false)):
 			_release(index)
 			continue
+		label.no_depth_test = not scouted
 		var opacity := 1.0 - smoothstep(0.63, 1.0, progress)
 		if hold > 0:
 			opacity = lerpf(CONTACT_INK_ALPHA, 1.0, opacity) if age < duration \
@@ -177,6 +186,7 @@ func _queue(from: Vector3, to: Vector3, tick: int, duration: int, key: int, size
 	label.text = ("?!" if (key & 1) != 0 else "!!") if is_emphasis else glyph
 	label.modulate = tint
 	label.outline_modulate = INK
+	label.no_depth_test = false
 	label.position = from
 	if not is_emphasis:
 		var camera := get_viewport().get_camera_3d()
