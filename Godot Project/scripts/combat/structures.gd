@@ -11,6 +11,9 @@ const Content := preload("res://scripts/progression/progression_content.gd")
 const OFFICE_WALL_RAY_HEIGHT := 0.816
 const DOOR_SWING_TICKS := 18
 const DOOR_OCCUPIED_TEXT := "门口仍有单位，等待清空"
+const BASE_PRODUCTION_RATES := [1, 2, 4, 6]
+const PRODUCTION_UNITS_PER_FUND := 100
+const LEGACY_BASE_PRODUCTION_TICKS := 300
 const DOOR_SPANS: Array[Vector2i] = [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT, Vector2i.UP]
 const DAMAGE_ALERTS := {"wall": ["wall_under_attack", "围墙受击", "wall_breached", "围墙突破"],
 	"base": ["base_under_attack", "基地受击", "base_lost", "基地停产"],
@@ -204,7 +207,10 @@ func deployment_site(cell: Vector2i, card: Dictionary, run: Dictionary, preview:
 
 func create_building(kind: String, cell: Vector2i, id: String, source: String, state: Dictionary, run: Dictionary,
 		extent: Vector2i = Vector2i.ZERO, door_axis: int = -1) -> Dictionary:
-	var max_hp := max_health(kind, run)
+	var wall_base_hp := float(Rules.BUILDINGS.wall.hp)
+	if kind == "wall" and not state.is_empty():
+		wall_base_hp = float(state.get("wall_base_hp", Rules.LEGACY_WALL_HP))
+	var max_hp := wall_health(wall_base_hp, run) if kind == "wall" else float(Rules.BUILDINGS[kind].hp)
 	var high_max := max_hp * Rules.HIGHLAND_MULTIPLIER
 	var old_hp := float(state.get("max_hp", max_hp))
 	var old_high := float(state.get("high_max", high_max))
@@ -214,13 +220,15 @@ func create_building(kind: String, cell: Vector2i, id: String, source: String, s
 		"high_hp": clampf(high_max * float(state.get("high_hp", old_high)) / maxf(0.01, old_high), 0.0, high_max), "high_max": high_max,
 		"highland": world.is_highland(cell), "support": world.floor_support(cell),
 		"door": String(state.get("door", "closed")), "close_at": game.tick + int(state.get("close_in", 0)),
-		"ready_at": game.tick + int(state.get("ready_in", 0)), "produce_at": game.tick + int(state.get("produce_in", base_period(run))),
+		"ready_at": game.tick + int(state.get("ready_in", 0)), "produce_at": game.tick + int(state.get("produce_in", LEGACY_BASE_PRODUCTION_TICKS)),
 		"lookout_at": game.tick + int(state.get("lookout_in", 0)), "aura_at": game.tick + int(state.get("aura_in", 0)),
 		"recover_at": -1, "reason": "", "groups": {}, "group_errors": {}, "muzzles": PackedVector3Array(),
 		"expedition_id": String(run.get("expedition_id", "")),
 	}
-	if kind == "wall" and old_hp != max_hp and not state.is_empty() and state.get("expedition_id", "") == structure["expedition_id"]:
-		structure["hp"] = clampf(max_hp - (old_hp - float(state.get("hp", old_hp))), 0.001, max_hp)
+	if kind == "wall":
+		structure["wall_base_hp"] = wall_base_hp
+		if old_hp != max_hp and not state.is_empty() and state.get("expedition_id", "") == structure["expedition_id"]:
+			structure["hp"] = clampf(max_hp - (old_hp - float(state.get("hp", old_hp))), 0.001, max_hp)
 	if kind == "wall" and extent in Rules.DIRECTIONS:
 		structure["extent"] = extent
 	if kind == "wall" and door_axis >= 0 and door_axis < DOOR_SPANS.size():
@@ -624,29 +632,37 @@ func refresh_terrain() -> void:
 			refresh_groups(structure)
 
 
-func max_health(kind: String, run: Dictionary) -> float:
-	var base := float(Rules.BUILDINGS[kind]["hp"])
-	return base + float(game.level(run, "wall")) * Rules.WALL_HP_PER_LEVEL if kind == "wall" else base
+func wall_health(base_hp: float, run: Dictionary) -> float:
+	return base_hp + game.level(run, "wall") * Rules.WALL_HP_PER_LEVEL
 
 
-func base_period(run: Dictionary) -> int:
-	return int(Rules.BASE_PERIODS[clampi(game.level(run, "production"), 0, Rules.BASE_PERIODS.size() - 1)])
+func base_production_rate(run: Dictionary) -> int:
+	return BASE_PRODUCTION_RATES[clampi(game.level(run, "production"), 0, BASE_PRODUCTION_RATES.size() - 1)]
+
+
+func step_base_production(run: Dictionary) -> void:
+	# Legacy per-base deadlines are intentionally not credited during migration.
+	var progress := int(run.get("production_progress", 0)) + base_production_rate(run)
+	if progress >= PRODUCTION_UNITS_PER_FUND:
+		progress -= PRODUCTION_UNITS_PER_FUND
+		game.credit(run, 1.0, "production")
+	run["production_progress"] = progress
 
 
 func step(run: Dictionary) -> void:
 	refresh_terrain()
 	var t: int = game.tick
 	var heals: Dictionary = {}
+	var has_producing_base := false
 	for structure: Dictionary in by_id.values():
 		update_building(structure, run)
 		if int(structure["recover_at"]) >= 0:
 			continue
 		match structure["kind"]:
-			"base":
-				if t >= int(structure["produce_at"]):
-					game.credit(run, 1.0, "production")
-					structure["produce_at"] = t + base_period(run)
+			"base": has_producing_base = has_producing_base or float(structure["hp"]) > 0.0
 			"tower": step_tower(structure, run, heals)
+	if has_producing_base:
+		step_base_production(run)
 	for target: String in heals:
 		var amount: float = heals[target] * Rules.TICK_SECONDS
 		game.record_metric("heal_ticks")
@@ -663,7 +679,7 @@ func step(run: Dictionary) -> void:
 func update_building(structure: Dictionary, run: Dictionary) -> void:
 	if structure["kind"] != "wall":
 		return
-	var hp := max_health("wall", run)
+	var hp := wall_health(float(structure.get("wall_base_hp", Rules.LEGACY_WALL_HP)), run)
 	var old_hp := float(structure["max_hp"])
 	if hp != old_hp:
 		var high_max := hp * Rules.HIGHLAND_MULTIPLIER
@@ -725,6 +741,8 @@ func card_for(structure: Dictionary, preferred: Vector3 = Rules.DEFAULT_POSE) ->
 		"aura_in": maxi(0, int(structure["aura_at"]) - t),
 	}
 	var drop_cell: Vector2i = structure["cell"]
+	if structure["kind"] == "wall":
+		state["wall_base_hp"] = structure["wall_base_hp"]
 	if structure.has("door_axis"):
 		state["door_axis"] = structure["door_axis"]
 	if structure.has("extent"):
@@ -1167,6 +1185,8 @@ func restore(data: Dictionary) -> void:
 	dormant_modules.clear()
 	for item: Dictionary in data.get("buildings", []):
 		item["muzzles"] = PackedVector3Array()
+		if item["kind"] == "wall" and not item.has("wall_base_hp"):
+			item["wall_base_hp"] = Rules.LEGACY_WALL_HP
 		if item.has("extent"):
 			item["extent"] = Rules.read_cell(item["extent"])
 		by_id[item["id"]] = item

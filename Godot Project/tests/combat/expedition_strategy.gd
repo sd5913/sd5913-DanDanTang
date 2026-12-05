@@ -58,11 +58,13 @@ func signal_ledger(ctx: Dictionary) -> Dictionary:
 
 func depart_actual(ctx: Dictionary) -> Array:
 	position_player(ctx, AWAY)
+	# Keep the 50-body multi-section stress case as a fourth-or-later wave.
+	ctx.forces.camp.wave_number = 3
 	if not fill_guards(ctx, Rules.RAIDER_LIMIT):
 		return []
 	step_camp(ctx, 1, false)
 	var ids: Array = ctx.forces.camp.raid.duplicate()
-	check(ids.size() == Rules.RAIDER_LIMIT, "the normal launch uses all 50 actual residents")
+	check(ids.size() == Rules.RAIDER_LIMIT, "the later full-size launch uses 50 actual residents")
 	return ids
 
 

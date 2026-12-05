@@ -131,7 +131,7 @@ func test_mining_and_recovery() -> void:
 	check(field.cell_kind(target) == "ground" and float(run["gold"]) == 2.0, "The fifth pistol hit excavates one tile and pays two gold.")
 	var protected_cell := field.cell_at(origin) + Vector2i.UP + Vector2i.RIGHT
 	field.tick_visibility(origin, 8.0, int(run["tick"]))
-	run["gold"] = 20.0
+	run["gold"] = int(Rules.BUILDINGS.tower.cost) + int(Rules.BUILDINGS.wall.cost)
 	var mounted := combat.command("build_tower", protected_cell, run)
 	check(mounted["ok"], "A visible soil cell accepts a tower.")
 	if mounted["ok"]:
@@ -150,7 +150,8 @@ func test_mining_and_recovery() -> void:
 		combat.structures.damage(wall["id"], 4.0, run)
 		run["stats"]["wall"] = 1
 		advance(session, 1)
-		check(float(combat.structure_at(target)["hp"]) == 16.0, "Wall research preserves four HP of existing damage.")
+		var damaged_hp := float(Rules.BUILDINGS.wall.hp) + Rules.WALL_HP_PER_LEVEL - 4.0
+		check(float(combat.structure_at(target)["hp"]) == damaged_hp, "Wall research preserves four HP of existing damage.")
 		check(combat.command("toggle_door", target, run)["ok"] and field.is_walkable(target), "An open door is traversable.")
 		combat.command("toggle_door", target, run)
 		run["player"] = Rules.write_position(field.center(target))
@@ -164,7 +165,7 @@ func test_mining_and_recovery() -> void:
 		check(combat.command("recover", target, run)["ok"], "The damaged wall can begin recovery from a legal neighboring position.")
 		advance(session, Rules.SALVAGE_TICKS)
 		var last: Dictionary = run["combat_drops"].back() if not run["combat_drops"].is_empty() else {}
-		check(not combat.occupies(target) and last.get("id") == wall["id"] and last.get("state", {}).get("hp") == 16.0,
+		check(not combat.occupies(target) and last.get("id") == wall["id"] and last.get("state", {}).get("hp") == damaged_hp,
 			"Recovery leaves the original damaged card on the ground.")
 	dispose(session)
 
@@ -210,6 +211,7 @@ func test_camp_and_snapshot() -> void:
 	dispose(session)
 	session = make_session()
 	combat = session.combat
+	combat.forces.camp["wave_number"] = 3
 	for index: int in range(Rules.RAIDER_LIMIT):
 		var pose: Vector3 = combat.forces.find_rally_slot("soldier")
 		var body: Dictionary = combat.forces.spawn_enemy("soldier", "camp", "garrison", pose, "camp.reserve")
@@ -276,18 +278,22 @@ func test_weapon_transactions() -> void:
 		var state: Dictionary = run["items"][run["equipped"]["2"]]["state"]
 		var target := field.cell_at(field.spawn_position()) + Vector2i.DOWN
 		run["aim"] = Rules.write_position(field.surface_center(target))
-		advance(session, 208, {"fire": true})
-		check(state["ammo"] == 0 and state["reserve"] == 48, "A complete 24-shot magazine leaves the finite reserve untouched.")
+		var specification: Dictionary = Rules.WEAPONS["weapon.smg"]
+		var magazine: int = specification.magazine
+		var reserve: int = specification.reserve
+		var reload_ticks: int = specification.reload_ticks
+		advance(session, 1 + (magazine - 1) * int(specification.cooldown_ticks), {"fire": true})
+		check(state["ammo"] == 0 and state["reserve"] == reserve, "A complete SMG magazine leaves the finite reserve untouched.")
 		advance(session, 1, {"reload": true})
-		check(state["reload_until"] == int(run["tick"]) + 120, "An explicit reload schedules 120 fixed ticks.")
-		advance(session, 120)
-		check(state["ammo"] == 24 and state["reserve"] == 24 and state["reload_until"] == 0,
+		check(state["reload_until"] == int(run["tick"]) + reload_ticks, "An explicit reload schedules the configured fixed ticks.")
+		advance(session, reload_ticks)
+		check(state["ammo"] == magazine and state["reserve"] == reserve - magazine and state["reload_until"] == 0,
 			"Reload moves only the actual rounds from reserve once.")
 	var craft_cell := field.cell_at(field.spawn_position()) + Vector2i.RIGHT
 	if field.cell_kind(craft_cell) == "soil":
 		field.dig(craft_cell, 100.0, "horde")
 	field.tick_visibility(field.spawn_position(), 8.0, run["tick"])
-	run["gold"] = 28
+	run["gold"] = int(Rules.BUILDINGS.base.cost) + int(Combat.Content.CONSUMABLES["item.explosive"])
 	var base := combat.command("build_base", craft_cell, run)
 	check(base["ok"], "A base can be purchased beside the starting pad.")
 	if base["ok"]:
@@ -331,7 +337,7 @@ func test_tower_groups_and_contact() -> void:
 	var tower_cell := Vector2i(30, 124)
 	var wall_cell := Vector2i(30, 122)
 	field.tick_visibility(field.spawn_position(), 10.0, 0)
-	run["gold"] = 30
+	run["gold"] = int(Rules.BUILDINGS.tower.cost) + int(Rules.BUILDINGS.wall.cost)
 	var tower := combat.command("build_tower", tower_cell, run)
 	check(tower["ok"], "The lit same-platform fixture accepts a tower.")
 	if tower["ok"]:
@@ -376,7 +382,7 @@ func test_tower_groups_and_contact() -> void:
 			rear["siege"] = wall["id"]
 		advance(session, 20)
 		var wall_hp := float(combat.structure_at(wall_cell)["hp"])
-		check(wall_hp == 56.0, "Four physically close front units hit together while the rear body contributes nothing.")
+		check(wall_hp == float(Rules.BUILDINGS.wall.hp) + 5 * Rules.WALL_HP_PER_LEVEL - 4.0, "Four physically close front units hit together while the rear body contributes nothing.")
 	dispose(session)
 
 
@@ -535,7 +541,7 @@ func test_breacher_and_demon_attacks() -> void:
 	run["player"] = Rules.write_position(field.north_position())
 	combat.spawn_wave("demon", 1, source)
 	var opponent: Dictionary = combat.forces.spawn_enemy("soldier", "patrol", "patrol", source + Vector3.RIGHT * 0.92, "fixture.crossfire")
-	advance(session, 185)
+	advance(session, 540)
 	var metrics := combat.metrics_snapshot()
 	check(not opponent.is_empty() and int(metrics["demon_vs_enemy_hits"]) > 0 and int(metrics["enemy_vs_demon_hits"]) > 0,
 		"Both opposing factions observe and land attacks through the regular actor loop.")
@@ -701,7 +707,7 @@ func test_combat_alert_priority() -> void:
 		if field.cell_kind(cell) == "soil":
 			field.dig(cell, 100.0, "horde")
 	field.tick_visibility(origin, 8.0, run["tick"])
-	run["gold"] = 15
+	run["gold"] = 2 * int(Rules.BUILDINGS.wall.cost)
 	for cell: Vector2i in cells:
 		var placed := combat.command("build_wall", cell, run)
 		if placed["ok"]:

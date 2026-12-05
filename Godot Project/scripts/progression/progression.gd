@@ -12,6 +12,8 @@ const CARRIED_LOCATIONS := ["bag", "equipped", "capacity"]
 const KNOWLEDGE_KINDS := ["blueprint", "element", "weapon_part"]
 const COLLECT_DISTANCE := 1.8
 const MAX_NEAR_HEIGHT := 0.8
+# Workshop repair prices retain their pre-rebalance replacement references.
+const REPAIR_PRICE_REFERENCE := {"wall": 5, "tower": 5, "base": 20}
 
 
 func setup_profile(profile: Dictionary) -> void:
@@ -428,7 +430,8 @@ func _select_legacy(profile: Dictionary, stat: String) -> Dictionary:
 
 
 func research_price(run: Dictionary, pool: String) -> int:
-	return (1 + int(run.research.pools[pool].purchases)) * Content.RESEARCH_BASE_PRICE
+	var purchased := int(run.research.pools[pool].purchases)
+	return 20 + 15 * purchased if pool == "economy" else 10 * (1 + purchased)
 
 
 func repair_price(item: Dictionary) -> int:
@@ -438,7 +441,7 @@ func repair_price(item: Dictionary) -> int:
 	var missing := 0.0 if max_hp <= 0.0 else 1.0 - float(state.get("hp", max_hp)) / max_hp
 	if high_max > 0.0:
 		missing = maxf(missing, 1.0 - float(state.get("high_hp", high_max)) / high_max)
-	return maxi(1, ceili(int(Content.BUILDING_COSTS.get(item.kind, 0)) * missing)) if missing > 0.0 else 0
+	return maxi(1, ceili(int(REPAIR_PRICE_REFERENCE.get(item.kind, 0)) * missing)) if missing > 0.0 else 0
 
 
 func _buy_research(payload: Dictionary, run: Dictionary, profile: Dictionary) -> Dictionary:
@@ -927,7 +930,7 @@ func _rescale_building(item: Dictionary, run: Dictionary) -> void:
 	if item.kind != "wall" or item.state.get("expedition_id", "") == run.get("expedition_id", ""):
 		return
 	var state: Dictionary = item.state
-	var base_hp := float(CombatRules.BUILDINGS.wall.hp)
+	var base_hp := float(state.get("wall_base_hp", CombatRules.LEGACY_WALL_HP))
 	var old_max := maxf(1.0, float(state.get("max_hp", base_hp)))
 	var new_max := base_hp + CombatRules.WALL_HP_PER_LEVEL * int(run.stats.wall)
 	var old_high_max := float(state.get("high_max", old_max * CombatRules.HIGHLAND_MULTIPLIER))

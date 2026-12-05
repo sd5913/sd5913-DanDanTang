@@ -26,9 +26,9 @@ func run_scenarios() -> void:
 	check(ambient_sounds.is_empty(), "The direct mining route dispatches no duplicate environment sound.")
 
 	# Buy a wall on the tile just opened and fire through it.
-	run.gold = 25
+	run.gold = 65
 	var wall := combat.command("build_wall", ore, run)
-	check(wall.ok, "A real wall can be built in the excavated lane.")
+	check(wall.ok and run.gold == 40, "A real wall consumes 25 funds on the excavated tile.")
 	if wall.ok:
 		var beyond := shoot(session, world.center(ore) + Vector3(0, Art.PLAYER_BORE_HEIGHT, 1))
 		check(beyond.kind == "soil" and beyond.get("impact_cue") == "soil" and wall.structure.hp == wall.structure.max_hp,
@@ -41,7 +41,7 @@ func run_scenarios() -> void:
 		rule_trace.append([wall.id, wall.structure.hp, run.gold])
 		combat.structures.remove_building(wall.structure)
 	var base := combat.command("build_base", ore, run)
-	check(base.ok, "A paid base fits on the cleared tile.")
+	check(base.ok and run.gold == 0, "A paid base consumes the remaining 40 funds on the cleared tile.")
 	if base.ok:
 		var blocked := shoot(session, world.center(ore) + Vector3(0, Art.PLAYER_BORE_HEIGHT, 1))
 		check(blocked.kind == "building" and blocked.get("impact_cue") == "wall" and base.structure.hp == base.structure.max_hp,
@@ -61,14 +61,22 @@ func run_scenarios() -> void:
 	check(not unit.is_empty(), "The enemy is placed in a legal flat firing lane.")
 	if not unit.is_empty():
 		var aim := combat.forces.aim_position(unit)
-		for i in 4:
-			world.tick_visibility(player, 0.5 if i == 1 else 8.0, run.tick)
+		check(unit.hp == 15.0, "The ordinary soldier spawns with the approved 15 HP.")
+		var hit_damage := float(Rules.WEAPONS["weapon.pistol"].damage)
+		var body_hp := float(unit.hp)
+		var bullets := ceili(body_hp / hit_damage)
+		for i in bullets:
+			var scouted := i != 1
+			var lethal := i == bullets - 1
+			var visible_nonlethal := scouted and not lethal
+			world.tick_visibility(player, 8.0 if scouted else 0.5, run.tick)
 			var shot := shoot(session, aim)
-			var expected := ["body_hit", "", "body_hit", "kill"]
-			check(shot.hit_id == unit.id and shot.get("impact_cue") == expected[i],
+			var expected := "kill" if lethal else ("body_hit" if scouted else "")
+			check(shot.hit_id == unit.id and shot.get("impact_cue") == expected
+				and unit.hp == maxf(0.0, body_hp - hit_damage * (i + 1)) and combat.forces.units.has(unit.id) != lethal,
 				"Direct feedback follows confirmed damage, scouting, and actual death.")
-			check(shot.get("reaction_queued", false) == (i == 0 or i == 2), "Only surviving scouted targets react.")
-			check(shot.get("impact_fx_queued", false) == (i == 0 or i == 2),
+			check(shot.get("reaction_queued", false) == visible_nonlethal, "Only surviving scouted targets react.")
+			check(shot.get("impact_fx_queued", false) == visible_nonlethal,
 				"A visible nonlethal hit marks the enemy at contact. Hidden hits and kills omit this mark.")
 			rule_trace.append([unit.hp, combat.forces.units.has(unit.id), run.gold])
 		check(ambient_sounds.is_empty(), "A direct kill dispatches its sound only through the personal impact route.")
@@ -90,7 +98,7 @@ func run_scenarios() -> void:
 	var before: float = combat.forces.camp.hp
 	var camp_hit := shoot(session, combat.forces.camp_point())
 	check(camp_hit.get("impact_cue") == "camp" and camp_hit.get("impact_fx_queued", false)
-		and combat.forces.camp.hp == before - 3.0, "A scouted camp takes a real pistol hit with a distinct contact.")
+		and combat.forces.camp.hp == before - 2.0, "A scouted camp takes a real pistol hit with a distinct contact.")
 	rule_trace.append(combat.forces.camp.hp)
 	test_smg_burst(session)
 	print("IMPACT_RULE_DIGEST ", JSON.stringify(rule_trace).sha256_text())
@@ -114,7 +122,7 @@ func test_smg_burst(session: Dictionary) -> void:
 	run.weapon_slot = 2
 	var previous := shots.size()
 	var first_tick: int = run.tick + 1
-	for i in 208:
+	for i in 291:
 		run.tick += 1
 		combat.tick = run.tick
 		combat.visuals.advance_effects(false)
@@ -125,15 +133,19 @@ func test_smg_burst(session: Dictionary) -> void:
 			rule_trace.append([shot.tick, shot.kind, shot.hit_id, Rules.write_position(shot.impact),
 				combat.weapon_data(run).state.ammo])
 	var state: Dictionary = combat.weapon_data(run).state
-	check(shots.size() - previous == 24 and shots.back().tick == first_tick + 23 * 9 and state.ammo == 0,
-		"A held SMG sweep uses all 24 rounds at nine-tick intervals.")
+	check(shots.size() - previous == 30 and shots.back().tick == first_tick + 29 * 10
+		and state.ammo == 0 and state.reserve == 48, "A held SMG sweep uses all 30 rounds at ten-tick intervals.")
 	combat.step_weapon(run, {"reload": true})
 	var due: int = state.reload_until
+	check(due == combat.tick + 200, "The SMG manual reload is due in 200 fixed ticks.")
+	combat.tick = due - 1
+	combat.step_weapon(run, {})
+	check(state.ammo == 0 and state.reserve == 48, "The reserve does not move before the reload finishes.")
 	run.tick = due
 	combat.tick = due
 	combat.step_weapon(run, {})
 	rule_trace.append([due, state.duplicate()])
-	check(state.ammo == 24 and state.reserve == 24, "The existing reload transaction refills the trial magazine.")
+	check(state.ammo == 30 and state.reserve == 18, "The existing reload transaction refills the trial magazine.")
 
 
 func shoot(session: Dictionary, target: Vector3, mining := false) -> Dictionary:

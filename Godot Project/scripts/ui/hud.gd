@@ -1130,6 +1130,9 @@ func _refresh_wave(run: Dictionary) -> void:
 		if CAMP_WARNINGS.has(camp):
 			heading += " · " + OfficeText.line(CAMP_WARNINGS[camp])
 		tone = ExpeditionTheme.DANGER if camp == "under_attack" else (AMBER if camp == "defending" else INK)
+		var released := int(view.get("released", 0))
+		if released > 0 and phase in ["marching", "searching", "fighting"]:
+			strength = OfficeText.line("在役 %d/%d") % [active, released]
 		var garrison := maxi(0, int(view.get("garrison", 0)))
 		if required > 0:
 			strength += OfficeText.line("  ·  下批驻军 %d/%d") % [garrison, required]
@@ -1139,6 +1142,10 @@ func _refresh_wave(run: Dictionary) -> void:
 		if phase == "resting":
 			var remaining := maxi(0, int(view.get("rest_ticks", 0)))
 			strength += OfficeText.line("  ·  剩余 %d 秒") % ceili(float(remaining) / Engine.physics_ticks_per_second)
+		elif phase == "gathering" and int(view.get("next_wave", 0)) == 1:
+			var first_wait := int(view.get("first_departure_wait_ticks", 0))
+			if first_wait > 0:
+				strength += OfficeText.line("  ·  最早 %d 秒后出征") % ceili(float(first_wait) / Engine.physics_ticks_per_second)
 		var roles: Dictionary = view.get("forecast", {})
 		var counts := PackedStringArray()
 		for kind: String in WAVE_ROLES:
@@ -1146,7 +1153,9 @@ func _refresh_wave(run: Dictionary) -> void:
 			if amount > 0:
 				counts.append("%s %d" % [OfficeText.line(WAVE_ROLES[kind]), amount])
 		if not counts.is_empty():
-			forecast = OfficeText.line("预计  ") + "   ".join(counts)
+			var next_wave := int(view.get("next_wave", 0))
+			var forecast_label := OfficeText.line("第 %d 轮预估  ") % next_wave if next_wave > 0 else OfficeText.line("预计  ")
+			forecast = forecast_label + "   ".join(counts)
 	ExpeditionTheme.update_text(_wave_heading, heading)
 	if tone != _wave_heading_color:
 		_wave_heading_color = tone

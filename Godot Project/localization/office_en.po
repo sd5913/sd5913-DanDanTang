@@ -723,7 +723,7 @@ msgid "存档阶段与前线数据不一致。"
 msgstr "The save phase doesn't match the field data."
 
 msgid "守住基地，第一笔产出会自动入账。靠近后按 %s 可查看工坊。"
-msgstr "A working Slacker HQ receives regular department grants. Get close and press %s to open the workshop."
+msgstr "Working HQs share one department grant. Press %s nearby to open the workshop."
 
 msgid "守住撤离区"
 msgstr "Defend the Landing Zone"
@@ -1888,7 +1888,7 @@ msgid "继续按住 %s · 窗口剩 %d 秒，受伤或离开核心会中断"
 msgstr "Keep holding %s. %d s left. Taking damage or leaving the boarding area interrupts boarding."
 
 msgid "缩短基地生产周期"
-msgstr "Slacker HQ receives department grants more often"
+msgstr "Increase the shared grant rate"
 
 msgid "缩短塔的攻击间隔"
 msgstr "Towers fire more often"
@@ -2587,7 +2587,7 @@ msgid "公司提倡开放式办公，你仍然可以关门。\n关闭后封住�
 msgstr "Management loves an open office. You can still shut the door.\nCloses the crossing through the doorway. Open it to let units pass."
 
 msgid "先给自己找个舒服的座位，再请公司买单。\n定期获得部门拨款，靠近后可研究和制造。"
-msgstr "Pick a comfortable seat first. Let the company pay for it later.\nReceives regular Department Grants and offers nearby research and crafting."
+msgstr "Take a seat and let the company pick up the tab.\nAll HQs share one department grant. Use a nearby HQ to research or craft."
 
 msgid "公司提倡开放式办公，你仍然可以设防。\n关闭后阻挡通行；可打开让单位通过。"
 msgstr "Management loves an open office. You can still put up a barricade.\nBlocks ground movement when closed. Open it to let units pass."
@@ -2720,3 +2720,30 @@ msgstr "Each working Slacker HQ pays its own regular grant."
 
 msgid "据点拨款：每座完好据点每 %s 秒发放 1 经费。"
 msgstr "HQ grant: Each working HQ pays 1 Fund every %s s."
+
+msgid "所有摸鱼据点共享一份部门拨款，增建据点不会提高产出。"
+msgstr "All Slacker HQs share one grant. Extra HQs don't increase its rate."
+
+msgid "用开局经费布防"
+msgstr "Set Up Your First Defense"
+
+msgid "现有经费足够先建一个据点和一台打印机。%s 预览据点（%d 经费），%s 预览打印机塔（%d 经费）。"
+msgstr "You can afford both. %s previews Slacker HQ (%d Funds). %s previews a Printer Tower (%d Funds)."
+
+msgid "增加回收、击杀、设备收益或统一拨款。"
+msgstr "Increase salvage, bonus, equipment, or shared grant income."
+
+msgid "据点等级 %d · 有完好据点时统一拨款 %d 经费/秒"
+msgstr "HQ Lv. %d · Shared grant: %d Funds/s with a working HQ"
+
+msgid "%s · %d → %d 经费/秒"
+msgstr "%s · %d → %d Funds/s"
+
+msgid "在役 %d/%d"
+msgstr "Active %d/%d"
+
+msgid "  ·  最早 %d 秒后出征"
+msgstr "  ·  Earliest launch in %d s"
+
+msgid "第 %d 轮预估  "
+msgstr "Wave %d forecast: "

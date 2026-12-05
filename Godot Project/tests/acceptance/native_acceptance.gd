@@ -277,7 +277,7 @@ func transition_faults() -> void:
 func arm_terminal_fixture() -> String:
 	# Only budget, travel and elapsed defense are fixture inputs. Construction,
 	# physical recovery, collection, radio, paid signal, and boarding use Main.
-	game.run.gold = 30
+	game.run.gold = 55
 	var tower := build_near("tower")
 	var base := build_near("base")
 	if tower.is_empty() or base.is_empty() or not game.perform("recover", {"cell": tower.cell}).ok:
@@ -538,24 +538,24 @@ func event_deadlines() -> void:
 	flight.reset("deadline.early")
 	flight.radio([10, 20])
 	flight.camp_fell(0)
-	flight.signal_flare(4000)
-	check(flight.s.grace_end == 19000 and not flight.s.delay_applied, "first early flare uses its one opportunity without extending 300s")
+	flight.signal_flare(2000)
+	check(flight.s.grace_end == 17000 and not flight.s.delay_applied, "first early flare uses its one opportunity without extending 180s")
 	flight.abandon_flight()
-	flight.signal_flare(25000)
-	check(flight.s.due == 30000 and flight.step(30000, 0., false, true, false).has("warning"), "later early-flight retry cannot extend demon deadline")
+	flight.signal_flare(17000)
+	check(flight.s.due == 18000 and flight.step(18000, 0., false, true, false).has("warning"), "later early-flight retry cannot extend demon deadline")
 	flight.reset("deadline.late")
 	flight.radio([10, 20])
 	flight.camp_fell(0)
-	flight.signal_flare(29000)
-	check(flight.s.due == 44000 and flight.s.delay_applied, "290s first flare has a fixed 440s deadline")
+	flight.signal_flare(17000)
+	check(flight.s.due == 32000 and flight.s.delay_applied, "170s first flare has a fixed 320s deadline")
 	flight.abandon_flight()
-	flight.signal_flare(29600)
-	check(flight.s.revoked and flight.s.due == 30000 and flight.step(30000, 0., false, true, false).has("warning"), "revoked first-flight delay cannot be restored after abort")
+	flight.signal_flare(17600)
+	check(flight.s.revoked and flight.s.due == 18000 and flight.step(18000, 0., false, true, false).has("warning"), "revoked first-flight delay cannot be restored after abort")
 	flight.reset("deadline.prior")
 	flight.radio([10, 20])
 	flight.signal_flare(1000)
 	flight.camp_fell(11000)
-	check(flight.s.grace_end == 16000 and flight.s.due == 41000, "signal before camp death keeps original grace without renewing it")
+	check(flight.s.grace_end == 16000 and flight.s.due == 29000, "signal before camp death keeps original grace without renewing it")
 
 
 func actor_birth_and_motion() -> void:
@@ -780,14 +780,16 @@ func manifest_checks() -> void:
 	viewed.stats=game.combat.structures.tower_stats(viewed,preview_run)
 	game.hud.inspection.show_tower(viewed)
 	var rows: Array = game.hud.inspection.values
-	check(is_equal_approx(rows[0].text.to_float(),2.0) and is_equal_approx(rows[3].text.to_float(),2.1)
+	check(is_equal_approx(rows[0].text.to_float(),3.0) and is_equal_approx(rows[1].text.to_float(),6.0)
+		and is_equal_approx(rows[2].text.to_float(),0.55) and is_equal_approx(rows[3].text.to_float(),2.1)
 		and is_equal_approx(rows[4].text.to_float(),0.025) and is_equal_approx(rows[5].text.to_float(),-0.13)
-		and is_equal_approx(rows[6].text.to_float(),1.0) and is_equal_approx(rows[7].text.to_float(),-5.0),
+		and is_equal_approx(rows[6].text.to_float(),2.0) and is_equal_approx(rows[7].text.to_float(),-3.6)
+		and is_equal_approx(rows[8].text.to_float(),1.4),
 		"the panel distinguishes basic, form and research increments from the real combat rules")
 	var support := String(tr("土台")) if viewed.support == "soil" else String(tr("空地"))
 	var expected_terrain := String(tr("地貌    %s · %s · 当前高地护甲 %s")) % [support, String(tr("高地")), "2.5"]
-	check("5.1" in game.hud.inspection.final_values.text and "1.025" in game.hud.inspection.final_values.text
-		and "2.37" in game.hud.inspection.final_values.text and game.hud.inspection.terrain.text == expected_terrain,
+	check("7.1" in game.hud.inspection.final_values.text and "2.425" in game.hud.inspection.final_values.text
+		and "1.82" in game.hud.inspection.final_values.text and game.hud.inspection.terrain.text == expected_terrain,
 		"terrain layer and the final tower numbers remain separately readable")
 	if Content.ELEMENTS_ENABLED:
 		check(String(tr("周围灼烧场")) in game.hud.inspection.elements.text
@@ -870,11 +872,13 @@ func research_click_stability() -> void:
 	await process_frame
 	check(game.run.stats[stat] == 1 and game.run.research.pools.tower.pending.is_empty(),
 		"native release applies the original paid choice exactly once")
-	var enabled_first_price := 0
-	for child: Node in panels.find_children("*", "Button", true, false):
-		if child.text == (String(tr("研究 · %d 金")) % 50) and not child.disabled:
-			enabled_first_price += 1
-	check(enabled_first_price == 2, "after release both newly affordable untouched pools refresh")
+	var personal_buy: Button = panels._research_rows["player"].buy
+	var economy_buy: Button = panels._research_rows["economy"].buy
+	check(personal_buy.is_visible_in_tree() and not personal_buy.disabled
+		and personal_buy.text == (String(tr("研究 · %d 金")) % 10)
+		and economy_buy.is_visible_in_tree() and not economy_buy.disabled
+		and economy_buy.text == (String(tr("研究 · %d 金")) % 20),
+		"after release the two untouched pools refresh to their distinct affordable first prices")
 
 
 func viewport_left(screen: Vector2, pressed: bool) -> void:
@@ -1078,6 +1082,7 @@ func firing_distance_fixture(camp: Vector3) -> Vector2i:
 	var radius: float = game.CombatScript.Rules.PLAYER_RADIUS
 	var best := Vector2i(-1, -1)
 	var best_distance := -1.0
+	var reach: float = game.CombatScript.Rules.WEAPONS["weapon.pistol"].range
 	for z in range(-7, 8):
 		for x in range(-7, 8):
 			var cell := center + Vector2i(x, z)
@@ -1085,7 +1090,7 @@ func firing_distance_fixture(camp: Vector3) -> Vector2i:
 				continue
 			var origin: Vector3 = game.world.center(cell) + Vector3.UP * .46
 			var distance := origin.distance_to(camp + Vector3.UP * .46)
-			if distance > best_distance and distance <= 7.5 and game.world.clear_ray(origin, camp + Vector3.UP * .54) \
+			if distance > best_distance and distance <= reach - 0.25 and game.world.clear_ray(origin, camp + Vector3.UP * .54) \
 					and game.world.ground_route_exists(home, cell, radius):
 				best = cell
 				best_distance = distance
@@ -1116,42 +1121,39 @@ func replay() -> void:
 	var expedition: String = game.run.expedition_id
 	var first_map: String = game.run.map_instance_id
 	var first_seed: int = game.run.map_seed
-	check(game.run.gold == 0 and game.run.tier == 1 and game.run.items.size() == 1 and not game.run.camp_destroyed, "zero-gold start and only the equipped pistol")
+	check(game.run.gold == 50 and game.run.hp == 5.0 and game.run.tier == 1 and game.run.items.size() == 1 and not game.run.camp_destroyed,
+		"native opening has 50 funds, 5 HP and only the equipped pistol")
 	var home_cell: Vector2i = game.world.cell_at(game.world.spawn_position())
 	var before_move: Vector3 = game.point(game.run.player)
 	if game.world.snapshot().get("recipe_version", 1) >= 2:
 		check(camp_safe_at_spawn(before_move, game.world.camp_position()), "new maps protect the camp from blind fire at the spawn")
 	advance(2)
 	key_event(KEY_W, true)
-	advance(12)
+	advance(15)
 	key_event(KEY_W, false)
 	check(game.point(game.run.player).z < before_move.z - .4, "native movement tick reads a simulated W key with world collision active")
 	fixture_position(home_cell)
 	unknown_subversions()
 	modal_input()
 	var invalid: Dictionary = game.perform("build_tower", {"cell": Vector2i(-1, -1)})
-	check(not invalid.ok and game.run.gold == 0, "illegal building action is free")
+	check(not invalid.ok and game.run.gold == 50, "illegal building action is free")
 	var soil := shot_cell()
-	if not check(is_equal_approx(float(game.world.soil_hp(soil)), 5.0) and shoot_soil(soil) and game.run.gold == 2, "real pistol digs grade-one soil and credits exactly two gold"):
-		return
-	if not check(earn_in_south(5), "native weapon simulation funds the first defensive tower"):
+	if not check(is_equal_approx(float(game.world.soil_hp(soil)), 5.0) and shoot_soil(soil) and game.run.gold == 52, "real pistol digs grade-one soil and credits exactly two funds"):
 		return
 	fixture_position(home_cell)
 	var gold_before: int = game.run.gold
 	var tower := build_near("tower")
-	if not check(not tower.is_empty() and game.run.gold == gold_before - 5, "visible tower actually consumes its price"):
-		return
-	if not check(earn_in_south(5), "mining under the first tower funds a second line of fire"):
+	if not check(not tower.is_empty() and game.run.gold == gold_before - 10, "a visible tower consumes exactly ten funds"):
 		return
 	fixture_position(home_cell)
 	if not check(not build_near("tower").is_empty(), "a second paid tower covers the southern mining fixture"):
 		return
-	if not check(earn_in_south(25), "the defended southern mining fixture funds a base and a radio signal"):
+	if not check(earn_in_south(45), "mining in the defended southern fixture funds a base and signal"):
 		return
 	fixture_position(home_cell)
 	var base_balance: int = game.run.gold
 	var base := build_near("base")
-	if not check(not base.is_empty() and game.run.gold == base_balance - 20, "visible base actually consumes its price"):
+	if not check(not base.is_empty() and game.run.gold == base_balance - 40, "a visible base consumes exactly forty funds"):
 		return
 	if not check(game.perform("recover", {"cell": tower.cell}).ok, "nearby paid tower starts physical recovery"):
 		return

@@ -3,7 +3,7 @@ extends SceneTree
 const Main := preload("res://scenes/main.tscn")
 const PLAYER := Vector3(37.65, 0.0, 122.5)
 const RALLY_SLOT := Vector3(40.18, 0.0, 121.5)
-const PISTOL_DAMAGE := 3.0
+const PISTOL_DAMAGE := 2.0
 
 var game: Node
 var shots: Array[Dictionary] = []

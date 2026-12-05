@@ -406,7 +406,9 @@ func step_weapon(run: Dictionary, input: Dictionary) -> void:
 		if (reload or (fire and int(state["ammo"]) == 0)) and int(state["reload_until"]) == 0 and int(state["ammo"]) < magazine and int(state["reserve"]) != 0:
 			var multiplier := 1.0 - 0.05 * clampi(level(run, "reload"), 0, 5)
 			state["reload_until"] = tick + roundi(float(rule["reload_ticks"]) * multiplier)
-	if not fire or tick < int(state.get("shot_until", 0)) or int(state.get("reload_until", 0)) > 0 or (not is_pistol and int(state["ammo"]) <= 0):
+		if int(state["reload_until"]) > 0 or int(state["ammo"]) <= 0:
+			return
+	if not fire or tick < int(state.get("shot_until", 0)):
 		return
 	var legacy := not input.has("aim_world")
 	var target := aim_point(run) if legacy else Rules.read_position(input["aim_world"], Vector3.INF)

@@ -28,6 +28,8 @@ const SPAWN_RULES_VERSION := 1
 const RESTORE_REPAIR_RADIUS := 3
 const FIELD_PATROL_LIMIT := 36
 const EVENT_GUARD_LIMIT := 5
+const FIRST_RAID_WAIT_TICKS := 7000
+const REGULAR_RAID_SIZES: Array[int] = [25, 35, 45, Rules.RAIDER_LIMIT]
 
 var game
 var _world: WorldScript
@@ -452,12 +454,16 @@ func step_camp(run: Dictionary) -> void:
 		update_raid_lifecycle(t)
 	if camp["phase"] == "rest" and t >= int(camp["rest_until"]):
 		camp["phase"] = "muster"
-	var roster := garrison()
+	var roster := garrison(true)
+	var required := next_raid_size()
 	if t >= int(camp["next_at"]):
-		produce_camp_units(roster, t)
+		produce_camp_units(roster, t, required)
 	if not camp["alarm"].is_empty():
 		return
-	if camp["phase"] == "muster" and roster.size() >= Rules.RAIDER_LIMIT:
+	if camp["phase"] == "muster" and roster.size() >= required and first_raid_wait(t) == 0:
+		# A previous-version save can already have more reserves than the
+		# new quota. Leave everyone beyond this wave's roster in the camp.
+		roster.resize(required)
 		var route := camp_patrol_route()
 		var goal: Vector3 = _world.center(route[0]) if not route.is_empty() else roster[0]["home"]
 		for member: Dictionary in roster:
@@ -466,14 +472,28 @@ func step_camp(run: Dictionary) -> void:
 				remember(member, reports["point"], int(reports["seen"]), String(reports.get("kind", "report")))
 		depart(roster, goal, false, "raid", true)
 		strategy.assign_expedition(roster, t)
-		if game.profile_timing and not game.metrics.has("camp_first_full_release_tick"):
-			game.record_first_metric_tick("camp_first_full_release_tick")
-			for member: Dictionary in roster:
-				game.record_metric("camp_full_release_" + member["kind"])
-		camp["fifty"] = true
+		if game.profile_timing:
+			game.record_first_metric_tick("camp_first_regular_release_tick")
+			var wave: String = "camp_regular_wave_%d" % camp["wave_number"]
+			game.record_first_metric_tick(wave + "_release_tick")
+			game.record_metric(wave + "_release_size", roster.size())
+			if required == Rules.RAIDER_LIMIT and not game.metrics.has("camp_first_full_release_tick"):
+				game.record_first_metric_tick("camp_first_full_release_tick")
+				for member: Dictionary in roster:
+					game.record_metric("camp_full_release_" + member["kind"])
+		if required == Rules.RAIDER_LIMIT:
+			camp["fifty"] = true
 		game.alert(run, "raid_departed", camp["position"], OfficeText.line("第 %d 波驻军出征") % camp["wave_number"])
 		return
 	step_scouts(roster, t)
+
+
+func next_raid_size() -> int:
+	return REGULAR_RAID_SIZES[mini(int(camp["wave_number"]), REGULAR_RAID_SIZES.size() - 1)]
+
+
+func first_raid_wait(tick: int) -> int:
+	return maxi(0, int(camp["start"]) + FIRST_RAID_WAIT_TICKS - tick) if camp["wave_number"] == 0 else 0
 
 
 func update_raid_lifecycle(tick: int) -> void:
@@ -526,10 +546,11 @@ func raid_fighting(unit: Dictionary, tick: int) -> bool:
 		or (int(unit["visible_at"]) >= 0 and tick - int(unit["visible_at"]) < Rules.VISION_TICKS)
 
 
-func produce_camp_units(roster: Array[Dictionary], tick: int) -> void:
+func produce_camp_units(roster: Array[Dictionary], tick: int, required: int) -> void:
 	var queued: Array = camp["queue"]
-	var burst := bool(camp["emergency"]) or bool(camp["fifty"])
-	var room := Rules.RAIDER_LIMIT - roster.size()
+	var burst := bool(camp["emergency"]) or int(camp["wave_number"]) > 0
+	var reserve_limit := required if camp["alarm"].is_empty() else Rules.RAIDER_LIMIT
+	var room := maxi(0, reserve_limit - roster.size())
 	if queued.is_empty():
 		for order: int in mini(Rules.RESERVE_BURST if burst else 1, room):
 			queued.append(next_camp_kind(order))
@@ -655,12 +676,16 @@ func assign_camp_patrol(unit: Dictionary, route: Array[Vector2i]) -> void:
 		unit["march_exit"] = _world.center(exits[0])
 
 
-func garrison() -> Array[Dictionary]:
+func garrison(at_camp: bool = false) -> Array[Dictionary]:
 	var troops: Array[Dictionary] = []
 	for body: Dictionary in units.values():
-		if body["source"] == "camp" and body["duty"] == "garrison":
+		if body["source"] == "camp" and body["duty"] == "garrison" and (not at_camp or reserve_present(body)):
 			troops.append(body)
 	return troops
+
+
+func reserve_present(body: Dictionary) -> bool:
+	return not bool(body["sleeping"]) and float(body["hp"]) > 0.0 and _world.camp_contains(body["cell"])
 
 
 func ordinary_alive() -> int:
@@ -2438,6 +2463,7 @@ func update_run(run: Dictionary) -> void:
 
 func wave_hud_state() -> Dictionary:
 	var number := int(camp.get("wave_number", 0))
+	var required := next_raid_size()
 	var phase := "destroyed"
 	var camp_state := "destroyed"
 	var active := 0
@@ -2467,19 +2493,22 @@ func wave_hud_state() -> Dictionary:
 		for unit: Dictionary in units.values():
 			if unit["source"] != "camp":
 				continue
-			if unit["duty"] == "garrison":
+			if unit["duty"] == "garrison" and reserve_present(unit):
 				reserves += 1
-				var kind: String = unit["kind"]
-				forecast[kind] = int(forecast.get(kind, 0)) + 1
+				if reserves <= required:
+					var kind: String = unit["kind"]
+					forecast[kind] = int(forecast.get(kind, 0)) + 1
 			elif unit["duty"] == "defense":
 				defending = true
 		var queued: Array = camp["queue"]
-		for index: int in maxi(0, Rules.RAIDER_LIMIT - reserves):
+		for index: int in maxi(0, required - reserves):
 			var kind: String = queued[index] if index < queued.size() else next_camp_kind(index)
 			forecast[kind] = int(forecast.get(kind, 0)) + 1
 		camp_state = "defending" if defending else ("under_attack" if not camp["alarm"].is_empty() else "normal")
 	return {"wave": maxi(1, number + int(phase == "gathering")), "phase": phase, "active": active, "garrison": reserves,
-		"required": Rules.RAIDER_LIMIT, "rest_ticks": rest_ticks, "forecast": forecast, "camp_state": camp_state}
+		"next_wave": number + 1, "required": required, "released": camp["raid"].size(),
+		"first_departure_wait_ticks": first_raid_wait(tick) if camp_alive() else 0,
+		"rest_ticks": rest_ticks, "forecast": forecast, "camp_state": camp_state}
 
 
 func state() -> Dictionary:

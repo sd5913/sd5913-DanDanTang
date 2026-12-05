@@ -7,7 +7,8 @@ const BOARD_TICKS := 300
 const BOARD_RADIUS := 1.25
 const HOLD_RADIUS := 5.0
 const SIGNAL_RADIUS := 1.5
-const DEMON_DELAY := 30000
+const DEMON_DELAY := 18000
+const LEGACY_DEMON_DELAY := 30000
 const WARNING_TICKS := 500
 const PIONEERS := 14
 const MAIN_WAVE := 46
@@ -39,6 +40,9 @@ static func validate_snapshot(data:Dictionary,map_id:String) -> bool:
 	if not data.get("warning_cell") is Array or not data.get("landing") is Array: return false
 	if not data.warning_cell.is_empty() and not _cell(data.warning_cell): return false
 	if (data.camp_tick<0)!=(data.due<0) or data.board>BOARD_TICKS or data.hold>HOLD_TICKS or data.outside>RETURN_TICKS: return false
+	if data.has("camp_base_due"):
+		if data.camp_tick < 0 or not _clock(data.camp_base_due, data.camp_tick + DEMON_DELAY, data.camp_tick + DEMON_DELAY):
+			return false
 	if data.demon!="WAIT" and (data.warning_tick<0 or data.due<0): return false
 	if data.flight=="IDLE":
 		return data.get("event_id")=="" and data.landing.is_empty() and data.attempt==0 and data.first_signal==-1
@@ -77,7 +81,8 @@ func signal_flare(tick: int) -> bool:
 func _update_due() -> void:
 	if s.camp_tick < 0:
 		return
-	var base_due: int = int(s.camp_tick) + DEMON_DELAY
+	# Older active maps promised the original deadline. Keep that baseline even after signal or abort.
+	var base_due := int(s.get("camp_base_due", int(s.camp_tick) + LEGACY_DEMON_DELAY))
 	s.due = base_due
 	if s.demon == "WAIT" and not s.revoked and s.first_attempt == s.attempt and s.first_signal >= 0 and s.first_signal < base_due and s.grace_end > base_due:
 		s.due = s.grace_end
@@ -96,6 +101,7 @@ func abandon_flight() -> void:
 func camp_fell(tick: int) -> void:
 	if s.camp_tick == -1:
 		s.camp_tick = tick
+		s.camp_base_due = tick + DEMON_DELAY
 		_update_due()
 
 # Effects are requested exactly on transitions. Combat runs before this step.

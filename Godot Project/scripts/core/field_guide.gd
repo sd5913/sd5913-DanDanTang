@@ -8,7 +8,7 @@ const Controls = preload("res://scripts/core/control_bindings.gd")
 const VERSION := 1
 const PROFILE_KEY := "field_guide"
 const NUDGE_SECONDS := 25.0
-const BASE_GRANT_NOTE := "每座完好的摸鱼据点分别定期拨款。"
+const BASE_GRANT_NOTE := "所有摸鱼据点共享一份部门拨款，增建据点不会提高产出。"
 const LESSONS := [
 	"move", "aim", "mine_hit", "ore", "tower", "wall", "base", "income", "research", "blueprint",
 	"refit", "element", "recovered", "backpack", "camp", "radio", "defend", "board", "archive", "first_wave",
@@ -39,6 +39,10 @@ static func view(profile: Dictionary, gold: int, tower_cost: int, base_cost: int
 				Controls.caption(&"move_up"), Controls.caption(&"move_left"), Controls.caption(&"move_down"),
 				Controls.caption(&"move_right"), Controls.caption(&"fire")], -1.0, "move")
 	if need_tower and need_base and gold >= maxi(tower_cost, base_cost):
+		if gold >= tower_cost + base_cost:
+			return hint(OfficeText.line("用开局经费布防"),
+				OfficeText.line("现有经费足够先建一个据点和一台打印机。%s 预览据点（%d 经费），%s 预览打印机塔（%d 经费）。") % [
+					Controls.caption(&"build_base"), base_cost, Controls.caption(&"build_tower"), tower_cost], -1.0, "build")
 		return hint(OfficeText.line("选择布防起点"),
 			OfficeText.line("%s 预览打印机塔（%d 经费），掩护入口。%s 预览摸鱼据点（%d 经费），开启拨款。") % [
 				Controls.caption(&"build_tower"), tower_cost, Controls.caption(&"build_base"), base_cost], -1.0, "build")

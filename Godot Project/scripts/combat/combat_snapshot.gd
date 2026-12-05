@@ -48,6 +48,10 @@ static func valid_structures(data: Dictionary, version: int = VERSION) -> bool:
 			return false
 		if float(row["hp"]) <= 0.0 or float(row["hp"]) > float(row["max_hp"]) or float(row["high_hp"]) < 0.0 or float(row["high_hp"]) > float(row["high_max"]):
 			return false
+		if row.has("wall_base_hp"):
+			var base_hp: Variant = row["wall_base_hp"]
+			if row["kind"] != "wall" or not number(base_hp) or not float(base_hp) in [Rules.LEGACY_WALL_HP, Rules.BUILDINGS.wall.hp]:
+				return false
 		if row["door"] == "opening" and not row.has("door_axis"):
 			return false
 		if row.has("door_axis"):

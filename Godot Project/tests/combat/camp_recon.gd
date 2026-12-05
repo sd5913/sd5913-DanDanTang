@@ -111,17 +111,18 @@ func no_buildings() -> void:
 	check(camp.scouts.size() == Rules.CAMP_SCOUT_SIZE and camp.known_site.is_empty() and camp.raid.is_empty(),
 		"a calm camp dispatches its one real three-person scout team ahead of muster with no building")
 	var scouts: Array = camp.scouts.duplicate()
-	if not fill_guards(context, Rules.RAIDER_LIMIT - 1):
+	if not fill_guards(context, 24):
 		free_session(context)
 		return
 	step_camp(context, 1, false)
-	check(camp.raid.is_empty() and forces.garrison().size() == 49 and camp.scouts == scouts,
-		"the scout quota is separate from the 49 real residents and cannot provoke a raid")
-	if not fill_guards(context, Rules.RAIDER_LIMIT):
+	check(camp.raid.is_empty() and forces.garrison().size() == 24 and camp.scouts == scouts,
+		"the scout quota is separate from the 24 real residents and cannot provoke a raid")
+	if not fill_guards(context, 25):
 		free_session(context)
 		return
-	step_camp(context, 1, false)
-	check(camp.fifty and camp.last_release == 50 and camp.raid.size() == 50, "the ordinary opening raid releases exactly 50")
+	step_camp(context, int(camp.start) + 7000 - int(context.run.tick), false)
+	check(camp.wave_number == 1 and not camp.fifty and camp.last_release == 25 and camp.raid.size() == 25,
+		"the ordinary opening raid releases exactly 25 after its full grace period")
 	var before: int = context.forces.units.size()
 	step_camp(context, 1, true)
 	check(camp.scouts == scouts and camp.known_site.is_empty(), "the same scout quota is retained following the full launch")
@@ -140,6 +141,8 @@ func scout_and_save() -> void:
 		return
 	var forces = context.forces
 	var camp: Dictionary = forces.camp
+	# This case exercises a full-sized later expedition's information flow.
+	camp.wave_number = 3
 	step_camp(context, 1, false)
 	check(camp.scouts.size() == 3 and camp.raid.is_empty() and forces.garrison().size() == 46 and camp.known_site.is_empty(),
 		"the finite scout team proceeds without learning an unseen base or provoking a 49-person raid")
@@ -148,7 +151,7 @@ func scout_and_save() -> void:
 		return
 	step_camp(context, 1, false)
 	var raid: Array = camp.raid.duplicate()
-	check(raid.size() == 50 and camp.known_site.is_empty(), "the first 50 raid receives no hidden base coordinates")
+	check(raid.size() == 50 and camp.known_site.is_empty(), "the full-sized later raid receives no hidden base coordinates")
 	var first: Dictionary = forces.units[raid[0]]
 	check(first.goal != context.world.center(HIDDEN_SITE) and not first.has("alarm"), "uninformed raiders follow a regional patrol")
 	var before: int = forces.units.size()
@@ -231,6 +234,7 @@ func sealed_exit() -> void:
 		and guard.visible_at < context.combat.tick and forces.camp.alarm.is_empty(),
 		"the paid closed wall hides the exterior player without any false garrison response")
 	forces.camp.scout_check_at = int(context.run.tick) + 1500
+	forces.camp.wave_number = 3
 	step_camp(context, 1, false)
 	check(forces.garrison().size() == 49 and forces.camp.scouts.is_empty() and guard.position == position,
 		"closing the real wall before muster does not mobilize the garrison or move the trapped guard")

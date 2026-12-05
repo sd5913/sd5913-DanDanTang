@@ -17,7 +17,7 @@ const WORLD_ITEMS := ["wall", "tower", "base", "form", "module", "repair", "sign
 const RESEARCH_POOL_DETAILS := {
 	"player": "强化员工的生存、开路和武器操作。",
 	"tower": "提高防御塔火力和办公室门耐久。",
-	"economy": "增加回收、击杀或设备收益，或缩短据点拨款间隔。",
+	"economy": "增加回收、击杀、设备收益或统一拨款。",
 }
 
 var host: Node
@@ -846,9 +846,10 @@ func _update_research() -> void:
 				learned.append("%s %d/%d" % [Content.label(id), run.stats[stat], int(rule.cap)])
 		var level_text := "  ·  ".join(learned)
 		if pool == "economy":
-			var period: int = host.combat.structures.base_period(run)
-			var seconds := String.num(float(period) / Engine.physics_ticks_per_second, 2)
-			var grant_rate := OfficeText.line("据点拨款：每座完好据点每 %s 秒发放 1 经费。") % seconds
+			var rate: int = host.combat.structures.base_production_rate(run)
+			var cap := int(Content.RESEARCH["research.economy.production"].cap)
+			var rank := 1 + clampi(int(run.stats.get("production", 0)), 0, cap)
+			var grant_rate := OfficeText.line("据点等级 %d · 有完好据点时统一拨款 %d 经费/秒") % [rank, rate]
 			level_text = grant_rate if level_text.is_empty() else grant_rate + "\n" + level_text
 		entry.levels.visible = not level_text.is_empty()
 		if entry.levels.visible:
@@ -903,10 +904,8 @@ func _research_change(stat: String, level: int, run: Dictionary, effect: String)
 	upgraded.stats = run.stats.duplicate()
 	upgraded.stats[stat] = level + 1
 	if stat == "production":
-		var tick_rate := float(Engine.physics_ticks_per_second)
-		return OfficeText.line("%s · %s → %s 秒") % [
-			effect, String.num(host.combat.structures.base_period(run) / tick_rate, 2),
-			String.num(host.combat.structures.base_period(upgraded) / tick_rate, 2)]
+		return OfficeText.line("%s · %d → %d 经费/秒") % [
+			effect, host.combat.structures.base_production_rate(run), host.combat.structures.base_production_rate(upgraded)]
 	var tower := {"form": "form.basic", "highland": false, "high_hp": 0}
 	var old_values: Dictionary = host.combat.structures.tower_stats(tower, run)
 	var new_values: Dictionary = host.combat.structures.tower_stats(tower, upgraded)

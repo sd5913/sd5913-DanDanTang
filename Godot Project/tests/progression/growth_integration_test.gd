@@ -53,8 +53,9 @@ func _research_without_landing(game: Node) -> void:
 	var spot: Vector3 = game.base_delivery(origin)
 	_check(game.near_base() and not spot.is_finite(), "Fixture has a reachable base and no legal delivery space.")
 	game.profile.knowledge["element.wood"] = {"a": true, "b": true, "c": true, "d": true}
-	_check(game.dispatch("research_buy", {"pool": "tower"}).get("ok", false) and int(game.run.gold) == 50,
-		"Normal Main command takes the 50 gold attribute purchase without a drop tile.")
+	_check(game.dispatch("research_buy", {"pool": "tower"}).get("ok", false) and int(game.run.gold) == 70
+		and int(game.run.research.pools.tower.paid) == 10,
+		"After paying 40 for the base, Main charges 10 funds for the first tower research without a drop tile.")
 	var still_attributes := true
 	for option: Dictionary in game.run.research.pools.tower.pending:
 		still_attributes = still_attributes and not option.has("content_id")

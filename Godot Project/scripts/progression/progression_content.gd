@@ -5,11 +5,10 @@ const WeaponRules := preload("res://scripts/combat/combat_rules.gd")
 
 const RESEARCH_ALGORITHM := "lcg32-numerical-recipes-v1"
 const RESEARCH_SALT := 0x52325f52
-const RESEARCH_BASE_PRICE := 50
 const RESEARCH_WINDOW := 5
 const KNOWLEDGE_REQUIRED := 4
 const REDUNDANT_BLUEPRINT_GOLD := 2
-const STARTING_HP := 2.0
+const STARTING_HP := 5.0
 const TRIAL_AMMO := int(WeaponRules.WEAPONS["weapon.smg"]["reserve"])
 const AMMO_PACK_ROUNDS := int(WeaponRules.WEAPONS["weapon.smg"]["ammo_pack"])
 const PISTOL_MAGAZINE := int(WeaponRules.WEAPONS["weapon.pistol"]["magazine"])
@@ -25,13 +24,17 @@ const FORMS := {
 	"form.shotgun": {"requirements": {"attack": 3}, "price": 10, "effect": "近距离群体爆发"},
 	"form.extractor": {"requirements": {"speed": 3}, "price": 10, "effect": "从目标有限提取金币"},
 	"form.lookout": {"requirements": {"range": 3}, "price": 10, "effect": "侦察与恐慌 · 持续 10 秒 / 冷却 30 秒"},
-	"form.gatling": {"requirements": {"attack": 5, "speed": 5}, "price": 20, "effect": "近距离连续压制"},
+	"form.gatling": {"requirements": {"attack": 5, "speed": 5}, "price": 10, "effect": "近距离连续压制"},
 	"form.sniper": {"requirements": {"attack": 5, "range": 5}, "price": 20, "effect": "远距离优先攻击危险敌人"},
 }
 const ELEMENT_PRICE := 15
 const ELEMENT_PACK_COUNT := 4
 const EXTRACTOR_YIELD_PER_LEVEL := 0.25
-const BUILDING_COSTS := {"wall": 5, "tower": 5, "base": 20}
+const BUILDING_COSTS := {
+	"wall": WeaponRules.BUILDINGS["wall"]["cost"],
+	"tower": WeaponRules.BUILDINGS["tower"]["cost"],
+	"base": WeaponRules.BUILDINGS["base"]["cost"],
+}
 const CONSUMABLES := {"item.signal": 5, "item.repair": 5, "item.explosive": 8}
 const POOLS := {
 	"tower": ["research.tower.attack", "research.tower.speed", "research.tower.range", "research.tower.wall"],

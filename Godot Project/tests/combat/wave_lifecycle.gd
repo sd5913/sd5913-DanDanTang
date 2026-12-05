@@ -3,7 +3,9 @@ extends "res://tests/combat/camp_recon.gd"
 
 func run() -> void:
 	local_defense()
-	full_roster_and_rest()
+	first_release_floor()
+	later_rosters_and_rest()
+	legacy_active_roster()
 	legacy_signal()
 	print("WAVE_LIFECYCLE ", {"checks": checks, "failures": failures})
 	quit(0 if failures == 0 else 1)
@@ -60,43 +62,125 @@ func local_defense() -> void:
 	free_session(ctx)
 
 
-func full_roster_and_rest() -> void:
+func first_release_floor() -> void:
 	var ctx := session(4, 12)
 	position_player(ctx, SAFE_POSITION)
 	var forces = ctx.forces
 	var camp: Dictionary = forces.camp
-	camp.scout_check_at = int(ctx.run.tick) + Rules.REST_TICKS + 1000
+	var deadline := int(camp.start) + 7000
+	camp.scout_check_at = deadline + 1000
 	camp.next_at = camp.scout_check_at
-	if not fill_guards(ctx, 49):
+	if not fill_guards(ctx, 24):
 		free_session(ctx)
 		return
 	camp.queue = ["soldier"]
+	ctx.run.tick = deadline - 1
+	ctx.combat.tick = ctx.run.tick
 	forces.step_camp(ctx.run)
 	var hud: Dictionary = forces.wave_hud_state()
-	check(hud.garrison == 49 and hud.required == 50 and hud.active == 0 and hud.wave == 1 and hud.forecast.soldier == 50,
-		"49 living members plus a queue only predicts the next wave")
-	check(fill_guards(ctx, 50), "an additional legal spawn creates an actual fiftieth body")
-	camp.phase = "rest"
-	camp.rest_until = int(ctx.run.tick) + Rules.REST_TICKS
+	check(hud.garrison == 24 and hud.required == 25 and hud.active == 0 and hud.next_wave == 1
+		and hud.forecast.soldier == 25 and hud.first_departure_wait_ticks == 1,
+		"24 living members plus a queue show the target and only predict a future first wave")
+	if not fill_guards(ctx, 25):
+		free_session(ctx)
+		return
+	forces.step_camp(ctx.run)
+	check(camp.raid.is_empty() and forces.wave_hud_state().garrison == 25,
+		"25 actual reserves wait the last tick before the 70-second earliest regular departure")
+	ctx.run.tick = deadline
+	ctx.combat.tick = ctx.run.tick
+	var resident: Dictionary = forces.garrison().back()
+	resident.sleeping = true
+	forces.step_camp(ctx.run)
+	check(camp.raid.is_empty() and forces.wave_hud_state().garrison == 24,
+		"a sleeping body and a queued recruit cannot satisfy the floor at the deadline")
+	resident.sleeping = false
 	forces.step_camp(ctx.run)
 	hud = forces.wave_hud_state()
-	check(hud.phase == "resting" and hud.rest_ticks == Rules.REST_TICKS and hud.garrison == 50 and hud.active == 0,
-		"even 50 living reserves wait for actual rest time to finish")
-	ctx.run.tick = int(camp.rest_until) - 1
-	ctx.combat.tick = ctx.run.tick
-	forces.step_camp(ctx.run)
-	check(forces.wave_hud_state().rest_ticks == 1 and camp.raid.is_empty(), "one final rest tick still prohibits release")
-	ctx.run.tick += 1
-	ctx.combat.tick = ctx.run.tick
-	forces.step_camp(ctx.run)
-	hud = forces.wave_hud_state()
-	check(hud.phase == "marching" and hud.active == 50 and hud.garrison == 0 and hud.wave == 1 and camp.raid.size() == 50,
-		"the fully rested and actually complete roster becomes the sole active formal wave")
+	check(hud.phase == "marching" and hud.active == 25 and hud.released == 25 and hud.required == 35 \
+		and hud.wave == 1 and hud.next_wave == 2 and camp.raid.size() == 25 and not camp.fifty,
+		"the first regular wave has 25 real members and the HUD already forecasts 35 for the second")
+	var first_roster: Array = camp.raid.duplicate()
+	var stored: Dictionary = JSON.parse_string(JSON.stringify(ctx.combat.snapshot()))
+	check(Combat.validate_snapshot(stored) and ctx.combat.restore(stored) and forces.camp.raid == first_roster \
+		and forces.wave_hud_state().released == 25, "a new-size actual regular wave round-trips its precise roster")
 	ctx.run.tick += Rules.CAMP_QUIET_TICKS + 1
 	ctx.combat.tick = ctx.run.tick
 	forces.step_camp(ctx.run)
-	check(camp.phase == "fighting" and forces.wave_hud_state().active == 50,
+	check(forces.camp.phase == "fighting" and forces.wave_hud_state().active == 25,
 		"quiet elapsed time never marks an unexecuted investigation complete")
+	free_session(ctx)
+
+
+func later_rosters_and_rest() -> void:
+	for case: Vector2i in [Vector2i(1, 35), Vector2i(2, 45), Vector2i(3, 50), Vector2i(4, 50)]:
+		var ctx := session(4, 12)
+		position_player(ctx, SAFE_POSITION)
+		var forces = ctx.forces
+		var camp: Dictionary = forces.camp
+		camp.wave_number = case.x
+		camp.phase = "rest"
+		camp.rest_until = int(ctx.run.tick) + Rules.REST_TICKS
+		camp.scout_check_at = int(camp.rest_until) + 1000
+		camp.next_at = camp.scout_check_at
+		if not fill_guards(ctx, case.y):
+			free_session(ctx)
+			continue
+		ctx.run.tick = int(camp.rest_until) - 1
+		ctx.combat.tick = ctx.run.tick
+		forces.step_camp(ctx.run)
+		var before: Dictionary = forces.wave_hud_state()
+		check(before.rest_ticks == 1 and before.required == case.y and before.next_wave == case.x + 1 and camp.raid.is_empty(),
+			"wave %d must wait for the final rest tick even with all %d actual reserves" % [case.x + 1, case.y])
+		ctx.run.tick += 1
+		ctx.combat.tick = ctx.run.tick
+		forces.step_camp(ctx.run)
+		var after: Dictionary = forces.wave_hud_state()
+		check(camp.wave_number == case.x + 1 and camp.raid.size() == case.y and after.released == case.y \
+			and after.active == case.y and after.garrison == 0,
+			"wave %d launches with exactly %d actual reserves once rest finishes" % [case.x + 1, case.y])
+		free_session(ctx)
+
+
+func legacy_active_roster() -> void:
+	var ctx := session(4, 12)
+	position_player(ctx, SAFE_POSITION)
+	var forces = ctx.forces
+	var camp: Dictionary = forces.camp
+	if not fill_guards(ctx, 50):
+		free_session(ctx)
+		return
+	var excess: Array[String] = []
+	for unit: Dictionary in forces.garrison().slice(25):
+		excess.append(unit.id)
+	camp.scout_check_at = int(camp.start) + 8000
+	camp.next_at = camp.scout_check_at
+	ctx.run.tick = int(camp.start) + 7000
+	ctx.combat.tick = ctx.run.tick
+	forces.step_camp(ctx.run)
+	check(camp.raid.size() == 25 and forces.wave_hud_state().garrison == 25 \
+		and excess.all(func(id: String) -> bool: return forces.units[id].duty == "garrison"),
+		"50 preexisting residents dispatch exactly 25 and keep the other identities in reserve")
+	free_session(ctx)
+	ctx = session(4, 12)
+	position_player(ctx, SAFE_POSITION)
+	forces = ctx.forces
+	camp = forces.camp
+	if not fill_guards(ctx, 50):
+		free_session(ctx)
+		return
+	forces.depart(forces.garrison(), ctx.world.center(SAFE_POSITION), false, "raid", true)
+	camp.fifty = true
+	var legacy_ids: Array = camp.raid.duplicate()
+	var old: Dictionary = JSON.parse_string(JSON.stringify(ctx.combat.snapshot()))
+	for legacy: bool in [false, true]:
+		if legacy:
+			old.forces.camp.erase("wave_number")
+		check(Combat.validate_snapshot(old) and ctx.combat.restore(old), "old 50-strong active roster remains valid")
+		var hud: Dictionary = forces.wave_hud_state()
+		check(forces.camp.raid == legacy_ids and hud.wave == 1 and hud.released == 50 \
+			and hud.active == 50 and hud.required == 35 and hud.next_wave == 2,
+			"all 50 legacy IDs remain live while the next actual target is 35")
 	free_session(ctx)
 
 

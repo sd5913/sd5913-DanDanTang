@@ -10,32 +10,32 @@ const DEFAULT_POSE := Vector3(INF, INF, INF)
 # Soil is applied once per struck object, including for a multi-pellet shell.
 const WEAPONS := {
 	"weapon.pistol": {
-		"damage": 3.0, "soil": 1.0, "range": 8.0, "cooldown_ticks": 19,
-		"magazine": 10, "reserve": -1, "reload_ticks": 100, "pellets": 1, "spread_degrees": 0.0,
+		"damage": 2.0, "soil": 1.0, "range": 4.5, "cooldown_ticks": 19,
+		"magazine": 10, "reserve": -1, "reload_ticks": 0, "pellets": 1, "spread_degrees": 0.0,
 		"acquisition": "starter", "ammo_site": "", "ammo_item": "", "ammo_pack": 0,
 	},
 	"weapon.smg": {
-		"damage": 2.0, "soil": 1.0, "range": 8.0, "cooldown_ticks": 9,
-		"magazine": 24, "reserve": 48, "reload_ticks": 120, "pellets": 1, "spread_degrees": 0.0,
+		"damage": 2.0, "soil": 1.0, "range": 6.0, "cooldown_ticks": 10,
+		"magazine": 30, "reserve": 48, "reload_ticks": 200, "pellets": 1, "spread_degrees": 0.0,
 		"acquisition": "smg_parts", "ammo_site": "red.armory", "ammo_item": "item.smg_ammo", "ammo_pack": 24,
 	},
 	"weapon.shotgun": {
-		"damage": 1.5, "soil": 1.0, "range": 6.6, "cooldown_ticks": 70,
+		"damage": 2.0, "soil": 1.0, "range": 4.0, "cooldown_ticks": 75,
 		"magazine": 6, "reserve": 24, "reload_ticks": 165, "pellets": 9, "spread_degrees": 18.0,
 		"hint": "近距离散射，可同时命中多个目标。",
 		"acquisition": "field.supplies.south", "ammo_site": "field.supplies.mid",
 		"ammo_item": "item.shotgun_ammo", "ammo_pack": 12,
 	},
 	"weapon.sniper_rifle": {
-		"damage": 14.0, "soil": 1.5, "range": 21.0, "cooldown_ticks": 115,
-		"magazine": 4, "reserve": 16, "reload_ticks": 195, "pellets": 1, "spread_degrees": 0.0,
+		"damage": 30.0, "soil": 1.5, "range": 10.0, "cooldown_ticks": 135,
+		"magazine": 4, "reserve": 16, "reload_ticks": 200, "pellets": 1, "spread_degrees": 0.0,
 		"hint": "远射程单发，适合重装目标。", "hud_caption": "狙击",
 		"acquisition": "field.supplies.mid", "ammo_site": "red.armory",
 		"ammo_item": "item.sniper_rifle_ammo", "ammo_pack": 8,
 	},
 	"weapon.machine_gun": {
-		"damage": 2.0, "soil": 0.65, "range": 11.4, "cooldown_ticks": 8,
-		"magazine": 48, "reserve": 96, "reload_ticks": 245, "pellets": 1, "spread_degrees": 0.0,
+		"damage": 2.0, "soil": 0.65, "range": 8.0, "cooldown_ticks": 8,
+		"magazine": 60, "reserve": 96, "reload_ticks": 260, "pellets": 1, "spread_degrees": 0.0,
 		"hint": "大弹匣持续射击，装填时间较长。",
 		"acquisition": "red.armory", "ammo_site": "red.vault",
 		"ammo_item": "item.machine_gun_ammo", "ammo_pack": 48,
@@ -43,25 +43,25 @@ const WEAPONS := {
 }
 
 const BUILDINGS := {
-	"tower": {"id": "building.tower", "cost": 5, "hp": 12.0},
-	"wall": {"id": "building.wall", "cost": 5, "hp": 10.0},
-	"base": {"id": "building.base", "cost": 20, "hp": 30.0},
+	"tower": {"id": "building.tower", "cost": 10, "hp": 12.0},
+	"wall": {"id": "building.wall", "cost": 25, "hp": 50.0},
+	"base": {"id": "building.base", "cost": 40, "hp": 30.0},
 }
 const DOOR_TICKS := 1000
 const SALVAGE_TICKS := 35
 const REDEPLOY_TICKS := 80
 const HIGHLAND_MULTIPLIER := 0.25
-const BASE_PERIODS := [300, 250, 200, 150]
+const LEGACY_WALL_HP := 10.0
 const WALL_HP_PER_LEVEL := 10.0
 const WALL_REPAIR_FRACTION := 0.5
 
 const FORMS := {
-	"form.basic": {"damage": 2.0, "attack_gain": 1.0, "range": 6.0, "range_gain": 0.5, "cooldown": 55, "cooldown_gain": 0.0, "modules": true},
-	"form.shotgun": {"damage": 3.0, "attack_gain": 0.7, "range": 1.0, "range_gain": 0.025, "cooldown": 250, "cooldown_gain": 6.5, "modules": true},
+	"form.basic": {"damage": 3.0, "attack_gain": 1.0, "range": 6.0, "range_gain": 0.5, "cooldown": 55, "cooldown_gain": 0.0, "modules": true},
+	"form.shotgun": {"damage": 5.0, "attack_gain": 0.7, "range": 2.4, "range_gain": 0.025, "cooldown": 195, "cooldown_gain": 6.5, "modules": true},
 	"form.extractor": {"damage": 0.0, "attack_gain": 0.0, "range": 4.0, "range_gain": 0.15, "cooldown": 160, "cooldown_gain": 10.0, "modules": false},
 	"form.lookout": {"damage": 0.0, "attack_gain": 0.0, "range": 8.0, "range_gain": 0.2, "cooldown": 3000, "cooldown_gain": 0.0, "modules": false},
-	"form.gatling": {"damage": 1.0, "attack_gain": 0.3, "range": 3.0, "range_gain": 0.12, "cooldown": 28, "cooldown_gain": 1.8, "modules": true},
-	"form.sniper": {"damage": 5.0, "attack_gain": 0.8, "range": 8.0, "range_gain": 0.4, "cooldown": 160, "cooldown_gain": 4.5, "modules": true},
+	"form.gatling": {"damage": 4.5, "attack_gain": 0.3, "range": 3.5, "range_gain": 0.12, "cooldown": 28, "cooldown_gain": 1.8, "modules": true},
+	"form.sniper": {"damage": 16.0, "attack_gain": 0.8, "range": 9.5, "range_gain": 0.4, "cooldown": 160, "cooldown_gain": 4.5, "modules": true},
 }
 
 const TOWER_PERIODS := [55, 48, 42, 37, 34, 31, 28, 26, 24, 22, 20]
@@ -120,13 +120,13 @@ const HORDE_TICKS := 72
 const WAVE_BUDGETS := {"pioneer": 14, "main": 46, "demon": 1}
 
 const ENEMIES := {
-	"soldier": {"hp": 12.0, "speed": 2.0, "radius": 0.115, "height": 0.49, "cells": 1, "slots": 1, "player": 1.0, "wall": 1.0, "windup": 16, "wall_period": 65, "player_period": 85, "gold": 1, "dig": 0.0},
-	"medium": {"hp": 21.0, "speed": 1.7, "radius": 0.19, "height": 0.64, "cells": 4, "slots": 2, "player": 1.5, "wall": 2.0, "windup": 26, "wall_period": 80, "player_period": 95, "gold": 2, "dig": 0.0},
-	"heavy": {"hp": 36.0, "speed": 1.37, "radius": 0.31, "height": 0.89, "cells": 8, "slots": 4, "player": 2.0, "wall": 8.0, "windup": 90, "wall_period": 210, "player_period": 150, "gold": 3, "dig": 0.0},
-	"ranged": {"hp": 16.0, "speed": 1.65, "radius": 0.14, "height": 0.62, "cells": 1, "slots": 1, "player": 1.5, "wall": 2.0, "windup": 55, "wall_period": 170, "player_period": 165, "gold": 2, "dig": 0.0},
-	"sapper": {"hp": 18.0, "speed": 1.65, "radius": 0.16, "height": 0.58, "cells": 1, "slots": 1, "player": 1.0, "wall": 2.0, "windup": 26, "wall_period": 82, "player_period": 95, "gold": 1, "dig": 2.0},
-	"boss": {"hp": 180.0, "speed": 1.45, "radius": 0.40, "height": 1.25, "cells": 8, "slots": 4, "player": 5.0, "wall": 27.0, "windup": 200, "wall_period": 500, "player_period": 500, "gold": 10, "dig": 0.0},
-	"demon": {"hp": 300.0, "speed": 1.30, "radius": 0.40, "height": 1.37, "cells": 8, "slots": 4, "player": 4.0, "wall": 11.0, "windup": 115, "wall_period": 300, "player_period": 300, "gold": 0, "dig": 6.0},
+	"soldier": {"hp": 15.0, "speed": 2.0, "radius": 0.115, "height": 0.49, "cells": 1, "slots": 1, "player": 1.0, "wall": 1.0, "windup": 16, "wall_period": 65, "player_period": 85, "gold": 1, "dig": 0.0},
+	"medium": {"hp": 40.0, "speed": 1.7, "radius": 0.19, "height": 0.64, "cells": 4, "slots": 2, "player": 1.5, "wall": 2.0, "windup": 26, "wall_period": 80, "player_period": 95, "gold": 2, "dig": 0.0},
+	"heavy": {"hp": 80.0, "speed": 1.37, "radius": 0.31, "height": 0.89, "cells": 8, "slots": 4, "player": 2.0, "wall": 8.0, "windup": 90, "wall_period": 210, "player_period": 150, "gold": 3, "dig": 0.0},
+	"ranged": {"hp": 20.0, "speed": 1.65, "radius": 0.14, "height": 0.62, "cells": 1, "slots": 1, "player": 1.5, "wall": 2.0, "windup": 55, "wall_period": 170, "player_period": 165, "gold": 2, "dig": 0.0},
+	"sapper": {"hp": 30.0, "speed": 1.65, "radius": 0.16, "height": 0.58, "cells": 1, "slots": 1, "player": 1.0, "wall": 2.0, "windup": 26, "wall_period": 82, "player_period": 95, "gold": 1, "dig": 2.0},
+	"boss": {"hp": 200.0, "speed": 1.45, "radius": 0.40, "height": 1.25, "cells": 8, "slots": 4, "player": 5.0, "wall": 27.0, "windup": 200, "wall_period": 500, "player_period": 500, "gold": 10, "dig": 0.0},
+	"demon": {"hp": 500.0, "speed": 1.30, "radius": 0.40, "height": 1.37, "cells": 8, "slots": 4, "player": 4.0, "wall": 11.0, "windup": 115, "wall_period": 300, "player_period": 300, "gold": 0, "dig": 6.0},
 }
 
 const BLAST := {"range": 5.0, "radius": 1.5, "enemy_damage": 15.0, "soil_damage": 15.0, "flight": 55, "height": 1.35}

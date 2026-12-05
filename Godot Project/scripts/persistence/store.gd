@@ -471,6 +471,9 @@ func _valid_run(run: Dictionary) -> bool:
 		or not _integral(run.get("tier"), 1) or int(run.tier) > 3 or not _integral(run.get("gold"), 0) \
 		or not _integral(run.get("tick"), 0):
 		return false
+	var production: Variant = run.get("production_progress", 0)
+	if not _integral(production, 0) or int(production) >= 100:
+		return false
 	for key: String in ["items", "equipped", "stats", "research", "discovered", "trial_receipts", "drop_sources"]:
 		if run.has(key) and not run[key] is Dictionary:
 			return false

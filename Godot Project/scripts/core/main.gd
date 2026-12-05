@@ -31,7 +31,9 @@ const FIELD_VIEW_LOOK_NORTH := Vector3(0.0, 0.0, -0.45)
 const FIELD_LOOK_AHEAD := 1.15
 const FIELD_LOOK_RESPONSE := 12.0
 const FIELD_LOOK_RETURN := 16.0
-const BASE_VISION := 3.5
+const BASE_MOVE_SPEED := 4.0
+const MOVE_SPEED_PER_LEVEL := 0.4
+const BASE_VISION := 4.0
 const VISION_PER_LEVEL := 1.0
 
 var world
@@ -280,7 +282,7 @@ func relocalize_active_alert() -> void:
 
 func fresh_run(seed_value:int) -> void:
 	run={"expedition_id":uid("expedition"),"seed":seed_value,"tier":1,"map_serial":0,
-		"tick":0,"gold":0,"weapon":"weapon.pistol",
+		"tick":0,"gold":50,"production_progress":0,"weapon":"weapon.pistol",
 		"player":[0,0,0],"aim":[0,0,0],"hit_tick":-1,"phase":"SHELTER"}
 	growth.setup(run,profile)
 	growth.apply_legacy(run,profile)
@@ -1052,7 +1054,8 @@ func physics_step() -> void:
 	var pos:=point(run.player)
 	previous_player_position=pos
 	if not dir.is_zero_approx():
-		var move := screen_direction(dir.normalized()) * (5.0 + 0.4 * int(run.get("stats", {}).get("movement", 0))) * .01
+		var speed := BASE_MOVE_SPEED + MOVE_SPEED_PER_LEVEL * int(run.get("stats", {}).get("movement", 0))
+		var move := screen_direction(dir.normalized()) * speed * CombatScript.Rules.TICK_SECONDS
 		var moved := false
 		for change in [Vector3(move.x,0,0),Vector3(0,0,move.z)]:
 			var next:Vector3=pos+change
@@ -1716,6 +1719,8 @@ func build_preview(cell: Vector2i) -> Dictionary:
 	elif site.has("door_axis"):
 		label = OfficeText.line("办公室门")
 	var message := OfficeText.line("%s确认建造 · %s · %d 金") % [action_caption(&"fire"), label, cost]
+	if kind == "base":
+		message += "\n" + OfficeText.line(Guide.BASE_GRANT_NOTE)
 	if kind == "wall" and world.recipe_version() >= 5:
 		message += " · %s %s" % [action_caption(&"rotate_wall"), OfficeText.line("旋转")]
 		if site.has("door_axis"):
