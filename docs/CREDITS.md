@@ -31,7 +31,7 @@ Retain the applicable copyright and license notices when redistributing third-pa
 
 The prototypes generate terrain, units, buildings and fog in code. R1 and R2 use Canvas 2D, and earlier browser builds use Phaser. The project supplies test layouts, procedural map rules, seeds and gameplay data. The browser uses system fonts. The native interface uses Noto Sans SC 2.004 and Cabin under the SIL Open Font License 1.1, with original project icons. [Noto Sans SC license](../Godot%20Project/assets/ui/fonts/OFL.txt) and [Cabin license](../Godot%20Project/assets/ui/fonts/Cabin-OFL.txt) · [Icon provenance](../Godot%20Project/assets/ui/icons/NOTICE.txt)
 
-The browser synthesizes firing and extraction sounds with Web Audio. Godot generates native sound cues as PCM audio streams.
+The browser synthesizes firing and extraction sounds with Web Audio. Godot generates several native sound cues as PCM audio streams. The project owner provided twelve combat and movement recordings used for the office game. Their runtime copies use PCM WAV with dedicated spatial and non-spatial playback.
 
 The Water Cooler Shotgun adapts the Water Jet shader includes from PixelFX Godot (MIT, copyright 2026 Patch and Hugo Duprez) for the native 3D field. [Included license](../Godot%20Project/assets/third_party/pixelfx_water_jet/LICENSE.txt)
 
