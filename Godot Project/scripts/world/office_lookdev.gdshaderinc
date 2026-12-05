@@ -90,3 +90,45 @@ float office_look_metallic(float surface, bool original, float source_metallic) 
 float office_look_contact_ao(float occlusion) {
 	return 1.0 - 0.32 * clamp(occlusion, 0.0, 1.0);
 }
+
+// Compress light incidence into broad ink, midtone and paper planes. The real
+// Godot shadow and distance attenuation remains authoritative at both extremes.
+float office_npr_direct_band(float cosine, float attenuation, float strength) {
+	float facing = clamp(cosine, 0.0, 1.0);
+	float bands = 0.20 * smoothstep(0.105, 0.162, facing)
+		+ 0.32 * smoothstep(0.355, 0.420, facing)
+		+ 0.40 * smoothstep(0.695, 0.765, facing);
+	float shadow = clamp(attenuation, 0.0, 1.0);
+	float hard_shadow = smoothstep(0.27, 0.73, shadow);
+	return mix(facing, bands, strength) * mix(shadow, hard_shadow, strength * 0.56);
+}
+
+// Environmental paint is quieter than the high-chroma markings on actors and devices.
+vec3 office_npr_albedo(vec3 albedo, float strength) {
+	float luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+	float chroma = max(max(albedo.r, albedo.g), albedo.b) - min(min(albedo.r, albedo.g), albedo.b);
+	float muted = mix(0.27, 0.09, smoothstep(0.12, 0.53, chroma));
+	return mix(albedo, vec3(luma), muted * strength);
+}
+
+// Stay inside the visible body surface. There is no outline silhouette outside
+// the mesh and no screen-space lookup capable of drawing through obstacles.
+float office_npr_body_ink(float view_facing, float strength) {
+	return 1.0 - 0.29 * strength * (1.0 - smoothstep(0.14, 0.41, view_facing));
+}
+
+// The calling scene must provide a verified source edge and a currently known
+// receiver. size.x is the mouth half-width and size.y the inward range in metres.
+float office_npr_portal_light(vec2 world_xz, vec2 source_xz, vec2 inward, vec2 size) {
+	if (size.x <= 0.0 || size.y <= 0.0 || dot(inward, inward) < 0.5) {
+		return 0.0;
+	}
+	vec2 from_source = world_xz - source_xz;
+	float depth = dot(from_source, inward);
+	float across = abs(dot(from_source, vec2(-inward.y, inward.x)));
+	float half_width = size.x + 0.15 * max(depth, 0.0);
+	float edge = 1.0 - smoothstep(half_width - 0.025, half_width + 0.025, across);
+	float opening = smoothstep(0.0, 0.055, depth);
+	float end = 1.0 - smoothstep(max(0.0, size.y - 0.11), size.y, depth);
+	return edge * opening * end;
+}

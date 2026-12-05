@@ -76,6 +76,59 @@ var _single_desks := false
 var _boundary: BoundaryWalls
 
 
+func _make_portal_texture() -> ImageTexture:
+	var slots := PackedByteArray()
+	slots.resize(Layout.SIZE * 3)
+	for room: Dictionary in _floor_plan.room_summary():
+		var entrance: Vector2i = room.entrance
+		if not Layout.inside(entrance):
+			continue
+		var level := int(_layout.level[Layout.index(entrance)])
+		if not _portal_floor(entrance, level):
+			continue
+		for index in Layout.DIRECTIONS.size():
+			var inward: Vector2i = Layout.DIRECTIONS[index]
+			var side := Vector2i(-inward.y, inward.x)
+			var first := entrance + inward
+			if _floor_plan.zone_at(first) != int(room.zone) or not _portal_floor(first, level):
+				continue
+			if _floor_plan.entrance_facing_at(first) != -inward:
+				continue
+			# Only a room opening with an actual permanent jamb projects a patch.
+			if not (_portal_jamb(entrance, side) or _portal_jamb(first, side)):
+				continue
+			for depth in range(1, 4):
+				var floor_cell := entrance + inward * depth
+				if not _portal_floor(floor_cell, level) or _floor_plan.zone_at(floor_cell) != int(room.zone):
+					break
+				for offset in range(-1, 2):
+					var receiver := floor_cell + side * offset
+					if not _portal_floor(receiver, level) or _floor_plan.zone_at(receiver) != int(room.zone):
+						continue
+					var slot := Layout.index(receiver) * 3
+					slots[slot] = entrance.x
+					slots[slot + 1] = entrance.y
+					slots[slot + 2] = index + 1
+			break
+	return ImageTexture.create_from_image(Image.create_from_data(
+		Layout.WIDTH, Layout.HEIGHT, false, Image.FORMAT_RGB8, slots))
+
+
+func _portal_floor(cell: Vector2i, level: int) -> bool:
+	if not Layout.inside(cell):
+		return false
+	var id := Layout.index(cell)
+	return _layout.kind[id] == Layout.Terrain.GROUND and _layout.level[id] == level \
+		and _layout.slopes[id] == Layout.Slope.FLAT
+
+
+func _portal_jamb(cell: Vector2i, side: Vector2i) -> bool:
+	for adjacent: Vector2i in [cell - side, cell + side]:
+		if Layout.inside(adjacent) and _layout.kind[Layout.index(adjacent)] == Layout.Terrain.ROCK:
+			return true
+	return false
+
+
 func setup(layout: Layout, material: ShaderMaterial) -> void:
 	_layout = layout
 	_single_desks = layout.recipe_version >= Layout.OFFICE_SINGLE_DESK_RECIPE_VERSION
@@ -88,6 +141,7 @@ func setup(layout: Layout, material: ShaderMaterial) -> void:
 	_floor_plan = FloorPlan.new(layout)
 	_material.set_shader_parameter("office_zone_map", _floor_plan.make_texture())
 	if layout.recipe_version >= Layout.OFFICE_ROOM_RECIPE_VERSION:
+		_material.set_shader_parameter("office_portal_map", _make_portal_texture())
 		_dressing = RoomDressing.new()
 		_dressing.name = "OriginalOfficeRoomProps"
 		add_child(_dressing)

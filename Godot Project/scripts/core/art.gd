@@ -1,6 +1,8 @@
 extends RefCounted
 
 const OfficeActorDetails := preload("res://scripts/core/office_actor_details.gd")
+const OfficeActorInk := preload("res://scripts/core/office_actor_ink.gdshader")
+const OfficeDeviceInk := preload("res://scripts/core/office_device_ink.gdshader")
 
 const INK := Color("#253b46")
 const STEEL := Color("#50717a")
@@ -23,7 +25,8 @@ const NEW_PLAYER_WEAPONS := ["weapon.shotgun", "weapon.sniper_rifle", "weapon.ma
 const NEW_WEAPON_RECOIL := {"weapon.shotgun": 0.069, "weapon.sniper_rifle": 0.061, "weapon.machine_gun": 0.039}
 
 static var baked_material: StandardMaterial3D
-static var lit_material: StandardMaterial3D
+static var lit_material: ShaderMaterial
+static var _ink_device_materials: Dictionary[StandardMaterial3D, ShaderMaterial] = {}
 
 
 class Geometry:
@@ -128,15 +131,40 @@ static func mesh_model(parent: Node3D, model: Mesh, receives_light := false) -> 
 		baked_material.vertex_color_use_as_albedo = true
 		baked_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	if receives_light and not is_instance_valid(lit_material):
-		lit_material = material(Color.WHITE)
-		lit_material.vertex_color_use_as_albedo = true
-		lit_material.metallic_specular = 0.22
+		lit_material = ShaderMaterial.new()
+		lit_material.shader = OfficeActorInk
 	var view := MeshInstance3D.new()
 	view.mesh = model
 	view.material_override = lit_material if receives_light else baked_material
 	view.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(view)
 	return view
+
+
+static func style_office_device(mesh: MeshInstance3D) -> void:
+	for surface in mesh.mesh.get_surface_count():
+		var source := mesh.get_active_material(surface) as StandardMaterial3D
+		if source == null or source.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED \
+				or source.cull_mode != BaseMaterial3D.CULL_DISABLED or source.normal_enabled:
+			continue
+		mesh.set_surface_override_material(surface, _office_device_finish(source))
+
+
+static func _office_device_finish(source: StandardMaterial3D) -> ShaderMaterial:
+	if not _ink_device_materials.has(source):
+		var finish := ShaderMaterial.new()
+		finish.shader = OfficeDeviceInk
+		finish.set_shader_parameter("source_color_value", source.albedo_color)
+		finish.set_shader_parameter("source_texture", source.albedo_texture)
+		finish.set_shader_parameter("use_source_texture", source.albedo_texture != null)
+		finish.set_shader_parameter("use_source_vertex_color", source.vertex_color_use_as_albedo)
+		finish.set_shader_parameter("source_uv_scale", Vector2(source.uv1_scale.x, source.uv1_scale.y))
+		finish.set_shader_parameter("source_uv_offset", Vector2(source.uv1_offset.x, source.uv1_offset.y))
+		finish.set_shader_parameter("source_emission", source.emission)
+		finish.set_shader_parameter("source_emission_energy", source.emission_energy_multiplier if source.emission_enabled else 0.0)
+		finish.set_shader_parameter("source_finish", Vector2(source.roughness, source.metallic))
+		_ink_device_materials[source] = finish
+	return _ink_device_materials[source]
 
 
 static func explorer() -> Node3D:

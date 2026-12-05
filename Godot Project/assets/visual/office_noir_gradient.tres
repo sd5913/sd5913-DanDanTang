@@ -1,0 +1,10 @@
+[gd_resource type="GradientTexture1D" load_steps=2 format=3]
+
+[sub_resource type="Gradient" id="Gradient_office_noir"]
+offsets = PackedFloat32Array(0, 0.18, 0.43, 0.73, 1)
+colors = PackedColorArray(0.06274510, 0.08235294, 0.12941176, 1, 0.21960784, 0.23921569, 0.32549020, 1, 0.40000000, 0.42745098, 0.40784314, 1, 0.75294118, 0.65490196, 0.52549020, 1, 0.96470588, 0.89019608, 0.74901961, 1)
+
+[resource]
+gradient = SubResource("Gradient_office_noir")
+width = 256
+use_hdr = false

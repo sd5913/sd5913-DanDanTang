@@ -1,8 +1,7 @@
 shader_type spatial;
-render_mode diffuse_burley, specular_schlick_ggx;
-
 #include "res://scripts/world/office_lookdev.gdshaderinc"
 
+global uniform float office_npr_strength;
 uniform sampler2D fog_map : filter_nearest, repeat_disable;
 uniform sampler2D damage_map : filter_nearest, repeat_disable;
 uniform sampler2D office_zone_map : filter_nearest, repeat_disable, hint_default_black;
@@ -16,6 +15,7 @@ uniform sampler2D office_executive_desk_surface : filter_linear_mipmap, repeat_e
 uniform vec3 office_red_chair_finish;
 uniform vec2 office_executive_desk_finish;
 uniform sampler2D office_fixture_tiles : filter_nearest, repeat_disable, hint_default_black;
+uniform sampler2D office_portal_map : filter_nearest, repeat_disable, hint_default_black;
 uniform vec2 grid_dimensions;
 uniform float level_height;
 uniform vec4 relief_focus;
@@ -43,6 +43,22 @@ varying flat vec2 source_material;
 varying vec3 source_tangent;
 varying vec3 source_binormal;
 varying flat vec2 boundary_owner;
+varying float ink_specular;
+
+float office_threshold_light(vec2 at) {
+	vec3 opening = round(texture(office_portal_map, at).rgb * 255.0);
+	if (opening.z < 0.5) {
+		return 0.0;
+	}
+	vec2 inward = opening.z < 1.5 ? vec2(0.0, -1.0) :
+		(opening.z < 2.5 ? vec2(1.0, 0.0) : (opening.z < 3.5 ? vec2(0.0, 1.0) : vec2(-1.0, 0.0)));
+	vec2 cell_center = opening.xy + 0.5;
+	vec2 threshold = cell_center + inward * 0.5;
+	vec2 midway = mix(threshold, terrain_point.xz, 0.5);
+	float authorized = min(texture(fog_map, cell_center / grid_dimensions).r,
+		texture(fog_map, (floor(midway) + 0.5) / grid_dimensions).r);
+	return authorized > 0.99 ? office_npr_portal_light(terrain_point.xz, threshold, inward, vec2(0.34, 2.65)) : 0.0;
+}
 
 float room_wall_height(vec2 owner) {
 	vec4 field = textureLod(fog_map, owner / grid_dimensions, 0.0);
@@ -449,6 +465,7 @@ void fragment() {
 		float lit_metallic = 0.0;
 		float lit_specular = 0.0;
 		vec2 floor_edge = vec2(0.0, 1.0);
+		float portal_light = 0.0;
 		if (fog_level > 0.0) {
 			vec3 normal = normalize(face_normal);
 			bool top = normal.y > 0.5;
@@ -582,7 +599,10 @@ void fragment() {
 						floor_edge = visible_floor_edge(square, sample_at);
 					}
 				}
-				lit_tint = tint * finish;
+				lit_tint = office_npr_albedo(tint, office_npr_strength) * finish;
+				if (office_npr_strength > 0.0 && surface < 0.5 && top) {
+					portal_light = office_threshold_light(sample_at);
+				}
 				lit_normal = normal;
 				float fixture_tag = fixture ? office_mesh.y : 0.0;
 				lit_roughness = office_look_roughness(surface, fixture_tag, roughness, zone);
@@ -603,7 +623,19 @@ void fragment() {
 		ROUGHNESS = lit_roughness;
 		METALLIC = lit_metallic;
 		SPECULAR = lit_specular * reveal;
+		ink_specular = lit_specular * reveal;
 		AO = office_look_contact_ao(floor_edge.x);
 		EMISSION = mix(fog_color, receiving_light ? vec3(0.0) : shaded, reveal);
+		EMISSION += vec3(0.20, 0.13, 0.063) * portal_light * reveal * office_npr_strength;
 	}
+}
+
+void light() {
+	float direct = office_npr_direct_band(dot(NORMAL, LIGHT), ATTENUATION, office_npr_strength);
+	DIFFUSE_LIGHT += direct * LIGHT_COLOR / PI;
+	vec3 halfway = normalize(LIGHT + VIEW);
+	float gloss = pow(max(0.0, dot(NORMAL, halfway)), mix(44.0, 6.0, ROUGHNESS));
+	float highlight = mix(gloss, smoothstep(0.51, 0.67, gloss) * 0.7, office_npr_strength);
+	vec3 reflectance = mix(vec3(0.12), ALBEDO, METALLIC);
+	SPECULAR_LIGHT += highlight * reflectance * direct * ink_specular * LIGHT_COLOR / PI;
 }

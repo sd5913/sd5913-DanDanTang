@@ -47,3 +47,10 @@ environment/defaults/default_clear_color=Color(0.025, 0.045, 0.055, 1)
 
 locale/fallback="zh"
 locale/translations=PackedStringArray("res://localization/office_zh.po", "res://localization/office_en.po")
+
+[shader_globals]
+
+office_npr_strength={
+"type": "float",
+"value": 0.0
+}

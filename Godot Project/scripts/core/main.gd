@@ -19,6 +19,7 @@ const Observer = preload("res://scripts/core/observation.gd")
 const Controls = preload("res://scripts/core/control_bindings.gd")
 const Guide = preload("res://scripts/core/field_guide.gd")
 const FieldCameraFollow = preload("res://scripts/core/field_camera_follow.gd")
+const OfficeNprView := preload("res://scripts/world/office_npr.gd")
 const FIELD_AIM_TINT := Color("#e9bf78")
 const PLACE_OK_TINT := Color("#85e1b0")
 const PLACE_BLOCKED_TINT := Color("#e87562")
@@ -42,6 +43,7 @@ var growth = GrowthScript.new()
 var storage = StoreScript.new()
 var events = EventScript.new()
 var hud = Interface.new()
+@onready var office_npr := get_node_or_null("OfficeNpr") as OfficeNprView
 var profile:Dictionary = {}
 var run:Dictionary = {}
 var phase := "SHELTER"
@@ -288,6 +290,8 @@ func fresh_run(seed_value:int) -> void:
 	growth.apply_legacy(run,profile)
 
 func discard_scene(retire_gradually:bool=false) -> void:
+	if office_npr:
+		office_npr.set_field_active(false)
 	interact_pointer = Vector2.INF
 	hud.clear_funds_feedback()
 	if is_instance_valid(session):
@@ -435,6 +439,8 @@ func enter_field(saved:Dictionary={}) -> bool:
 	if capture: world.profile_presentation(capture)
 	world.reserve_navigation_fields(ceili(float(combat.forces.units.size()) / 12.0))
 	combat.structures.refresh_terrain()
+	if office_npr:
+		office_npr.set_field_active(ProjectSettings.get_setting("estd/presentation/office", false))
 	if DisplayServer.get_name()!="headless":
 		var scene_markers: Array[MeshInstance3D] = [cursor, landing_ring, hold_boundary, build_ghost]
 		if capture: capture.mark("effect warmup begin")

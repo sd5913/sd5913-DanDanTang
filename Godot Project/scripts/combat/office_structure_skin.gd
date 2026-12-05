@@ -142,6 +142,8 @@ static func _mount_tower(owner: Node3D, form: String) -> float:
 	var maximum_height := 0.92 if form == "form.shotgun" else 0.94
 	var height := _mount_original(owner, source, &"DeviceFurniture", DEVICE_SPAN, Vector3.ZERO, yaw,
 		false, maximum_height)
+	var device_mesh := owner.get_node(^"DeviceFurniture").get_child(0).get_node(^"Mesh") as MeshInstance3D
+	Art.style_office_device(device_mesh)
 	if DEVICE_OPENINGS.has(form):
 		var opening := Marker3D.new()
 		opening.name = "DeviceOutlet"
