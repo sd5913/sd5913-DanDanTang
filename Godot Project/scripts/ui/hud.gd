@@ -288,6 +288,8 @@ func setup(game: Node, panel_script: Script) -> void:
 	_funds_box.move_to_front()
 	root.resized.connect(_layout_field)
 	_objective_box.resized.connect(_layout_inventory)
+	_equip_box.resized.connect(_layout_field_notes, CONNECT_DEFERRED)
+	_build_box.resized.connect(_layout_build_picker, CONNECT_DEFERRED)
 	_map_box.resized.connect(_layout_inventory)
 	_map_box.resized.connect(_layout_field_notes)
 	_map_box.resized.connect(_layout_build_picker)
@@ -435,6 +437,7 @@ func _setup_field() -> void:
 	_life_progress = _progress(life_group, &"")
 
 	_equip_box = _field_surface(&"EmployeeSurface", Vector4(.5, 1, .5, 1))
+	_equip_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	var gear := group(_equip_box, true, 6)
 	_ammo = label(gear, "", ExpeditionTheme.BODY, INK)
 	_ammo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -448,6 +451,8 @@ func _setup_field() -> void:
 	bind_locale_text(bag, &"tooltip_text", func() -> String: return OfficeText.line("打开背包 · ") + host.action_caption(&"backpack"))
 
 	_build_box = _field_surface(&"HudSurface", Vector4(1, 1, 1, 1))
+	_build_box.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_build_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	var building := group(_build_box, true, 6)
 	var account := group(building, false, 8)
 	var stamp := _icon(account, "coin")
@@ -499,6 +504,7 @@ func _setup_field() -> void:
 
 	_inspection_setup()
 	_context_box = _field_surface(&"QuietSurface", Vector4(.5, 1, .5, 1))
+	_context_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	contextual = label(_context_box, "", ExpeditionTheme.SMALL, DIM)
 	contextual.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	contextual.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -753,7 +759,9 @@ func _layout_field_notes() -> void:
 	var context_right := half_context
 	if inspection_box.is_visible_in_tree():
 		context_right = minf(context_right, inspect_left - screen.x * .5 - gap)
-	_place(_context_box, Vector4(-half_context, -margin - dock - 98.0 * ui_scale, context_right, -margin - dock - 10.0))
+	# Anchor to the actual equipment bar so wrapped instructions expand away from it.
+	var context_bottom := _equip_box.get_rect().position.y - screen.y - gap
+	_place(_context_box, Vector4(-half_context, context_bottom, context_right, context_bottom))
 
 
 func _layout_inventory() -> void:
@@ -1279,15 +1287,6 @@ func _refresh_gear(run: Dictionary) -> void:
 	_life_progress.value = float(run.hp) / maxf(1.0, float(run.max_hp))
 	ExpeditionTheme.update_text(_gold, OfficeText.line("经费 %d") % int(run.gold))
 	var mode := String(host.mode)
-	var build_word := OfficeText.line("建造")
-	if mode == "build_wall" and host.uses_directional_doors():
-		build_word = OfficeText.line("建造 · 门")
-	elif mode.begins_with("build_"):
-		build_word = {"build_tower": OfficeText.line("建造 · 塔"), "build_wall": OfficeText.line("建造 · 墙"), "build_base": OfficeText.line("建造 · 基地")}.get(mode, OfficeText.line("建造"))
-	elif mode == "recover":
-		build_word = OfficeText.line("建造 · 回收")
-	if _build_button.text != build_word:
-		_build_button.text = build_word
 	var build_style: StringName = &"SelectedButton" if mode.begins_with("build_") or mode == "recover" else &"Button"
 	if _build_button.theme_type_variation != build_style:
 		_build_button.theme_type_variation = build_style
