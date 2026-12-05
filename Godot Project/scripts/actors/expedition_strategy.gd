@@ -46,7 +46,7 @@ func announce(region: int) -> void:
 	signals[key] = {"revision": int(previous.get("revision", 0)) + 1, "surveyed": false}
 
 
-func assign_expedition(roster: Array, tick: int) -> void:
+func assign_expedition(roster: Array, tick: int, district: int = -1) -> void:
 	var bodies := roster.filter(func(unit: Dictionary) -> bool: return unit["duty"] == "raid")
 	if bodies.is_empty():
 		return
@@ -59,6 +59,10 @@ func assign_expedition(roster: Array, tick: int) -> void:
 			allocation_cursor = region
 			if plans.size() == MAX_SECTIONS:
 				break
+	if signals.is_empty():
+		var lead := dispatch_plan(district, origin)
+		if not lead.is_empty():
+			plans.append(lead)
 	retry_queue.clear()
 	next_retry_at = tick
 	revision_checked = world.terrain_revision
@@ -115,6 +119,79 @@ func recheck_terrain(ids: Array, units: Dictionary, tick: int) -> void:
 	next_retry_at = tick + TERRAIN_RETRY_TICKS
 	if not signals[str(region)]["surveyed"]:
 		retask_expedition(ids, units, region, tick, true)
+
+
+func dispatch_plan(district: int, origin: Vector2i) -> Dictionary:
+	var origin_region := region_at(origin)
+	if district < 0 or district >= REGION_COUNT or district == origin_region:
+		return {}
+	var route := survey_route(district, origin)
+	if not route.is_empty():
+		return {"region": district, "revision": 0, "route": route, "dispatch_lead": true}
+	# A sealed office still supplies a direction of travel. Survey the nearest
+	# reachable district, without choosing any exact point from the report.
+	var corner := region_origin(district)
+	var closest := -1
+	var gap := INF
+	var floor_cells := world.reachable_district_floor(Rect2i(0, 0, Layout.WIDTH, Layout.HEIGHT), origin, BODY_RADIUS)
+	for cell: Vector2i in floor_cells:
+		var region := region_at(cell)
+		if region == origin_region:
+			continue
+		var distance := float(region_origin(region).distance_squared_to(corner))
+		if distance < gap:
+			closest = region
+			gap = distance
+	route = survey_route(closest, origin)
+	if route.is_empty():
+		return {}
+	return {"region": closest, "revision": 0, "route": route, "dispatch_lead": true}
+
+
+func redirect_dispatch(ids: Array, units: Dictionary, district: int, tick: int) -> bool:
+	if not signals.is_empty() or district < 0:
+		return false
+	var available: Array[Dictionary] = []
+	var has_lead := false
+	for id: String in ids:
+		var unit: Dictionary = units.get(id, {})
+		if unit.get("duty") != "raid" or not has_assignment(unit):
+			continue
+		var task: Dictionary = unit["expedition_task"]
+		if int(task["region"]) == district and ongoing(unit):
+			return true
+		has_lead = has_lead or bool(task.get("dispatch_lead", false))
+		if int(task["revision"]) == 0 and tick < int(task["deadline"]) \
+				and not unit.has("field_site") and String(unit["siege"]).is_empty() \
+				and (unit["swing"] as Dictionary).is_empty() and tick - int(unit["observed"]) >= Rules.MEMORY_TICKS:
+			available.append(unit)
+	var attempted: Dictionary = {}
+	for lead: Dictionary in available:
+		var section: String = lead["squad"]
+		if attempted.has(section) or (has_lead and not lead["expedition_task"].get("dispatch_lead", false)):
+			continue
+		attempted[section] = true
+		var origin: Vector2i = lead["cell"]
+		if world.camp_contains(origin):
+			var exits := world.camp_exit_cells()
+			if exits.is_empty():
+				return false
+			origin = exits.back()
+		var plan := dispatch_plan(district, origin)
+		if plan.is_empty():
+			continue
+		for unit: Dictionary in available:
+			var previous: Dictionary = unit["expedition_task"]
+			if unit["squad"] != lead["squad"] or (ongoing(unit) and int(previous["region"]) == int(plan["region"])):
+				continue
+			assign(unit, plan, tick, false)
+			var task: Dictionary = unit["expedition_task"]
+			task["deadline"] = previous["deadline"]
+			task["gate_retried"] = previous.get("gate_retried", false)
+			unit.erase("move_to")
+			unit.erase("move_wait")
+		return true
+	return false
 
 
 func append_plan(plans: Array[Dictionary], region: int, origin: Vector2i, revision: int) -> bool:
@@ -226,6 +303,8 @@ func assign(unit: Dictionary, plan: Dictionary, tick: int, retargeted: bool) -> 
 		"route": plan["route"], "cursor": 0, "deadline": tick + MISSION_TICKS,
 		"probe_at": tick + PROGRESS_TICKS, "probe_from": unit["position"], "arrived": -1,
 		"entered": false, "incomplete": false, "done": plan["route"].is_empty(), "retargeted": retargeted}
+	if plan.get("dispatch_lead", false):
+		unit["expedition_task"]["dispatch_lead"] = true
 
 
 func has_assignment(unit: Dictionary) -> bool:
