@@ -35,7 +35,7 @@ func _initialize() -> void:
 		quit(1)
 		return
 	output.store_line("\nPixelFX Godot Water Jet — MIT (core shader includes adapted for a 3D surface)\n" + jet_license)
-	output.store_line("\n" + "Office models and textures for the local playtest\n\nCandidate origin: Companion_Cube, Isometric office (CC BY 4.0 on the source page). Adapted desk, chair, printer and sofa scenes have been resized and restyled. Individual upstream props and textures still require source verification.\nhttps://sketchfab.com/3d-models/isometric-office-d31464eed8044190911b221648aca432\n\nCandidate origin: SeanNicolas, 60's Office Props (CC BY-NC 4.0 in the source metadata). The adapted filing cabinet's local import record still requires verification.\nhttps://sketchfab.com/3d-models/60s-office-props-dc00ea320cfa4aad90811080270672db\n")
+	output.store_line("\nOffice artwork\n\nThe project teammates created the office models and artwork covered by the project asset audit. See docs/CREDITS.md for project and external dependency credits.\n")
 	output.close()
 	if args.size() == 2 and not _write_build_info(args[1]):
 		quit(1)

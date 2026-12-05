@@ -34,19 +34,21 @@ The browser synthesizes firing and extraction sounds with Web Audio. Godot gener
 
 The Water Cooler Shotgun adapts the Water Jet shader includes from PixelFX Godot (MIT, copyright 2026 Patch and Hugo Duprez) for the native 3D field. [Included license](../Godot%20Project/assets/third_party/pixelfx_water_jet/LICENSE.txt)
 
-## Office assets in the local playtest
+## Office artwork
 
-The adapted desks, chairs, sofa and printer are provisionally associated with Companion_Cube’s *Isometric office*. Its source page lists CC BY 4.0. The filing cabinet is provisionally associated with SeanNicolas’s *60’s Office Props*, whose source metadata lists CC BY-NC 4.0. The prototype resized and restyled these models. Individual source files and inherited asset licenses still require verification before public distribution. See the packaged third-party notices for the source links.
+The project owner confirmed that the project teammates created the office models and artwork covered by the prior asset audit. This includes the audited desks, chairs, cabinets and equipment meshes, the wood-desk texture and framed artwork. External tools, fonts and shader components are credited separately above.
 
-For this office presentation pass, I used Codex to group existing scenery into readable work areas, adapt enemy and equipment silhouettes, prepare bilingual interface copy and contextual guidance, and test camera picking, saves and rendered Windows play. The ventilation loop is synthesized in engine code. The new equipment shapes and role details use the project's procedural geometry. The existing third-party furniture attribution and local distribution boundary still apply.
+For this office presentation pass, I used Codex to group existing scenery into readable work areas, adapt enemy and equipment silhouettes, prepare bilingual interface copy and contextual guidance, and test camera picking, saves and rendered Windows play. The ventilation loop is synthesized in engine code. The new equipment shapes and role details use the project's procedural geometry.
 
-I used Codex to adapt the camera and office occlusion, compare the pointer against the rendered mesh, and verify paid placement, keyboard interaction, save compatibility and Windows frame timing. The office assets retain their provisional source and license notices.
+I used Codex to adapt the camera and office occlusion, compare the pointer against the rendered mesh, and verify paid placement, keyboard interaction, save compatibility and Windows frame timing.
 
 I used Codex for the English localization pass, UI language switching and automated checks of saved reports, Windows controls and UI scaling.
 
-I used Codex to adapt the existing office materials, implement fog-aware lighting and shadows, and compare Windows renders and frame timing. The original office meshes and textures retain their existing attributions.
+I used Codex to adapt the existing office materials, implement fog-aware lighting and shadows, and compare Windows renders and frame timing.
 
-I used Codex to implement and review room placement with the existing office assets, reduce repeated visibility and foreground work, and check saved layouts and Windows frame timing. The original assets retain the same attributions.
+I used Codex to implement and review room placement with the existing office assets, reduce repeated visibility and foreground work, and check saved layouts and Windows frame timing.
+
+The Office Noir update adds a project-authored palette, material shaders and paper shading. Codex supported implementation, visual comparison, and independent Windows testing. Existing model and texture credits apply to the same original resources.
 
 ## Development tools
 
