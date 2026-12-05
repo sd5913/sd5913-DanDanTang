@@ -24,7 +24,10 @@ const DISTRICT_REPORT_TICKS := 1600
 const APPROACH_RECHECK_TICKS := 290
 const SIEGE_RETRY_TICKS := 320
 const CROWD_RETRY_TICKS := 42
-const CROWD_DETOUR_TICKS := 70
+const CROWD_DETOUR_TICKS := 95
+const LANE_RETRY_TICKS := 45
+const LANE_SETTLE_TICKS := 105
+enum MotionResult { BLOCKED, YIELDED, ADVANCED }
 const PATROL_PROGRESS_TICKS := 190
 const RANGED_LEAD_LIMIT := 2.4
 const RANGED_AIM_ADJUSTMENT := 1.05
@@ -37,6 +40,7 @@ const FIRST_RAID_WAIT_TICKS := 7000
 const REGULAR_RAID_SIZES: Array[int] = [25, 35, 45, Rules.RAIDER_LIMIT]
 
 var game
+var diagnostics
 var _world: WorldScript
 var units: Dictionary = {}
 # Keys inside each cell are unit IDs in movement order. The values are the live unit records.
@@ -448,6 +452,8 @@ func step(run: Dictionary) -> void:
 		step_unit(unit, run)
 	_stepping = false
 	update_run(run)
+	if diagnostics != null:
+		diagnostics.sample(self, run)
 
 
 func step_camp(run: Dictionary) -> void:
@@ -1057,6 +1063,8 @@ func step_unit(unit: Dictionary, run: Dictionary) -> void:
 		release_cleared_site(unit, t)
 	var self_defense := int(unit["player_hits"]) >= 2 and t - int(unit["last_strike"]) <= Rules.SELF_DEFENSE_TICKS
 	var target: Dictionary = chosen_target(unit, self_defense)
+	if diagnostics != null:
+		diagnostics.note_target(unit, target, t)
 	var goal: Vector3
 	if not target.is_empty():
 		var holding := perform_target(unit, target, run)
@@ -1073,6 +1081,8 @@ func step_unit(unit: Dictionary, run: Dictionary) -> void:
 			unit.erase("move_wait")
 			unit.erase("move_to")
 			target = chosen_target(unit, self_defense)
+			if diagnostics != null:
+				diagnostics.note_target(unit, target, t)
 	if target.is_empty():
 		unit["holds_target"] = false
 		if duty in ["defense", "returning"] and (camp["alarm"].is_empty() or bool(unit.get("local_defense", false))):
@@ -1671,24 +1681,39 @@ func perform_target(unit: Dictionary, target: Dictionary, run: Dictionary) -> bo
 			and _world.clear_hostile_ray(from, at + Vector3.UP * 0.46)
 	if (kind == "player" and player_contact(unit, run)) or (kind == "enemy" and enemy_contact(unit, id)) \
 			or (kind == "structure" and structure_contact(unit, id)):
-		if ready and not start_attack(unit, kind, id, at):
-			shift_attack_lane(unit, at, run)
-		return true
+		if not ready:
+			if diagnostics != null:
+				diagnostics.note_block(unit, "attack_cooldown", int(game.tick))
+			return true
+		if start_attack(unit, kind, id, at):
+			return true
+		# A full claim is not an attack windup. Keep a lane assignment instead
+		# of holding the same waypoint and alternating tiny side steps.
+		return not queue_attack_lane(unit, at, kind + ":" + id)
 	return false
 
 
-func shift_attack_lane(unit: Dictionary, point: Vector3, run: Dictionary) -> void:
+func queue_attack_lane(unit: Dictionary, target: Vector3, attack_key: String = "") -> bool:
+	var t := _step_tick if _stepping else int(game.tick)
+	var pocket: Variant = active_crowd_waypoint(unit, target, t)
+	if pocket != null:
+		unit["move_to"] = pocket
+		return true
 	var serial := int(unit["serial"])
-	if (int(game.tick) + serial) % PLAN_TICKS != 0:
-		return
-	var offset: Vector3 = unit["position"] - point
-	var tangent := Vector3(-offset.z, 0.0, offset.x).normalized()
-	var traits: Dictionary = Rules.ENEMIES[unit["kind"]]
-	var stride := float(traits["speed"]) * Rules.TICK_SECONDS * 2.0
-	if (serial + floori(float(game.tick) / 80.0)) % 2 == 0:
-		tangent = -tangent
-	if not try_move(unit, tangent * stride, run, MAX_MOTION_STEP):
-		try_move(unit, -tangent * stride, run, MAX_MOTION_STEP)
+	if (t + serial) % PLAN_TICKS != 0 or t < int(unit.get("lane_retry_at", 0)):
+		if diagnostics != null:
+			diagnostics.note_block(unit, "attack_waiting_slot", t)
+		return false
+	var position: Vector3 = unit["position"]
+	if not choose_crowd_detour(unit, target - position, Rules.ENEMIES[unit["kind"]], t, target, true):
+		unit["lane_retry_at"] = t + LANE_RETRY_TICKS + serial % 13
+		if diagnostics != null:
+			diagnostics.note_block(unit, "attack_no_clear_lane", t)
+		return false
+	unit["lane_retry_at"] = t + LANE_SETTLE_TICKS + serial % 13
+	unit["crowd_detour"]["attack_key"] = attack_key
+	unit["move_to"] = unit["crowd_detour"]["point"]
+	return true
 
 
 func player_contact(unit: Dictionary, run: Dictionary) -> bool:
@@ -1849,19 +1874,29 @@ func siege_aim_cell(unit: Dictionary, structure: Dictionary, extent: Vector2i) -
 	return cell
 
 
+func attack_capacity(kind: String) -> int:
+	return Rules.PLAYER_SLOTS if kind == "player" else (1 if kind == "soil" else Rules.WALL_SLOTS)
+
+
 func start_attack(unit: Dictionary, kind: String, id: String, point: Vector3, cell: Vector2i = Rules.NO_CELL) -> bool:
 	var data: Dictionary = Rules.ENEMIES[unit["kind"]]
 	var key := kind + ":" + id
-	var cap := Rules.PLAYER_SLOTS if kind == "player" else (1 if kind == "soil" else Rules.WALL_SLOTS)
+	var cap := attack_capacity(kind)
 	var size := mini(int(data["slots"]), cap)
-	if int(attacks.get(key, 0)) + size > cap:
+	var occupied := int(attacks.get(key, 0))
+	if diagnostics != null:
+		diagnostics.note_slot(unit, key, occupied, size, cap, int(game.tick))
+	if occupied + size > cap:
 		return false
-	attacks[key] = int(attacks.get(key, 0)) + size
+	attacks[key] = occupied + size
 	var windup := int(data["windup"])
 	if kind in ["ranged", "major"]:
 		windup = int(data["windup"])
 	unit["swing"] = {"kind": kind, "id": id, "at": game.tick + windup, "point": point, "cell": cell, "slot": key, "size": size}
 	unit.erase("move_to")
+	unit.erase("crowd_detour")
+	unit.erase("crowd_since")
+	unit.erase("lane_retry_at")
 	note_defense_engagement(unit)
 	if game.profile_timing:
 		if kind == "ranged":
@@ -1900,15 +1935,22 @@ func land_attack(unit: Dictionary, swing: Dictionary, run: Dictionary) -> void:
 	match kind:
 		"player":
 			if player_contact(unit, run):
-				var previous_hp := float(run["hp"]) if game.profile_timing else 0.0
+				var previous_hp := float(run["hp"]) if game.profile_timing or diagnostics != null else 0.0
 				game.damage_player(attack, unit["position"], run, unit["kind"])
-				if game.profile_timing and float(run["hp"]) < previous_hp:
-					game.record_metric("enemy_melee_hits_player")
-					if unit["source"] in ["pioneer", "main"]:
-						game.record_first_metric_tick(unit["source"] + "_first_defense_engagement_tick")
+				if float(run["hp"]) < previous_hp:
+					if diagnostics != null:
+						diagnostics.note_attack(unit, kind, id, int(game.tick), true)
+					if game.profile_timing:
+						game.record_metric("enemy_melee_hits_player")
+						if unit["source"] in ["pioneer", "main"]:
+							game.record_first_metric_tick(unit["source"] + "_first_defense_engagement_tick")
 		"enemy":
 			if enemy_contact(unit, id):
+				var victim: Dictionary = units[id] if diagnostics != null else {}
+				var previous_hp := float(victim.get("hp", 0.0))
 				damage_enemy(id, attack, "enemy", aim_position(unit), run, String(unit["id"]))
+				if diagnostics != null and float(victim.get("hp", 0.0)) < previous_hp:
+					diagnostics.note_attack(unit, kind, id, int(game.tick), true)
 		"structure":
 			if structure_contact(unit, id):
 				if game.profile_timing and unit["source"] in ["pioneer", "main"]:
@@ -1917,10 +1959,17 @@ func land_attack(unit: Dictionary, swing: Dictionary, run: Dictionary) -> void:
 					if structure.get("kind") == "wall":
 						game.record_metric(unit["source"] + "_wall_hits")
 						game.record_first_metric_tick(unit["source"] + "_first_wall_hit_tick")
+				var building: Dictionary = game.structures.by_id.get(id, {}) if diagnostics != null else {}
+				var previous_hp := float(building.get("hp", 0.0)) + float(building.get("high_hp", 0.0))
 				game.damage_structure(id, wall, run)
+				if diagnostics != null and (not game.structures.by_id.has(id) \
+						or float(building.get("hp", 0.0)) + float(building.get("high_hp", 0.0)) < previous_hp):
+					diagnostics.note_attack(unit, kind, id, int(game.tick), true)
 		"soil":
 			if touches_soil_face(unit, swing["cell"]):
 				var dug: Dictionary = game.damage_soil(swing["cell"], float(attrs["dig"]), "demon" if unit["kind"] == "demon" else "horde", run)
+				if diagnostics != null and dug.get("ok", false):
+					diagnostics.note_attack(unit, kind, id, int(game.tick), true)
 				if game.profile_timing and dug.get("ok", false) and unit["source"] in ["pioneer", "main"]:
 					game.record_metric(unit["source"] + "_soil_hits")
 					game.record_first_metric_tick(unit["source"] + "_first_soil_hit_tick")
@@ -1941,6 +1990,8 @@ func land_attack(unit: Dictionary, swing: Dictionary, run: Dictionary) -> void:
 				if _world.clear_hostile_ray(from, candidate):
 					point = candidate
 			game.launch_ranged(from, point, id, attack if target.is_empty() else wall, String(unit["id"]))
+			if diagnostics != null:
+				diagnostics.note_attack(unit, kind, id, int(game.tick), true)
 			if game.profile_timing:
 				game.record_metric("enemy_ranged_launched")
 		"major":
@@ -2076,18 +2127,17 @@ func move_towards(unit: Dictionary, goal: Vector3, run: Dictionary) -> void:
 
 
 func plan_motion(unit: Dictionary, goal: Vector3, run: Dictionary, serial: int) -> void:
+	var previous: Variant = unit.get("move_to")
+	var previous_goal: Vector3 = unit["goal"]
 	unit.erase("move_to")
 	unit["goal"] = goal
 	var position: Vector3 = unit["position"]
 	var from_cell: Vector2i = unit["cell"]
 	var target: Vector2i = _world.cell_at(goal)
-	var detour: Dictionary = unit.get("crowd_detour", {})
-	if not detour.is_empty():
-		var pocket: Vector3 = detour["point"]
-		if int(game.tick) < int(detour["until"]) and Rules.planar_distance_squared(position, pocket) > 0.04:
-			unit["move_to"] = pocket
-			return
-		unit.erase("crowd_detour")
+	var pocket: Variant = active_crowd_waypoint(unit, goal, int(game.tick))
+	if pocket != null:
+		unit["move_to"] = pocket
+		return
 	if not _world.inside(target) or Rules.planar_distance_squared(position, goal) < 0.0036:
 		return
 	var def: Dictionary = Rules.ENEMIES[unit["kind"]]
@@ -2098,6 +2148,7 @@ func plan_motion(unit: Dictionary, goal: Vector3, run: Dictionary, serial: int) 
 	if from_cell != target and (maxi(absi(target.x - from_cell.x), absi(target.y - from_cell.y)) > 1 or not _world.can_move(position, goal)):
 		next = path_step(unit, target, dig_dps, float(def["speed"]))
 		if next == WorldScript.NAVIGATION_PENDING:
+			keep_pending_waypoint(unit, previous, previous_goal, goal, def)
 			return
 	if next == from_cell and target != from_cell:
 		if local_defense:
@@ -2117,9 +2168,13 @@ func plan_motion(unit: Dictionary, goal: Vector3, run: Dictionary, serial: int) 
 			if next == WorldScript.NAVIGATION_PENDING:
 				return
 		else:
+			if diagnostics != null:
+				diagnostics.note_block(unit, "no_route", int(game.tick))
 			unit["move_wait"] = game.tick + 8 + serial % 7
 			return
 	if next == from_cell and target != from_cell:
+		if diagnostics != null:
+			diagnostics.note_block(unit, "no_route_to_blocker", int(game.tick))
 		unit["move_wait"] = game.tick + 8 + serial % 7
 		return
 	if local_defense and not _world.camp_contains(next):
@@ -2135,7 +2190,7 @@ func plan_motion(unit: Dictionary, goal: Vector3, run: Dictionary, serial: int) 
 		if game.tick >= int(unit["recover_until"]):
 			var point: Vector3 = _world.center(next)
 			if not start_attack(unit, "soil", str(next), point + Vector3.UP * 0.17, next):
-				shift_attack_lane(unit, point, run)
+				queue_attack_lane(unit, point)
 		return
 	var destination: Vector3 = goal if next == target else _world.center(next)
 	if next != target:
@@ -2143,6 +2198,20 @@ func plan_motion(unit: Dictionary, goal: Vector3, run: Dictionary, serial: int) 
 		var step_direction := next - from_cell
 		destination += Vector3(-step_direction.y * lane, 0.0, step_direction.x * lane)
 	unit["move_to"] = destination
+
+
+func keep_pending_waypoint(unit: Dictionary, previous: Variant, previous_goal: Vector3, goal: Vector3, traits: Dictionary) -> void:
+	if diagnostics != null:
+		diagnostics.note_block(unit, "path_pending", int(game.tick))
+	# Continue a nearby proven segment while the shared field finishes a slightly
+	# changed goal. A new task or a closed edge may not inherit that segment.
+	if previous == null or Rules.planar_distance_squared(previous_goal, goal) > 1.30 ** 2:
+		return
+	var position: Vector3 = unit["position"]
+	var point: Vector3 = previous
+	var radius := float(traits["radius"]) * TERRAIN_BODY_SCALE
+	if Rules.planar_distance_squared(position, point) <= 1.50 ** 2 and _world.can_move(position, point, radius):
+		unit["move_to"] = point
 
 
 func apply_motion(unit: Dictionary, run: Dictionary) -> void:
@@ -2170,39 +2239,86 @@ func apply_motion(unit: Dictionary, run: Dictionary) -> void:
 		return
 	var delta := direction.limit_length(speed * Rules.TICK_SECONDS * stride_ticks)
 	var sidesteps := _sidestep_left if serial % 2 == 0 else _sidestep_right
-	if _move_with_sidestep_options(unit, position, delta, run, MAX_MOTION_STEP, traits, sidesteps):
+	var motion := _move_with_sidestep_options(unit, position, delta, run, MAX_MOTION_STEP, traits, sidesteps)
+	if motion == MotionResult.ADVANCED:
 		unit.erase("crowd_since")
 		return
+	# A nearly perpendicular move avoids immediate contact but does not clear
+	# a congested approach. Let that unit choose another route through local space.
 	var since := int(unit.get("crowd_since", t))
 	unit["crowd_since"] = since
 	if t >= since + CROWD_RETRY_TICKS and not unit.has("crowd_detour"):
-		unit.erase("crowd_since")
-		if choose_crowd_detour(unit, direction, traits, t):
-			path_cache.erase(unit["id"])
-	unit["move_wait"] = t + 4 + serial % 4
-	unit.erase("move_to")
+		unit["crowd_since"] = t
+		if choose_crowd_detour(unit, direction, traits, t, unit["goal"]):
+			unit["move_to"] = unit["crowd_detour"]["point"]
+			return
+	if diagnostics != null and motion == MotionResult.YIELDED:
+		diagnostics.note_block(unit, "crowd_yield_no_progress", t)
+	if motion == MotionResult.BLOCKED:
+		unit["move_wait"] = t + 4 + serial % 4
+		unit.erase("move_to")
 
 
-func choose_crowd_detour(unit: Dictionary, direction: Vector3, traits: Dictionary, tick: int) -> bool:
+func active_crowd_waypoint(unit: Dictionary, goal: Vector3, tick: int) -> Variant:
+	var detour: Dictionary = unit.get("crowd_detour", {})
+	if detour.is_empty():
+		return null
+	var point: Vector3 = detour["point"]
+	var position: Vector3 = unit["position"]
+	if tick >= int(detour["until"]) or Rules.planar_distance_squared(goal, detour.get("goal", goal)) > 0.60 ** 2:
+		unit.erase("crowd_detour")
+		return null
+	var revision := _world.terrain_revision
+	if revision != int(detour.get("revision", revision)):
+		var radius := float(Rules.ENEMIES[unit["kind"]]["radius"]) * TERRAIN_BODY_SCALE
+		if not _world.can_move(position, point, radius):
+			unit.erase("crowd_detour")
+			return null
+		detour["revision"] = revision
+	if Rules.planar_distance_squared(position, point) <= 0.10 ** 2:
+		var key: String = detour.get("attack_key", "")
+		if not key.is_empty():
+			var capacity := attack_capacity(key.get_slice(":", 0))
+			var needed := mini(int(Rules.ENEMIES[unit["kind"]]["slots"]), capacity)
+			if int(attacks.get(key, 0)) + needed > capacity:
+				if diagnostics != null:
+					diagnostics.note_block(unit, "attack_waiting_slot", tick)
+				return position
+		unit.erase("crowd_detour")
+		return null
+	return point
+
+
+func choose_crowd_detour(unit: Dictionary, direction: Vector3, traits: Dictionary, tick: int,
+		goal: Vector3 = Rules.DEFAULT_POSE, waiting_for_slot: bool = false) -> bool:
 	var position: Vector3 = unit["position"]
 	var radius := float(traits["radius"])
 	var cell: Vector2i = unit["cell"]
-	var heading := direction.normalized()
+	var heading := Vector3(direction.x, 0.0, direction.z).normalized()
+	if heading.is_zero_approx():
+		return false
 	var tangent := Vector3(-heading.z, 0.0, heading.x)
 	if (int(unit["serial"]) + floori(float(tick) / CROWD_RETRY_TICKS)) % 2 == 0:
 		tangent = -tangent
-	# Try available space beside the desired route before yielding backwards.
-	# The regular movement code still checks occupancy and clearance per stride.
-	for offset: Vector3 in [tangent, -tangent, -heading]:
-		var candidate := position + offset * 0.58
+	var offsets: Array[Vector3] = [tangent, -tangent, -heading]
+	if not waiting_for_slot:
+		offsets = [(tangent + heading * 0.40).normalized(), (-tangent + heading * 0.40).normalized(),
+			tangent, -tangent, -heading]
+	# Sample only local clear space. The normal movement step still enforces
+	# capacity, occupied points and terrain on every stride.
+	for offset: Vector3 in offsets:
+		var candidate := position + offset * 0.74
 		var slot := _world.cell_at(candidate)
 		if not _world.inside(slot) or (slot != cell and space_left(slot) < int(traits["cells"])) \
 				or (unit.get("local_defense", false) and not _world.camp_contains(slot)) \
-				or not _world.can_move(position, candidate, radius * TERRAIN_BODY_SCALE) \
-				or not can_stand(candidate, radius, unit["id"]):
+				or not _world.can_move(position, candidate, radius * TERRAIN_BODY_SCALE):
 			continue
 		candidate.y = float(_world.height_at_cell(slot, candidate))
-		unit["crowd_detour"] = {"point": candidate, "until": tick + CROWD_DETOUR_TICKS}
+		if not can_stand(position.lerp(candidate, 0.5), radius, unit["id"]) \
+				or not can_stand(candidate, radius, unit["id"]):
+			continue
+		unit["crowd_detour"] = {"point": candidate, "until": tick + CROWD_DETOUR_TICKS,
+			"goal": goal if goal.is_finite() else candidate, "revision": _world.terrain_revision}
 		return true
 	return false
 
@@ -2274,6 +2390,8 @@ func path_step(unit: Dictionary, target: Vector2i, dig_dps: float, speed: float)
 		return known["next"]
 	var shared_speed := speed if dig_dps > 0.0 else 2.0
 	var next: Vector2i = _world.next_step(from, target, dig_dps, shared_speed, true)
+	if diagnostics != null:
+		diagnostics.note_path(unit, target, known, revision, next, int(game.tick))
 	if next == WorldScript.NAVIGATION_PENDING:
 		# Retry at the normal planning cadence when the shared field has more work.
 		return next
@@ -2283,11 +2401,11 @@ func path_step(unit: Dictionary, target: Vector2i, dig_dps: float, speed: float)
 
 func try_move(unit: Dictionary, delta: Vector3, run: Dictionary, max_step: float = INF) -> bool:
 	return _move_with_sidestep_options(unit, unit["position"], delta, run, max_step,
-		Rules.ENEMIES[unit["kind"]], NO_SIDESTEPS)
+		Rules.ENEMIES[unit["kind"]], NO_SIDESTEPS) != MotionResult.BLOCKED
 
 
 func _move_with_sidestep_options(unit: Dictionary, position: Vector3, delta: Vector3, run: Dictionary, max_step: float,
-		traits: Dictionary, sidesteps: Array[Basis]) -> bool:
+		traits: Dictionary, sidesteps: Array[Basis]) -> MotionResult:
 	var from_cell: Vector2i = unit["cell"]
 	var id: String = unit["id"]
 	var radius := float(traits["radius"])
@@ -2299,6 +2417,7 @@ func _move_with_sidestep_options(unit: Dictionary, position: Vector3, delta: Vec
 	var full_cell: Variant = null
 	var blocker_position := Vector3.ZERO
 	var blocker_clearance_squared := 0.0
+	var reason := ""
 	for attempt: int in range(sidesteps.size() + 1):
 		var next := position + (delta if attempt == 0 else sidesteps[attempt - 1] * delta)
 		# Failed attempts leave the live buckets intact. A sidestep keeps the tested height.
@@ -2310,13 +2429,16 @@ func _move_with_sidestep_options(unit: Dictionary, position: Vector3, delta: Vec
 		var cell := _world.cell_at(next)
 		if cell != from_cell:
 			if bool(unit.get("local_defense", false)) and unit["duty"] == "defense" and not _world.camp_contains(cell):
+				reason = "local_boundary"
 				continue
 			if cell == full_cell:
 				continue
 			if space_left(cell) < required:
 				full_cell = cell
+				reason = "cell_full"
 				continue
 		if not can_stand(next, radius, id):
+			reason = "unit_occupied"
 			blocker_position = _standing_blocker_position
 			blocker_clearance_squared = _standing_blocker_clearance_squared
 			continue
@@ -2325,11 +2447,13 @@ func _move_with_sidestep_options(unit: Dictionary, position: Vector3, delta: Vec
 				or minf(position.z, next.z) < cell.y + collision_radius \
 				or maxf(position.z, next.z) > cell.y + 1.0 - collision_radius:
 			if not _world.can_move(position, next, collision_radius):
+				reason = "terrain_blocked"
 				continue
 		var dx := next.x - player.x
 		var dz := next.z - player.z
 		var distance := dx * dx + dz * dz
 		if absf(next.y - player.y) < 0.42 and distance < player_clearance * player_clearance and Rules.planar_distance_squared(position, player) > distance:
+			reason = "player_occupied"
 			continue
 		next.y = float(_world.height_at_cell(cell, next))
 		var actual := position.distance_squared_to(next)
@@ -2338,6 +2462,7 @@ func _move_with_sidestep_options(unit: Dictionary, position: Vector3, delta: Vec
 			cell = _world.cell_at(next)
 			next.y = float(_world.height_at_cell(cell, next))
 			if position.distance_squared_to(next) > max_step_squared + 0.000001:
+				reason = "height_step"
 				continue
 		unit["position"] = next
 		if cell != from_cell:
@@ -2349,8 +2474,12 @@ func _move_with_sidestep_options(unit: Dictionary, position: Vector3, delta: Vec
 		if game.profile_timing and unit["duty"] == "defense" and not game.metrics.has("camp_defense_first_advance_tick") \
 				and Rules.planar_distance_squared(unit["defense_origin"], next) >= 0.20 ** 2:
 			game.record_first_metric_tick("camp_defense_first_advance_tick")
-		return true
-	return false
+		if attempt == 0 or (next - position).dot(delta) >= 0.25 * delta.length_squared():
+			return MotionResult.ADVANCED
+		return MotionResult.YIELDED
+	if diagnostics != null and not reason.is_empty():
+		diagnostics.note_block(unit, reason, _step_tick if _stepping else int(game.tick))
+	return MotionResult.BLOCKED
 
 
 func _profile_wave_arrival(unit: Dictionary, point: Vector3) -> void:
