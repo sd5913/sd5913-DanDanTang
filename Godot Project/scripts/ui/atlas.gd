@@ -1,6 +1,6 @@
 extends Control
 
-const MAP_PAPER := preload("res://assets/ui/hud/map-paper.png")
+const MAP_PAPER := preload("res://assets/ui/hud/map-paper-shadow.png")
 const MAP_BACKGROUND := Color("#b1a7a0")
 const INK := Color("#4f4fac")
 const ALERT := Color("#ac4f63")
@@ -70,7 +70,7 @@ func draw_map() -> void:
 		return
 	var unit := diameter / 246.0
 	var paper := Rect2((size - Vector2.ONE * diameter) * .5, Vector2.ONE * diameter)
-	draw_texture_rect(MAP_PAPER, paper.grow(.91 * unit), false)
+	draw_texture_rect(MAP_PAPER, Rect2(paper.position - Vector2.ONE * .9 * unit, MAP_PAPER.get_size() * (.5 * unit)), false)
 	if not texture or not is_instance_valid(host) or not host.run.has("player"):
 		return
 	# Inscribe the complete, north-up grid inside the circle. Leave space for

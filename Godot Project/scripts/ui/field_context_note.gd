@@ -4,10 +4,14 @@ const UI := preload("res://scripts/ui/expedition_theme.gd")
 const CABIN := preload("res://assets/ui/fonts/Cabin.ttf")
 const PAPER := preload("res://assets/ui/hud/context-note.png")
 const FUNDS_PAPER := preload("res://assets/ui/hud/funds-note.png")
-const ART_SCALE := 3.0
-const PADDING := Vector2(19, 4)
+const ALERT_PAPER := preload("res://assets/ui/hud/alert-note.png")
+const FEEDBACK_PAPER := preload("res://assets/ui/hud/feedback-note.png")
+const PAD_RIGHT := 19.0
+const PAD_VERTICAL := 4.0
 
-var funds_receipt := false
+enum Kind { CONTEXT, FUNDS, ALERT, FEEDBACK }
+
+var kind := Kind.CONTEXT
 var text := ""
 var _paper: NinePatchRect
 var _text_layer: Node2D
@@ -17,25 +21,45 @@ var _anchor := Vector2.ZERO
 var _max_width := 158.0
 var _font_size := 14
 var _minimum_size := Vector2(158, 29)
+var _art_scale := 3.0
+var _pad_left := 19.0
 
 
 func _ready() -> void:
-	name = &"FundsFeedback" if funds_receipt else &"FieldContextNote"
-	mouse_filter = Control.MOUSE_FILTER_IGNORE if funds_receipt else Control.MOUSE_FILTER_STOP
-	if funds_receipt:
-		_minimum_size = Vector2(124, 23)
-		_font_size = 10
-
+	mouse_filter = Control.MOUSE_FILTER_STOP if kind in [Kind.CONTEXT, Kind.ALERT] else Control.MOUSE_FILTER_IGNORE
+	var texture := PAPER
+	var paper_top := -9.0
+	var patches := Vector4(28, 19, 28, 16)
+	match kind:
+		Kind.FUNDS, Kind.FEEDBACK:
+			var funds := kind == Kind.FUNDS
+			name = &"FundsFeedback" if funds else &"OperationFeedback"
+			texture = FUNDS_PAPER if funds else FEEDBACK_PAPER
+			_minimum_size = Vector2(124 if funds else 146, 23)
+			_art_scale = 3.0 if funds else 2.0
+			_font_size = 10
+			paper_top = -8.0
+			patches = Vector4(28, 17, 28, 14)
+		Kind.ALERT:
+			name = &"CombatAlert"
+			texture = ALERT_PAPER
+			_minimum_size = Vector2(219, 29)
+			_art_scale = 2.0
+			_pad_left = 49.0
+			# Keep the warning badge and both pieces of tape outside the stretch region.
+			patches = Vector4(44, 34, 28, 5)
+		_:
+			name = &"FieldContextNote"
 	_paper = NinePatchRect.new()
-	_paper.texture = FUNDS_PAPER if funds_receipt else PAPER
+	_paper.texture = texture
 	_paper.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_paper.position = Vector2(-1, -8 if funds_receipt else -9)
-	_paper.scale = Vector2.ONE / ART_SCALE
-	# Preserve the tape, rounded ends, and red shadow when the text changes size.
-	_paper.patch_margin_left = 28 * int(ART_SCALE)
-	_paper.patch_margin_right = 28 * int(ART_SCALE)
-	_paper.patch_margin_top = (17 if funds_receipt else 19) * int(ART_SCALE)
-	_paper.patch_margin_bottom = (14 if funds_receipt else 16) * int(ART_SCALE)
+	_paper.position = Vector2(-1, paper_top)
+	_paper.scale = Vector2.ONE / _art_scale
+	_paper.patch_margin_left = roundi(patches.x * _art_scale)
+	_paper.patch_margin_top = roundi(patches.y * _art_scale)
+	_paper.patch_margin_right = roundi(patches.z * _art_scale)
+	_paper.patch_margin_bottom = roundi(patches.w * _art_scale)
+	_max_width = _minimum_size.x
 	add_child(_paper)
 
 	_face.base_font = CABIN
@@ -54,7 +78,8 @@ func layout(anchor: Vector2, unit: float, available_width: float) -> void:
 	if unit <= 0.0:
 		return
 	_anchor = anchor
-	_max_width = maxf(available_width / unit, PADDING.x * 2.0 + 1.0)
+	var caps := float(_paper.patch_margin_left + _paper.patch_margin_right) / _art_scale
+	_max_width = maxf(available_width / unit, maxf(caps, _pad_left + PAD_RIGHT) + 1.0)
 	scale = Vector2.ONE * unit
 	if not text.is_empty():
 		_fit_text()
@@ -72,17 +97,19 @@ func _fit_text() -> void:
 	var line_width := 0.0
 	for line: String in text.split("\n"):
 		line_width = maxf(line_width, _face.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, _font_size).x)
-	var width := minf(_max_width, maxf(_minimum_size.x, ceilf(line_width) + PADDING.x * 2.0))
+	var padding := _pad_left + PAD_RIGHT
+	var width := minf(_max_width, maxf(_minimum_size.x, ceilf(line_width) + padding))
 	_paragraph.clear()
-	_paragraph.width = width - PADDING.x * 2.0
+	_paragraph.width = width - padding
 	_paragraph.add_string(text, _face, _font_size)
 	var text_height := _paragraph.get_size().y
-	size = Vector2(width, maxf(_minimum_size.y, text_height + PADDING.y * 2.0))
-	_paper.size = _paper.texture.get_size() + (size - _minimum_size) * ART_SCALE
-	position = _anchor if funds_receipt else _anchor - Vector2(size.x * .5, size.y) * scale
+	size = Vector2(width, maxf(_minimum_size.y, text_height + PAD_VERTICAL * 2.0))
+	_paper.size = _paper.texture.get_size() + (size - _minimum_size) * _art_scale
+	var anchor_offset := Vector2(0.0 if kind == Kind.FUNDS else size.x * .5, size.y if kind == Kind.CONTEXT else 0.0)
+	position = _anchor - anchor_offset * scale
 	_text_layer.queue_redraw()
 
 
 func _draw_text() -> void:
-	var start := Vector2(PADDING.x, (size.y - _paragraph.get_size().y) * .5)
+	var start := Vector2(_pad_left, (size.y - _paragraph.get_size().y) * .5)
 	_paragraph.draw(_text_layer.get_canvas_item(), start, Color("#46465e"))

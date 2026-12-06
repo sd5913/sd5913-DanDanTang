@@ -3,8 +3,9 @@ extends "res://scripts/ui/field_hud_icon.gd"
 const EMPTY := preload("res://assets/ui/hud/weapon_slots/empty.png")
 const DIAMOND_SIDE := 90.36
 const ART_BLEED := 8.0
-const KEY_WIDTH := 32.0
-const KEY_GAP := 15.0
+const KEY_WIDTH := 24.0
+const LEFT_KEY_GAP := 23.0
+const RIGHT_KEY_GAP := 14.64
 const WEAPON_ART := {
 	"weapon.pistol": {
 		"active": preload("res://assets/ui/hud/weapon_slots/nokia-active.png"),
@@ -30,9 +31,9 @@ const WEAPON_ART := {
 
 
 func setup_weapon(key_paper: Texture2D, font: Font, caption: String, left_slot: bool) -> void:
-	var art_x := KEY_WIDTH + KEY_GAP if left_slot else 0.0
+	var art_x := KEY_WIDTH + LEFT_KEY_GAP if left_slot else 0.0
 	set_art_frame(Rect2(Vector2(art_x, 0.0), Vector2.ONE * DIAMOND_SIDE), true)
-	var key_x := 0.0 if left_slot else DIAMOND_SIDE + KEY_GAP
+	var key_x := 0.0 if left_slot else DIAMOND_SIDE + RIGHT_KEY_GAP
 	setup(key_paper, font, caption, Vector2(key_x, 29.0), KEY_WIDTH, ART_BLEED)
 	set_art(EMPTY, EMPTY)
 

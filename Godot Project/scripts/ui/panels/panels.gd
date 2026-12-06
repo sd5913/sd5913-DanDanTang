@@ -100,6 +100,7 @@ var _ui_scale := 1.0
 var _window_width := 494.0
 var _field_top := 0.0
 var _context_top := 0.0
+var _guide_bottom := 0.0
 var _context_inset := 0.0
 var _field_bottom_inset := 0.0
 var _home_workspace := Rect2()
@@ -280,6 +281,9 @@ func _show_station(page: String) -> void:
 	_station_page = page
 	_station.show()
 	show()
+	if opening and _compact_backpack():
+		_bag_signature = ""
+		prepare_backpack()
 	_refresh_station(true)
 	active_panel_changed.emit()
 	if opening:
@@ -297,6 +301,8 @@ func close_station() -> void:
 	if _active.is_empty():
 		hide()
 	elif _compact_backpack():
+		_bag_signature = ""
+		prepare_backpack()
 		_context_window.visible = _bag_ground.visible
 	if host.has_method("clear_pointer_input"):
 		host.clear_pointer_input()
@@ -360,8 +366,15 @@ func set_window_limits(left_top: float, right_top: float, right_inset: float, bo
 
 
 func field_window_right() -> float:
-	var window_edge := ExpeditionTheme.SCREEN_MARGIN * _ui_scale + minf(494.0 * _ui_scale, size.x * .44)
-	return maxf(window_edge, _station.position.x + _station.size.x * _station.scale.x) if station_open() else window_edge
+	return ExpeditionTheme.SCREEN_MARGIN * _ui_scale + minf(494.0 * _ui_scale, size.x * .44)
+
+
+func set_guide_bottom(bottom: float) -> void:
+	if is_equal_approx(_guide_bottom, bottom):
+		return
+	_guide_bottom = bottom
+	if _compact_backpack():
+		_layout()
 
 
 func set_home_workspace(rect: Rect2) -> void:
@@ -373,13 +386,18 @@ func _layout() -> void:
 	if not is_instance_valid(_window) or size.x < 1.0:
 		return
 	var margin := ExpeditionTheme.SCREEN_MARGIN * _ui_scale
-	var width := minf(494.0 * _ui_scale, size.x * .44)
+	var width := field_window_right() - margin
 	var in_field: bool = host.phase == "FIELD"
 	_window.offset_left = margin
 	_window.offset_right = margin + width
 	_window.offset_top = minf(maxf(192.0 * _ui_scale, _field_top), size.y * .43) if in_field else margin
 	_window.offset_bottom = -maxf(margin, _field_bottom_inset) if in_field else -margin
+	var old_ticket_edge := _station.position.x + _station.size.x * _station.scale.x
 	_station.layout(size, _ui_scale)
+	var ticket_edge := _station.position.x + _station.size.x * _station.scale.x
+	if station_open() and _compact_backpack() and not is_equal_approx(old_ticket_edge, ticket_edge):
+		_bag_signature = ""
+		_queue_refresh(true)
 	if not in_field and _home_workspace.has_area():
 		width = _home_workspace.size.x
 		_window.offset_left = _home_workspace.position.x
@@ -395,6 +413,7 @@ func _layout() -> void:
 	if _compact_backpack():
 		_context_window.offset_left = margin - size.x
 		_context_window.offset_right = margin + contextual_width - size.x
+		_context_window.offset_top = maxf(_context_window.offset_top, _guide_bottom)
 	if width != _window_width:
 		_window_width = width
 		_bag_signature = ""
@@ -1019,7 +1038,11 @@ func _sync_grid(surface: GridTarget, items: Dictionary) -> void:
 	var paper := area == "bag"
 	var edge := minf((72.0 if paper else 82.0) * _ui_scale, floorf(available / float(extent.x)))
 	if surface.compact:
-		var unit := _field_backpack.place_card(extent, _backpack_board_scale * _ui_scale, _backpack_anchor, size)
+		var left_inset := 32.0
+		if station_open():
+			left_inset = _station.position.x + _station.size.x * _station.scale.x + 20.0 * _backpack_board_scale
+			left_inset = clampf(left_inset, 32.0, maxf(32.0, _backpack_anchor.x - 32.0))
+		var unit := _field_backpack.place_card(extent, _backpack_board_scale * _ui_scale, _backpack_anchor, size, left_inset)
 		surface.position = Vector2(16, 16) * unit
 		edge = 56.0 * unit
 	surface.set_slots(cells, extent, edge, _ui_scale, paper)

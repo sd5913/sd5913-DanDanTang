@@ -30,6 +30,7 @@ const PAPER := Color("#f1e7e6")
 const INK := Color("#46465e")
 const YELLOW := Color("#ebc866")
 const TICKET_SIZE := Vector2(447, 642)
+const TICKET_BODY := Rect2(81, 0, 366, 642)
 
 var _body: Control
 var _close: Button
@@ -69,7 +70,7 @@ func _ready() -> void:
 	# The inactive label sits behind the paper. The selected label is drawn on top.
 	_body = Control.new()
 	add_child(_body)
-	_place(_body, Rect2(81, 0, 366, 642))
+	_place(_body, TICKET_BODY)
 	_art(_body, TICKET, Rect2(-4, -1, 371, 647))
 	_heading = _art(_body, null, Rect2(115, 29, 144, 44))
 	_heading_en = _label(_body, Rect2(36, 25, 294, 53), 41, PAPER, true)
@@ -129,10 +130,12 @@ func _ready() -> void:
 
 func layout(screen: Vector2, ui_scale: float) -> void:
 	var board_scale := minf(screen.x / 1440.0, screen.y / 810.0)
-	position = Vector2(156, 79) * board_scale
-	var fit_height := (screen.y - position.y - 37.0 * board_scale) / (TICKET_SIZE.y + 5.0)
-	var fit_width := (screen.x * .57 - position.x) / (TICKET_SIZE.x + 5.0)
+	var inset := 30.0 * board_scale
+	var center := TICKET_BODY.get_center()
+	var fit_height := (screen.y - 2.0 * inset) / (TICKET_SIZE.y + 10.0)
+	var fit_width := (screen.x - 2.0 * inset) / (2.0 * center.x + 8.0)
 	scale = Vector2.ONE * minf(board_scale * ui_scale, minf(fit_height, fit_width))
+	position = screen * .5 - center * scale
 
 
 func covers(point: Vector2) -> bool:

@@ -335,12 +335,12 @@ func set_player_locale(requested: String) -> void:
 
 func relocalize_active_alert() -> void:
 	if _active_alert.is_empty():
-		hud.alert_line.text = ""
+		hud.set_alert("")
 		return
 	var bearing := OfficeText.display(str(_active_alert.direction))
 	var count := int(_active_alert.count)
-	hud.alert_line.text = OfficeText.display(str(_active_alert.text)) \
-		+ ("" if bearing.is_empty() else "  ·  " + bearing) + (" ×%d" % count if count > 1 else "")
+	hud.set_alert(OfficeText.display(str(_active_alert.text)) \
+		+ ("" if bearing.is_empty() else "  ·  " + bearing) + (" ×%d" % count if count > 1 else ""))
 
 
 func fresh_run(seed_value:int) -> void:
@@ -426,7 +426,7 @@ func enter_field(saved:Dictionary={}) -> bool:
 	alert_until=-1
 	alert_priority=0
 	_active_alert.clear()
-	hud.alert_line.text=""
+	hud.set_alert("")
 	hud.panels.hide()
 	phase="FIELD"
 	run.phase=phase
@@ -1400,7 +1400,7 @@ func physics_step() -> void:
 	if events.s.demon=="LANDING": check_demon_entrance(pos)
 	if not run.get("combat_drops",[]).is_empty(): growth.receive_drops(run,profile)
 	if run.tick>=alert_until and alert_priority>0:
-		hud.alert_line.text=""
+		hud.set_alert("")
 		alert_priority=0
 		_active_alert.clear()
 	var alert:Dictionary=combat.pop_alert(alert_priority+1 if alert_priority>0 else 0)
