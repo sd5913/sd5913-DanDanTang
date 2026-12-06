@@ -1123,9 +1123,10 @@ func sample_aim(mouse: Vector2) -> Dictionary:
 		if enemy.is_finite():
 			return {"target":enemy, "camp":false, "mining":false, "visible":true}
 	if mode == "fire" and not camp_target and not is_visible and absf(dir.y) > 0.00001:
-		# A blind shot uses player height, without exposing the hidden surface through gun pitch.
-		var bore_height := point(run.player).y + Art.PLAYER_BORE_HEIGHT
-		target = origin + dir * ((bore_height - origin.y) / dir.y)
+		# Aim as if the player's floor continued under the cursor. A bore-height
+		# plane would aim over low cover as soon as the cursor enters fog.
+		var floor_height := point(run.player).y
+		target = origin + dir * ((floor_height - origin.y) / dir.y)
 	return {"target":target, "camp":camp_target, "visible":camp_target or is_visible,
 		"mining":mode=="fire" and not camp_target and is_visible and world.pointer_hits_destructible(hit, true)}
 
