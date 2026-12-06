@@ -239,6 +239,9 @@ msgstr "Couldn't save. Try again."
 msgid "保存并返回准备页"
 msgstr "Save & Return"
 
+msgid "保存并返回主界面"
+msgstr "Save & Return"
+
 msgid "信号"
 msgstr "Signal"
 
@@ -1094,8 +1097,8 @@ msgstr "Adds one backpack slot or places a floor crate"
 msgid "扩容格"
 msgstr "Expansion Slot"
 
-msgid "扩容格必须紧邻背包，最多扩至 18 格。"
-msgstr "Attach the Expansion Slot to your backpack. Max 18 slots."
+msgid "请拖到带「＋」的格子，背包最多 18 格。"
+msgstr "Drop the Expansion Slot on a + space. Max 18 slots."
 
 msgid "找不到指定的档案文件。"
 msgstr "Save file not found."
@@ -1118,8 +1121,8 @@ msgstr "Drag into the field to preview. You'll keep the item if you cancel or ca
 msgid "拖到可见合法塔上使用"
 msgstr "Drag onto a visible, eligible tower"
 
-msgid "拖到相邻空格扩容。也可放在地面作一格储物箱。"
-msgstr "Drag to an empty neighboring slot to expand your backpack. Drop it on the floor to place a one-slot crate."
+msgid "拖到带「＋」的格子扩容。也可放在地面作一格储物箱。"
+msgstr "Drag onto a + space to expand your backpack. Drop it on the floor to place a one-slot crate."
 
 msgid "拾取补充 %d 发备弹"
 msgstr "Pick up spare supplies (+%d)"
@@ -1235,6 +1238,9 @@ msgstr "Drop"
 msgid "放弃本次远征"
 msgstr "Abandon Run"
 
+msgid "放弃"
+msgstr "Abandon"
+
 msgid "放置储物箱"
 msgstr "Place Floor Crate"
 
@@ -1285,6 +1291,15 @@ msgstr "Square · "
 
 msgid "旋转"
 msgstr "Rotate"
+
+msgid "移动单个道具"
+msgstr "Move one item"
+
+msgid "批量移动整叠"
+msgstr "Move entire stack"
+
+msgid "拖入物品放到地面"
+msgstr "Drag here to drop on the ground"
 
 msgid "无"
 msgstr "None"
@@ -1872,6 +1887,12 @@ msgstr "Economy"
 msgid "结束本次远征？未带回的物品与本次研究将丢失。"
 msgstr "End this run? You'll lose items left behind and this run's research."
 
+msgid "结束本次行动？未带回的物品\n与本次研究将丢失。"
+msgstr "End this run? You'll lose items left behind and this run's research."
+
+msgid "确认"
+msgstr "Confirm"
+
 msgid "结束远征"
 msgstr "End Run"
 
@@ -2018,6 +2039,9 @@ msgstr "Reload time −5%"
 
 msgid "装备"
 msgstr "Equip"
+
+msgid "使用"
+msgstr "Use"
 
 msgid "西"
 msgstr "W"
@@ -3000,6 +3024,18 @@ msgstr "Need %d more funds"
 
 msgid "需要 %d 预算"
 msgstr "Costs %d funds"
+
+msgid "还差 %d 预算"
+msgstr "Need %d more funds"
+
+msgid "建造模式"
+msgstr "Build Mode"
+
+msgid "打开建造菜单"
+msgstr "Open build menu"
+
+msgid "拆除"
+msgstr "Dismantle"
 
 msgid "%s 放置 · %s · 使用库存"
 msgstr "%s to place · %s · From inventory"

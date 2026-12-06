@@ -28,6 +28,53 @@ func position_now() -> Vector3:
 	return game.point(game.run.player)
 
 
+func check_construction_disengage() -> void:
+	var position := position_now()
+	var forces = game.combat.forces
+	var threat := {"id": "test.build_threat", "hp": 1.0, "sleeping": false, "duty": "raid",
+		"position": position + Vector3(8.0, 0.0, 0.0), "holds_target": true, "swing": {}, "visible_at": -1}
+	threat.cell = game.world.cell_at(threat.position)
+	forces.units[threat.id] = threat
+	forces.index(threat)
+	game.alert_until = game.run.tick + 200
+	game._active_alert = {"kind": "tower_under_attack"}
+	check(game.toggle_construction(), "A battle and facility alert outside the local radius still allow construction.")
+	if game.construction_active:
+		game.toggle_construction()
+	game.alert_until = -1
+	game._active_alert.clear()
+
+	forces.unindex(threat)
+	threat.position = position + Vector3(4.0, 0.0, 0.0)
+	threat.cell = game.world.cell_at(threat.position)
+	forces.index(threat)
+	check(not game.toggle_construction(), "An active enemy in the local radius still blocks construction.")
+	threat.sleeping = true
+	check(not game.construction_blocked(), "Sleeping enemies do not block construction.")
+	threat.sleeping = false
+	threat.duty = "garrison"
+	check(not game.construction_blocked(), "Waiting reserves do not block construction.")
+	forces.unindex(threat)
+	forces.units.erase(threat.id)
+
+	var tick: int = game.run.tick
+	var last_hit: int = game.run.hit_tick
+	var grace_ticks := roundi(1.5 * Engine.physics_ticks_per_second)
+	game.run.hit_tick = tick
+	game.run.tick = tick + grace_ticks - 1
+	check(game.construction_blocked(), "Taking damage briefly blocks construction.")
+	game.run.tick += 1
+	check(not game.construction_blocked(), "Construction unlocks after 1.5 seconds without a new hit.")
+	game.run.hit_tick = last_hit
+	game.run.tick = tick
+
+	var flight: String = game.events.s.flight
+	for state: String in ["DEFENDING", "BOARDING_WINDOW"]:
+		game.events.s.flight = state
+		check(game.construction_blocked(), "Construction remains blocked during evacuation state " + state)
+	game.events.s.flight = flight
+
+
 func left_at(point: Vector2) -> void:
 	var event := InputEventMouseButton.new()
 	event.position = point
@@ -53,6 +100,7 @@ func run_case() -> void:
 		quit(2)
 		return
 	advance(1)
+	check_construction_disengage()
 	Input.action_press(&"move_down")
 	var spawn := position_now()
 	advance(3)

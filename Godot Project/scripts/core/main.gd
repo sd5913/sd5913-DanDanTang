@@ -39,8 +39,8 @@ const FIELD_LOOK_RESPONSE := 12.0
 const FIELD_LOOK_RETURN := 16.0
 const BASE_MOVE_SPEED := 4.0
 const MOVE_SPEED_PER_LEVEL := 0.4
-const BUILD_THREAT_RANGE := 12.0
-const BUILD_HIT_GRACE_SECONDS := 3
+const BUILD_THREAT_RANGE := 6.0
+const BUILD_HIT_GRACE_SECONDS := 1.5
 const BASE_VISION := 4.0
 const VISION_PER_LEVEL := 1.0
 
@@ -900,16 +900,9 @@ func construction_blocked() -> bool:
 	var last_hit := int(run.get("hit_tick", -1))
 	if last_hit >= 0 and int(run.tick) - last_hit < BUILD_HIT_GRACE_SECONDS * Engine.physics_ticks_per_second:
 		return true
-	if int(run.tick) < alert_until and _active_alert.get("kind", "") in ["wall_under_attack", "tower_under_attack"]:
-		return true
 	var position := point(run.player)
-	for enemy: Dictionary in combat.forces.units.values():
-		if float(enemy.hp) <= 0.0:
-			continue
-		var target: Vector3 = enemy.position
-		if target.distance_squared_to(position) <= BUILD_THREAT_RANGE * BUILD_THREAT_RANGE:
-			return true
-		if enemy.get("duty", "") == "raid" and combat.forces.raid_fighting(enemy, combat.tick):
+	for enemy: Dictionary in combat.forces.nearby(position, BUILD_THREAT_RANGE):
+		if combat.forces.targetable(enemy) and position.distance_squared_to(enemy.position) <= BUILD_THREAT_RANGE ** 2:
 			return true
 	return false
 

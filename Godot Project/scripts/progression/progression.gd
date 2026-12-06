@@ -779,7 +779,11 @@ func _move_item(payload: Dictionary, run: Dictionary, profile: Dictionary) -> Di
 	var rotated := bool(payload.get("rotated", item.get("rotated", false)))
 	if not Pack.can_place(inventory, area, item, cell, rotated):
 		return _result(false, OfficeText.line("这些位置不可用或已被占用。"))
-	Pack.place(item, area, {"grid": [cell.x, cell.y], "rotated": rotated})
+	var members: Array[Dictionary] = [item]
+	if area == "bag" and bool(payload.get("stack", false)):
+		members = Pack.stack_members(inventory, item)
+	for member: Dictionary in members:
+		Pack.place(member, area, {"grid": [cell.x, cell.y], "rotated": rotated})
 	return _result(true, OfficeText.line("已整理物品。"))
 
 
@@ -797,7 +801,7 @@ func _expand_pack(payload: Dictionary, run: Dictionary) -> Dictionary:
 		return _result(true, OfficeText.line("已收回扩容格。"))
 	var cell := _grid_from(payload)
 	if item.location != "bag" or not Pack.can_expand(run.items, cell):
-		return _result(false, OfficeText.line("扩容格必须紧邻背包，最多扩至 18 格。"))
+		return _result(false, OfficeText.line("请拖到带「＋」的格子，背包最多 18 格。"))
 	Pack.place(item, "capacity", {"grid": [cell.x, cell.y], "rotated": false})
 	return _result(true, OfficeText.line("新增 1 格背包空间。"))
 
@@ -815,7 +819,11 @@ func _drop_item(payload: Dictionary, run: Dictionary) -> Dictionary:
 		return _result(false, OfficeText.line("落点不在附近。"))
 	if item.location == "equipped":
 		_remove_equipment(item.id, run)
-	Pack.move_to(item, "ground", position)
+	var members: Array[Dictionary] = [item]
+	if bool(payload.get("stack", false)):
+		members = Pack.stack_members(run.items, item)
+	for member: Dictionary in members:
+		Pack.move_to(member, "ground", position)
 	return _result(true, OfficeText.line("已放下 %s。") % Content.label(item.content_id))
 
 

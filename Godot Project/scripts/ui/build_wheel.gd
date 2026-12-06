@@ -7,32 +7,34 @@ const OfficeSkin := preload("res://scripts/combat/office_structure_skin.gd")
 const UI := preload("res://scripts/ui/expedition_theme.gd")
 const KINDS := ["wall", "base", "tower"]
 const SECTORS := [
-	preload("res://assets/ui/hud/build-sector-left.png"),
-	preload("res://assets/ui/hud/build-sector-base.png"),
-	preload("res://assets/ui/hud/build-sector-right.png"),
+	[preload("res://assets/ui/hud/construction/wall.png"), preload("res://assets/ui/hud/construction/wall-hover.png")],
+	[preload("res://assets/ui/hud/construction/base.png"), preload("res://assets/ui/hud/construction/base-hover.png")],
+	[preload("res://assets/ui/hud/construction/tower.png"), preload("res://assets/ui/hud/construction/tower-hover.png")],
 ]
-const SYMBOLS := [
-	preload("res://assets/ui/hud/build-wall-symbol.png"),
-	preload("res://assets/ui/hud/build-base-symbol.png"),
-	preload("res://assets/ui/hud/build-tower-symbol.png"),
+const DISK := preload("res://assets/ui/hud/construction/disk.png")
+const BUDGET_COST := preload("res://assets/ui/hud/construction/budget-cost.png")
+const BUDGET_SHORT := preload("res://assets/ui/hud/construction/budget-short.png")
+const SECTOR_ORIGINS := [Vector2(-226, -200), Vector2(-96, -258), Vector2(34, -200)]
+const COUNT_ORIGINS := [
+	[Vector2(136.37, 72.51), Vector2(136.15, 64.07)],
+	[Vector2(125.50, 115.50), Vector2(132.54, 108.94)],
+	[Vector2(86.64, 136.87), Vector2(96.46, 138.73)],
 ]
-const DISK := preload("res://assets/ui/hud/build-disk.png")
-const CENTERS := [Vector2(-135, -105), Vector2(0, -174), Vector2(135, -105)]
-const BADGES := [Vector2(49, -17), Vector2(46, 27), Vector2(27, 36)]
-const SECTOR_WIDTHS := [144.0, 148.0, 144.0]
-const CAP := Color("#d3c9c7")
+const SECTOR_SIDE := 192.0
+const BADGE_ART_SCALE := 2.0
+const BUDGET_TEXT_INSET := 26.0
 
 var host: Node
 var hovered := -1
 var _scale := 1.0
 var _origin := Vector2.ZERO
-var _masks: Array[BitMap] = []
+var _masks: Array[Array] = []
 var _offers: Array[Dictionary] = []
 var _labels: Array[Label] = []
 var _name_label: Label
 var _description: Label
 var _budget: Label
-var _hint: Label
+var _budget_rect := Rect2()
 var _return_focus: Control
 
 
@@ -41,17 +43,17 @@ func setup(game: Node) -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	focus_mode = Control.FOCUS_ALL
 	visibility_changed.connect(_restore_focus)
-	for texture: Texture2D in SECTORS:
-		var mask := BitMap.new()
-		mask.create_from_image_alpha(texture.get_image())
-		_masks.append(mask)
+	for states: Array in SECTORS:
+		var masks: Array[BitMap] = []
+		for texture: Texture2D in states:
+			var mask := BitMap.new()
+			mask.create_from_image_alpha(texture.get_image())
+			masks.append(mask)
+		_masks.append(masks)
 		_labels.append(_label(UI.PAPER_BLUE))
 	_name_label = _label(UI.PAPER)
 	_description = _label(UI.PAPER)
 	_budget = _label(UI.PAPER)
-	_hint = _label(UI.PAPER)
-	_hint.add_theme_color_override("font_outline_color", Color("#15151e"))
-	_hint.add_theme_constant_override("outline_size", 4)
 	resized.connect(layout)
 	hide()
 
@@ -88,14 +90,12 @@ func layout() -> void:
 		return
 	_scale = minf(1.28 * float(host.hud.ui_scale), minf(size.x / 525.0, size.y / 510.0))
 	_origin = Vector2(size.x * .5, size.y * .57)
-	_place(_name_label, Vector2(-99, -76), Vector2(198, 37), 20)
-	_place(_description, Vector2(-91, -35), Vector2(182, 92), 16)
-	_place(_hint, Vector2(-160, 108), Vector2(320, 38), 16)
+	_place(_name_label, Vector2(-86, -80), Vector2(172, 27), 18)
+	_place(_description, Vector2(-86, -39), Vector2(172, 65), 14)
 	_layout_budget()
 	for index: int in KINDS.size():
-		var magnification := 1.16 if index == hovered else 1.0
-		var badge_position: Vector2 = CENTERS[index] + BADGES[index] * magnification - Vector2(21, 13)
-		_place(_labels[index], badge_position, Vector2(42, 26), 16)
+		var origin: Vector2 = SECTOR_ORIGINS[index] + COUNT_ORIGINS[index][int(index == hovered)]
+		_place(_labels[index], origin, Vector2(29, 29), 14)
 	queue_redraw()
 
 
@@ -117,7 +117,6 @@ func _place(node: Label, point: Vector2, bounds: Vector2, font_size: int) -> voi
 
 
 func _update_text() -> void:
-	UI.update_text(_hint, OfficeText.line("建造模式 · %s 关闭轮盘") % host.action_caption(&"cancel_target"))
 	for index: int in _offers.size():
 		var count := int(_offers[index].count)
 		UI.update_text(_labels[index], "×%d" % count if count > 0 else "0")
@@ -138,7 +137,7 @@ func _update_text() -> void:
 		_budget.visible = offer.count == 0
 		if _budget.visible:
 			var missing: bool = offer.missing > 0
-			var template := OfficeText.line("预算还差 %d" if missing else "需要 %d 预算")
+			var template := OfficeText.line("还差 %d 预算" if missing else "需要 %d 预算")
 			UI.update_text(_budget, template % (offer.missing if missing else offer.cost))
 			_budget.add_theme_color_override("font_color", UI.PAPER if missing else UI.PAPER_BLUE)
 			_layout_budget()
@@ -146,33 +145,35 @@ func _update_text() -> void:
 
 
 func _layout_budget() -> void:
-	var scaled_size := roundi(15.0 * _scale)
-	var measured := get_theme_default_font().get_string_size(_budget.text, HORIZONTAL_ALIGNMENT_LEFT, -1, scaled_size).x
-	var width := clampf(measured / _scale + 24.0, 96.0, 176.0)
-	_place(_budget, Vector2(-width * .5, 47), Vector2(width, 29), 15)
+	if not _budget.visible or hovered < 0:
+		return
+	var scaled_size := roundi(14.0 * _scale)
+	var measured := _budget.get_theme_font("font").get_string_size(_budget.text, HORIZONTAL_ALIGNMENT_LEFT, -1, scaled_size).x
+	var natural_width := _budget_art().get_width() / BADGE_ART_SCALE
+	var width := maxf(natural_width, measured / _scale + BUDGET_TEXT_INSET + 7.0)
+	var point := Vector2(-width * .5, 49.5)
+	_budget_rect = Rect2(_origin + point * _scale, Vector2(width, 25) * _scale)
+	_place(_budget, point + Vector2(BUDGET_TEXT_INSET, 0), Vector2(width - BUDGET_TEXT_INSET - 7.0, 25), 14)
 
 
-func _rect(index: int, active: bool) -> Rect2:
-	var texture: Texture2D = SECTORS[index]
-	var bounds: Vector2 = texture.get_size() * (SECTOR_WIDTHS[index] / texture.get_width()) * _scale
-	if active:
-		bounds *= 1.16
-	return Rect2(_origin + CENTERS[index] * _scale - bounds * .5, bounds)
+func _rect(index: int) -> Rect2:
+	return Rect2(_origin + SECTOR_ORIGINS[index] * _scale, Vector2.ONE * SECTOR_SIDE * _scale)
 
 
 func _contains_sector(index: int, point: Vector2, expanded: bool) -> bool:
-	var rect := _rect(index, expanded)
+	var rect := _rect(index)
 	if not rect.has_point(point):
 		return false
 	var normalized := (point - rect.position) / rect.size
-	return _masks[index].get_bitv(Vector2i(normalized * Vector2(_masks[index].get_size())))
+	var mask: BitMap = _masks[index][int(expanded)]
+	return mask.get_bitv(Vector2i(normalized * Vector2(mask.get_size())))
 
 
 func _sector_at(point: Vector2) -> int:
 	if hovered >= 0 and _contains_sector(hovered, point, true):
 		return hovered
 	for index: int in KINDS.size():
-		if _contains_sector(index, point, false) or _labels[index].get_rect().has_point(point):
+		if _contains_sector(index, point, false):
 			return index
 	return -1
 
@@ -224,31 +225,34 @@ func _draw() -> void:
 	if _offers.is_empty():
 		return
 	draw_rect(Rect2(Vector2.ZERO, size), Color("#14141a76"))
-	var disk_size := Vector2.ONE * 214.0 * _scale
-	draw_circle(_origin, disk_size.x * .499, Color("#25262df5"), true, -1.0, true)
-	draw_texture_rect(DISK, Rect2(_origin - disk_size * .5, disk_size), false)
+	var disk_size := DISK.get_size() * (_scale / BADGE_ART_SCALE)
+	draw_texture_rect(DISK, Rect2(_origin - Vector2(107.8, 107) * _scale, disk_size), false)
 	for index: int in KINDS.size():
 		if index != hovered:
 			_draw_sector(index, false)
 	if hovered >= 0:
 		_draw_sector(hovered, true)
 	if _budget.visible:
-		var background := UI.PAPER_RED if _offers[hovered].missing > 0 else CAP
-		_draw_pill(_budget.get_rect(), background)
+		_draw_budget()
 
 
 func _draw_sector(index: int, active: bool) -> void:
-	var rect := _rect(index, active)
-	draw_texture_rect(SECTORS[index], rect, false, UI.PAPER_BLUE if active else UI.PAPER)
-	var texture: Texture2D = SYMBOLS[index]
-	var icon_size := texture.get_size() / 3.0 * _scale * (1.16 if active else 1.0)
-	draw_texture_rect(texture, Rect2(rect.get_center() - icon_size * .5, icon_size), false,
-		UI.PAPER if active else UI.PAPER_BLUE)
-	_draw_pill(_labels[index].get_rect(), CAP)
+	draw_texture_rect(SECTORS[index][int(active)], _rect(index), false)
 
 
-func _draw_pill(rect: Rect2, tint: Color) -> void:
-	var radius := rect.size.y * .5
-	draw_rect(rect.grow_individual(-radius, 0, -radius, 0), tint)
-	draw_circle(rect.position + Vector2(radius, radius), radius, tint, true, -1.0, true)
-	draw_circle(rect.end - Vector2(radius, radius), radius, tint, true, -1.0, true)
+func _budget_art() -> Texture2D:
+	return BUDGET_SHORT if _offers[hovered].missing > 0 else BUDGET_COST
+
+
+func _draw_budget() -> void:
+	# Stretch only the empty center, leaving the printed coin and rounded ends intact.
+	var art := _budget_art()
+	var source_width := art.get_width() / BADGE_ART_SCALE
+	var width := _budget_rect.size.x / _scale
+	var source_edges := [0.0, BUDGET_TEXT_INSET, source_width - 12.5, source_width]
+	var edges := [0.0, BUDGET_TEXT_INSET, width - 12.5, width]
+	for index: int in 3:
+		var source := Rect2(source_edges[index], 0, source_edges[index + 1] - source_edges[index], 25)
+		var target := Rect2(_budget_rect.position + Vector2(edges[index], 0) * _scale,
+			Vector2(edges[index + 1] - edges[index], 25) * _scale)
+		draw_texture_rect_region(art, target, Rect2(source.position * BADGE_ART_SCALE, source.size * BADGE_ART_SCALE))

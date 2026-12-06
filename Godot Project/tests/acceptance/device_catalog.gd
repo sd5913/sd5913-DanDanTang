@@ -4,6 +4,13 @@ const Main := preload("res://scenes/main.tscn")
 const PhoneCatalog := preload("res://scripts/ui/office_phone_catalog.gd")
 const OfficeText := preload("res://scripts/ui/office_text.gd")
 const Rules := preload("res://scripts/combat/combat_rules.gd")
+const SLOT_TEXTURES := {
+	"weapon.pistol": "nokia",
+	"weapon.smg": "smartphone",
+	"weapon.shotgun": "desk-phone",
+	"weapon.sniper_rifle": "orchard",
+	"weapon.machine_gun": "android",
+}
 
 var game: Node
 var failures := 0
@@ -47,14 +54,17 @@ func _run() -> void:
 	if not _check(game.perform("deploy", {"seed": "12"}).ok, "the normal first shift enters the field"):
 		_finish()
 		return
-	_check(game.hud._ammo.text.contains("诺基亚板砖"), "active starter HUD shows its full device name")
+	game.hud._refresh_gear(game.run)
+	var starter: TextureButton = game.hud._weapons[0]
+	_check(starter.tooltip_text.begins_with("诺基亚板砖") and _slot_art_is(starter, SLOT_TEXTURES["weapon.pistol"] + "-active"),
+		"active starter slot shows the localized name and authored Nokia artwork")
+	_check(_slot_art_is(game.hud._weapons[1], "empty"), "empty secondary slot uses the blank diamond")
 	game.set_player_locale("en")
 	game.hud.open_panel("backpack")
-	_check(game.hud.panels._tabs.get_node("devices").visible, "backpack has a device catalog tab")
-	game.hud.panels._tabs.get_node("devices").pressed.emit()
-	_check(not game.hud.panels._tabs.get_node("research").visible, "the field catalog does not offer station research")
+	_check(game.hud.panels._field_backpack.is_visible_in_tree(), "field backpack uses the authored compact inventory")
+	_check(not game.hud.panels._tabs.get_node("devices").is_visible_in_tree(), "the compact inventory keeps the generic tab strip hidden")
 	game.hud.open_panel("research")
-	_check(game.hud.panels._tabs.get_node("devices").visible, "research has a device catalog tab")
+	_check(game.hud.panels._tabs.get_node("devices").is_visible_in_tree(), "station research has a visible device catalog tab")
 	game.hud.panels._tabs.get_node("devices").pressed.emit()
 	_check(game.hud.panels.active_panel() == "devices" and game.hud.panels._tabs.get_node("research").visible,
 		"the catalog keeps the station research return tab when opened with its tab control")
@@ -67,15 +77,16 @@ func _run() -> void:
 		game.run.equipped["2"] = item.id
 		_check(game.perform("weapon_slot", {"slot": 2}).ok and game.run.weapon == id, "slot 2 selects " + id)
 		game.hud._refresh_gear(game.run)
-		var control = game.hud._weapons[1]
-		_check(control.tooltip_text.begins_with(PhoneCatalog.name_for(id)) and game.hud._ammo.text.contains(PhoneCatalog.name_for(id)),
-			"HUD and paper slot tooltip show the full name for " + id)
-		control.set_weapon(null, false)
+		var control: TextureButton = game.hud._weapons[1]
+		_check(control.tooltip_text.begins_with(PhoneCatalog.name_for(id)), "paper slot tooltip shows the full name for " + id)
+		control.set_weapon("", false)
 		game.hud._refresh_gear(game.run)
-		_check(control._weapon_icon == PhoneCatalog.icon_for(id) and control._selected,
-			"the paper slot refresh restores the icon and selection without a text change")
+		_check(_slot_art_is(control, SLOT_TEXTURES[id] + "-active"), "slot refresh restores the active Figma texture for " + id)
+		_check(game.perform("weapon_slot", {"slot": 1}).ok, "switching back selects the starter")
+		game.hud._refresh_gear(game.run)
+		_check(_slot_art_is(control, SLOT_TEXTURES[id] + "-idle"), "the equipped secondary slot shows its inactive Figma texture")
 		game.hud.open_panel("backpack")
-		_check(game.hud.panels._bag_weapons[1].text.contains(PhoneCatalog.name_for(id)), "backpack displays " + id)
+		_check(game.hud.panels._hover_item_action(item) == "unequip", "equipped device can be removed through the inventory tooltip")
 		game.hud.dismiss()
 		game.run.items.erase(item.id)
 		game.run.equipped.erase("2")
@@ -94,6 +105,11 @@ func _run() -> void:
 	_check(_labels("weapon.machine_gun").has(OfficeText.line("已入库")), "the catalog reads device ownership in storage")
 	_check(_labels("weapon.smg").has(OfficeText.line("已解锁 · 无限备弹")), "the existing phone unlock uses real profile data")
 	_finish()
+
+
+func _slot_art_is(control: TextureButton, name: String) -> bool:
+	var texture: Texture2D = control.get("_art")
+	return texture != null and texture.resource_path == "res://assets/ui/hud/weapon_slots/%s.png" % name
 
 
 func _fixture(content_id: String, location: String) -> Dictionary:

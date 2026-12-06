@@ -3,6 +3,7 @@ extends SceneTree
 const Panels := preload("res://scripts/ui/panels/panels.gd")
 const Growth := preload("res://scripts/progression/progression.gd")
 const Controls := preload("res://scripts/core/control_bindings.gd")
+const Pack := preload("res://scripts/inventory/pack_grid.gd")
 
 var failures: Array[String] = []
 var checks := 0
@@ -22,6 +23,7 @@ func _run() -> void:
 	var panel := Panels.new()
 	root.add_child(panel)
 	panel.setup(host)
+	panel.set_backpack_anchor(Vector2(1760, 440), 1.0)
 	panel.prepare_backpack()
 	var prepared_token := _find_token(panel, host.wall_id)
 	panel.show_panel("backpack")
@@ -37,7 +39,7 @@ func _run() -> void:
 	var centre := token.get_global_rect().get_center()
 	_click(centre)
 	await process_frame
-	var use := _find_button(panel, "选择落点")
+	var use := _find_button(panel, "使用")
 	_check(is_instance_valid(use), "clicking a card shows the world target action")
 	if is_instance_valid(use):
 		_click(use.get_global_rect().get_center())
@@ -154,7 +156,37 @@ func _run() -> void:
 	await process_frame
 	_check(is_instance_valid(_find_button(panel, "导出完整 JSON")) and is_instance_valid(_find_button(panel, "导入 JSON")),
 		"archive UI exposes named file import and export actions")
+	await _check_backpack_expansion(panel, host)
 	_finish()
+
+
+func _check_backpack_expansion(panel: Control, host: PanelHost) -> void:
+	host.phase = "FIELD"
+	host.run.phase = "FIELD"
+	panel.show_panel("backpack")
+	var targets := [
+		Vector2i(3, 0), Vector2i(3, 1), Vector2i(3, 2),
+		Vector2i(0, 3), Vector2i(1, 3), Vector2i(2, 3), Vector2i(3, 3),
+	]
+	for target: Vector2i in targets:
+		var card := host.growth._create_item(host.run, "item.capacity", "capacity", "bag")
+		Pack.place(card, "bag", {"grid": [0, 0], "rotated": false})
+		_check(host.perform("item_expand", {"id": card.id, "x": target.x, "y": target.y}).ok,
+			"accepts an expansion in the current strip at %s" % str(target))
+		panel.prepare_backpack()
+		await process_frame
+		var slots: Dictionary = panel._bag_grid._slots
+		var corner_pending := target == Vector2i(2, 3)
+		_check(slots.has(Vector2i(4, 0)) == (target.y >= 2 and not corner_pending),
+			"the next column appears when the current column is full")
+		_check(slots.has(Vector2i(0, 4)) == (target == Vector2i(3, 3)),
+			"the next row waits for the current row, including the newly unlocked corner")
+		if target == Vector2i(3, 0):
+			var blocked := host.growth._create_item(host.run, "item.capacity", "capacity", "bag")
+			Pack.place(blocked, "bag", {"grid": [0, 0], "rotated": false})
+			_check(not host.perform("item_expand", {"id": blocked.id, "x": 4, "y": 0}).ok and blocked.location == "bag",
+				"commands cannot bypass a column that has not been completed")
+			host.run.items.erase(blocked.id)
 
 
 func _find_token(node: Node, item_id: String) -> Control:

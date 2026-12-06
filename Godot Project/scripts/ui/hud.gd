@@ -21,6 +21,9 @@ const FieldHudHealth := preload("res://scripts/ui/field_hud_health.gd")
 const FieldHudIcon := preload("res://scripts/ui/field_hud_icon.gd")
 const FieldHudWeapon := preload("res://scripts/ui/field_hud_weapon.gd")
 const HUD_FONT := preload("res://assets/ui/fonts/Cabin.ttf")
+const FUNDS_ICON := preload("res://assets/ui/hud/coin-yen.svg")
+const FUNDS_NOISE := preload("res://assets/ui/hud/coin-noise.png")
+const PAPER_TEXTURE := preload("res://assets/ui/hud/figma-paper-texture.gdshader")
 const PAUSE_RUNNING := preload("res://assets/ui/hud/pause-running.png")
 const PAUSE_RUNNING_HOVER := preload("res://assets/ui/hud/pause-running-hover.png")
 const PAUSE_PAUSED := preload("res://assets/ui/hud/pause-paused.png")
@@ -32,7 +35,7 @@ const BUILD_DEFAULT := preload("res://assets/ui/hud/build-default.png")
 const BUILD_HOVER := preload("res://assets/ui/hud/build-hover.png")
 const BUILD_SELECTED := preload("res://assets/ui/hud/build-selected.png")
 const KEYCAP_SQUARE := preload("res://assets/ui/hud/keycap-square.png")
-const PAUSE_PHONE := preload("res://assets/ui/hud/pause-phone.png")
+const PauseMenu := preload("res://scripts/ui/pause_menu.gd")
 const INK := ExpeditionTheme.TEXT
 const DIM := ExpeditionTheme.MUTED
 const AMBER := ExpeditionTheme.FOCUS
@@ -63,7 +66,7 @@ var host: Node
 var root: Control
 var home: Control
 var field: Control
-var pause_box: Control
+var pause_box: PauseMenu
 var home_box: VBoxContainer
 var seed_edit: LineEdit
 var home_status: Label
@@ -110,8 +113,6 @@ var _license_box: PanelContainer
 var _license_text: Label
 var _modal_backdrop: ColorRect
 var _overlay_stack: Array[PanelContainer] = []
-var _pause_layout: Control
-var _pause_continue: Button
 var danger: Panel
 var _shake_left := 0.0
 var commit_overlay: ColorRect
@@ -134,19 +135,18 @@ var _guide_title: Label
 var _guide_detail: Label
 var _guide_progress: ProgressBar
 var _pause_button: FieldHudIcon
-var _help_button: Button
 var _top_stack: VBoxContainer
 var _map_box: Control
 var _map_tracking: Label
 var _life_box: FieldHudHealth
 var _equip_box: VBoxContainer
 var _weapon_slots: HBoxContainer
-var _ammo: Label
 var _weapons: Array[FieldHudWeapon] = []
 var _field_controls: VBoxContainer
 var _backpack_button: FieldHudIcon
 var _build_button: FieldHudIcon
 var _build_wheel: Control
+var _build_hud: Control
 const FUNDS_FEEDBACK_SECONDS := 1.25
 const FUNDS_FEEDBACK_LABELS := {
 	"mining": "办公物资回收 +%d",
@@ -170,7 +170,9 @@ var _funds_badge: PanelContainer
 var _funds_contents: HBoxContainer
 var _funds_icon_slot: Control
 var _funds_icon: TextureRect
-var _funds_paper := StyleBoxTexture.new()
+var _funds_paper := StyleBoxFlat.new()
+var _funds_texture := ShaderMaterial.new()
+var _funds_shadow: ColorRect
 var _funds_font := FontVariation.new()
 var _shortcut_font := FontVariation.new()
 var _funds_pending: Dictionary[String, int] = {}
@@ -271,6 +273,11 @@ func _add_language_picker(parent: Control, picker_name: StringName, tint := DIM)
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var picker := OptionButton.new()
 	picker.name = picker_name
+	row.add_child(picker)
+	_setup_language_picker(picker)
+
+
+func _setup_language_picker(picker: OptionButton) -> void:
 	picker.allow_reselect = true
 	picker.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	picker.custom_minimum_size = Vector2(138, 42)
@@ -279,7 +286,6 @@ func _add_language_picker(parent: Control, picker_name: StringName, tint := DIM)
 	picker.set_item_metadata(0, "zh_CN")
 	picker.add_item("English")
 	picker.set_item_metadata(1, "en")
-	row.add_child(picker)
 	_language_pickers.append(picker)
 	_sync_language_picker(picker)
 	picker.item_selected.connect(func(index: int) -> void:
@@ -600,21 +606,14 @@ func _setup_field() -> void:
 	_shortcut_font.variation_opentype = {"wght": 500}
 	_pause_button = FieldHudIcon.new()
 	_pause_button.setup(preload("res://assets/ui/hud/keycap-esc.png"), _shortcut_font,
-		host.action_caption(&"cancel_action"), Vector2(52, 53), 61.0, 2.2)
+		host.action_caption(&"cancel_action"), Vector2(52, 53), 61.0, 4.0)
 	field.add_child(_pause_button)
 	_pause_button.pressed.connect(func(): host.perform("pause", {}))
 	_pointer_surfaces.append(_pause_button)
-	_help_button = _locale_button(field, "帮助", _show_help)
-	_pointer_surfaces.append(_help_button)
 
 	_equip_box = group(field, true, 6)
 	_equip_box.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	_equip_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	var ammo_panel := area(_equip_box, &"QuietSurface", Vector4.ZERO, Vector4.ZERO)
-	_pointer_surfaces.append(ammo_panel)
-	_ammo = label(ammo_panel, "", 20, INK)
-	_ammo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_ammo.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_weapon_slots = group(_equip_box, false, 21)
 	_weapon_slots.alignment = BoxContainer.ALIGNMENT_CENTER
 	for slot: int in [1, 2]:
@@ -623,6 +622,8 @@ func _setup_field() -> void:
 		weapon.setup_weapon(KEYCAP_SQUARE, _shortcut_font, host.action_caption(action), slot == 1)
 		_weapon_slots.add_child(weapon)
 		weapon.pressed.connect(_switch_weapon.bind(slot))
+		if slot == 2:
+			weapon.mouse_entered.connect(func(): panels.hover_secondary_weapon(weapon))
 		_pointer_surfaces.append(weapon)
 		_weapons.append(weapon)
 	_field_controls = group(field, true, 14)
@@ -630,14 +631,14 @@ func _setup_field() -> void:
 	_field_controls.anchor_right = 1.0
 	_backpack_button = FieldHudIcon.new()
 	_backpack_button.setup(KEYCAP_SQUARE, _shortcut_font,
-		host.action_caption(&"backpack"), Vector2(54, 52), 32.0, 1.3)
+		host.action_caption(&"backpack"), Vector2(54, 52), 32.0, 4.0)
 	_backpack_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 	_field_controls.add_child(_backpack_button)
 	_backpack_button.pressed.connect(toggle_backpack)
 	bind_locale_text(_backpack_button, &"tooltip_text", func() -> String: return OfficeText.line("打开背包 · ") + host.action_caption(&"backpack"))
 	_build_button = FieldHudIcon.new()
 	_build_button.setup(KEYCAP_SQUARE, _shortcut_font,
-		host.action_caption(&"build_tower"), Vector2(54, 48), 32.0, 1.3)
+		host.action_caption(&"build_tower"), Vector2(54, 48), 32.0, 4.0)
 	_build_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 	_field_controls.add_child(_build_button)
 	_build_button.pressed.connect(host.toggle_construction)
@@ -647,18 +648,32 @@ func _setup_field() -> void:
 	_pointer_surfaces.append(_build_button)
 
 	_funds_badge = _field_surface(&"HudSurface", Vector4.ZERO)
-	_funds_paper.texture = preload("res://assets/ui/hud/coin-paper.png")
+	var badge_art := CanvasGroup.new()
+	_funds_texture.shader = PAPER_TEXTURE
+	_funds_texture.set_shader_parameter("figma_noise", FUNDS_NOISE)
+	badge_art.material = _funds_texture
+	field.add_child(badge_art)
+	_funds_shadow = ColorRect.new()
+	_funds_shadow.color = Color("#c25050")
+	_funds_shadow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	badge_art.add_child(_funds_shadow)
+	_funds_badge.reparent(badge_art, false)
+	_funds_paper.bg_color = Color("#f1e7e6")
 	_funds_badge.add_theme_stylebox_override("panel", _funds_paper)
 	_funds_contents = group(_funds_badge, false, 24)
 	_funds_icon_slot = Control.new()
 	_funds_icon_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_funds_contents.add_child(_funds_icon_slot)
-	_funds_icon = _icon(_funds_icon_slot, "coin")
-	_funds_icon.custom_minimum_size = Vector2.ZERO
+	_funds_icon = TextureRect.new()
+	_funds_icon.texture = FUNDS_ICON
+	_funds_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_funds_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_funds_icon.rotation_degrees = -8.26
+	_funds_icon_slot.add_child(_funds_icon)
 	bind_locale_text(_funds_badge, &"tooltip_text", func() -> String: return OfficeText.line("部门经费"))
 	_gold = label(_funds_contents, "", 24, Color("#4f4fac"))
 	_funds_font.base_font = HUD_FONT
-	_funds_font.variation_opentype = {"wght": 700}
+	_funds_font.variation_opentype = {TextServerManager.get_primary_interface().name_to_tag("wght"): 700}
 	_gold.add_theme_font_override("font", _funds_font)
 	_gold.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_gold.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -676,6 +691,9 @@ func _setup_field() -> void:
 	_build_wheel.setup(host)
 	_build_wheel.picked.connect(host.choose_construction)
 	_pointer_surfaces.append(_build_wheel)
+	_build_hud = preload("res://scripts/ui/field_build_hud.gd").new()
+	field.add_child(_build_hud)
+	_build_hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	_inspection_setup()
 	_context_box = _field_surface(&"QuietSurface", Vector4(.5, 1, .5, 1))
@@ -762,47 +780,10 @@ func _inspection_setup() -> void:
 
 
 func _setup_overlays() -> void:
-	pause_box = fill(root)
-	pause_box.name = &"PausePhoneMenu"
-	var dim := ColorRect.new()
-	dim.color = Color("#15151edc")
-	dim.mouse_filter = Control.MOUSE_FILTER_STOP
-	pause_box.add_child(dim)
-	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var columns := group(pause_box, false, 24)
-	_pause_layout = columns
-	columns.set_anchors_preset(Control.PRESET_CENTER)
-	var phone := TextureRect.new()
-	phone.name = &"FlipPhone"
-	phone.texture = PAUSE_PHONE
-	phone.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	phone.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	phone.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	phone.size_flags_stretch_ratio = .75
-	phone.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	columns.add_child(phone)
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.follow_focus = true
-	columns.add_child(scroll)
-	var actions := group(scroll, true, 8)
-	actions.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	actions.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	actions.alignment = BoxContainer.ALIGNMENT_CENTER
-	locale_label(actions, "远征暂停", 36, ExpeditionTheme.PAPER).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_pause_continue = _sample_button(actions, "继续", func(): host.perform("pause", {}), &"PausePrimary")
-	var save := _sample_button(actions, "保存并返回准备页", func(): host.perform("save_exit", {}), &"PauseNote")
-	var language := area(actions, &"PauseLanguagePaper", Vector4.ZERO, Vector4.ZERO)
-	_add_language_picker(language, &"PauseLanguage", ExpeditionTheme.PAPER_MUTED)
-	var settings_entry := _sample_button(actions, "显示与引导", show_settings, &"PauseNote")
-	var abandon := _sample_button(actions, "放弃本次远征", ask_abandon, &"PauseDanger")
-	for note: Button in [_pause_continue, save, settings_entry, abandon]:
-		note.custom_minimum_size.y = 64
-		note.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		ExpeditionTheme.size_text(note, 24 if note == _pause_continue else 21, ui_scale)
-	pause_box.resized.connect(_layout_pause)
-	pause_box.hide()
+	pause_box = PauseMenu.new()
+	root.add_child(pause_box)
+	pause_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	pause_box.setup(self)
 	confirm_box = ConfirmationDialog.new()
 	confirm_box.exclusive = true
 	root.add_child(confirm_box)
@@ -863,12 +844,6 @@ func _setup_report() -> void:
 	_receipt.add_theme_constant_override("separation", 12)
 	contents.add_child(_receipt)
 	report_box.hide()
-
-
-func _layout_pause() -> void:
-	var width := minf(960.0 * ui_scale, pause_box.size.x * .89)
-	var height := minf(700.0 * ui_scale, pause_box.size.y * .82)
-	_place(_pause_layout, Vector4(-width * .5, -height * .5, width * .5, height * .5))
 
 
 func _scroll_contents(parent: Control, spacing: int) -> VBoxContainer:
@@ -976,8 +951,6 @@ func _layout_field() -> void:
 	_pause_button.set_hud_scale(unit)
 	var pause_size := _pause_button.get_combined_minimum_size()
 	_place(_pause_button, Vector4(margin, pause_top, margin + pause_size.x, pause_top + pause_size.y))
-	var help_left := _pause_button.get_rect().end.x + 8.0 * unit
-	_place(_help_button, Vector4(help_left, pause_top, help_left, pause_top + 48.0 * unit))
 	_layout_guide()
 
 	var map_width := minf(246.0 * unit, minf(screen.x * .23, screen.y * .40))
@@ -985,7 +958,6 @@ func _layout_field() -> void:
 	for weapon: FieldHudWeapon in _weapons:
 		weapon.set_hud_scale(unit)
 	_weapon_slots.add_theme_constant_override("separation", roundi(20.57 * unit))
-	_equip_box.add_theme_constant_override("separation", roundi(8.0 * unit))
 	var equip_size := _equip_box.get_combined_minimum_size()
 	var equip_bottom := -36.0 * board_scale
 	_place(_equip_box, Vector4(-equip_size.x * .5, equip_bottom - equip_size.y, equip_size.x * .5, equip_bottom))
@@ -1007,6 +979,7 @@ func _layout_funds_badge() -> void:
 	var coin_side := 31.294 * unit
 	_funds_icon_slot.custom_minimum_size = Vector2.ONE * coin_slot
 	_funds_icon.size = Vector2.ONE * coin_side
+	_funds_icon.pivot_offset = _funds_icon.size * .5
 	_funds_icon.position = Vector2.ONE * ((coin_slot - coin_side) * .5)
 	var separation := roundi(24.0 * unit)
 	if _funds_contents.get_theme_constant("separation") != separation:
@@ -1015,8 +988,6 @@ func _layout_funds_badge() -> void:
 	for side: Side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
 		if not is_equal_approx(_funds_paper.get_content_margin(side), margins[side]):
 			_funds_paper.set_content_margin(side, margins[side])
-		if not is_equal_approx(_funds_paper.get_expand_margin(side), unit):
-			_funds_paper.set_expand_margin(side, unit)
 	var spacing := roundi(1.92 * unit)
 	if _funds_font.spacing_glyph != spacing:
 		_funds_font.spacing_glyph = spacing
@@ -1028,6 +999,10 @@ func _layout_funds_badge() -> void:
 	var height := _funds_badge.get_combined_minimum_size().y
 	var top := _life_box.position.y + maxf(0.0, (_life_box.size.y - height) * .5)
 	_place(_funds_badge, Vector4(left, top, left + width, top + height))
+	_funds_shadow.position = _funds_badge.position + Vector2(-4, 4) * unit
+	_funds_shadow.size = _funds_badge.size
+	_funds_texture.set_shader_parameter("design_scale", unit)
+	_funds_texture.set_shader_parameter("design_origin", Vector2(4, 1) - _funds_badge.position / unit)
 	_layout_top_stack()
 
 
@@ -1068,6 +1043,10 @@ func _layout_right_side() -> void:
 func _layout_right_panels() -> void:
 	_layout_field_notes()
 	var gap := 12.0 * ui_scale
+	var board_scale := minf(root.size.x / 1440.0, root.size.y / 810.0)
+	var controls_bottom := _field_controls.position.y + _field_controls.get_combined_minimum_size().y
+	_build_hud.layout(board_scale, board_scale * ui_scale, controls_bottom)
+	panels.set_backpack_anchor(_field_controls.position + _backpack_button.position, board_scale)
 	panels.set_window_limits(_pause_button.get_rect().end.y + gap,
 		_map_box.get_rect().end.y + gap, root.size.x - _field_controls.position.x + gap,
 		root.size.y - _equip_box.position.y + gap, _equip_box.position.x)
@@ -1223,7 +1202,7 @@ func apply_options() -> void:
 		panels.apply_scale(ui_scale)
 		_layout_field()
 		_layout_home_language()
-		_layout_pause()
+		pause_box.set_ui_scale(ui_scale)
 		_build_wheel.layout()
 	_preferences.sync_options(prefs)
 	if prefs.get("low_flash", false):
@@ -1240,6 +1219,9 @@ func show_settings() -> void:
 
 func ask_abandon() -> void:
 	host.clear_input()
+	if pause_box.visible:
+		pause_box.open_confirmation()
+		return
 	confirm_box.popup_centered()
 	confirm_box.get_cancel_button().grab_focus.call_deferred()
 
@@ -1268,6 +1250,8 @@ func dismiss() -> bool:
 		var ids := {_license_box: "license", _help_box: "help", report_box: "report", settings_box: "settings"}
 		_hide_overlay(overlay, ids[overlay])
 		return true
+	if pause_box.dismiss_confirmation():
+		return true
 	var surfaces: Dictionary = {panels.active_panel(): panels, "build": _build_wheel}
 	for id: String in surfaces:
 		var surface: Control = surfaces[id]
@@ -1291,7 +1275,8 @@ func blocks_world_pointer(pos: Vector2) -> bool:
 
 
 func blocks_world_shortcuts() -> bool:
-	return confirm_box.visible or _flight_confirm.visible or commit_overlay.visible or _modal_backdrop.visible
+	return (pause_box.confirmation_open() or confirm_box.visible or _flight_confirm.visible
+		or commit_overlay.visible or _modal_backdrop.visible)
 
 
 func blocks_field_footsteps() -> bool:
@@ -1384,6 +1369,10 @@ func sync() -> void:
 	home.visible = not in_field
 	field.visible = in_field
 	pause_box.visible = host.paused_sim and in_field
+	var hud_alpha := 0.0 if pause_box.visible else 1.0
+	field.modulate.a = hud_alpha
+	_funds_box.modulate.a = hud_alpha
+	_feedback_box.modulate.a = hud_alpha
 	_sync_modal_input()
 	if not in_field:
 		var saved: String = String(host.resume_data.get("phase", ""))
@@ -1419,7 +1408,7 @@ func sync() -> void:
 		panels.hide()
 		_build_wheel.hide()
 	if entering_pause:
-		_focus_visible.call_deferred(_pause_continue)
+		_focus_visible.call_deferred(pause_box.continue_button)
 	refresh()
 
 
@@ -1446,6 +1435,7 @@ func refresh_locale() -> void:
 	_layout_field()
 	for picker in _language_pickers:
 		_sync_language_picker(picker)
+	pause_box.refresh_locale()
 	_home_relief.queue_redraw()
 	_refresh_help_text()
 	if home.visible:
@@ -1713,18 +1703,15 @@ func _refresh_gear(run: Dictionary) -> void:
 		var tooltip := weapon_name
 		if is_phone:
 			tooltip += "\n%s\n%s" % [PhoneCatalog.role_for(id), PhoneCatalog.description_for(id)]
+		if slot == 2 and panels.visible and panels.active_panel() == "backpack":
+			tooltip = ""
 		if control.tooltip_text != tooltip:
 			control.tooltip_text = tooltip
-		var active := slot == current
-		var icon := PhoneCatalog.icon_for(id) if is_phone else ExpeditionTheme.icon(ExpeditionTheme.item_icon(item))
-		control.set_weapon(icon, active)
+		control.set_weapon(id, slot == current)
 		control.disabled = item.is_empty() or host.paused_sim
-		if active:
-			var summary := weapon_name if item.is_empty() else "%s   %s" % [weapon_name, ExpeditionTheme.weapon_ammo(item, int(run.tick))]
-			ExpeditionTheme.update_text(_ammo, summary)
 	var hp := float(run.hp)
 	var maximum := float(run.max_hp)
-	_life_box.set_health(hp, maximum, OfficeText.line("生命 %s / %s") % [String.num(hp, 1), String.num(maximum, 1)])
+	_life_box.set_health(hp, maximum)
 	ExpeditionTheme.update_text(_gold, str(int(run.gold)))
 	_refresh_hud_buttons()
 
@@ -1747,6 +1734,9 @@ func _refresh_hud_buttons() -> void:
 	var build_selected: bool = host.construction_active or mode.begins_with("build_") or mode == "recover"
 	_build_button.set_art(BUILD_SELECTED if build_selected else BUILD_DEFAULT,
 		BUILD_SELECTED if build_selected else BUILD_HOVER)
+	_equip_box.visible = not host.construction_active
+	_build_hud.present(host.construction_active, mode == "construction" and not _build_wheel.visible,
+		not panels.visible, not _build_wheel.visible)
 
 
 func _refresh_context(run: Dictionary) -> void:
@@ -1768,14 +1758,10 @@ func _refresh_context(run: Dictionary) -> void:
 		elif String(host.mode).begins_with("build_") and not panels.visible:
 			var preview: Dictionary = host.build_preview(host.selected)
 			words = _build_preview_text(String(host.mode).trim_prefix("build_"), preview)
-			if host.construction_active:
-				words += "\n" + _construction_hint(false)
 		elif host.construction_active:
 			if host.mode == "recover":
 				var preview: Dictionary = host.recovery_preview(host.selected)
 				words = OfficeText.line("左键拆除附近设施") if preview.ok else String(preview.message)
-				words += "\n"
-			words += _construction_hint(host.mode == "construction")
 		elif host.mode != "fire" or not structure.is_empty() or host.aim_on_camp or host.events.s.get("flight", "") == "BOARDING_WINDOW":
 			words = host.context_text(structure)
 		elif visible_cell and host.world.cell_kind(host.selected) in ["soil", "rock"]:
@@ -1813,14 +1799,6 @@ func _build_preview_text(kind: String, preview: Dictionary) -> String:
 	if int(preview.cost) > 0:
 		title = OfficeText.line("%s · 所需经费 %d") % [title, int(preview.cost)]
 	return title + "\n" + message + "\n" + tip
-
-
-func _construction_hint(ready: bool) -> String:
-	var mouse: String = host.action_caption(&"cancel_target")
-	if ready:
-		return OfficeText.line("建造模式 · 时间暂停  /  %s 打开轮盘  /  %s 拆除  /  %s 返回探索") % [
-			mouse, host.action_caption(&"build_recover"), host.action_caption(&"build_tower")]
-	return OfficeText.line("建造模式 · %s 取消预览") % mouse
 
 
 # Keep one visible receipt and batch repeated changes by presentation source.

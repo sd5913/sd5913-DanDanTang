@@ -94,7 +94,8 @@ func _draw() -> void:
 	if _key_paper == null:
 		return
 	var key := _key_rect()
-	draw_texture_rect(_key_paper, key.grow(_unit), false)
+	var key_art := Rect2(key.position - Vector2(2, 1) * _unit, key.size + Vector2(3, 3) * _unit)
+	draw_texture_rect(_key_paper, key_art, false)
 	var font_size := maxi(1, roundi(24.0 * _unit))
 	var baseline := key.get_center().y + (_key_font.get_ascent(font_size) - _key_font.get_descent(font_size)) * .5
 	draw_string(_key_font, Vector2(key.position.x, baseline), _key_text,

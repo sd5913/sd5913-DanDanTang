@@ -11,6 +11,11 @@ const Growth := preload("res://scripts/progression/progression.gd")
 const Pack := preload("res://scripts/inventory/pack_grid.gd")
 const ExpeditionTheme := preload("res://scripts/ui/expedition_theme.gd")
 const PhoneCatalog := preload("res://scripts/ui/office_phone_catalog.gd")
+const BackpackItemTooltip := preload("res://scripts/ui/panels/backpack_item_tooltip.gd")
+const FieldBackpack := preload("res://scripts/ui/panels/field_backpack.gd")
+const BackpackArt := preload("res://scripts/ui/panels/backpack_art.gd")
+const BAG_SLOT := preload("res://assets/ui/hud/backpack-slot.png")
+const BAG_SLOT_PLUS := preload("res://assets/ui/hud/backpack-slot-plus.png")
 const INVENTORY_INK := Color("#46465e")
 const INVENTORY_CELL := Color("#b1a7a0")
 const INVENTORY_ACCENT := Color("#ebc866")
@@ -61,6 +66,15 @@ var _bag_drag_hint: Label
 var _bag_ground: VBoxContainer
 var _bag_ground_signature := ""
 var _bag_signature := ""
+var _field_backpack: FieldBackpack
+var _backpack_anchor := Vector2.ZERO
+var _backpack_board_scale := 1.0
+var _item_tooltip: BackpackItemTooltip
+var _hover_delay: Timer
+var _hover_token: BaseButton
+var _hover_id := ""
+var _pointer_position := Vector2.ZERO
+var _hover_cursor := Vector2.ZERO
 var _research: VBoxContainer
 var _research_empty: Label
 var _research_rows: Dictionary = {}
@@ -184,10 +198,24 @@ func setup(p_host: Node) -> void:
 	_confirm.exclusive = true
 	_confirm.confirmed.connect(_confirm_action)
 	add_child(_confirm)
+	_field_backpack = FieldBackpack.new()
+	add_child(_field_backpack)
+	_field_backpack.close_requested.connect(_hide_panel)
+	_field_backpack.drop_requested.connect(_drop_into_trash)
+	_item_tooltip = BackpackItemTooltip.new()
+	add_child(_item_tooltip)
+	_item_tooltip.action_requested.connect(_use_hovered_item)
+	_hover_delay = Timer.new()
+	_hover_delay.one_shot = true
+	_hover_delay.wait_time = float(ProjectSettings.get_setting("gui/timers/tooltip_delay_sec"))
+	_hover_delay.timeout.connect(_show_delayed_item_tooltip)
+	add_child(_hover_delay)
+	_scroll.get_v_scroll_bar().value_changed.connect(func(_value: float): _hide_item_tooltip())
 	_bind_locale_text(_confirm, &"ok_button_text", func() -> String: return OfficeText.line("确定"))
 	_bind_locale_text(_confirm, &"cancel_button_text", func() -> String: return OfficeText.line("取消"))
 	visibility_changed.connect(_visibility)
 	resized.connect(_layout)
+	resized.connect(_hide_item_tooltip)
 	_layout()
 
 
@@ -198,10 +226,13 @@ func show_panel(id: String, keep_station_tabs := false) -> void:
 	var changed_panel := id != _active
 	var opening := not visible
 	if changed_panel:
+		_hide_item_tooltip()
 		_selected = ""
 		_scroll.scroll_vertical = 0
 	_station_context = host.phase == "FIELD" and (keep_station_tabs or id in ["research", "workshop"])
 	_active = id
+	_window.visible = not _compact_backpack()
+	_field_backpack.visible = _compact_backpack()
 	_layout()
 	_notice.hide()
 	_title.text = OfficeText.line(PANEL_NAMES[id])
@@ -296,12 +327,28 @@ func _refresh_station_header() -> void:
 
 
 func apply_scale(scale: float) -> void:
+	_hide_item_tooltip()
 	_ui_scale = scale
 	_bag_signature = ""
 	_layout()
 	if is_instance_valid(_backpack):
 		_prepare_backpack_text()
 	_queue_refresh(true)
+
+
+func set_backpack_anchor(anchor: Vector2, board_scale: float) -> void:
+	if anchor.is_equal_approx(_backpack_anchor) and is_equal_approx(board_scale, _backpack_board_scale):
+		return
+	_backpack_anchor = anchor
+	_backpack_board_scale = board_scale
+	_bag_signature = ""
+	if visible and _compact_backpack():
+		_hide_item_tooltip()
+		_queue_refresh(true)
+
+
+func _compact_backpack() -> bool:
+	return _active == "backpack" and host.phase == "FIELD"
 
 
 func set_window_limits(left_top: float, right_top: float, right_inset: float, bottom_inset: float, dock_left: float) -> void:
@@ -348,6 +395,9 @@ func _layout() -> void:
 	_context_window.offset_right = -right_inset
 	_context_window.offset_top = minf(maxf(310.0 * _ui_scale, _context_top), size.y * .52)
 	_context_window.offset_bottom = -maxf(margin, _field_bottom_inset) if in_field else -margin - 120.0 * _ui_scale
+	if _compact_backpack():
+		_context_window.offset_left = margin - size.x
+		_context_window.offset_right = margin + contextual_width - size.x
 	if width != _window_width:
 		_window_width = width
 		_bag_signature = ""
@@ -368,7 +418,8 @@ func blocks_world_pointer(position: Vector2) -> bool:
 		return false
 	if _dialog.visible or _confirm.visible:
 		return true
-	return _hits(_window, position) or _hits(_context_window, position)
+	return (_hits(_window, position) or _hits(_context_window, position) or _hits(_item_tooltip, position)
+		or _hits(_field_backpack, position) or _hits(_field_backpack._close, position))
 
 
 func _hits(surface: Control, position: Vector2) -> bool:
@@ -387,7 +438,7 @@ func targeting_id() -> String:
 	if not _armed.is_empty():
 		return _armed
 	var data: Variant = get_viewport().gui_get_drag_data()
-	if data is Dictionary and data.get("type") == "estd-item" and _can_target(String(data.id)):
+	if data is Dictionary and data.get("type") == "estd-item" and not data.get("stack", false) and _can_target(String(data.id)):
 		return String(data.id) if _world_target_allowed(_drag_pointer) else ""
 	return ""
 
@@ -409,10 +460,18 @@ func cancel_targeting(show_feedback: bool = false) -> bool:
 
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventMouse:
+		_pointer_position = event.position
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		_press_in_window = event.pressed and visible and is_instance_valid(_window) and blocks_world_pointer(event.position)
 	if not visible or not is_instance_valid(_dialog) or _dialog.visible or _confirm.visible:
 		return
+	if _item_tooltip.visible and event is InputEventMouse:
+		var on_paper := _hits(_item_tooltip, event.position)
+		if event is InputEventMouseButton and event.pressed and not on_paper:
+			_hide_item_tooltip()
+		elif event is InputEventMouseMotion and not _item_tooltip_pointer_area().has_point(event.position):
+			_hide_item_tooltip()
 	if _dragging and event is InputEventMouse:
 		_drag_pointer = event.position
 		_update_drag_feedback()
@@ -443,6 +502,7 @@ func _notification(what: int) -> void:
 
 func _visibility() -> void:
 	if not visible and is_instance_valid(_target):
+		_hide_item_tooltip()
 		cancel_targeting()
 
 
@@ -456,6 +516,7 @@ func _hide_panel() -> void:
 
 
 func refresh_locale() -> void:
+	_field_backpack.refresh_copy(Controls.caption(&"reload"))
 	for update in _locale_updates:
 		update.call()
 	if not _active.is_empty():
@@ -628,6 +689,14 @@ func prepare_backpack() -> void:
 		_mark_backpack("setup begin")
 		_setup_backpack()
 		_mark_backpack("setup end")
+	var grid_parent: Control = _field_backpack if _compact_backpack() else _backpack
+	if _bag_grid.get_parent() != grid_parent:
+		_bag_grid.reparent(grid_parent, false)
+		if grid_parent == _backpack:
+			_backpack.move_child(_bag_grid, 1)
+		else:
+			_field_backpack.refresh_copy(Controls.caption(&"reload"))
+		_bag_signature = ""
 	var run: Dictionary = host.run
 	var items: Dictionary = run.get("items", {})
 	var near_boxes := _nearby_contents(items)
@@ -668,7 +737,7 @@ func _setup_backpack() -> void:
 	_bag_buttons.drop.expand_icon = true
 	_keep_inventory_art_colors(_bag_buttons.drop)
 	_bind_locale_text(_bag_buttons.drop, &"tooltip_text", func() -> String: return OfficeText.line("放到地面，可再次拾取。"))
-	_bag_expansion_hint = _locale_label(_backpack, "拖到相邻空格扩容。也可放在地面作一格储物箱。", 18, DIM)
+	_bag_expansion_hint = _locale_label(_backpack, "拖到带「＋」的格子扩容。也可放在地面作一格储物箱。", 18, DIM)
 	var equipment := HFlowContainer.new()
 	_backpack.add_child(equipment)
 	for slot: String in ["1", "2"]:
@@ -735,7 +804,10 @@ func _update_backpack(items: Dictionary, run: Dictionary, nearby: Array[Dictiona
 			control.tooltip_text = tooltip
 	var occupied := Pack.occupied(items, "bag").size()
 	ExpeditionTheme.update_text(_bag_count, OfficeText.line("已用 %d / %d 格") % [occupied, Pack.pack_cells(items).size()])
+	_bag_grid.compact = _compact_backpack()
 	_sync_grid(_bag_grid, items)
+	if _item_tooltip.visible:
+		_show_item_tooltip()
 	var item: Dictionary = items.get(_selected, {})
 	_show_backpack_actions(item)
 	_sync_ground_boxes(nearby, item)
@@ -777,6 +849,115 @@ func _backpack_action(action: String) -> void:
 		"drop":
 			_ask(OfficeText.format("把 %s 放到脚边的地面？", [Content.label(item.content_id)]),
 				_dispatch.bind("item_drop", {"id": item.id}))
+
+
+func _queue_item_tooltip(token: ItemToken) -> void:
+	_queue_backpack_hover(token, token.item_id)
+
+
+func hover_secondary_weapon(control: BaseButton) -> void:
+	if is_visible_in_tree() and _compact_backpack():
+		_queue_backpack_hover(control, String(host.run.get("equipped", {}).get("2", "")))
+
+
+func _queue_backpack_hover(control: BaseButton, item_id: String) -> void:
+	if _active != "backpack" or item_id.is_empty() or _dragging or not _armed.is_empty():
+		return
+	if control == _hover_token and item_id == _hover_id:
+		return
+	_hide_item_tooltip()
+	_hover_token = control
+	_hover_id = item_id
+	_hover_delay.start()
+
+
+func _show_delayed_item_tooltip() -> void:
+	if _hover_token_valid() and _hover_token.is_hovered():
+		_show_item_tooltip()
+	else:
+		_hide_item_tooltip()
+
+
+func _show_item_tooltip() -> void:
+	var item: Dictionary = host.run.get("items", {}).get(_hover_id, {})
+	if not _hover_token_valid() or item.is_empty() or _dragging or not _armed.is_empty():
+		_hide_item_tooltip()
+		return
+	var lines := _item_description(item)
+	var action := _hover_item_action(item)
+	var blocked: bool = action == "equip" and host.run.get("equipped", {}).has("2")
+	var captions := {"equip": "装备", "unequip": "卸下", "contract": "收回扩容格", "arm": "使用"}
+	var caption := OfficeText.line(captions[action]) if captions.has(action) else ""
+	var detail := lines[1] + ("\n" + OfficeText.line("请先卸下当前副武器。") if blocked else "")
+	var tooltip_scale := _bag_grid.edge / 56.0 if _compact_backpack() else _ui_scale
+	if not _item_tooltip.visible:
+		# Capture the pointer once so the player can move into the paper to click an action.
+		_hover_cursor = _pointer_position
+	_item_tooltip.show_item(lines[0], detail, caption, blocked, tooltip_scale, size - Vector2(16, 16))
+	var to_panel := get_global_transform_with_canvas().affine_inverse()
+	var origin: Vector2
+	if _compact_backpack():
+		origin = to_panel * _hover_cursor - _item_tooltip.size
+	else:
+		var anchor := to_panel * _hover_token.get_global_transform_with_canvas()
+		origin = anchor * Vector2(_hover_token.size.x, 0) + Vector2(8, 0)
+		if origin.x + _item_tooltip.size.x > size.x - 8:
+			origin.x = anchor.origin.x - _item_tooltip.size.x - 8
+	_item_tooltip.position = origin.clamp(Vector2(8, 8), size - _item_tooltip.size - Vector2(8, 8))
+
+
+func _hover_token_valid() -> bool:
+	if not (is_visible_in_tree() and _active == "backpack" and is_instance_valid(_hover_token)
+			and _hover_token.is_visible_in_tree()):
+		return false
+	if _hover_token is ItemToken:
+		return _hover_token.item_id == _hover_id
+	return host.run.get("equipped", {}).get("2", "") == _hover_id
+
+
+func _item_tooltip_pointer_area() -> Rect2:
+	var card := _item_tooltip.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, _item_tooltip.size)
+	if not _hover_token_valid():
+		return card
+	var token := _hover_token.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, _hover_token.size)
+	return token.merge(card)
+
+
+func _hide_item_tooltip() -> void:
+	_hover_delay.stop()
+	_item_tooltip.hide()
+	_hover_token = null
+	_hover_id = ""
+
+
+func _hover_item_action(item: Dictionary) -> String:
+	if _compact_backpack() and item.get("location") == "capacity":
+		return "contract"
+	if _compact_backpack() and item.get("location") == "equipped" and host.run.get("equipped", {}).get("2", "") == item.id:
+		return "unequip"
+	if item.get("location") != "bag":
+		return ""
+	if _can_target(item.id):
+		return "arm"
+	return "equip" if item.get("kind") == "weapon" else ""
+
+
+func _use_hovered_item() -> void:
+	var item: Dictionary = host.run.get("items", {}).get(_hover_id, {})
+	if not _item_tooltip.visible or not _hover_token_valid() or item.is_empty():
+		_hide_item_tooltip()
+		return
+	var action := _hover_item_action(item)
+	_hide_item_tooltip()
+	if not action.is_empty():
+		_select(item.id)
+		_backpack_action(action)
+
+
+func _drop_into_trash(data: Dictionary) -> void:
+	var item := _drag_item(data)
+	if _compact_backpack() and not item.is_empty() and item.location == "bag":
+		_dispatch("item_drop", {"id": item.id, "stack": data.get("stack", false)})
 
 
 func _nearby_contents(items: Dictionary) -> Array[Dictionary]:
@@ -850,26 +1031,45 @@ func _sync_grid(surface: GridTarget, items: Dictionary) -> void:
 	var area := surface.area
 	var dimensions := Pack.PACK_SIZE if area == "bag" else Pack.WAREHOUSE_SIZE
 	var active := Pack.pack_cells(items) if area == "bag" else {}
+	var expansion_targets := Pack.expansion_targets(active)
 	var extent := Vector2i.ONE
 	var cells: Dictionary = {}
 	for y: int in dimensions.y:
 		for x: int in dimensions.x:
 			var cell := Vector2i(x, y)
 			var usable := area == "warehouse" or active.has(cell)
-			if not usable and not Pack.can_expand(items, cell):
+			if not usable and not expansion_targets.has(cell):
 				continue
 			cells[cell] = usable
 			extent = Vector2i(maxi(extent.x, x + 1), maxi(extent.y, y + 1))
+	if surface.compact:
+		extent = extent.max(Vector2i(4, 4))
 	var available := maxf(180.0, _window_width - 48.0 * _ui_scale)
 	var paper := area == "bag"
 	var edge := minf((72.0 if paper else 82.0) * _ui_scale, floorf(available / float(extent.x)))
+	if surface.compact:
+		var unit := _field_backpack.place_card(extent, _backpack_board_scale * _ui_scale, _backpack_anchor, size)
+		surface.position = Vector2(16, 16) * unit
+		edge = 56.0 * unit
 	surface.set_slots(cells, extent, edge, _ui_scale, paper)
 	var count := 0
+	var shared := {}
+	var occupied := Pack.occupied(items, "bag") if surface.compact else {}
 	for item: Dictionary in items.values():
 		if not Content.item_available(item) or item.location not in [area, "capacity"] or (item.location == "capacity" and area != "bag"):
 			continue
+		if item.location == "capacity" and occupied.has(Pack.cell_of(item)):
+			continue
+		var stack_size := Pack.stack_members(items, item).size()
+		if stack_size > 1:
+			var cell := Pack.cell_of(item)
+			if shared.has(cell):
+				continue
+			shared[cell] = true
 		var token := _add_grid_token(surface) if count == surface.tokens.size() else surface.tokens[count]
 		_present_grid_token(token, item, surface)
+		token.stack_size = stack_size
+		token.queue_redraw()
 		count += 1
 	for index: int in range(count, surface.tokens.size()):
 		var token := surface.tokens[index]
@@ -890,6 +1090,8 @@ func _add_grid_token(surface: GridTarget) -> ItemToken:
 	token.pressed.connect(token.activate)
 	token.mouse_entered.connect(token.queue_redraw)
 	token.mouse_exited.connect(token.queue_redraw)
+	if surface.area == "bag":
+		token.mouse_entered.connect(_queue_item_tooltip.bind(token))
 	token.hide()
 	var contents := VBoxContainer.new()
 	contents.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -917,16 +1119,17 @@ func _present_grid_token(token: ItemToken, item: Dictionary, surface: GridTarget
 	token.item_id = item.id
 	var edge := surface.edge
 	var is_expansion: bool = item.location == "capacity"
+	var compact_expansion := surface.compact and is_expansion
 	var words := OfficeText.line("扩容格") if is_expansion else _short_label(item)
 	if token.text != words:
 		token.text = words
 		token.caption.text = words
-	token.tooltip_text = _describe_item(item)
+	token.tooltip_text = "" if surface.area == "bag" else _describe_item(item)
 	var style: StringName = &"SelectedItemButton" if _selected == item.id else &"ItemButton"
 	token.paper = surface.paper and not is_expansion
 	token.paper_selected = _selected == item.id
-	token.paper_rotated = bool(item.get("rotated", false))
-	if token.paper:
+	token.paper_rotated = bool(item.get("rotated", false)) and item.kind != "base"
+	if token.paper or compact_expansion:
 		style = &"PaperItemButton"
 	if token.theme_type_variation != style:
 		token.theme_type_variation = style
@@ -934,15 +1137,21 @@ func _present_grid_token(token: ItemToken, item: Dictionary, surface: GridTarget
 	var origin := Vector2(Pack.cell_of(item)) * edge
 	token.item_image.visible = not is_expansion
 	token.item_image.texture = ExpeditionTheme.icon(ExpeditionTheme.item_icon(item))
-	token.item_image.get_parent().visible = not token.paper
-	token.paper_texture = BUILD_ICONS.get(item.kind) if BUILD_ICONS.has(item.kind) else token.item_image.texture
+	token.item_image.get_parent().visible = not token.paper and not compact_expansion
+	token.backpack_art = BackpackArt.for_item(item) if token.paper else null
+	token.paper_texture = token.backpack_art
+	if token.paper_texture == null:
+		token.paper_texture = BUILD_ICONS.get(item.kind) if BUILD_ICONS.has(item.kind) else token.item_image.texture
 	token.paper_tint_icon = not PhoneCatalog.has(String(item.content_id))
 	token.caption.visible = not token.paper or token.paper_texture == null
 	if token.paper and token.paper_texture == null:
 		token.item_image.get_parent().show()
 	token.item_image.custom_minimum_size.y = 24.0 * _ui_scale
-	token.position = origin + Vector2(3, edge - 30.0 * _ui_scale) if is_expansion else origin
-	token.size = Vector2(edge - 10, 26.0 * _ui_scale) if is_expansion else Vector2(footprint) * edge - Vector2.ONE * surface.gap()
+	token.position = origin
+	token.size = Vector2(footprint) * edge - Vector2.ONE * surface.gap()
+	if is_expansion and not surface.compact:
+		token.position += Vector2(3, edge - 30.0 * _ui_scale)
+		token.size = Vector2(edge - 10, 26.0 * _ui_scale)
 	token.z_index = 2 if is_expansion else 0
 	var rarity := int(item.get("rarity", 1))
 	token.rarity_badge.visible = rarity > 1
@@ -1662,14 +1871,17 @@ func _start_drag(item_id: String, area: String, mouse_position: Vector2, edge: f
 	var item: Dictionary = inventory.get(item_id, {})
 	if item.is_empty() or item.location != area:
 		return {}
+	_hide_item_tooltip()
 	cancel_targeting()
 	_selected = item_id
 	_dragging = true
 	_drag_pointer = get_viewport().get_mouse_position()
-	if _can_target(item_id):
+	var whole_stack := area == "bag" and Input.is_key_pressed(KEY_CTRL) and Pack.stack_members(inventory, item).size() > 1
+	if _can_target(item_id) and not whole_stack:
 		_target.mouse_filter = Control.MOUSE_FILTER_STOP
 	var offset := Vector2i(floori(mouse_position.x / edge), floori(mouse_position.y / edge))
-	return {"type": "estd-item", "id": item_id, "area": area, "rotated": bool(item.get("rotated", false)), "offset": offset}
+	return {"type": "estd-item", "id": item_id, "area": area, "rotated": bool(item.get("rotated", false)),
+		"offset": offset, "stack": whole_stack}
 
 
 func _drag_item(data: Dictionary) -> Dictionary:
@@ -1697,7 +1909,8 @@ func _update_drag_feedback() -> void:
 	var surface := _bag_grid
 	var local: Vector2 = surface.get_global_transform_with_canvas().affine_inverse() * _drag_pointer
 	var grid_rect := Rect2(Vector2.ZERO, surface.custom_minimum_size)
-	var over_grid := surface.is_visible_in_tree() and _scroll.get_global_rect().has_point(_drag_pointer) and grid_rect.has_point(local)
+	var over_grid := surface.is_visible_in_tree() and grid_rect.has_point(local) \
+		and (surface.compact or _scroll.get_global_rect().has_point(_drag_pointer))
 	_bag_drag_hint.visible = over_grid
 	_bag_field_hint.visible = not over_grid and host.phase == "FIELD"
 	if not over_grid:
@@ -1737,7 +1950,8 @@ func _grid_drop(area: String, position: Vector2, data: Dictionary, edge: float) 
 		var item: Dictionary = host.run.get("items", {}).get(data.id, {})
 		if item.get("kind", "") == "capacity" and not Pack.pack_cells(host.run.items).has(origin):
 			action = "item_expand"
-	_dispatch(action, {"id": data.id, "area": area, "x": origin.x, "y": origin.y, "rotated": data.rotated})
+	_dispatch(action, {"id": data.id, "area": area, "x": origin.x, "y": origin.y,
+		"rotated": data.rotated, "stack": data.get("stack", false)})
 
 
 func _nearby(position: Array) -> bool:
@@ -1749,6 +1963,11 @@ func _nearby(position: Array) -> bool:
 
 
 func _describe_item(item: Dictionary) -> String:
+	var fields := _item_description(item)
+	return fields[0] + "  ·  " + fields[1]
+
+
+func _item_description(item: Dictionary) -> PackedStringArray:
 	var footprint := Pack.dimensions(item, bool(item.get("rotated", false)))
 	var words := Content.label(item.content_id)
 	var form := String(item.state.get("form", ""))
@@ -1759,9 +1978,11 @@ func _describe_item(item: Dictionary) -> String:
 	var durability := ""
 	if item.state.has("max_hp"):
 		durability = OfficeText.line("  ·  耐久 %.1f / %.1f") % [float(item.state.get("hp", 0)), float(item.state.max_hp)]
-	var title := "%s  ·  %d×%d%s" % [words, footprint.x, footprint.y, durability]
+	var details := "%d×%d%s" % [footprint.x, footprint.y, durability]
 	var hint: String = Rules.weapon_definition(String(item.content_id)).get("hint", "")
-	return title if hint.is_empty() else title + "\n" + OfficeText.line(hint)
+	if not hint.is_empty():
+		details += "\n" + OfficeText.line(hint)
+	return PackedStringArray([words, details])
 
 
 func _short_label(item: Dictionary) -> String:
@@ -1923,11 +2144,18 @@ class ItemToken extends Button:
 	var paper_selected := false
 	var paper_rotated := false
 	var paper_texture: Texture2D
+	var backpack_art: Texture2D
 	var paper_tint_icon := true
+	var stack_size := 1
+	var quantity_style := StyleBoxFlat.new()
 
 	func activate() -> void:
 		if not item_id.is_empty():
 			panels._select(item_id)
+			if item_area == "bag" and panels._compact_backpack() and not panels._dragging and panels._armed.is_empty():
+				panels._queue_item_tooltip(self)
+				panels._hover_delay.stop()
+				panels._show_item_tooltip()
 
 	func _draw() -> void:
 		if not paper:
@@ -1935,24 +2163,47 @@ class ItemToken extends Button:
 		draw_rect(Rect2(Vector2.ZERO, size), INVENTORY_CELL)
 		var pointer := is_hovered()
 		var accent := INVENTORY_ACCENT if paper_selected else ExpeditionTheme.PAPER_BLUE
+		var unit := (get_parent() as GridTarget).edge / 56.0
 		if paper_selected or pointer:
-			var span := size.x if paper_rotated else size.y
-			for step: int in 12:
-				var width := span / 24.0
-				var tone := Color(accent, float(12 - step) * .033)
-				var strip := Rect2(step * width, 0, width + 1, size.y)
-				if not paper_rotated:
-					strip = Rect2(0, size.y - (step + 1) * width, size.x, width + 1)
-				draw_rect(strip, tone)
-			var marker := Rect2(0, 0, 4, size.y) if paper_rotated else Rect2(0, size.y - 4, size.x, 4)
-			draw_rect(marker, accent)
-		if paper_texture:
+			_draw_accent(unit, accent)
+		if backpack_art:
+			BackpackArt.draw_icon(self, backpack_art, Rect2(Vector2.ZERO, size), unit, paper_rotated)
+		elif paper_texture:
 			var longest := maxf(paper_texture.get_width(), paper_texture.get_height())
 			var bounds := paper_texture.get_size() * (minf(size.x, size.y) * .76 / longest)
 			draw_set_transform(size * .5, PI * .5 if paper_rotated else 0.0)
 			var ink := ExpeditionTheme.PAPER_BLUE if paper_selected or pointer else INVENTORY_INK
 			draw_texture_rect(paper_texture, Rect2(-bounds * .5, bounds), false, ink if paper_tint_icon else Color.WHITE)
 			draw_set_transform(Vector2.ZERO)
+		if stack_size > 1:
+			var ink := INVENTORY_ACCENT if paper_selected else (ExpeditionTheme.PAPER_BLUE if pointer else INVENTORY_INK)
+			var font := get_theme_default_font()
+			var label := str(stack_size)
+			var point_size := maxi(1, roundi(10.0 * unit))
+			var padding := 6.0 if pointer and not paper_selected else 4.0
+			var width := maxf(14.0 * unit, font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, point_size).x + padding * unit)
+			var badge := Rect2(size + Vector2(3.0 * unit - width, -11.0 * unit), Vector2(width, 14.0 * unit))
+			quantity_style.bg_color = ink
+			quantity_style.set_corner_radius_all(roundi(5.0 * unit))
+			draw_style_box(quantity_style, badge)
+			draw_string(font, badge.position + Vector2(0, (14.0 * unit + font.get_ascent(point_size) - font.get_descent(point_size)) * .5),
+				label, HORIZONTAL_ALIGNMENT_CENTER, width, point_size,
+				ExpeditionTheme.PAPER_BLUE if paper_selected else ExpeditionTheme.PAPER)
+
+	func _draw_accent(unit: float, accent: Color) -> void:
+		var depth := 18.0 * unit
+		var band := 4.0 * unit
+		var fade := Color(accent, 0.0)
+		var edge_color := Color(accent, .5 if paper_selected else .7)
+		if paper_rotated:
+			draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(depth, 0), Vector2(depth, size.y), Vector2(0, size.y)]),
+				PackedColorArray([edge_color, fade, fade, edge_color]))
+			draw_rect(Rect2(0, 0, band, size.y), accent)
+		else:
+			var top := size.y - depth
+			draw_polygon(PackedVector2Array([Vector2(0, top), Vector2(size.x, top), size, Vector2(0, size.y)]),
+				PackedColorArray([fade, fade, edge_color, edge_color]))
+			draw_rect(Rect2(0, size.y - band, size.x, band), accent)
 
 	func _get_drag_data(mouse_position: Vector2) -> Variant:
 		var grid := get_parent() as GridTarget
@@ -1966,7 +2217,9 @@ class ItemToken extends Button:
 		preview.edge = grid.edge
 		preview.gap = grid.gap()
 		preview.texture = paper_texture
+		preview.authored = backpack_art != null
 		preview.tint = INVENTORY_INK if paper_tint_icon else Color.WHITE
+		preview.stack_size = stack_size if payload.stack else 1
 		panels._drag_icon = preview
 		set_drag_preview(preview)
 		return payload
@@ -1983,9 +2236,11 @@ class DragGhost extends Control:
 	var data: Dictionary
 	var item: Dictionary
 	var texture: Texture2D
+	var authored := false
 	var tint: Color
 	var edge: float
 	var gap: float
+	var stack_size := 1
 
 	func _draw() -> void:
 		var footprint := Pack.dimensions(item, data.rotated)
@@ -1993,10 +2248,19 @@ class DragGhost extends Control:
 		var origin := -Vector2(data.offset) * edge - Vector2.ONE * (edge - gap) * .5
 		draw_rect(Rect2(origin, bounds), Color(INVENTORY_CELL, .82))
 		draw_rect(Rect2(origin, bounds), INVENTORY_ACCENT, false, 2.0)
-		if texture:
+		if authored:
+			BackpackArt.draw_icon(self, texture, Rect2(origin, bounds), edge / 56.0,
+				bool(data.rotated) and item.kind != "base")
+		elif texture:
 			var icon := texture.get_size() * (edge * .61 / maxf(texture.get_width(), texture.get_height()))
 			draw_set_transform(origin + bounds * .5, PI * .5 if data.rotated else 0.0)
 			draw_texture_rect(texture, Rect2(-icon * .5, icon), false, tint)
+			draw_set_transform(Vector2.ZERO)
+		if stack_size > 1:
+			var font := get_theme_default_font()
+			var font_size := maxi(10, roundi(edge * .22))
+			draw_string(font, origin + bounds - Vector2(edge * .32, edge * .09), str(stack_size),
+				HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, INVENTORY_INK)
 
 
 class GridTarget extends Control:
@@ -2004,6 +2268,7 @@ class GridTarget extends Control:
 	var area := ""
 	var edge := 82.0
 	var paper := false
+	var compact := false
 	var tokens: Array[ItemToken] = []
 	var _slots: Dictionary = {}
 	var _slot_scale := 0.0
@@ -2059,6 +2324,9 @@ class GridTarget extends Control:
 		for cell: Vector2i in _slots:
 			var rect := Rect2(Vector2(cell) * edge, Vector2.ONE * (edge - gap()))
 			var usable: bool = _slots[cell]
+			if compact:
+				draw_texture_rect(BAG_SLOT if usable else BAG_SLOT_PLUS, rect.grow(edge / 56.0), false)
+				continue
 			if paper:
 				draw_rect(rect, INVENTORY_CELL if usable else Color("#bbb0ac"))
 				if not usable:
@@ -2080,7 +2348,7 @@ class WorldTarget extends Control:
 	var panels: Control
 
 	func _can_drop_data(_at_position: Vector2, data: Variant) -> bool:
-		return data is Dictionary and data.get("type", "") == "estd-item" and panels._can_target(String(data.id)) \
+		return data is Dictionary and data.get("type", "") == "estd-item" and not data.get("stack", false) and panels._can_target(String(data.id)) \
 			and panels._world_target_allowed(panels._drag_pointer)
 
 	func _drop_data(_at_position: Vector2, data: Variant) -> void:

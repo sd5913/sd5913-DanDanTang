@@ -1,6 +1,9 @@
 extends RefCounted
 
+const Content := preload("res://scripts/progression/progression_content.gd")
+
 const PACK_SIZE := Vector2i(6, 5)
+const BASE_PACK_SIZE := Vector2i(3, 3)
 const WAREHOUSE_SIZE := Vector2i(6, 6)
 const PACK_LIMIT := 18
 
@@ -27,7 +30,7 @@ static func cell_of(item: Dictionary) -> Vector2i:
 
 
 static func pack_cells(items: Dictionary, without_capacity: String = "") -> Dictionary:
-	var cells := _rectangle(Vector2i(3, 3))
+	var cells := _rectangle(BASE_PACK_SIZE)
 	var pending: Array[Vector2i] = []
 	for value: Variant in items.values():
 		var item: Dictionary = value
@@ -48,9 +51,40 @@ static func pack_cells(items: Dictionary, without_capacity: String = "") -> Dict
 
 
 static func can_expand(items: Dictionary, location: Vector2i) -> bool:
-	var cells := pack_cells(items)
-	return cells.size() < PACK_LIMIT and Rect2i(Vector2i.ZERO, PACK_SIZE).has_point(location) \
-		and not cells.has(location) and _adjacent_to(cells, location)
+	return expansion_targets(pack_cells(items)).has(location)
+
+
+static func expansion_targets(active: Dictionary) -> Array[Vector2i]:
+	if active.is_empty() or active.size() >= PACK_LIMIT:
+		return []
+	var filled := BASE_PACK_SIZE
+	while filled != PACK_SIZE:
+		var missing: Array[Vector2i] = []
+		var advance := Vector2i.ZERO
+		if filled.x < PACK_SIZE.x:
+			var column := _missing_strip(active, Vector2i(filled.x, 0), Vector2i.DOWN, filled.y)
+			advance.x = int(column.is_empty())
+			missing.append_array(column)
+		if filled.y < PACK_SIZE.y:
+			var row := _missing_strip(active, Vector2i(0, filled.y), Vector2i.RIGHT, filled.x)
+			advance.y = int(row.is_empty())
+			missing.append_array(row)
+		if advance == Vector2i.ZERO:
+			return missing
+		# Two completed edges share a corner before either edge can advance again.
+		if advance == Vector2i.ONE and not active.has(filled):
+			return [filled]
+		filled += advance
+	return []
+
+
+static func _missing_strip(active: Dictionary, start: Vector2i, step: Vector2i, length: int) -> Array[Vector2i]:
+	var missing: Array[Vector2i] = []
+	for index: int in length:
+		var cell := start + index * step
+		if not active.has(cell):
+			missing.append(cell)
+	return missing
 
 
 static func can_remove_expansion(items: Dictionary, id: String) -> bool:
@@ -82,13 +116,35 @@ static func occupied(items: Dictionary, location: String, ignore: String = "") -
 
 static func can_place(items: Dictionary, location: String, item: Dictionary, origin: Vector2i, rotated: bool) -> bool:
 	var cells := pack_cells(items) if location == "bag" else _rectangle(WAREHOUSE_SIZE)
-	return _fits(cells, occupied(items, location, item.id), origin, dimensions(item, rotated))
+	var used := occupied(items, location, item.id)
+	if location == "bag" and cells.has(origin) and used.has(origin) and _can_stack(item, items[used[origin]]):
+		return true
+	return _fits(cells, used, origin, dimensions(item, rotated))
+
+
+static func stack_members(items: Dictionary, item: Dictionary) -> Array[Dictionary]:
+	var members: Array[Dictionary] = [item]
+	if item.location == "bag" and Content.CONSUMABLES.has(item.content_id):
+		var origin := cell_of(item)
+		for other: Dictionary in items.values():
+			if other.id != item.id and other.location == "bag" and cell_of(other) == origin and _can_stack(item, other):
+				members.append(other)
+	return members
+
+
+static func _can_stack(item: Dictionary, other: Dictionary) -> bool:
+	return item.content_id == other.content_id and Content.CONSUMABLES.has(item.content_id) \
+		and dimensions(item) == Vector2i.ONE and dimensions(other) == Vector2i.ONE
 
 
 static func first_fit(items: Dictionary, location: String, item: Dictionary, without_capacity: String = "") -> Dictionary:
 	var bounds := PACK_SIZE if location == "bag" else WAREHOUSE_SIZE
 	var cells := pack_cells(items, without_capacity) if location == "bag" else _rectangle(bounds)
 	var used := occupied(items, location, item.id)
+	if location == "bag" and Content.CONSUMABLES.has(item.content_id):
+		for cell: Vector2i in used:
+			if cells.has(cell) and _can_stack(item, items[used[cell]]):
+				return {"grid": [cell.x, cell.y], "rotated": false}
 	var orientations: Array[bool] = [bool(item.get("rotated", false))]
 	if dimensions(item).x != dimensions(item).y:
 		orientations.append(not orientations[0])

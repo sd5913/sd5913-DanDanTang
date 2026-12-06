@@ -211,7 +211,7 @@ func _weapon_trials() -> void:
 	var ammo := _drop(run, "item.smg_ammo", "ammo.armory")
 	_check(not _collect(run, profile, ammo.id).ok and run.items.has(ammo.id), "armory ammo stays in the world without a compatible weapon")
 	for index: int in range(9):
-		var filler := _drop(run, "item.repair", "filler.%d" % index)
+		var filler := _drop(run, "item.capacity", "filler.%d" % index)
 		_collect(run, profile, filler.id)
 	var first := _drop(run, "blueprint.smg.i", "component.i")
 	_check(not _collect(run, profile, first.id).ok and not run.equipped.has("2") and run.trial_receipts.is_empty(),
@@ -236,12 +236,12 @@ func _weapon_trials() -> void:
 		_collect(run, profile, part.id)
 	_check(weapon.state.ammo == 5 and weapon.state.reserve == 116 and not profile.unlimited.has("weapon.smg"), "complete field set stays finite")
 	for index: int in range(6):
-		var filler := _drop(run, "item.repair", "ammo-space.%d" % index)
+		var filler := _drop(run, "item.capacity", "ammo-space.%d" % index)
 		_collect(run, profile, filler.id)
 	_check(not _collect(run, profile, ammo.id).ok and run.items.has(ammo.id) and weapon.state.reserve == 116,
 		"full pack leaves finite armory supply alone")
 	for item: Dictionary in run.items.values():
-		if item.kind == "repair":
+		if item.kind == "capacity" and item.location == "bag":
 			growth.consume(run, item.id)
 			break
 	_check(_collect(run, profile, ammo.id).ok and not run.items.has(ammo.id) and weapon.state.reserve == 140 and weapon.state.ammo == 5,

@@ -27,7 +27,6 @@ const PAPER_MUTED := Color("#5a515d")
 const PAPER_BLUE := Color("#4f4fac")
 const PAPER_RED := Color("#a3485c")
 const PAPER_EDGE := Color("#c5b8bc")
-const PAUSE_NOTE := preload("res://assets/ui/hud/pause-paper-note.png")
 const STATION_TICKET := preload("res://assets/ui/hud/station-ticket.png")
 const BODY := 24
 const SMALL := 18
@@ -96,11 +95,6 @@ static func build(scale: float) -> Theme:
 	for state: String in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
 		theme.set_stylebox(state, "PaperItemButton", StyleBoxEmpty.new())
 	theme.set_stylebox("focus", "PaperItemButton", _focus(scale))
-	_paper_note(theme, &"PausePrimary", PAPER_BLUE, PAPER, scale)
-	_paper_note(theme, &"PauseNote", PAPER, PAPER_INK, scale)
-	_paper_note(theme, &"PauseDanger", PAPER_RED, PAPER, scale)
-	theme.set_type_variation(&"PauseLanguagePaper", &"PanelContainer")
-	theme.set_stylebox("panel", "PauseLanguagePaper", theme.get_stylebox("normal", "PauseNote"))
 	for type: StringName in [&"CheckButton", &"CheckBox", &"OptionButton", &"LineEdit"]:
 		theme.set_color("font_color", type, TEXT)
 		theme.set_color("font_focus_color", type, TEXT)
@@ -289,32 +283,3 @@ static func _focus(scale: float) -> StyleBoxFlat:
 	box.set_border_width_all(maxi(2, roundi(scale * 2)))
 	box.draw_center = false
 	return box
-
-
-static func _paper_note(theme: Theme, type: StringName, color: Color, ink: Color, scale: float) -> void:
-	theme.set_type_variation(type, &"Button")
-	var states := {
-		"normal": color,
-		"hover": color.darkened(.08) if color == PAPER else color.lightened(.10),
-		"pressed": color.darkened(.16),
-		"hover_pressed": color.darkened(.12),
-		"disabled": Color("#b6aeb0"),
-	}
-	for state: String in states:
-		var paper := StyleBoxTexture.new()
-		paper.texture = PAUSE_NOTE
-		paper.modulate_color = states[state]
-		paper.set_texture_margin(SIDE_LEFT, 32)
-		paper.set_texture_margin(SIDE_RIGHT, 15)
-		paper.set_texture_margin(SIDE_TOP, 13)
-		paper.set_texture_margin(SIDE_BOTTOM, 27)
-		paper.set_content_margin(SIDE_LEFT, 26.0 * scale)
-		paper.set_content_margin(SIDE_RIGHT, 19.0 * scale)
-		paper.set_content_margin(SIDE_TOP, 9.0 * scale)
-		paper.set_content_margin(SIDE_BOTTOM, 13.0 * scale)
-		theme.set_stylebox(state, type, paper)
-	var focus := _focus(scale)
-	focus.set_expand_margin(SIDE_LEFT, -8.0)
-	theme.set_stylebox("focus", type, focus)
-	for state: String in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
-		theme.set_color(state, type, ink)
