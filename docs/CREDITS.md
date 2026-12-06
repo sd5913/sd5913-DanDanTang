@@ -78,3 +78,8 @@ For the performance follow-up, I used Codex to measure individual simulation ste
 For the camp-defense update, Codex helped test how newly spawned guards respond to gunfire, compare a single shot against the same guard in two Windows builds, and verify that the packaged game restored a tower purchased during play.
 
 For the hit-feedback pass, I used a Godot demonstration by 还没醒er as a reference for comparing the same attack one layer at a time. Codex helped adapt the approach to sustained fire, synthesize the impact sounds, build the local hit effects and test the Windows edition. After my playtest, Codex compared surviving enemies frame by frame and isolated the gunshot and impact sounds to check their timing. [Original demonstration on Bilibili](https://www.bilibili.com/video/BV1kvWg6aEdP/)
+
+
+## Project-supplied background music
+
+The project owner supplied the original MP3 files for Office Defense Protocol, Paperwork Defense, Pixelated Paperclips and Pixel Pogo. The menu uses Office Defense Protocol. The three other tracks form the in-game shuffle playlist. Codex implemented playback, crossfades and quiet playback levels.

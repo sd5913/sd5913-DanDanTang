@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://bkslataash4do"
+path="res://.godot/imported/Pixelated Paperclips.mp3-578bcf1a361789f99d8549f202592948.mp3str"
+
+[deps]
+
+source_file="res://assets/audio/bgm/Pixelated Paperclips.mp3"
+dest_files=["res://.godot/imported/Pixelated Paperclips.mp3-578bcf1a361789f99d8549f202592948.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4

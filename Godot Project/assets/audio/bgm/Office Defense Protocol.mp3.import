@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://b6k6unsmu2803"
+path="res://.godot/imported/Office Defense Protocol.mp3-33919d6de361da1f1f5c8958f99113bb.mp3str"
+
+[deps]
+
+source_file="res://assets/audio/bgm/Office Defense Protocol.mp3"
+dest_files=["res://.godot/imported/Office Defense Protocol.mp3-33919d6de361da1f1f5c8958f99113bb.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4
