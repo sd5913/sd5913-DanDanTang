@@ -667,7 +667,7 @@ func screen_targeting() -> void:
 	await process_frame
 	var size: Vector2 = root.get_visible_rect().size
 	var scene_point := size * Vector2(.58, .51)
-	var bag_point: Vector2 = game.hud.panels._window.get_global_rect().get_center()
+	var bag_point: Vector2 = game.hud.panels._field_backpack.get_global_rect().get_center()
 	check(game.hud.panels._world_target_allowed(scene_point), "a clear world point outside the open backpack accepts normal card targeting")
 	check(not game.hud.panels._world_target_allowed(bag_point), "the inventory panel itself rejects release into world targeting")
 	var build_point: Vector2 = game.hud._build_button.get_global_rect().get_center()
@@ -870,14 +870,14 @@ func research_click_stability() -> void:
 	await process_frame
 	check(game.run.stats[stat] == 1 and game.run.research.pools.tower.pending.is_empty(),
 		"native release applies the original paid choice exactly once")
-	var personal_buy: Button = panels._research_rows["player"].buy
-	var economy_buy: Button = panels._research_rows["economy"].buy
-	panels._pool_tabs.player.pressed.emit()
-	var personal_ready := personal_buy.is_visible_in_tree() and not personal_buy.disabled
-	panels._pool_tabs.economy.pressed.emit()
-	check(personal_ready and personal_buy.text == (String(tr("研究 · %d 金")) % 10)
-		and economy_buy.is_visible_in_tree() and not economy_buy.disabled
-		and economy_buy.text == (String(tr("研究 · %d 金")) % 20),
+	var ticket: Control = panels._station
+	var purchase: Button = ticket._stamp
+	ticket._pools.player.button.pressed.emit()
+	var personal_ready := purchase.is_visible_in_tree() and not purchase.disabled \
+		and purchase.accessibility_name == (String(tr("研究 · %d 金")) % 10)
+	ticket._pools.economy.button.pressed.emit()
+	check(personal_ready and purchase.is_visible_in_tree() and not purchase.disabled
+		and purchase.accessibility_name == (String(tr("研究 · %d 金")) % 20),
 		"after release either category exposes its distinct affordable first price")
 
 

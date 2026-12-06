@@ -3204,3 +3204,45 @@ msgstr "摸鱼据点"
 
 msgid "防御桌"
 msgstr "防御桌"
+
+msgid "可挖 · %s 阶土层 · 耐久 %s · 单发 %s · 预计 %d 发"
+msgstr "可拆 · %s 级家具 · 耐久 %s · 单发 %s · 预计 %d 发"
+
+msgid "敌营 · 生命 %s / %s"
+msgstr "管理部门总部 · 生命 %s / %s"
+
+msgid "第 3 层北站"
+msgstr "第 3 层北站"
+
+msgid "北站已开放 · 发现尚未归档"
+msgstr "北站已开放 · 发现尚未归档"
+
+msgid "北站尚未开放 · 敌营仍在运作"
+msgstr "北站尚未开放 · 管理部门总部仍在运作"
+
+msgid "落点不可见"
+msgstr "落点不可见"
+
+msgid "落点未探索"
+msgstr "落点未探索"
+
+msgid "目标不可见"
+msgstr "目标不可见"
+
+msgid "可回收"
+msgstr "可回收"
+
+msgid "%s · 库存建筑卡"
+msgstr "%s · 库存建筑卡"
+
+msgid "该格仍在清理"
+msgstr "该格仍在清理"
+
+msgid "仍连接元素模块"
+msgstr "仍连接元素模块"
+
+msgid "备弹补给 · %d 发"
+msgstr "备弹补给 · %d 发"
+
+msgid "有限消耗"
+msgstr "有限消耗"

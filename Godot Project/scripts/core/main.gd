@@ -1012,7 +1012,8 @@ func _unhandled_input(event:InputEvent) -> void:
 		return
 	var modal: bool = paused_sim or hud.panels.visible or hud.blocks_world_shortcuts()
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.is_action_pressed(&"backpack") and hud.panels.visible and hud.panels.active_panel() == "backpack" and not hud.blocks_world_shortcuts():
+		if event.is_action_pressed(&"backpack") and hud.panels.visible and not hud.blocks_world_shortcuts() \
+				and (hud.panels.active_panel() == "backpack" or hud.panels.station_open()):
 			hud.toggle_backpack()
 			get_viewport().set_input_as_handled()
 			return
@@ -2041,21 +2042,19 @@ func build_preview(cell: Vector2i) -> Dictionary:
 		label = OfficeStructureSkin.form_name("form.basic")
 	elif site.has("door_axis"):
 		label = OfficeText.line("办公室门")
-	var message := OfficeText.line("%s确认建造 · %s · %d 金") % [action_caption(&"fire"), label, cost]
+	var message := OfficeText.line("%s · 所需经费 %d") % [label, cost]
 	if uses_card:
-		message = OfficeText.line("%s 放置 · %s · 使用库存") % [action_caption(&"fire"), label]
+		message = OfficeText.line("%s · 库存建筑卡") % label
 	if kind == "base":
 		message += "\n" + OfficeText.line(Guide.BASE_GRANT_NOTE)
-	if kind == "wall" and world.recipe_version() >= 5:
-		message += " · %s %s" % [action_caption(&"reload" if construction_active else &"rotate_wall"), OfficeText.line("旋转")]
-		if site.has("door_axis"):
-			message += "\n" + OfficeText.line("门关闭时只阻挡横穿标线的单位")
+	if site.has("door_axis"):
+		message += "\n" + OfficeText.line("门关闭时只阻挡横穿标线的单位")
 	return {"ok":true,"message":message,"cost":cost}
 
 func recovery_preview(cell: Vector2i) -> Dictionary:
 	if Content.ELEMENTS_ENABLED and combat.structures.modules.has(cell) and combat.structures.near(cell, run):
 		return {"ok": true}
-	return combat.structures.recovery_check(cell, run)
+	return combat.structures.recovery_check(cell, run, true)
 
 
 func fire_reach_hint() -> String:
@@ -2071,18 +2070,17 @@ func context_text(selected_structure:Dictionary) -> String:
 	if not world: return ""
 	if is_previewing_build():
 		return str(build_preview(selected).message)
-	if mode=="explosive_target": return OfficeText.line("瞄准炸药落点 · 左键投掷 · 右键取消")
 	if aim_on_camp:
 		var reach_hint := fire_reach_hint()
 		if not reach_hint.is_empty(): return reach_hint
-		return OfficeText.line("敌营   生命 %s / %s  ·  左键射击") % [run.get("camp_hp",0),run.get("camp_max_hp",0)]
-	if mode=="lookout_target": return OfficeText.line("选择照明落点   ·   左键施放   右键取消")
+		return OfficeText.line("敌营 · 生命 %s / %s") % [run.get("camp_hp",0),run.get("camp_max_hp",0)]
+	if mode in ["explosive_target", "lookout_target"]: return ""
 	if events.s.get("flight","")=="BOARDING_WINDOW":
 		return ""
 	if not world.is_cell_visible(selected): return ""
 	if selected==world.cell_at(world.north_position()):
-		if int(run.tier)>=3: return OfficeText.line("第三阶北站 · 最终带回需乘直升机")
-		return (OfficeText.line("北站 · 按 %s 继续深入，本次不归档") % action_caption(&"interact")) if run.get("camp_destroyed",false) else OfficeText.line("北站尚未开放 · 请先摧毁本图敌营")
+		if int(run.tier)>=3: return OfficeText.line("第 3 层北站")
+		return OfficeText.line("北站已开放 · 发现尚未归档" if run.get("camp_destroyed", false) else "北站尚未开放 · 敌营仍在运作")
 	if not selected_structure.is_empty():
 		var name_:String=Content.label(selected_structure.get("display_id",selected_structure.get("form","building."+str(selected_structure.get("kind","")))))
 		if selected_structure.get("kind") == "tower":
@@ -2108,14 +2106,13 @@ func context_text(selected_structure:Dictionary) -> String:
 		if Content.item_available(item) and item.location in ["ground","container_ground"]:
 			var item_point := point(item.position)
 			if world.cell_at(item_point)==selected and world.is_position_visible(item_point):
-				return OfficeText.line("%s  ·  靠近后按 E 拾取") % growth.ground_item_info(item,run,profile)
+				return growth.ground_item_info(item, run, profile, true)
 	var kind:String=world.cell_kind(selected)
 	if kind=="soil":
 		var reach_hint := fire_reach_hint()
 		if not reach_hint.is_empty(): return reach_hint
 		var estimate:Dictionary=combat.soil_shot_preview(selected,run)
 		var grade: int = world.soil_grade(selected)
-		return OfficeText.line("可挖 · %s 阶土层   耐久 %s   单发 %s   预计 %d 发    ·   左键开采  /  T 建造") % [["I", "II", "III", "IV"][grade - 1], str(estimate.hp), str(estimate.damage), int(estimate.shots)]
+		return OfficeText.line("可挖 · %s 阶土层 · 耐久 %s · 单发 %s · 预计 %d 发") % [["I", "II", "III", "IV"][grade - 1], str(estimate.hp), str(estimate.damage), int(estimate.shots)]
 	if kind=="rock": return OfficeText.line("山岩 · 不可破坏")
-	if mode!="fire": return OfficeText.line("选择目标 · %s确认 · %s取消") % [action_caption(&"fire"),action_caption(&"cancel_target")]
 	return ""

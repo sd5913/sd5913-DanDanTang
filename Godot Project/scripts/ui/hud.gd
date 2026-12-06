@@ -2,7 +2,6 @@ extends CanvasLayer
 
 const OfficeText := preload("res://scripts/ui/office_text.gd")
 const OfficeSkin := preload("res://scripts/combat/office_structure_skin.gd")
-const FieldGuide := preload("res://scripts/core/field_guide.gd")
 
 const Atlas := preload("res://scripts/ui/atlas.gd")
 const Relief := preload("res://scripts/ui/relief.gd")
@@ -20,6 +19,7 @@ const ExpeditionReceipt := preload("res://scripts/ui/expedition_receipt.gd")
 const FieldHudHealth := preload("res://scripts/ui/field_hud_health.gd")
 const FieldHudIcon := preload("res://scripts/ui/field_hud_icon.gd")
 const FieldHudWeapon := preload("res://scripts/ui/field_hud_weapon.gd")
+const FieldContextNote := preload("res://scripts/ui/field_context_note.gd")
 const HUD_FONT := preload("res://assets/ui/fonts/Cabin.ttf")
 const FUNDS_ICON := preload("res://assets/ui/hud/coin-yen.svg")
 const FUNDS_NOISE := preload("res://assets/ui/hud/coin-noise.png")
@@ -71,7 +71,7 @@ var home_box: VBoxContainer
 var seed_edit: LineEdit
 var home_status: Label
 var objective: Label
-var contextual: Label
+var contextual: FieldContextNote
 var inspection_box: PanelContainer
 var inspection: TowerInspection
 var feedback: Label
@@ -164,8 +164,7 @@ const FUNDS_FEEDBACK_LABELS := {
 	"shelter.heal": "医务支出 -%d",
 	"shelter.repair": "设施整修支出 -%d",
 }
-var _funds_box: PanelContainer
-var _funds_feedback: Label
+var _funds_box: FieldContextNote
 var _funds_badge: PanelContainer
 var _funds_contents: HBoxContainer
 var _funds_icon_slot: Control
@@ -187,7 +186,7 @@ var _service_button: Button
 var _radio_button: Button
 var _signal_button: Button
 var _abort_button: Button
-var _context_box: PanelContainer
+var _context_box: FieldContextNote
 var _feedback_box: PanelContainer
 var _alert_box: PanelContainer
 var _alert_icon: TextureRect
@@ -366,6 +365,8 @@ func setup(game: Node, panel_script: Script) -> void:
 	panels.visibility_changed.connect(refresh, CONNECT_DEFERRED)
 	panels.visibility_changed.connect(_sync_home_workspace)
 	panels.active_panel_changed.connect(_refresh_hud_buttons)
+	panels.active_panel_changed.connect(_layout_top_stack, CONNECT_DEFERRED)
+	panels.visibility_changed.connect(_layout_top_stack, CONNECT_DEFERRED)
 	_modal_backdrop.visibility_changed.connect(refresh, CONNECT_DEFERRED)
 	_top_stack.minimum_size_changed.connect(_layout_top_stack, CONNECT_DEFERRED)
 	_top_stack.resized.connect(_layout_top_feedback, CONNECT_DEFERRED)
@@ -678,12 +679,9 @@ func _setup_field() -> void:
 	_gold.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_gold.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_gold.name = "FundsBalance"
-	_funds_box = area(root, &"QuietSurface", Vector4.ZERO, Vector4.ZERO)
-	_funds_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_funds_feedback = label(_funds_box, "", 18)
-	_funds_feedback.name = "FundsFeedback"
-	_funds_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_funds_box.hide()
+	_funds_box = FieldContextNote.new()
+	_funds_box.funds_receipt = true
+	root.add_child(_funds_box)
 
 	_build_wheel = preload("res://scripts/ui/build_wheel.gd").new()
 	field.add_child(_build_wheel)
@@ -696,12 +694,10 @@ func _setup_field() -> void:
 	_build_hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	_inspection_setup()
-	_context_box = _field_surface(&"QuietSurface", Vector4(.5, 1, .5, 1))
-	_context_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	contextual = label(_context_box, "", ExpeditionTheme.SMALL, DIM)
-	contextual.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	contextual.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_context_box.hide()
+	_context_box = FieldContextNote.new()
+	field.add_child(_context_box)
+	contextual = _context_box
+	_pointer_surfaces.append(_context_box)
 
 	_alert_box = area(_top_stack, &"AlertSurface", Vector4.ZERO, Vector4.ZERO)
 	_pointer_surfaces.append(_alert_box)
@@ -957,10 +953,13 @@ func _layout_field() -> void:
 	_place(_map_box, Vector4(-margin - map_width, top, -margin, top + map_width))
 	for weapon: FieldHudWeapon in _weapons:
 		weapon.set_hud_scale(unit)
-	_weapon_slots.add_theme_constant_override("separation", roundi(20.57 * unit))
+	var separation := roundi(14.64 * unit)
+	_weapon_slots.add_theme_constant_override("separation", separation)
 	var equip_size := _equip_box.get_combined_minimum_size()
+	var right_slot_x := _weapons[0].get_combined_minimum_size().x + separation
+	var center := (_weapons[0].diamond_center_x() + right_slot_x + _weapons[1].diamond_center_x()) * .5
 	var equip_bottom := -36.0 * board_scale
-	_place(_equip_box, Vector4(-equip_size.x * .5, equip_bottom - equip_size.y, equip_size.x * .5, equip_bottom))
+	_place(_equip_box, Vector4(-center, equip_bottom - equip_size.y, equip_size.x - center, equip_bottom))
 	_layout_funds_badge()
 	_layout_right_side()
 
@@ -1015,8 +1014,9 @@ func _layout_top_stack() -> void:
 	var top := _life_box.position.y
 	_place(_top_stack, Vector4(x, top, x + width, top))
 	var funds := _funds_badge.get_rect()
-	var funds_top := funds.end.y + gap
-	_place(_funds_box, Vector4(funds.position.x, funds_top, x - gap, funds_top))
+	var unit := _life_box.position.x / 45.0 * ui_scale
+	var receipt_width := maxf(funds.size.x, x - gap - funds.position.x)
+	_funds_box.layout(Vector2(funds.position.x, funds.end.y + 24.0 * unit), unit, receipt_width)
 	_layout_top_feedback()
 
 
@@ -1049,7 +1049,7 @@ func _layout_right_panels() -> void:
 	panels.set_backpack_anchor(_field_controls.position + _backpack_button.position, board_scale)
 	panels.set_window_limits(_pause_button.get_rect().end.y + gap,
 		_map_box.get_rect().end.y + gap, root.size.x - _field_controls.position.x + gap,
-		root.size.y - _equip_box.position.y + gap, _equip_box.position.x)
+		root.size.y - _equip_box.position.y + gap)
 
 
 func _layout_field_notes() -> void:
@@ -1062,12 +1062,12 @@ func _layout_field_notes() -> void:
 	var inspect_top := _map_box.get_rect().end.y + gap
 	var inspect_bottom := minf(inspect_top + 315.0 * ui_scale, screen.y - margin - gap)
 	_place(inspection_box, Vector4(-right_inset - width, inspect_top, -right_inset, maxf(inspect_top, inspect_bottom)))
-	var half_context := minf(650.0 * ui_scale, screen.x * .45) * .5
-	var context_right := half_context
+	var unit := minf(screen.x / 1440.0, screen.y / 810.0) * ui_scale
+	var context_width := minf(650.0 * unit, screen.x * .5)
 	if inspection_box.is_visible_in_tree():
-		context_right = minf(context_right, inspect_left - screen.x * .5 - gap)
-	var context_bottom := _equip_box.position.y - screen.y - gap
-	_place(_context_box, Vector4(-half_context, context_bottom - 68.0 * ui_scale, context_right, context_bottom))
+		context_width = minf(context_width, maxf(158.0 * unit, (inspect_left - screen.x * .5 - gap) * 2.0))
+	var context_bottom := _equip_box.position.y - 27.0 * unit
+	_context_box.layout(Vector2(screen.x * .5, context_bottom), unit, context_width)
 
 
 func _place(control: Control, offsets: Vector4) -> void:
@@ -1092,7 +1092,7 @@ func open_build_wheel() -> void:
 func toggle_backpack() -> void:
 	if panels.visible and panels.active_panel() == "backpack":
 		if not panels.cancel_targeting(true):
-			panels.hide()
+			panels.close_panel()
 		host.clear_pointer_input()
 		refresh()
 	else:
@@ -1251,6 +1251,9 @@ func dismiss() -> bool:
 		_hide_overlay(overlay, ids[overlay])
 		return true
 	if pause_box.dismiss_confirmation():
+		return true
+	if panels.station_open():
+		panels.close_station()
 		return true
 	var surfaces: Dictionary = {panels.active_panel(): panels, "build": _build_wheel}
 	for id: String in surfaces:
@@ -1640,7 +1643,8 @@ func _refresh_objective(run: Dictionary) -> void:
 	if _objective_route.visible:
 		_objective_route.texture = ExpeditionTheme.icon(route_icon)
 	var near_base: bool = not host.paused_sim and host.near_base()
-	_service_button.visible = near_base and not panels.visible
+	_service_button.visible = near_base and not panels.station_open() \
+		and (not panels.visible or panels.active_panel() == "backpack")
 	_radio_button.visible = near_base and flight == "IDLE"
 	_signal_button.visible = not host.paused_sim and host.events.can_signal() and host.landing_distance(host.point(run.player)) <= Evacuation.SIGNAL_RADIUS
 	_signal_button.disabled = _signal_button.visible and not host.has_signal_flare()
@@ -1752,16 +1756,16 @@ func _refresh_context(run: Dictionary) -> void:
 		var target: Dictionary = run.get("items", {}).get(panels.targeting_id(), {})
 		var blast_target: bool = host.mode == "explosive_target" or target.get("kind", "") == "explosive"
 		if blast_target and not visible_cell:
-			words = OfficeText.line("已探索，可尝试投掷 · 落点不可见") if host.world.is_explored(host.selected) else OfficeText.line("先探索，再选择投掷点")
+			words = OfficeText.line("落点不可见" if host.world.is_explored(host.selected) else "落点未探索")
 		elif not target.is_empty() and not visible_cell:
-			words = OfficeText.line("请选择当前可见的目标")
+			words = OfficeText.line("目标不可见")
 		elif String(host.mode).begins_with("build_") and not panels.visible:
 			var preview: Dictionary = host.build_preview(host.selected)
 			words = _build_preview_text(String(host.mode).trim_prefix("build_"), preview)
 		elif host.construction_active:
 			if host.mode == "recover":
 				var preview: Dictionary = host.recovery_preview(host.selected)
-				words = OfficeText.line("左键拆除附近设施") if preview.ok else String(preview.message)
+				words = OfficeText.line("可回收") if preview.ok else String(preview.message)
 		elif host.mode != "fire" or not structure.is_empty() or host.aim_on_camp or host.events.s.get("flight", "") == "BOARDING_WINDOW":
 			words = host.context_text(structure)
 		elif visible_cell and host.world.cell_kind(host.selected) in ["soil", "rock"]:
@@ -1776,29 +1780,23 @@ func _refresh_context(run: Dictionary) -> void:
 						continue
 					var item_position: Vector3 = host.point(item.position)
 					if host.world.cell_at(item_position) == cell and host.world.is_position_visible(item_position):
-						words = OfficeText.line("%s · 靠近后按 %s 拾取") % [host.growth.ground_item_info(item, run, host.profile), host.action_caption(&"interact")]
+						words = host.growth.ground_item_info(item, run, host.profile, true)
 						break
-	ExpeditionTheme.update_text(contextual, words)
-	_context_box.visible = not words.is_empty()
+	_context_box.present(words)
 
 
 func _build_preview_text(kind: String, preview: Dictionary) -> String:
 	var message := String(preview.get("message", ""))
 	if message.is_empty():
 		return message
-	var directional: bool = host.uses_directional_doors()
-	var rotate_action := &"reload" if host.construction_active else &"rotate_wall"
-	var tip := FieldGuide.build_tip(kind, directional, rotate_action)
 	if bool(preview.get("ok", false)):
-		if kind == "wall" and directional:
-			return message
-		return message + "\n" + tip
+		return message
 	var title := OfficeSkin.form_name("form.basic") if kind == "tower" else Content.label("building." + kind)
-	if kind == "wall" and directional:
+	if kind == "wall" and host.uses_directional_doors():
 		title = OfficeText.line("办公室门")
 	if int(preview.cost) > 0:
 		title = OfficeText.line("%s · 所需经费 %d") % [title, int(preview.cost)]
-	return title + "\n" + message + "\n" + tip
+	return title + "\n" + message
 
 
 # Keep one visible receipt and batch repeated changes by presentation source.
@@ -1844,10 +1842,10 @@ func _refresh_funds_feedback(delta: float) -> void:
 		_funds_pending.erase(_funds_message)
 		_funds_remaining = FUNDS_FEEDBACK_SECONDS
 		_funds_dirty = true
-	_funds_box.visible = _funds_remaining > 0.0 and not commit_overlay.visible and not _build_wheel.visible
 	if _funds_dirty and not _funds_message.is_empty():
-		ExpeditionTheme.update_text(_funds_feedback, OfficeText.line(_funds_message) % _funds_amount)
+		_funds_box.present(OfficeText.line(_funds_message) % _funds_amount)
 		_funds_dirty = false
+	_funds_box.visible = _funds_remaining > 0.0 and not commit_overlay.visible and not _build_wheel.visible and not panels.station_open()
 
 func _process(delta: float) -> void:
 	if not host:

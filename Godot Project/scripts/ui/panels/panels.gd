@@ -13,6 +13,7 @@ const ExpeditionTheme := preload("res://scripts/ui/expedition_theme.gd")
 const PhoneCatalog := preload("res://scripts/ui/office_phone_catalog.gd")
 const BackpackItemTooltip := preload("res://scripts/ui/panels/backpack_item_tooltip.gd")
 const FieldBackpack := preload("res://scripts/ui/panels/field_backpack.gd")
+const FieldBaseService := preload("res://scripts/ui/panels/field_base_service.gd")
 const BackpackArt := preload("res://scripts/ui/panels/backpack_art.gd")
 const BAG_SLOT := preload("res://assets/ui/hud/backpack-slot.png")
 const BAG_SLOT_PLUS := preload("res://assets/ui/hud/backpack-slot-plus.png")
@@ -21,7 +22,6 @@ const INVENTORY_CELL := Color("#b1a7a0")
 const INVENTORY_ACCENT := Color("#ebc866")
 const TRASH_ICON := preload("res://assets/ui/hud/inventory-trash.png")
 const CLOSE_ICON := preload("res://assets/ui/hud/inventory-close.png")
-const STATION_BARCODE := preload("res://assets/ui/hud/station-barcode.png")
 const BUILD_ICONS := {
 	"wall": preload("res://assets/ui/hud/build-wall-symbol.png"),
 	"base": preload("res://assets/ui/hud/build-base-symbol.png"),
@@ -36,11 +36,6 @@ const PANEL_NAMES := {"backpack": "背包", "devices": "设备图鉴", "research
 const DEVICE_LOCATION_PRIORITY := {"staging": 1, "warehouse": 2, "bag": 3, "equipped": 4}
 const DEVICE_POSSESSION_LABELS := ["待发现", "暂存", "已入库", "已持有", "已装备"]
 const WORLD_ITEMS := ["wall", "tower", "base", "form", "module", "repair", "signal", "explosive", "capacity"]
-const RESEARCH_POOL_DETAILS := {
-	"player": "强化员工的生存、开路和武器操作。",
-	"tower": "提高防御塔火力和办公室门耐久。",
-	"economy": "增加回收、击杀、设备收益或统一拨款。",
-}
 
 var host: Node
 var _growth := Growth.new()
@@ -75,19 +70,14 @@ var _hover_token: BaseButton
 var _hover_id := ""
 var _pointer_position := Vector2.ZERO
 var _hover_cursor := Vector2.ZERO
-var _research: VBoxContainer
-var _research_empty: Label
-var _research_rows: Dictionary = {}
-var _research_signature := ""
+var _station: FieldBaseService
+var _station_page := ""
+var _station_signature := 0
+var _station_notice := {}
+var _station_rows: Array[Dictionary] = []
 var _research_pool := "tower"
-var _pool_tabs: Dictionary = {}
-var _workshop: VBoxContainer
-var _workshop_details: VBoxContainer
-var _craft_selected := "item.signal"
-var _workshop_rows: Dictionary = {}
-var _workshop_progress: Dictionary = {}
-var _workshop_price_cap := 0
-var _workshop_signature := ""
+var _research_preview := ""
+var _craft_selected := ""
 var _notice: Label
 var _notice_message: Dictionary = {}
 var _confirm_message: Dictionary = {}
@@ -112,13 +102,7 @@ var _field_top := 0.0
 var _context_top := 0.0
 var _context_inset := 0.0
 var _field_bottom_inset := 0.0
-var _dock_left := 0.0
 var _home_workspace := Rect2()
-var _station_context := false
-var _station_icon: TextureRect
-var _station_ledger: Label
-var _station_delivery: Label
-var _station_barcode: TextureRect
 var _delivery_item := ""
 var _delivery_map := ""
 var _delivery_position: Array = []
@@ -142,10 +126,9 @@ func setup(p_host: Node) -> void:
 		theme = ExpeditionTheme.build(_ui_scale)
 	var column := _column(_window, 10)
 	var header := _row(column)
-	_station_icon = _station_art(header, BUILD_ICONS.base, Vector2(50, 38))
 	_title = _label(header, "", 30, TEAL)
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_close = _button(header, "×", _hide_panel)
+	_close = _button(header, "×", close_panel)
 	_keep_inventory_art_colors(_close)
 	_bind_locale_text(_close, &"tooltip_text", func() -> String: return OfficeText.line("关闭面板"))
 	_tabs = HFlowContainer.new()
@@ -153,18 +136,12 @@ func setup(p_host: Node) -> void:
 	for id: String in PANEL_NAMES:
 		var tab := _button(_tabs, OfficeText.line(PANEL_NAMES[id]), _switch_tab.bind(id))
 		tab.name = id
-	_station_ledger = _label(column, "", 19, ExpeditionTheme.FOCUS)
-	_station_ledger.hide()
-	_station_delivery = _label(column, "", 18, ExpeditionTheme.PAPER)
-	_station_delivery.hide()
 	_notice = _label(column, "", 18, AMBER)
 	_notice.hide()
 	_scroll = ScrollContainer.new()
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	column.add_child(_scroll)
-	_station_barcode = _station_art(column, STATION_BARCODE, Vector2(118, 24))
-	_station_barcode.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_bag_field_hint = _label(column, "", ExpeditionTheme.SMALL, INVENTORY_INK)
 	_bag_field_hint.hide()
 	_bag_drag_hint = _label(column, "", ExpeditionTheme.SMALL, INVENTORY_INK)
@@ -176,12 +153,6 @@ func setup(p_host: Node) -> void:
 	_pages.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_body = _column(_pages, 9)
 	_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_research = _column(_pages, 11)
-	_research.hide()
-	_build_research()
-	_workshop = _column(_pages, 9)
-	_workshop.hide()
-	_build_workshop()
 	_context_window = PanelContainer.new()
 	_context_window.theme_type_variation = &"HudSurface"
 	add_child(_context_window)
@@ -200,8 +171,15 @@ func setup(p_host: Node) -> void:
 	add_child(_confirm)
 	_field_backpack = FieldBackpack.new()
 	add_child(_field_backpack)
-	_field_backpack.close_requested.connect(_hide_panel)
+	_field_backpack.close_requested.connect(close_panel)
 	_field_backpack.drop_requested.connect(_drop_into_trash)
+	_station = FieldBaseService.new()
+	add_child(_station)
+	_station.closed.connect(close_station)
+	_station.page_requested.connect(_show_station)
+	_station.pool_requested.connect(_select_research_pool)
+	_station.row_requested.connect(_activate_station_row)
+	_station.action_requested.connect(_purchase_station_selection)
 	_item_tooltip = BackpackItemTooltip.new()
 	add_child(_item_tooltip)
 	_item_tooltip.action_requested.connect(_use_hovered_item)
@@ -219,9 +197,15 @@ func setup(p_host: Node) -> void:
 	_layout()
 
 
-func show_panel(id: String, keep_station_tabs := false) -> void:
+func show_panel(id: String) -> void:
 	if not PANEL_NAMES.has(id):
 		return
+	if id in ["research", "workshop"]:
+		if host.phase == "FIELD":
+			_show_station(id)
+		return
+	if id != "backpack" and station_open():
+		_station.hide()
 	cancel_targeting()
 	var changed_panel := id != _active
 	var opening := not visible
@@ -229,7 +213,6 @@ func show_panel(id: String, keep_station_tabs := false) -> void:
 		_hide_item_tooltip()
 		_selected = ""
 		_scroll.scroll_vertical = 0
-	_station_context = host.phase == "FIELD" and (keep_station_tabs or id in ["research", "workshop"])
 	_active = id
 	_window.visible = not _compact_backpack()
 	_field_backpack.visible = _compact_backpack()
@@ -239,39 +222,28 @@ func show_panel(id: String, keep_station_tabs := false) -> void:
 	var allowed := ["backpack", "devices", "warehouse", "maintenance", "shelter_research", "collection", "archive"]
 	var in_field: bool = host.phase == "FIELD"
 	var paper := id == "backpack"
-	_window.theme_type_variation = &"StationTicket" if _station_context else (&"InventoryPaper" if paper else &"HudSurface")
-	_title.add_theme_color_override("font_color", ExpeditionTheme.PAPER if _station_context else (INVENTORY_INK if paper else TEAL))
+	_window.theme_type_variation = &"InventoryPaper" if paper else &"HudSurface"
+	_title.add_theme_color_override("font_color", INVENTORY_INK if paper else TEAL)
 	_notice.add_theme_color_override("font_color", INVENTORY_INK if paper else AMBER)
-	_station_icon.visible = _station_context
-	_station_barcode.visible = _station_context
-	_station_ledger.visible = _station_context
-	_station_delivery.hide()
 	_bag_field_hint.visible = paper and in_field
 	_close.text = "" if paper else "×"
 	_close.icon = CLOSE_ICON if paper else null
 	_close.expand_icon = paper
-	_close.theme_type_variation = &"StationRow" if _station_context else (&"DeskLink" if paper else &"Button")
+	_close.theme_type_variation = &"DeskLink" if paper else &"Button"
 	if in_field:
-		allowed = ["workshop", "research", "devices", "collection"] if _station_context else ["backpack", "devices", "collection", "archive"]
-	var tab_order: Array = ["workshop", "research", "collection", "devices"] if _station_context else PANEL_NAMES.keys()
-	for index: int in tab_order.size():
-		_tabs.move_child(_tabs.get_node(tab_order[index]), index)
+		allowed = ["backpack", "devices", "collection", "archive"]
 	_close.focus_mode = Control.FOCUS_CLICK if in_field else Control.FOCUS_ALL
 	for tab: Button in _tabs.get_children():
 		tab.visible = String(tab.name) in allowed
 		tab.theme_type_variation = &"SelectedButton" if tab.name == id else &"Button"
 		if paper:
 			tab.theme_type_variation = &"DeskPrimary" if tab.name == id else &"DeskButton"
-		elif _station_context:
-			tab.theme_type_variation = &"StationSelected" if tab.name == id else &"StationTab"
 		tab.focus_mode = _close.focus_mode
 	if id == "backpack":
 		prepare_backpack()
-		_workshop.hide()
-		_research.hide()
 		_body.hide()
 		_backpack.show()
-		_context_window.visible = _bag_ground.visible
+		_context_window.visible = _bag_ground.visible and not station_open()
 		_refresh_force = false
 	else:
 		_context_window.hide()
@@ -287,43 +259,68 @@ func show_panel(id: String, keep_station_tabs := false) -> void:
 
 func _switch_tab(id: String) -> void:
 	if id != _active:
-		show_panel(id, _station_context)
+		show_panel(id)
 
 
-func _station_art(parent: Control, texture: Texture2D, bounds: Vector2) -> TextureRect:
-	var art := TextureRect.new()
-	art.texture = texture
-	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	art.custom_minimum_size = bounds
-	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	parent.add_child(art)
-	art.hide()
-	return art
+func _show_station(page: String) -> void:
+	var opening := not station_open()
+	if opening:
+		cancel_targeting()
+		_hide_item_tooltip()
+		_craft_selected = ""
+		_research_preview = ""
+	if not visible or not _compact_backpack():
+		_active = ""
+		_window.hide()
+		_field_backpack.hide()
+	_context_window.hide()
+	if opening or _station_page != page:
+		_station_notice.clear()
+		_station.reset_scroll()
+	_station_page = page
+	_station.show()
+	show()
+	_refresh_station(true)
+	active_panel_changed.emit()
+	if opening:
+		_station.focus_page(page)
+
+
+func station_open() -> bool:
+	return is_instance_valid(_station) and _station.is_visible_in_tree()
+
+
+func close_station() -> void:
+	if not station_open():
+		return
+	_station.hide()
+	if _active.is_empty():
+		hide()
+	elif _compact_backpack():
+		_context_window.visible = _bag_ground.visible
+	if host.has_method("clear_pointer_input"):
+		host.clear_pointer_input()
+	if "capture" in host and host.capture:
+		host.capture.mark("ui close " + _station_page)
+	active_panel_changed.emit()
 
 
 func mark_station_delivery(item_id: String) -> void:
 	_delivery_item = item_id
 	_delivery_map = String(host.run.get("map_instance_id", ""))
 	_delivery_position = host.run.get("items", {}).get(item_id, {}).get("position", []).duplicate()
-	if visible and _station_context:
-		_refresh_station_header()
+	if station_open():
+		_queue_refresh(true)
 
 
-func _refresh_station_header() -> void:
-	var near := _base_near()
-	var state := OfficeText.line("交付区可用") if _base_has_delivery(near) else OfficeText.line("交付区无空位")
-	if not near:
-		state = OfficeText.line("已离开服务范围")
-	ExpeditionTheme.update_text(_station_ledger, OfficeText.line("办公经费 %d · %s") % [int(host.run.get("gold", 0)), state])
+func _station_delivery_text() -> String:
 	var item: Dictionary = host.run.get("items", {}).get(_delivery_item, {})
-	_station_delivery.visible = _delivery_map == host.run.get("map_instance_id", "") and not item.is_empty()
-	if _station_delivery.visible:
-		var title := Content.label(item.content_id)
-		var copy := OfficeText.line("%s · 已领取") % title
-		if item.location == "ground" and host.point(item.position).is_equal_approx(host.point(_delivery_position)):
-			copy = OfficeText.line("%s · 已交付到据点旁，靠近按 %s 拾取") % [title, Controls.caption(&"interact")]
-		ExpeditionTheme.update_text(_station_delivery, copy)
+	if _delivery_map != host.run.get("map_instance_id", "") or item.is_empty():
+		return ""
+	var title := Content.label(item.content_id)
+	if item.location == "ground" and host.point(item.position).is_equal_approx(host.point(_delivery_position)):
+		return OfficeText.line("%s · 已交付到据点旁，靠近按 %s 拾取") % [title, Controls.caption(&"interact")]
+	return OfficeText.line("%s · 已领取") % title
 
 
 func apply_scale(scale: float) -> void:
@@ -351,20 +348,20 @@ func _compact_backpack() -> bool:
 	return _active == "backpack" and host.phase == "FIELD"
 
 
-func set_window_limits(left_top: float, right_top: float, right_inset: float, bottom_inset: float, dock_left: float) -> void:
+func set_window_limits(left_top: float, right_top: float, right_inset: float, bottom_inset: float) -> void:
 	if _field_top == left_top and _context_top == right_top and _context_inset == right_inset \
-			and _field_bottom_inset == bottom_inset and _dock_left == dock_left:
+			and _field_bottom_inset == bottom_inset:
 		return
 	_field_top = left_top
 	_context_top = right_top
 	_context_inset = right_inset
 	_field_bottom_inset = bottom_inset
-	_dock_left = dock_left
 	_layout()
 
 
 func field_window_right() -> float:
-	return ExpeditionTheme.SCREEN_MARGIN * _ui_scale + minf(494.0 * _ui_scale, size.x * .44)
+	var window_edge := ExpeditionTheme.SCREEN_MARGIN * _ui_scale + minf(494.0 * _ui_scale, size.x * .44)
+	return maxf(window_edge, _station.position.x + _station.size.x * _station.scale.x) if station_open() else window_edge
 
 
 func set_home_workspace(rect: Rect2) -> void:
@@ -376,13 +373,13 @@ func _layout() -> void:
 	if not is_instance_valid(_window) or size.x < 1.0:
 		return
 	var margin := ExpeditionTheme.SCREEN_MARGIN * _ui_scale
-	var width := field_window_right() - margin
+	var width := minf(494.0 * _ui_scale, size.x * .44)
 	var in_field: bool = host.phase == "FIELD"
 	_window.offset_left = margin
 	_window.offset_right = margin + width
 	_window.offset_top = minf(maxf(192.0 * _ui_scale, _field_top), size.y * .43) if in_field else margin
-	var beside_dock := _station_context and margin + width + 12.0 * _ui_scale < _dock_left
-	_window.offset_bottom = -maxf(margin, _field_bottom_inset) if in_field and not beside_dock else -margin
+	_window.offset_bottom = -maxf(margin, _field_bottom_inset) if in_field else -margin
+	_station.layout(size, _ui_scale)
 	if not in_field and _home_workspace.has_area():
 		width = _home_workspace.size.x
 		_window.offset_left = _home_workspace.position.x
@@ -410,7 +407,7 @@ func focus_item(id: String) -> void:
 
 
 func active_panel() -> String:
-	return _active
+	return _station_page if _active.is_empty() and station_open() else _active
 
 
 func blocks_world_pointer(position: Vector2) -> bool:
@@ -419,7 +416,7 @@ func blocks_world_pointer(position: Vector2) -> bool:
 	if _dialog.visible or _confirm.visible:
 		return true
 	return (_hits(_window, position) or _hits(_context_window, position) or _hits(_item_tooltip, position)
-		or _hits(_field_backpack, position) or _hits(_field_backpack._close, position))
+		or _hits(_field_backpack, position) or _hits(_field_backpack._close, position) or _station.covers(position))
 
 
 func _hits(surface: Control, position: Vector2) -> bool:
@@ -430,7 +427,7 @@ func _hits(surface: Control, position: Vector2) -> bool:
 
 
 func refresh() -> void:
-	if visible and not _active.is_empty():
+	if visible and (not _active.is_empty() or station_open()):
 		_queue_refresh(false)
 
 
@@ -504,15 +501,26 @@ func _visibility() -> void:
 	if not visible and is_instance_valid(_target):
 		_hide_item_tooltip()
 		cancel_targeting()
+		if is_instance_valid(_station):
+			_station.hide()
 
 
-func _hide_panel() -> void:
+func close_panel() -> void:
+	var closed_panel := _active
 	cancel_targeting()
-	hide()
+	_hide_item_tooltip()
+	if station_open():
+		_window.hide()
+		_field_backpack.hide()
+		_context_window.hide()
+		_active = ""
+		active_panel_changed.emit()
+	else:
+		hide()
 	if host.has_method("clear_input"):
 		host.clear_input()
 	if "capture" in host and host.capture:
-		host.capture.mark("ui close " + _active)
+		host.capture.mark("ui close " + closed_panel)
 
 
 func refresh_locale() -> void:
@@ -545,41 +553,26 @@ func _queue_refresh(force: bool) -> void:
 
 func _rebuild_if_changed() -> void:
 	_queued = false
-	if not visible or _dragging or _active.is_empty() or not is_instance_valid(host):
+	if not visible or _dragging or not is_instance_valid(host):
 		return
 	# Button callbacks run on release. Keep the pressed control alive until
 	# Godot has dispatched that release, even if the world changed meanwhile.
 	if _press_in_window and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		return
-	if _station_context:
-		_refresh_station_header()
+	if station_open() and host.phase != "FIELD":
+		close_station()
+	if station_open():
+		_refresh_station(_refresh_force)
+	if _active.is_empty():
+		_refresh_force = false
+		_locale_restore_pending = false
+		return
 	if _active == "backpack":
 		prepare_backpack()
 		_refresh_force = false
 		_locale_restore_pending = false
 		return
 	var signature := _state_signature()
-	if _active == "research":
-		_body.hide()
-		_workshop.hide()
-		_research.show()
-		if signature != _research_signature or _refresh_force:
-			_research_signature = signature
-			_update_research()
-		_refresh_force = false
-		_locale_restore_pending = false
-		return
-	_research.hide()
-	if _active == "workshop":
-		_body.hide()
-		_workshop.show()
-		if signature != _workshop_signature or _refresh_force:
-			_workshop_signature = signature
-			_update_workshop()
-		_refresh_force = false
-		_locale_restore_pending = false
-		return
-	_workshop.hide()
 	_body.show()
 	if signature == _signature and not _refresh_force:
 		return
@@ -635,37 +628,15 @@ func _state_signature() -> String:
 	var phase := String(host.phase)
 	var view: Array = [_active, _selected, phase]
 	match _active:
-		"research":
-			var research: Dictionary = run.get("research", {})
-			view.append(research)
-			view.append(run.get("stats", {}))
-			if phase == "FIELD" and not research.is_empty():
-				var remaining_price := 0
-				for pool: String in Content.POOLS:
-					if research.pools[pool].pending.is_empty():
-						remaining_price = maxi(remaining_price, _growth.research_price(run, pool))
-				view.append(mini(int(run.gold), remaining_price))
-				var near := _base_near()
-				view.append(near)
-				view.append(_base_has_delivery(near))
 		"devices":
 			view.append(_device_possession(run, profile))
 			view.append(profile.get("unlimited", {}))
-		"workshop", "collection":
+		"collection":
 			view.append(run.get("discovered", {}))
 			view.append(profile.get("knowledge", {}))
 			view.append(profile.get("legacy_forms", {}))
-			if _active == "workshop":
-				view.append(run.get("stats", {}))
-				view.append(profile.get("unlimited", {}))
-				view.append(mini(int(run.get("gold", 0)), _workshop_price_cap))
-				var near := _base_near()
-				view.append(near)
-				view.append(_base_has_delivery(near))
-				view.append(_inventory_locations())
-			else:
-				view.append(_knowledge_in_pack(run))
-				view.append(profile.get("titles", {}))
+			view.append(_knowledge_in_pack(run))
+			view.append(profile.get("titles", {}))
 		"warehouse", "maintenance", "shelter_research":
 			view.append(profile.get("warehouse", {}))
 			view.append(profile.get("staging", {}))
@@ -811,7 +782,7 @@ func _update_backpack(items: Dictionary, run: Dictionary, nearby: Array[Dictiona
 	var item: Dictionary = items.get(_selected, {})
 	_show_backpack_actions(item)
 	_sync_ground_boxes(nearby, item)
-	_context_window.visible = _active == "backpack" and _bag_ground.visible
+	_context_window.visible = _active == "backpack" and _bag_ground.visible and not station_open()
 
 
 func _show_backpack_actions(item: Dictionary) -> void:
@@ -1164,132 +1135,188 @@ func _present_grid_token(token: ItemToken, item: Dictionary, surface: GridTarget
 	token.queue_redraw()
 
 
-func _build_research() -> void:
-	_research_empty = _locale_label(_research, "出击后，靠近完好的基地使用研究。", 22, DIM)
-	var tabs := HFlowContainer.new()
-	_research.add_child(tabs)
-	for pool: String in Content.POOLS:
-		var tab := _button(tabs, "", _select_research_pool.bind(pool))
-		_bind_locale_text(tab, &"text", func() -> String: return OfficeText.line(Content.POOL_NAMES[pool]))
-		_pool_tabs[pool] = tab
-		var section := _card(_research, &"StationCard")
-		var row := _row(section)
-		var name := _locale_label(row, Content.POOL_NAMES[pool], 24, TEAL)
-		_bind_locale_text(name, &"tooltip_text", func() -> String: return OfficeText.line(String(RESEARCH_POOL_DETAILS[pool])))
-		name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var purchase := _button(row, "", _dispatch.bind("research_buy", {"pool": pool}), true)
-		purchase.theme_type_variation = &"StationSelected"
-		var status := _label(section, "", 19, DIM)
-		var options := _column(section, 8)
-		var slots: Array[Dictionary] = []
-		for index: int in 3:
-			var candidate := _card(options, &"QuietSurface")
-			var select := _button(candidate, "", _choose_candidate.bind(pool, index))
-			select.theme_type_variation = &"StationRow"
-			select.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			var effect := _label(candidate, "", 19, DIM)
-			slots.append({"view": candidate.get_parent(), "button": select, "effect": effect, "id": ""})
-		var levels := _label(section, "", 18, DIM)
-		_research_rows[pool] = {"view": section.get_parent(), "buy": purchase,
-			"status": status, "levels": levels, "options": options, "slots": slots}
-
-
-func _update_research() -> void:
+func _refresh_station(force: bool) -> void:
 	var run: Dictionary = host.run
-	var research: Dictionary = run.get("research", {})
-	var field: bool = host.phase == "FIELD" and not research.is_empty()
-	_research_empty.visible = not field
+	var profile: Dictionary = host.profile
 	var near := _base_near()
 	var delivery := _base_has_delivery(near)
-	for pool: String in Content.POOLS:
-		var entry: Dictionary = _research_rows[pool]
-		entry.view.visible = field and pool == _research_pool
-		_pool_tabs[pool].visible = field
-		_pool_tabs[pool].theme_type_variation = &"StationSelected" if pool == _research_pool else &"StationTab"
-		if not field:
-			continue
-		var state: Dictionary = research.pools[pool]
-		var pending := _growth.visible_research_choices(state.pending)
-		var price := _growth.research_price(run, pool)
-		var deficiency := maxi(0, price - int(run.gold))
-		var buying := pending.is_empty()
-		var pay: Button = entry.buy
-		pay.visible = buying
-		pay.disabled = not buying or not near or deficiency > 0
-		_button_text(pay, OfficeText.line("研究 · %d 金") % price)
-		var reason := OfficeText.line("靠近完好的基地") if not near else (OfficeText.line("金币还差 %d") % deficiency if deficiency > 0 else "")
-		if buying:
-			pay.tooltip_text = OfficeText.line("支付后，从本次候选中选择一项。") if reason.is_empty() else reason
-			var detail := OfficeText.line(String(RESEARCH_POOL_DETAILS[pool]))
-			ExpeditionTheme.update_text(entry.status, detail if reason.is_empty() else reason + "\n" + detail)
-		else:
-			var paid := OfficeText.line("已支付 %d 金 · %d 个候选") % [int(state.get("paid", 0)), pending.size()]
-			var quote := OfficeText.line("领取后，下次研究需 %d 经费。") % price
-			ExpeditionTheme.update_text(entry.status, paid + "  " + quote)
-		entry.options.visible = not buying
-		for index: int in entry.slots.size():
-			var slot: Dictionary = entry.slots[index]
-			slot.view.visible = index < pending.size()
-			if index < pending.size():
-				_show_candidate(slot, pending[index], run, delivery)
-		var learned: Array[String] = []
-		for id: String in Content.POOLS[pool]:
-			var rule: Dictionary = Content.RESEARCH[id]
+	var delivery_text := _station_delivery_text()
+	var research: bool = _station_page == "research"
+	var state: Dictionary = run.get("research", {}).get("pools", {}).get(_research_pool, {})
+	var price := _growth.research_price(run, _research_pool) if not state.is_empty() else 0
+	var gold := int(run.get("gold", 0))
+	var locations := {} if research else _inventory_locations()
+	var signature := [_station_page, _research_pool, _research_preview, _craft_selected, state, run.get("stats", {}),
+		mini(gold, price if research else 20), near, delivery, delivery_text, locations, _station_notice,
+		run.get("discovered", {}), profile.get("knowledge", {})].hash()
+	if not force and _station_signature == signature:
+		return
+	_station_signature = signature
+	var reason := ""
+	var caption := ""
+	var action_name := ""
+	var selection := ""
+	if research:
+		var pending := _growth.visible_research_choices(state.get("pending", []))
+		var paid := not pending.is_empty()
+		_station_rows = _station_research_rows(pending, run, price, delivery)
+		selection = _research_preview
+		caption = "Research" if OfficeText.locale() == OfficeText.ENGLISH else "研究"
+		action_name = OfficeText.line("研究 · %d 金") % price
+		if paid:
+			reason = OfficeText.line("已支付 %d 金 · %d 个候选") % [int(state.get("paid", 0)), pending.size()]
+		elif not near:
+			reason = OfficeText.line("靠近完好的基地")
+		elif gold < price:
+			reason = OfficeText.line("金币还差 %d") % (price - gold)
+	else:
+		_station_rows = _station_craft_rows(run, profile, near, delivery, locations)
+		selection = _craft_selected
+		caption = "Craft" if OfficeText.locale() == OfficeText.ENGLISH else "制作"
+	var detail: Dictionary = {}
+	for entry: Dictionary in _station_rows:
+		if detail.is_empty() or entry.id == selection:
+			detail = entry
+	if not detail.is_empty():
+		detail = detail.duplicate()
+		if not research:
+			reason = detail.reason
+			action_name = OfficeText.line("制造 · %d 金") % int(detail.price)
+		var notes := PackedStringArray()
+		if not _station_notice.is_empty():
+			notes.append(OfficeText.render(_station_notice))
+		elif not reason.is_empty():
+			notes.append(reason)
+		if not research and host.run.get("items", {}).get(_delivery_item, {}).get("content_id", "") == detail.id and not delivery_text.is_empty():
+			notes.append(delivery_text)
+		notes.append(detail.detail)
+		detail.detail = "\n".join(notes)
+	var ready_hint: String = OfficeText.line("支付后，从本次候选中选择一项。") if research else detail.get("detail", "")
+	_station.present(_station_page, _research_pool, _station_rows, selection, detail,
+		{"caption": caption, "name": action_name, "disabled": detail.is_empty() or not reason.is_empty(),
+			"tooltip": reason if not reason.is_empty() else ready_hint})
+
+
+func _station_craft_rows(run: Dictionary, profile: Dictionary, near: bool, delivery: bool, locations: Dictionary) -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	var gold := int(run.get("gold", 0))
+	var delivery_reason := OfficeText.line("靠近完好的基地") if not near else (OfficeText.line("腾出基地旁的可达空地") if not delivery else "")
+	var consumable_hints := {
+		"item.signal": "前往撤离落点使用，启动守点。",
+		"item.explosive": "投向已探索位置。",
+		"item.repair": "用于修复受损防御设施。",
+	}
+	for id: String in consumable_hints:
+		var detail := OfficeText.line(consumable_hints[id]) + "\n" + OfficeText.format(
+			"物品交付到据点旁，关闭后按 %s 拾取。", [Controls.caption(&"interact")])
+		rows.append(_craft_entry(id, Content.CONSUMABLES[id], detail, delivery_reason, gold, locations))
+	for id: String in Content.FORMS:
+		var rule: Dictionary = Content.FORMS[id]
+		var known := _growth.knowledge_count(id, run, profile)
+		var permanent := _growth.knowledge_count(id, run, profile, false)
+		var knowledge := OfficeText.line("蓝图 %d/%d") % [known, Content.KNOWLEDGE_REQUIRED]
+		var archive := OfficeText.line("永久掌握") if permanent >= Content.KNOWLEDGE_REQUIRED else OfficeText.line("永久归档 %d/%d") % [permanent, Content.KNOWLEDGE_REQUIRED]
+		var reason := knowledge if known < Content.KNOWLEDGE_REQUIRED else ""
+		var requirements := PackedStringArray()
+		for stat: String in rule.requirements:
+			var required := int(rule.requirements[stat])
+			var current := int(run.get("stats", {}).get(stat, 0))
+			var stat_name := OfficeText.line(Content.STAT_NAMES[stat])
+			requirements.append("%s %d/%d" % [stat_name, current, required])
+			if reason.is_empty() and current < required:
+				reason = OfficeText.line("%s研究还差 %d 级") % [stat_name, required - current]
+		var detail := "%s\n%s · %s\n%s" % [OfficeText.line(rule.effect), knowledge, archive, "  ".join(requirements)]
+		rows.append(_craft_entry(id, rule.price, detail, reason, gold, locations))
+	if Content.ELEMENTS_ENABLED:
+		for element: String in Content.ELEMENTS:
+			var known := _growth.knowledge_count(element, run, profile)
+			var detail := OfficeText.line("元素识读 %d/%d") % [known, Content.KNOWLEDGE_REQUIRED]
+			var reason := detail if known < Content.KNOWLEDGE_REQUIRED else ""
+			rows.append(_craft_entry("module." + element.get_slice(".", 1), Content.ELEMENT_PRICE, detail, reason, gold, locations))
+	return rows
+
+
+func _craft_entry(id: String, price: int, detail: String, blocked: String, gold: int, locations: Dictionary) -> Dictionary:
+	var reason := blocked
+	if reason.is_empty() and price > gold:
+		reason = OfficeText.line("金币还差 %d") % (price - gold)
+	if locations.has(id):
+		detail += "\n" + locations[id]
+	var icon := "signal" if id == "item.signal" else ExpeditionTheme.item_icon({"content_id": id, "kind": Content.kind_for(id)})
+	return {"id": id, "name": Content.label(id), "price": price, "detail": detail, "reason": reason,
+		"tooltip": reason if not reason.is_empty() else detail,
+		"dimmed": not reason.is_empty(), "icon": icon}
+
+
+func _station_research_rows(pending: Array, run: Dictionary, price: int, delivery: bool) -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	var choices: Array = pending
+	if choices.is_empty():
+		choices = Content.POOLS[_research_pool].map(func(id: String) -> Dictionary: return {"id": id})
+	for choice: Dictionary in choices:
+		var id := String(choice.id)
+		var label := Content.label(id)
+		var blocked := ""
+		var capped := false
+		var rule: Dictionary = Content.RESEARCH.get(id, {})
+		var detail := OfficeText.line(String(rule.get("effect", "可接入塔的实体模块")))
+		var description := label
+		if choice.has("content_id"):
+			label = "%s  ×%d" % [Content.label(choice.content_id), int(choice.get("count", 1))]
+			description = label
+			detail += OfficeText.line(" · 在基地旁领取")
+			if not delivery:
+				blocked = OfficeText.line("到有空位的完好基地领取")
+		elif not String(rule.get("stat", "")).is_empty():
 			var stat := String(rule.stat)
-			if not stat.is_empty() and int(run.stats.get(stat, 0)) > 0:
-				learned.append("%s %d/%d" % [Content.label(id), run.stats[stat], int(rule.cap)])
-		var level_text := "  ·  ".join(learned)
-		if pool == "economy" and "combat" in host and is_instance_valid(host.combat):
-			var rate: int = host.combat.structures.base_production_rate(run)
-			var cap := int(Content.RESEARCH["research.economy.production"].cap)
-			var rank := 1 + clampi(int(run.stats.get("production", 0)), 0, cap)
-			var grant_rate := OfficeText.line("据点等级 %d · 有完好据点时统一拨款 %d 经费/秒") % [rank, rate]
-			level_text = grant_rate if level_text.is_empty() else grant_rate + "\n" + level_text
-		entry.levels.visible = not level_text.is_empty()
-		if entry.levels.visible:
-			ExpeditionTheme.update_text(entry.levels, level_text)
+			var level := int(run.get("stats", {}).get(stat, 0))
+			var cap := int(rule.cap)
+			capped = level >= cap
+			label += "  Lv.%d" % level
+			description = label if capped else label + " → %d" % (level + 1)
+			detail = detail if capped else _research_change(stat, level, run, detail)
+			detail += "  " + OfficeText.line("上限 %d 级") % cap
+		rows.append({"id": id, "name": label, "detail_name": description, "price": price if pending.is_empty() else -1,
+			"detail": detail, "tooltip": blocked if not blocked.is_empty() else detail,
+			"dimmed": capped or not blocked.is_empty(), "locked": not blocked.is_empty()})
+	return rows
 
 
 func _select_research_pool(pool: String) -> void:
+	if pool == _research_pool:
+		return
 	_research_pool = pool
-	_update_research()
+	_research_preview = ""
+	_station_notice.clear()
+	_station.reset_scroll()
+	_refresh_station(true)
 
 
-func _choose_candidate(pool: String, index: int) -> void:
-	var slot: Dictionary = _research_rows[pool].slots[index]
-	if not String(slot.id).is_empty():
-		_dispatch("research_choose", {"pool": pool, "id": slot.id})
-
-
-func _show_candidate(slot: Dictionary, choice: Dictionary, run: Dictionary, delivery: bool) -> void:
-	var id := String(choice.id)
-	var label := Content.label(id)
-	var detail := ""
-	var blocked := ""
-	if choice.has("content_id"):
-		label = "%s  ×%d" % [Content.label(choice.content_id), int(choice.get("count", 1))]
-		detail = OfficeText.line(String(Content.RESEARCH.get(id, {}).get("effect", OfficeText.line("可接入塔的实体模块"))))
-		detail += OfficeText.line(" · 在基地旁领取")
-		if choice.has("value"):
-			detail += OfficeText.line(" · 同批单买 %d 金") % int(choice.value)
-		if not delivery:
-			blocked = OfficeText.line("到有空位的完好基地领取")
+func _activate_station_row(index: int) -> void:
+	if index >= _station_rows.size():
+		return
+	var entry: Dictionary = _station_rows[index]
+	_station_notice.clear()
+	if _station_page == "workshop":
+		_craft_selected = entry.id
+	elif not host.run.research.pools[_research_pool].pending.is_empty():
+		if _dispatch("research_choose", {"pool": _research_pool, "id": entry.id}).ok:
+			_research_preview = entry.id
+		return
 	else:
-		var rule: Dictionary = Content.RESEARCH.get(id, {})
-		if rule.is_empty():
-			blocked = OfficeText.line("当前版本无法使用此候选")
-		else:
-			var stat := String(rule.stat)
-			var level := int(run.stats.get(stat, 0))
-			label += OfficeText.line("  Lv.%d → %d") % [level, level + 1]
-			detail = _research_change(stat, level, run, OfficeText.line(String(rule.effect)))
-			detail += "  " + OfficeText.line("上限 %d 级") % int(rule.cap)
-	var button: Button = slot.button
-	_button_text(button, label)
-	button.disabled = not blocked.is_empty()
-	button.tooltip_text = blocked
-	slot.id = id
-	ExpeditionTheme.update_text(slot.effect, detail if blocked.is_empty() else blocked)
+		_research_preview = entry.id
+	_refresh_station(true)
+
+
+func _purchase_station_selection() -> void:
+	if _station_page == "workshop":
+		if not _station_rows.is_empty():
+			var id := String(_station_rows[0].id) if _craft_selected.is_empty() else _craft_selected
+			_dispatch("craft", {"id": id})
+	else:
+		if _dispatch("research_buy", {"pool": _research_pool}).ok:
+			_research_preview = ""
+
 
 
 func _research_change(stat: String, level: int, run: Dictionary, effect: String) -> String:
@@ -1328,119 +1355,6 @@ func _base_has_delivery(near: bool) -> bool:
 	return point.is_finite()
 
 
-func _build_workshop() -> void:
-	_locale_section(_workshop, "消耗品")
-	_workshop_details = _column(_workshop, 6)
-	for id: String in Content.CONSUMABLES:
-		var hint := {"item.signal": "前往撤离落点使用，启动守点。", "item.repair": "用于修复受损防御设施。", "item.explosive": "投向已探索位置。"}
-		_craft_row(id, int(Content.CONSUMABLES[id]), String(hint.get(id, "")))
-	_locale_section(_workshop, "塔型改造")
-	for id: String in Content.FORMS:
-		var manufacture := _craft_row(id, int(Content.FORMS[id].price), String(Content.FORMS[id].effect))
-		_workshop_progress[id] = _workshop_rows[id].info
-		manufacture.tooltip_text = OfficeText.line(String(Content.FORMS[id].effect))
-	if Content.ELEMENTS_ENABLED:
-		_locale_section(_workshop, "元素补购")
-		for element: String in Content.ELEMENTS:
-			_craft_row("module." + element.get_slice(".", 1), Content.ELEMENT_PRICE)
-	_workshop.move_child(_workshop_details, -1)
-	_select_craft(_craft_selected)
-	_update_workshop()
-
-
-func _update_workshop() -> void:
-	var run: Dictionary = host.run
-	var profile: Dictionary = host.profile
-	var field: bool = host.phase == "FIELD"
-	var gold := int(run.get("gold", 0))
-	var near := _base_near()
-	var delivery := _base_has_delivery(near)
-	var locations := _inventory_locations()
-	for id: String in Content.CONSUMABLES:
-		var reason := OfficeText.line("靠近完好的基地") if not near else (OfficeText.line("腾出基地旁的可达空地") if not delivery else "")
-		_set_craft_available(_workshop_rows[id], reason, gold, locations.get(id, ""))
-	for id: String in Content.FORMS:
-		var known := _growth.knowledge_count(id, run, profile)
-		var permanent := _growth.knowledge_count(id, run, profile, false)
-		var requirements: Array[String] = []
-		var research_block := ""
-		for stat: String in Content.FORMS[id].requirements:
-			var required := int(Content.FORMS[id].requirements[stat])
-			var current := int(run.get("stats", {}).get(stat, 0))
-			requirements.append("%s %d/%d" % [OfficeText.line(Content.STAT_NAMES[stat]), current, required])
-			if research_block.is_empty() and current < required:
-				research_block = OfficeText.line("%s研究还差 %d 级") % [OfficeText.line(Content.STAT_NAMES[stat]), required - current]
-		var progress: Label = _workshop_progress[id]
-		var knowledge := OfficeText.line("蓝图 %d/%d") % [known, Content.KNOWLEDGE_REQUIRED]
-		var mastery := OfficeText.line("永久掌握") if permanent >= Content.KNOWLEDGE_REQUIRED else OfficeText.line("永久归档 %d/%d") % [permanent, Content.KNOWLEDGE_REQUIRED]
-		ExpeditionTheme.update_text(progress, OfficeText.line("%s · %s\n当局科技  %s") % [knowledge, mastery, "  ".join(requirements)])
-		var reason := OfficeText.line("出击后可改造") if not field else (knowledge if known < Content.KNOWLEDGE_REQUIRED else research_block)
-		_set_craft_available(_workshop_rows[id], reason, gold, locations.get(id, ""))
-	if Content.ELEMENTS_ENABLED:
-		for element: String in Content.ELEMENTS:
-			var known := _growth.knowledge_count(element, run, profile)
-			var id := "module." + element.get_slice(".", 1)
-			var entry: Dictionary = _workshop_rows[id]
-			var reason := OfficeText.line("出击后可补购") if not field else (OfficeText.line("元素识读 %d/%d") % [known, Content.KNOWLEDGE_REQUIRED] if known < Content.KNOWLEDGE_REQUIRED else "")
-			_set_craft_available(entry, reason, gold, locations.get(id, ""))
-
-
-func _craft_row(id: String, price: int, effect: String = "") -> Button:
-	var selector := _button(_workshop, "", _select_craft.bind(id))
-	selector.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	selector.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	selector.icon = ExpeditionTheme.icon(ExpeditionTheme.item_icon({"content_id": id, "kind": Content.kind_for(id)}))
-	selector.expand_icon = true
-	_bind_locale_text(selector, &"text", func() -> String:
-		return OfficeText.line("%s  ·  %d 经费") % [Content.label(id), price])
-	var contents := _card(_workshop_details, &"StationCard")
-	var title := _label(contents, "", 23, ExpeditionTheme.PAPER)
-	_bind_locale_text(title, &"text", func() -> String: return Content.label(id))
-	if not effect.is_empty():
-		_locale_label(contents, effect, 19, DIM)
-	var info := _label(contents, "", 18, DIM)
-	info.hide()
-	var place := _label(contents, "", 18, DIM)
-	var blocked := _label(contents, "", 18, AMBER)
-	var manufacture := _button(contents, "", _dispatch.bind("craft", {"id": id}), true)
-	manufacture.theme_type_variation = &"StationSelected"
-	_bind_locale_text(manufacture, &"text", func() -> String: return OfficeText.line("制造 · %d 金") % price)
-	_workshop_rows[id] = {"button": manufacture, "selector": selector, "details": contents.get_parent(),
-		"price": price, "info": info, "place": place, "blocked": blocked}
-	_workshop_price_cap = maxi(_workshop_price_cap, price)
-	return manufacture
-
-
-func _select_craft(id: String) -> void:
-	_craft_selected = id
-	for item: String in _workshop_rows:
-		var entry: Dictionary = _workshop_rows[item]
-		var selected := item == id
-		entry.details.visible = selected
-		entry.selector.theme_type_variation = &"StationSelected" if selected else &"StationRow"
-	var selector: Button = _workshop_rows[id].selector
-	var destination := selector.get_index()
-	if _workshop_details.get_index() > destination:
-		destination += 1
-	_workshop.move_child(_workshop_details, destination)
-	if _workshop.is_visible_in_tree():
-		_scroll.ensure_control_visible.call_deferred(_workshop_rows[id].details)
-
-
-func _set_craft_available(entry: Dictionary, reason: String, gold: int, places: String) -> void:
-	var button: Button = entry.button
-	var missing := int(entry.price) - gold
-	var why := reason if not reason.is_empty() else (OfficeText.line("金币还差 %d") % missing if missing > 0 else "")
-	button.disabled = not why.is_empty()
-	button.icon = ExpeditionTheme.icon("lock") if button.disabled else null
-	button.expand_icon = true
-	button.tooltip_text = why
-	entry.blocked.visible = not why.is_empty()
-	ExpeditionTheme.update_text(entry.blocked, why)
-	entry.place.visible = not places.is_empty()
-	ExpeditionTheme.update_text(entry.place, places)
-
-
 func _inventory_locations() -> Dictionary:
 	var counts: Dictionary = {}
 	var owned_locations := {"bag": OfficeText.line("背包"), "warehouse": OfficeText.line("仓库"), "staging": OfficeText.line("暂存"), "ground": OfficeText.line("可见地面")}
@@ -1469,11 +1383,6 @@ func _inventory_locations() -> Dictionary:
 func _visible_ground(item: Dictionary) -> bool:
 	return host.phase == "FIELD" and "world" in host and is_instance_valid(host.world) \
 		and host.world.is_position_visible(host.point(item.position))
-
-
-func _button_text(control: Button, words: String) -> void:
-	if control.text != words:
-		control.text = words
 
 
 func _card(parent: Control, variant: StringName = &"QuietSurface") -> VBoxContainer:
@@ -2046,8 +1955,8 @@ func _confirm_action() -> void:
 func _dispatch(action: String, payload: Dictionary) -> Dictionary:
 	var reply: Dictionary = host.perform(action, payload)
 	var message := String(reply.get("message", ""))
-	if _station_context and reply.get("ok", false) and action in ["craft", "research_buy", "research_choose"]:
-		_notice.hide()
+	if station_open() and action in ["craft", "research_buy", "research_choose"]:
+		_station_notice = {} if reply.get("ok", false) else OfficeText.describe(message)
 	elif not message.is_empty():
 		_show_notice(message)
 	_queue_refresh(true)

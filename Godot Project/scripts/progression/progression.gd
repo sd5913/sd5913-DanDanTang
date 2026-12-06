@@ -257,7 +257,7 @@ func knowledge_count(content_id: String, run: Dictionary, profile: Dictionary, i
 	return mini(Content.KNOWLEDGE_REQUIRED, sources.size())
 
 
-func ground_item_info(item: Dictionary, run: Dictionary, profile: Dictionary) -> String:
+func ground_item_info(item: Dictionary, run: Dictionary, profile: Dictionary, status_only := false) -> String:
 	var id := String(item.content_id)
 	var words := Content.label(id)
 	var footprint := Pack.dimensions(item, bool(item.get("rotated", false)))
@@ -269,16 +269,20 @@ func ground_item_info(item: Dictionary, run: Dictionary, profile: Dictionary) ->
 			if item.kind == "blueprint" and knowledge_count(id, run, profile) >= Content.KNOWLEDGE_REQUIRED and not form_eligible(id, run, profile):
 				detail += OfficeText.line(" · 研究等级未达标")
 		"weapon_part":
-			detail = _component_detail(item, run, profile)
+			if not status_only:
+				detail = _component_detail(item, run, profile)
+			elif Content.part_archived(profile, id):
+				detail = OfficeText.line("永久已收藏")
 		"ammo":
+			var ammo_detail := OfficeText.line("备弹补给 · %d 发" if status_only else "拾取补充 %d 发备弹")
 			if id == "item.smg_ammo":
 				var weapon := _owned_weapon(run, "weapon.smg")
 				if weapon.is_empty():
-					detail = OfficeText.line("需携带冲锋枪")
+					detail = OfficeText.line("背包或副武器栏中没有对应武器。" if status_only else "需携带冲锋枪")
 				elif int(weapon.state.get("reserve", 0)) < 0:
 					detail = OfficeText.line("当前备弹无限")
 				else:
-					detail = OfficeText.line("拾取补充 %d 发备弹") % Content.AMMO_PACK_ROUNDS
+					detail = ammo_detail % Content.AMMO_PACK_ROUNDS
 			else:
 				var weapon_id := _weapon_for_ammo(id)
 				var weapon := _owned_weapon(run, weapon_id)
@@ -287,19 +291,24 @@ func ground_item_info(item: Dictionary, run: Dictionary, profile: Dictionary) ->
 				elif int(weapon.state.get("reserve", 0)) < 0:
 					detail = OfficeText.line("当前备弹无限")
 				else:
-					detail = OfficeText.line("拾取补充 %d 发备弹") % int(CombatRules.weapon_definition(weapon_id).ammo_pack)
+					detail = ammo_detail % int(CombatRules.weapon_definition(weapon_id).ammo_pack)
 		"capacity":
-			detail = OfficeText.line("扩容一格或放地面箱")
 			if item.location == "container_ground":
 				words = OfficeText.line("地面箱")
-				detail = OfficeText.line("打开背包可整理箱内物品")
+			if not status_only:
+				detail = OfficeText.line("打开背包可整理箱内物品" if item.location == "container_ground" else "扩容一格或放地面箱")
 		"repair": detail = OfficeText.line("恢复围墙最大真实耐久的 50%")
-		"explosive": detail = OfficeText.line("定点投掷 · 有限消耗")
-		"signal": detail = OfficeText.line("在呼叫后的着陆核心使用")
+		"explosive": detail = OfficeText.line("有限消耗" if status_only else "定点投掷 · 有限消耗")
 		"wall", "tower", "base": detail = OfficeText.line("实体建筑卡 · 部署保留损伤")
-		"form": detail = OfficeText.line("拖到可见合法塔上使用")
-		"module": detail = OfficeText.line("与三个同元素模块拼接")
-		"title": detail = OfficeText.line("带回安全屋永久收藏")
+		"signal", "form", "module", "title":
+			if not status_only:
+				var usage := {
+					"signal": "在呼叫后的着陆核心使用",
+					"form": "拖到可见合法塔上使用",
+					"module": "与三个同元素模块拼接",
+					"title": "带回安全屋永久收藏",
+				}
+				detail = OfficeText.line(usage[item.kind])
 	return OfficeText.line("%s · %d×%d 格%s") % [words, footprint.x, footprint.y, "" if detail.is_empty() else " · " + detail]
 
 

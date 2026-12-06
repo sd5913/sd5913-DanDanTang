@@ -395,6 +395,9 @@ msgstr "Crafting"
 msgid "制造 · %d 金"
 msgstr "Craft · %d Funds"
 
+msgid "物品交付到据点旁，关闭后按 %s 拾取。"
+msgstr "Delivered next to the base. Close this window and press %s to pick it up."
+
 msgid "前往核心并长按 %s · 窗口剩 %d 秒"
 msgstr "Go to the center of the landing zone and hold %s to board. %d s left."
 
@@ -3220,3 +3223,45 @@ msgstr "Slacker HQ"
 
 msgid "防御桌"
 msgstr "Barricade"
+
+msgid "可挖 · %s 阶土层 · 耐久 %s · 单发 %s · 预计 %d 发"
+msgstr "Salvageable · Tier %s furniture · HP %s · Damage %s · Est. %d shots"
+
+msgid "敌营 · 生命 %s / %s"
+msgstr "Management HQ · HP %s / %s"
+
+msgid "第 3 层北站"
+msgstr "North Station · Tier 3"
+
+msgid "北站已开放 · 发现尚未归档"
+msgstr "North Station open · Findings not archived"
+
+msgid "北站尚未开放 · 敌营仍在运作"
+msgstr "North Station locked · Management HQ still operational"
+
+msgid "落点不可见"
+msgstr "Landing point out of sight"
+
+msgid "落点未探索"
+msgstr "Landing point unexplored"
+
+msgid "目标不可见"
+msgstr "Target out of sight"
+
+msgid "可回收"
+msgstr "Recoverable"
+
+msgid "%s · 库存建筑卡"
+msgstr "%s · Building card in inventory"
+
+msgid "该格仍在清理"
+msgstr "Tile still being cleared"
+
+msgid "仍连接元素模块"
+msgstr "Element modules still attached"
+
+msgid "备弹补给 · %d 发"
+msgstr "Ammo supply · %d rounds"
+
+msgid "有限消耗"
+msgstr "Limited-use consumable"

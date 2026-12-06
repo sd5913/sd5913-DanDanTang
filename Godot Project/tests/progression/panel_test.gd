@@ -78,42 +78,40 @@ func _run() -> void:
 	panel.show_panel("research")
 	await process_frame
 	var quote := host.growth.research_price(host.run, "tower")
-	var purchase := _find_button(panel, String(tr("研究 · %d 金")) % quote)
-	_check(is_instance_valid(purchase), "research tab shows the actual first price")
-	if not is_instance_valid(purchase):
-		_finish()
-		return
-	var research_row: Dictionary = panel._research_rows.tower
-	_check(not research_row.options.visible and host.run.research.pools.tower.pending.is_empty(),
-		"an unpaid pool has no candidate controls on screen")
+	var ticket: Control = panel._station
+	var purchase: Button = ticket._stamp
+	_check(purchase.is_visible_in_tree() and purchase.accessibility_name == String(tr("研究 · %d 金")) % quote,
+		"research tab shows the actual first price")
+	_check(host.run.research.pools.tower.pending.is_empty() and panel._station_rows.size() == Panels.Content.POOLS.tower.size(),
+		"an unpaid pool displays available research previews and no paid draw")
 	_click(purchase.get_global_rect().get_center())
 	await process_frame
 	var after_research := 120 - quote
 	_check(host.run.gold == after_research and not host.run.research.pools.tower.pending.is_empty(), "research purchase uses normal panel action")
 	var pending: Array = host.run.research.pools.tower.pending.duplicate(true)
 	var shown := 0
-	for slot: Dictionary in research_row.slots:
-		if slot.view.is_visible_in_tree() and not slot.effect.text.is_empty():
+	for slot: Dictionary in ticket._rows:
+		if slot.button.is_visible_in_tree() and not slot.button.tooltip_text.is_empty():
 			shown += 1
 	_check(shown == pending.size(), "only actual paid choices have visible cards and individual effect text")
-	var first_choice: Button = research_row.slots[0].button
+	var first_choice: Button = ticket._rows[0].button
 	panel.hide()
 	panel.show_panel("research")
 	await process_frame
-	_check(first_choice == panel._research_rows.tower.slots[0].button
+	_check(first_choice == ticket._rows[0].button
 		and host.run.research.pools.tower.pending == pending and host.run.gold == after_research,
 		"closing and reopening a paid pool reuses candidate controls and leaves the original draw and payment intact")
 	panel.show_panel("workshop")
 	await process_frame
 	await process_frame
-	var signal_button: Button = panel._workshop_rows["item.signal"].button
+	var signal_button: Button = ticket._stamp
 	var signal_id := signal_button.get_instance_id()
 	_check(signal_button.is_visible_in_tree() and not signal_button.disabled, "workshop shows the available signal recipe")
 	_click(signal_button.get_global_rect().get_center())
 	await process_frame
 	_check(host.run.gold == after_research - int(Panels.Content.CONSUMABLES["item.signal"])
 		and host.run.items.values().any(func(item: Dictionary) -> bool: return item.content_id == "item.signal")
-		and panel._workshop_rows["item.signal"].button.get_instance_id() == signal_id,
+		and ticket._stamp.get_instance_id() == signal_id,
 		"manufacture delivers the actual signal and keeps the original button")
 	host.run.gold = 4
 	panel.refresh()
@@ -121,6 +119,9 @@ func _run() -> void:
 	_check(signal_button.disabled and signal_button.get_instance_id() == signal_id, "the affordability threshold updates the existing control")
 	panel.show_panel("backpack")
 	await process_frame
+	_check(panel.station_open() and panel._field_backpack.is_visible_in_tree() and not panel._context_window.visible,
+		"the ticket and backpack coexist without the pickup surface covering the ticket")
+	panel.close_station()
 	_check(panel._context_window.is_visible_in_tree() and is_instance_valid(_find_button(panel, "拾取附近物资")),
 		"a physical delivery in reach opens the separate context with normal pickup")
 	host.growth.add_drop(host.run, {"content_id": "item.explosive", "source_id": "test.far.explosive",
@@ -135,20 +136,21 @@ func _run() -> void:
 	_check(signal_button.is_visible_in_tree() and not signal_button.disabled and signal_button.get_instance_id() == signal_id,
 		"leaving and reopening the workshop retains its controls and updates affordability")
 	var form := "form.extractor"
-	var form_button: Button = panel._workshop_rows[form].button
-	_check(form_button.disabled, "the current workshop displays the locked form gate")
+	var form_index := panel._station_rows.find_custom(func(entry: Dictionary) -> bool: return entry.id == form)
+	ticket._rows[form_index].button.pressed.emit()
+	_check(ticket._stamp.disabled, "the current workshop displays the locked form gate")
 	host.profile.knowledge[form] = {"form.1": true, "form.2": true, "form.3": true, "form.4": true}
 	for stat: String in Panels.Content.FORMS[form].requirements:
 		host.run.stats[stat] = Panels.Content.FORMS[form].requirements[stat]
 	panel.refresh()
 	await process_frame
-	_check(not form_button.disabled and panel._workshop_progress[form].text.begins_with(String(tr("蓝图 %d/%d")) % [4, 4]),
-		"archived knowledge and current research update the original recipe and progress text")
+	_check(not ticket._stamp.disabled and ticket._detail_body.text.contains(String(tr("蓝图 %d/%d")) % [4, 4]),
+		"archived knowledge and current research update the selected recipe and progress text")
 	host.phase = "SHELTER"
 	host.run.phase = "SHELTER"
 	panel.refresh()
 	await process_frame
-	_check(signal_button.disabled and form_button.disabled, "the same workshop controls reflect shelter phase restrictions")
+	_check(not panel.station_open(), "the field-only ticket closes when leaving the field")
 	panel.show_panel("warehouse")
 	await process_frame
 	_check(is_instance_valid(_find_button(panel, "打开背包")), "warehouse tab opens cleanly")
