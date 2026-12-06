@@ -174,7 +174,7 @@ msgid "中止航班"
 msgstr "Abort Flight"
 
 msgid "主动结束远征"
-msgstr "Ended the run voluntarily"
+msgstr "Ended the shift voluntarily"
 
 msgid "主武器保持装备。"
 msgstr "Keep a primary device equipped."
@@ -414,7 +414,7 @@ msgid "前线检查点已保存"
 msgstr "Field checkpoint saved"
 
 msgid "前线检查点已保存 · 可继续远征"
-msgstr "Field checkpoint saved · You can resume this run"
+msgstr "Field checkpoint saved · You can resume this shift"
 
 msgid "副武器位空"
 msgstr "Empty secondary device slot"
@@ -444,7 +444,7 @@ msgid "北站尚未开放 · 请先摧毁本图敌营"
 msgstr "North Station is locked · Destroy Management HQ first"
 
 msgid "北站已到尽头 · 乘直升机带回发现，完成远征"
-msgstr "North Station ends here. Clock out to bring back what you've found."
+msgstr "North Station is the end · Take your finds home by helicopter and clock out"
 
 msgid "北站已开放"
 msgstr "North Station Open"
@@ -684,7 +684,7 @@ msgid "天魔"
 msgstr "Corporate Compliance"
 
 msgid "天魔已落地 · 它也会攻击营地部队"
-msgstr "Corporate Compliance is here and also targets Management HQ troops."
+msgstr "Audit team landed · It also attacks the HQ crew"
 
 msgid "天魔已降临"
 msgstr "Corporate Compliance Has Arrived"
@@ -744,7 +744,7 @@ msgid "安全屋物品可存入仓库。"
 msgstr "Store items at the Employee Hideout."
 
 msgid "安全撤离 · 第 %d 阶 · 种子 %d\n带回 %d 件：%s。遗留 %d 件。%s"
-msgstr "Clocked Out! · Tier %d · Seed %d\nItems brought back %d (%s). Items left behind %d.%s"
+msgstr "Clocked out safely · Floor %d · Desk No. %d\nRecovered %d: %s. Left behind: %d.%s"
 
 msgid "完整原生档案已就绪。导入将切换档案，当前档案会保留恢复副本。"
 msgstr "This save is ready to import. Importing switches profiles and backs up your current one."
@@ -780,7 +780,7 @@ msgid "导入 JSON"
 msgstr "Import JSON"
 
 msgid "导入网页收藏和已确认回执，进入安全屋准备新远征。"
-msgstr "Import your web collection and confirmed receipts, then gear up at the Employee Hideout."
+msgstr "Import the web collection and confirmed receipts, then prep a new shift."
 
 msgid "导出失败，原档案仍保留。"
 msgstr "Couldn't export. The original save was kept."
@@ -858,7 +858,7 @@ msgid "已探索，可尝试投掷 · 落点不可见"
 msgstr "Explored · Landing zone out of sight"
 
 msgid "已接通 · 前往小地图金圈，使用信号弹"
-msgstr "Radio connected · Light a signal flare at the gold ring on the minimap"
+msgstr "Radio connected · Light a signal flare at the yellow ring on the minimap"
 
 msgid "已支付 %d 金 · %d 个候选"
 msgstr "Funds Spent %d · %d choices"
@@ -885,7 +885,7 @@ msgid "已更新物品归属。"
 msgstr "Item ownership updated."
 
 msgid "已有正在进行的远征"
-msgstr "A run is already in progress"
+msgstr "A shift is already in progress"
 
 msgid "已永久归档"
 msgstr "Permanently Archived"
@@ -1005,10 +1005,10 @@ msgid "当前版本无法使用此候选"
 msgstr "Unavailable in this version"
 
 msgid "当前远征的塔型研究等级不足"
-msgstr "This run's tower research level is too low"
+msgstr "This shift's tower research level is too low"
 
 msgid "当前远征的蓝图识读或研究不满足该塔型"
-msgstr "Study more blueprints or upgrade Equipment Research for this tower"
+msgstr "This shift's blueprint reading or research doesn't cover that tower"
 
 msgid "形态相同或当前研究未达门槛"
 msgstr "Choose a different tower form that meets the research requirements"
@@ -1053,7 +1053,7 @@ msgid "战斗"
 msgstr "Combat"
 
 msgid "战斗收益已入账"
-msgstr "Performance Bonus Received"
+msgstr "Performance bonus banked"
 
 msgid "手枪"
 msgstr "Nokia Brick"
@@ -1188,7 +1188,7 @@ msgid "撤离位置已标记"
 msgstr "Landing Zone Marked"
 
 msgid "撤离回执与当前远征不一致。"
-msgstr "The Clock Out receipt doesn't match this run."
+msgstr "The Clock Out receipt doesn't match this shift."
 
 msgid "撤离回执和登机状态不一致。"
 msgstr "The Clock Out receipt doesn't match the boarding state."
@@ -1239,7 +1239,7 @@ msgid "放下"
 msgstr "Drop"
 
 msgid "放弃本次远征"
-msgstr "Abandon Run"
+msgstr "Abandon this shift"
 
 msgid "放弃"
 msgstr "Abandon"
@@ -1272,7 +1272,7 @@ msgid "整备写入失败，可重试"
 msgstr "Couldn't save your preparations. Try again."
 
 msgid "整备新远征"
-msgstr "Prepare New Run"
+msgstr "Prep a new shift"
 
 msgid "文件在预览后发生变化，请重新预览"
 msgstr "The file changed after the preview. Preview it again."
@@ -1395,7 +1395,7 @@ msgid "最终    伤害 %s    射程 %s 格    间隔 %s 秒"
 msgstr "Total · DMG %s · Range (tiles) %s · Interval %s s"
 
 msgid "有一笔转场正在提交，请先继续并完成结算"
-msgstr "Continue the saved run to finish recording the results."
+msgstr "A handover is submitting. Resume and finish the settlement first."
 
 msgid "有部分弹道离开视野"
 msgstr "Part of the firing arc is out of sight"
@@ -1443,10 +1443,10 @@ msgid "本次识读"
 msgstr "This Run"
 
 msgid "本次远征已结束。"
-msgstr "This run has ended."
+msgstr "This shift is over."
 
 msgid "本次远征结束后可选择传承。"
-msgstr "Choose a Legacy Perk after the run ends."
+msgstr "You can pick an inheritance once this shift ends."
 
 msgid "本池研究已完成。"
 msgstr "You've finished all research in this category."
@@ -1509,7 +1509,7 @@ msgid "档案缺少战斗数据。"
 msgstr "The save is missing combat data."
 
 msgid "档案缺少进行中的远征。"
-msgstr "The save has no active run."
+msgstr "The archive has no shift in progress."
 
 msgid "档案走廊"
 msgstr "Records Hall"
@@ -1533,7 +1533,7 @@ msgid "正在保存转场进度"
 msgstr "Saving transition progress…"
 
 msgid "正在保存远征结算…"
-msgstr "Saving run results…"
+msgstr "Saving the shift report…"
 
 msgid "正在准备矿区…"
 msgstr "Getting the office ready…"
@@ -1638,7 +1638,7 @@ msgid "没有暴露炮口"
 msgstr "No clear firing port"
 
 msgid "没有正在进行的远征"
-msgstr "No active run"
+msgstr "No shift in progress"
 
 msgid "没有此制造项目。"
 msgstr "This recipe is unavailable."
@@ -1852,7 +1852,7 @@ msgid "第三阶敌营已清除"
 msgstr "Tier 3 Management HQ Destroyed"
 
 msgid "第三阶远征已完成。"
-msgstr " Tier 3 complete."
+msgstr "Floor 3 complete."
 
 msgid "等待与炮塔连接"
 msgstr "Waiting for a tower link"
@@ -1888,7 +1888,7 @@ msgid "经济"
 msgstr "Economy"
 
 msgid "结束本次远征？未带回的物品与本次研究将丢失。"
-msgstr "End this run? You'll lose items left behind and this run's research."
+msgstr "End this shift? Anything you didn't carry back and all research this shift are lost."
 
 msgid "结束本次行动？未带回的物品\n与本次研究将丢失。"
 msgstr "End this run? You'll lose items left behind and this run's research."
@@ -1945,7 +1945,7 @@ msgid "网页收获记录损坏。"
 msgstr "The web recovery record is damaged."
 
 msgid "网页收藏已迁移 · 本次原生远征从第一阶开始"
-msgstr "Web collection imported · This run starts at Tier 1"
+msgstr "Web collection migrated · Native shift starts at Floor 1"
 
 msgid "网页收藏版本不兼容。"
 msgstr "The web collection version is incompatible."
@@ -2116,7 +2116,7 @@ msgid "请先清空这格及相连扩容格。"
 msgstr "Empty this slot and any connected Expansion Slots first."
 
 msgid "请先继续已保存的前线远征"
-msgstr "Resume your saved run first"
+msgstr "Resume the saved field shift first"
 
 msgid "请先腾出副武器位。"
 msgstr "Free your secondary device slot first."
@@ -2164,7 +2164,7 @@ msgid "请选择有地面支撑的落点"
 msgstr "Choose a clear landing zone"
 
 msgid "请选择本次远征实际获得的一项可传承属性。"
-msgstr "Choose an eligible stat you earned this run."
+msgstr "Pick one inheritance actually earned this shift."
 
 msgid "请选择档案目录以外的 JSON 文件。"
 msgstr "Choose a JSON file outside the save folder."
@@ -2203,7 +2203,7 @@ msgid "跳过新手引导"
 msgstr "Skip Tutorial"
 
 msgid "转场与当前远征或地图不匹配。"
-msgstr "The transition doesn't match the active run or map."
+msgstr "The handover doesn't match the current shift or map."
 
 msgid "转场存档仍待完成，请稍后重试。"
 msgstr "The transition is still saving. Try again soon."
@@ -2218,7 +2218,7 @@ msgid "转场存档未能开始"
 msgstr "Couldn't start saving the transition"
 
 msgid "转场档案缺少远征或收藏数据。"
-msgstr "The transition save is missing run or collection data."
+msgstr "The handover archive has no shift or collection data."
 
 msgid "近距离群体爆发"
 msgstr "Close-range bursts against groups"
@@ -2293,25 +2293,25 @@ msgid "这里需要可行走的空地"
 msgstr "Requires walkable floor"
 
 msgid "远征复盘"
-msgstr "Debrief"
+msgstr "Shift Report"
 
 msgid "远征已开始"
-msgstr "This run has already started"
+msgstr "Shift started"
 
 msgid "远征暂停"
-msgstr "Coffee Break"
+msgstr "Shift on hold"
 
 msgid "远征状态记录损坏。"
-msgstr "The run state is damaged."
+msgstr "The shift record is corrupted."
 
 msgid "远征用时 %d 分 %02d 秒   ·   结余 %d 金"
-msgstr "Run time %d:%02d · Funds remaining %d"
+msgstr "Time on shift %d:%02d · %d Budget left"
 
 msgid "远征结束"
-msgstr "Overtime Won."
+msgstr "Shift Over"
 
 msgid "远征结束 · 第 %d 阶 · 种子 %d\n%s。随身物资遗失 %d 件，仓库保留 %d 件。"
-msgstr "Tier %d · Seed %d\n%s. Carried items lost %d. Items in storage %d."
+msgstr "Shift over · Floor %d · Desk No. %d\n%s. Carried items lost: %d. Items in storage: %d."
 
 msgid "远程兵"
 msgstr "Overtime Officer"
@@ -2389,13 +2389,13 @@ msgid "金币还差 %d"
 msgstr "Need %d more Funds"
 
 msgid "金方阵 · 溅射半径 %s 格"
-msgstr "Gold square · Splash radius (tiles) %s"
+msgstr "Budget square · Splash radius (tiles) %s"
 
 msgid "金模块"
-msgstr "Gold Module"
+msgstr "Budget Module"
 
 msgid "金直线 · 穿透至多 %d 个目标"
-msgstr "Gold line · Max targets pierced %d"
+msgstr "Budget line · Max targets pierced %d"
 
 msgid "长按 %s %d 秒登机 · 窗口剩 %d 秒"
 msgstr "Hold %s for %d s to board. %d s left."
@@ -2611,10 +2611,10 @@ msgid "请同事先冷静一下，字面意义上的。\n近距离喷水，对�
 msgstr "An invitation for coworkers to cool off. Literally.\nSprays at close range and damages unobstructed enemies around the point of impact."
 
 msgid "经费申请有时只缺一杯咖啡。\n从有价值的敌人和可拆家具回收经费，不造成伤害。"
-msgstr "Sometimes all a funding request needs is a coffee.\nRecovers Funds from eligible enemies and furniture without dealing damage."
+msgstr "Sometimes all a funding request needs is a coffee.\nRecovers Funds from eligible coworkers and furniture without dealing damage."
 
 msgid "假装认真工作是入门，提前看见来巡视的人才是本事。\n手动投射侦察照明，揭示一片区域。"
-msgstr "Looking busy is basic training. Spotting the floor manager early takes skill.\nManually casts a light that scouts an area and frightens enemies within it."
+msgstr "Looking busy is basic training. Spotting the floor manager early takes skill.\nManually casts a light that scouts an area and unsettles coworkers within it."
 
 msgid "打字太快，连纸都追不上了。\n快速连续发射纸张，攻击近处目标。"
 msgstr "The typist is faster than the paper can keep up.\nFires pages in quick succession at nearby targets."
@@ -2966,13 +2966,13 @@ msgid "最早 %d 秒后出征"
 msgstr "Earliest launch in %d s"
 
 msgid "等待本轮任务结束"
-msgstr "Waiting for current raid"
+msgstr "Waiting for current shift"
 
 msgid "驻军尚未集满"
 msgstr "Muster incomplete"
 
 msgid "营地警戒，暂缓出征"
-msgstr "Departure held by camp alert"
+msgstr "HQ alarm, hold off"
 
 msgid "等待空缺编制"
 msgstr "Waiting for unit slots"
@@ -2984,7 +2984,7 @@ msgid "容量已满，补员暂停"
 msgstr "Reinforcements at unit cap"
 
 msgid "常规任务中 %d"
-msgstr "Regular raid on task %d"
+msgstr "Regular shift %d"
 
 msgid "补员队列 %d"
 msgstr "Queued %d"
@@ -3014,7 +3014,6 @@ msgstr "Officer"
 msgctxt "wave_compact"
 msgid "维修员"
 msgstr "Tech"
-
 
 msgid "附近有战斗，脱战后才能进入建造模式。"
 msgstr "Build mode opens once combat is clear."
@@ -3097,21 +3096,20 @@ msgstr "Press %s during the door preview to rotate the line across the approach.
 msgid "可挖 · %s 阶土层   耐久 %s   单发 %s   预计 %d 发    ·   左键开采  /  T 建造"
 msgstr "Salvageable · Tier %s furniture · HP %s · Damage %s · Est. %d shots · Left click to salvage / T to build"
 
-
 msgid "安全撤离"
 msgstr "Evacuated"
 
 msgid "远征阵亡"
-msgstr "Fallen on duty"
+msgstr "Worked Past Clocking Out"
 
 msgid "第 %d 阶 · 远征种子 %d"
-msgstr "Tier %d · Run seed %d"
+msgstr "Floor %d · Desk No. %d"
 
 msgid "地图种子 %d"
 msgstr "Map seed %d"
 
 msgid "远征用时"
-msgstr "Run time"
+msgstr "Time on shift"
 
 msgid "办公余额"
 msgstr "Funds left"

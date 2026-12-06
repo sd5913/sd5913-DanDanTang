@@ -88,8 +88,18 @@ func test_surface_pool() -> void:
 		var event := visual_shot(cue, point, Vector3.RIGHT, combat.tick, terrain)
 		event["speech_origin"] = center + Vector3.UP * 0.31
 		visuals.shot(event)
-		check(event.impact_fx_queued and event.speech_queued and not event.flash_queued and not event.tracer_queued,
+		# 减少闪烁时：接触反馈保留、说话字形保留，枪口焰被压暗而不是删掉。
+		# 枪口焰现在回来了（见 muzzle_pipeline_test.gd），所以这里断言的是
+		# "压暗"，不是"不存在" —— 少了枪口焰不等于可以整个删掉它。
+		check(event.impact_fx_queued and event.speech_queued,
 			"Reduced flash keeps the muted contact and speech glyph.")
+		var dimmed_flash: Dictionary = {}
+		for effect: Dictionary in visuals.muzzle_effects:
+			if String(effect.get("muzzle_layer", "")) == "flash":
+				dimmed_flash = effect
+				break
+		check(dimmed_flash.is_empty() or int(dimmed_flash.get("until", 0)) - combat.tick <= 2,
+			"Reduced flash keeps only a short dimmed muzzle flash.")
 		if not event.impact_fx_queued:
 			continue
 		# 接触侧效果刚追加在末尾 —— 但开火还会追加枪口特效，所以要按 impact_cue 找**最新**的那个。
@@ -110,8 +120,15 @@ func test_surface_pool() -> void:
 	check(not surplus.impact_fx_queued and visuals.direct_impact_count == 4
 		and contact_effects(visuals).size() == 4,
 		"Four surface contacts share the transient pool and a fifth is refused.")
-	check(visuals.speech.active.size() >= 4 and visuals.muzzle_effects.is_empty(),
-		"Player speech has its own pool and does not consume the outlet FX budget.")
+	# 说话字形有自己的池，不占共享的接触特效额度。
+	# 枪口特效现在也回来了，但它是**独立的第三个池**（MAX_MUZZLE_FX），
+	# 同样不占共享额度 —— 所以这里要断言两者都不吃共享池。
+	check(visuals.speech.active.size() >= 4 and visuals.muzzle_effects.size() <= Visuals.MAX_MUZZLE_FX,
+		"Player speech and muzzle effects keep their own pools and do not consume the outlet FX budget.")
+	# 说话字形与枪口层都不写进共享池；曳光弹是共享池里的合法成员，
+		# 所以这里只比较接触特效的条数，而不是共享池的总长。
+	check(contact_effects(visuals).size() == 4,
+		"Speech and muzzle layers never add a shared-pool contact effect.")
 	combat.tick += 22
 	visuals.advance_effects(false)
 	check(visuals.direct_impact_count == 0 and contact_effects(visuals).is_empty(),

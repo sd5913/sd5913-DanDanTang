@@ -111,6 +111,8 @@ var marker_meshes:Dictionary = {}
 var offsets := FIELD_VIEW_OFFSET
 var field_camera_yaw := FIELD_VIEW_YAW
 var field_camera_focus_offset := FIELD_VIEW_LOOK_NORTH
+# 基准俯仰角。狙击顶镜头在它之上叠加偏置，每帧必须设置回基准 + 偏置。
+var field_camera_pitch := 0.0
 var _field_camera_follow := FieldCameraFollow.new()
 var _field_shake := FieldShake.new()
 var capture
@@ -1207,6 +1209,9 @@ func configure_field_camera(pitch: float, yaw: float, perspective: bool) -> void
 	var focus := actor.position + field_camera_focus_offset
 	camera.position = focus + offsets
 	camera.look_at(focus, Vector3.UP)
+	# 记录基准俯仰角。狙击顶镜头会在此基础上叠加偏置，
+	# 每帧必须**设置**回基准 + 偏置，不能累加，否则俯仰会永久漂走。
+	field_camera_pitch = camera.rotation.x
 	aim_tick = -1
 
 func screen_direction(direction: Vector2) -> Vector3:
@@ -1232,6 +1237,18 @@ func update_field_camera(delta: float, mouse: Vector2, pointer_in_field: bool) -
 	_field_shake.advance(delta)
 	var shake := _field_shake.offset() * 0.55 if pointer_in_field and mode == "fire" else Vector3.ZERO
 	camera.position = camera_base + field_camera_focus_offset + camera_lead + offsets + shake
+	# 俯仰偏置（狙击顶镜头）只改相机朝向，不动位置，也不影响瞄准点。
+	#
+	# 必须**设置**而不是累加 —— 相机的基准朝向只在 configure_field_camera 算一次，
+	# 每帧累加会让俯仰一路漂走再也回不来。
+	var bias := deg_to_rad(_field_shake.pitch_bias)
+	if not is_equal_approx(bias, 0.0):
+		camera.rotation.x = field_camera_pitch + bias
+	elif not is_equal_approx(camera.rotation.x, field_camera_pitch):
+		camera.rotation.x = field_camera_pitch
+	# 滚转（roll）来自震动的横向分量。只改相机朝向，不动位置。
+	# 低震动模式下 FieldShake.roll() 恒为 0，这里仍然赋值以保持状态同步。
+	camera.rotation.z = _field_shake.roll()
 
 func update_actor_aim(pos: Vector3) -> void:
 	var target := shot_target()
@@ -1286,7 +1303,16 @@ func _process(delta:float) -> void:
 	elif not firing:
 		aim_tick=-1
 	var presentation_time := (float(run.tick) + (Engine.get_physics_interpolation_fraction() if not paused_sim else 0.0)) * 0.01
-	Art.pose_device(actor, camera, presentation_time)
+	# 顶枪与套筒后退必须作为**参数**传给 pose_device ——
+	# pose_device 每帧硬写 mount.rotation，事后累加会被下一帧抹掉，
+	# 表现为开火只闪现一帧，或者回位时把瞄准角一起减掉。
+	var recoil_kick := Vector2.ZERO
+	var recoil_travel := 0.0
+	if is_instance_valid(field_feedback) and field_feedback.has_method("recoil_pose"):
+		var pose: Dictionary = field_feedback.recoil_pose()
+		recoil_kick = pose.get("kick", Vector2.ZERO)
+		recoil_travel = float(pose.get("travel", 0.0))
+	Art.pose_device(actor, camera, presentation_time, recoil_kick, recoil_travel)
 	if not paused_sim:
 		Art.pose_movement(actor, velocity, presentation_time)
 	update_build_views(pointer_in_field)
@@ -1774,6 +1800,13 @@ func sync_combat_options() -> void:
 ## 累加一次镜头震动。amount 为 0..1 的创伤值。
 func add_shake(amount: float) -> void:
 	_field_shake.add(amount)
+
+
+## 设置一次相机俯仰偏置（度）。狙击开火时顶一下镜头。
+##
+## 它只改相机朝向，**不**改弹道 —— 点击射击契约要求瞄准点与命中点一致。
+func add_shake_pitch(degrees: float) -> void:
+	_field_shake.set_pitch_bias(degrees)
 
 
 func apply_audio_options() -> void:

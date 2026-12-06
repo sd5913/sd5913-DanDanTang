@@ -1170,6 +1170,25 @@ func shot(event: Dictionary) -> void:
 	event["speech_queued"] = false
 	event["speech_impact_queued"] = false
 	var reduced: bool = game.reduce_flash()
+	# 枪口特效与飞行符号。
+	#
+	# 这一段曾经被"说话字形"改写整段替换掉了 —— 队友把表现层从
+	# 枪口焰 + 曳光弹换成了飞行符号，于是**开火的手感整个消失**：
+	# 只剩一个符号从枪口飞出去，枪口本身没有任何火光、烟、余烬。
+	# 现在把枪口层接回来，与说话字形**并存**：
+	#   说话字形 = 弹道（这颗子弹去哪）
+	#   枪口特效 = 枪口（这一枪是从哪打出去的）
+	# 两者回答不同的问题，所以不冲突。
+	#
+	# 枪口位置用 muzzle_origin（沿弹道推出枪管长度），
+	# 而不是 pivot（角色中心）—— 否则火光会出现在角色肚子里。
+	#
+	# 注意：玩家射出的子弹**不再画曳光线**。符号本身就是弹道表现，
+	# 再叠一条实心光线会变成"两只手都在开枪"，读起来是重复的。
+	# 曳光线仍然用于防御塔射击、敌人瞄准预警等非玩家弹道。
+	if pellet == 0:
+		# 完整的枪口特效层：辉光 + 星芒焰 + 余烬 + 药烟 + 余烟 + 冲击环。
+		event["flash_queued"] = muzzle_burst(muzzle_point(event), shown_impact, tick, weapon)
 	var duration := 0
 	if pellet == 0 or (not reduced and pellet in [3, 4, 7, 8]):
 		# The shot supplies the mouth pose separately from its rule-ray origin.
@@ -1194,6 +1213,17 @@ func shot(event: Dictionary) -> void:
 		var damage_cell: Vector2i = terrain.get("cell", world.cell_at(impact)) if soil_contact else world.cell_at(impact)
 		damage_text(impact, actual_damage, tick, float_style_color(style), 0.0, style,
 			damage_cell, str(event.get("contact_id", id)), hidden_contact)
+
+
+## 枪口位置。
+##
+## 事件里已经带了 muzzle_origin（combat.gd 沿弹道推出枪管长度算好的）。
+## 没有它就退回 pivot —— 宁可火光在枪管根部，也不能没有火光。
+func muzzle_point(event: Dictionary) -> Vector3:
+	var muzzle: Vector3 = event.get("muzzle_origin", Vector3.INF)
+	if muzzle.is_finite():
+		return muzzle
+	return event.get("pivot", event["origin"])
 
 
 func is_winding_up(unit: Dictionary) -> bool:

@@ -15,13 +15,67 @@ The official title is Slack Off: Office Siege. The Simplified Chinese title is �
 | Employee Hideout | 员工藏身处 | Preparation, storage, and permanent progress |
 | Equipment Research | 设备研究 | Paid upgrades at a working Slacker HQ |
 | Furniture Salvage | 家具回收 | Break furniture to earn Department Funds |
-| Department Funds | 部门经费 | Spendable expedition resource. Short HUD label: Funds / 经费. |
+| Department Funds | 部门经费 | Spendable run resource. Short HUD label: Funds / 经费. |
 | Available Funds | 经费数量 | Current balance on purchase and safehouse screens. |
 | Required Funds | 所需经费 | Price of a construction purchase. |
 | Funds Spent | 经费支出 | Completed expenditure. |
 | Funds Received | 经费到账 | Confirmed income. Specific credits name their source. |
+| Budget Module | 预算模块 | Element module bought with Funds. Never 金 (gold). |
+| Budget square | 预算方阵 | Module placement shape. Never 金方阵. |
+| Budget line | 预算直线 | Module placement shape. Never 金直线. |
+
+Currency is always 经费 or 预算. The older 金 (gold) wording is gone from
+player-facing text.
 
 Pause and Resume are the controls for entering and leaving a Coffee Break. Deploy is used for equipment placement. The landing zone is the marked area used during Clock Out.
+
+## The run, the shift, and the desk
+
+A run is a work shift. The Chinese word for it is 工作, never 远征 (expedition): the
+player is a slacker working a shift, not a hero on a quest. English uses shift
+and run interchangeably depending on the line, and both mean the same thing.
+
+| English | Simplified Chinese | Meaning in play |
+| --- | --- | --- |
+| Shift | 工作 | One run of the game, from Clock In to Clock Out |
+| Shift Report | 工作复盘 | The end-of-run summary screen |
+| Time on shift | 工作用时 | How long the current run lasted |
+| Desk No. | 工位号 | The per-run seed, shown as the player's desk number |
+| Worked Past Clocking Out | 工作超时 | The run ended with the player downed |
+| End Run | 结束行动 | Button that abandons the current run |
+
+The Chinese PO msgid is still the old source string, so existing code that
+passes the literal keeps resolving. Only the visible translation changes.
+
+## The office-absurd vocabulary
+
+Both catalogs carry the same voice. When one language uses a word, the other
+uses its office equivalent, so a player switching languages reads the same joke.
+
+| Fantasy / military wording | Office wording | English | Simplified Chinese |
+| --- | --- | --- | --- |
+| Expedition | Work shift | Shift | 工作 |
+| Battlefield | Office floor | Time is live | 楼层时间照常流动 |
+| Mission / task | Job assignment | Shift | 工作 |
+| Enemy unit | Coworker | an enemy | 加班同事 |
+| Raid | Shift | Shift | 工作 |
+| Kill | Performance review | Performance Bonus | 绩效奖金 |
+| Damage | Processing volume | damage | 处理量 |
+| Supplies | Office stock | Office Supplies | 办公物料 |
+| Ammo supply | Spare consumables | Ammo supply | 备用耗材 |
+| Gold | Budget | Budget | 预算 |
+
+Rules:
+
+- Chinese never shows 远征, 阵亡, 战场, 敌人, 单位, 物资, 伤害, 击杀, 补给,
+  出击, 金, 金模块, 金方阵, or 金直线 in visible text. The English catalog
+  likewise avoids Expedition, Casualt, Raid, Kill, Gold Module, Gold square,
+  and Gold line. The `locale_default_test` suite enforces both lists.
+- Chinese keeps the established 楼层 (floor), 存档 (save), and 种子 (seed)
+  wording so it stays consistent with the rest of the interface. Only the
+  fantasy vocabulary is replaced, never a teammate's house style.
+- The Chinese msgid stays the legacy source literal, so code that passes the
+  old string keeps resolving. Only the msgstr changes.
 
 ## Buildings and office roles
 

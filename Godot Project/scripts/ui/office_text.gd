@@ -31,12 +31,22 @@ static func line(source: String) -> String:
 	return String(TranslationServer.translate(source))
 
 
-static func default_locale(system_locale: String) -> String:
-	return CHINESE if system_locale.to_lower().replace("-", "_").get_slice("_", 0) == "zh" else ENGLISH
+## 默认语言是中文。
+##
+## 之前这里跟随系统语言（系统是英文就进英文），导致默认体验和中文文案脱节。
+## 现在固定以中文开场；玩家在暂停菜单里切到英文后，那份选择会被写进
+## 偏好文件，下次启动仍然保留 —— 只有"从未选过"的情况才回到中文。
+static func default_locale(_system_locale: String = "") -> String:
+	return CHINESE
 
 
+## 当前生效的语言。
+##
+## 必须读实际生效的翻译语言，而不是 default_locale() —— 后者固定返回中文，
+## 会让暂停菜单的"语言"按钮在切到英文之后仍然显示简体中文。
 static func locale() -> String:
-	return default_locale(TranslationServer.get_locale())
+	var current := TranslationServer.get_locale().to_lower().replace("-", "_")
+	return ENGLISH if current.get_slice("_", 0) == "en" else CHINESE
 
 
 static func supported_locale(requested: String) -> String:
