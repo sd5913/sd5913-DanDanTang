@@ -2898,6 +2898,21 @@ msgstr "Standard issue. No research required."
 msgid "永久研究"
 msgstr "Research"
 
+msgid "开始"
+msgstr "Start"
+
+msgid "归档进度"
+msgstr "Archive Progress"
+
+msgid "装备槽"
+msgstr "Equipment Slots"
+
+msgid "拖入仓库物品进行处置"
+msgstr "Drag a stored item here to discard it"
+
+msgid "先将物品存入仓库再处置"
+msgstr "Store the item in the warehouse before discarding it"
+
 msgid "通讯设备"
 msgstr "Communication Devices"
 

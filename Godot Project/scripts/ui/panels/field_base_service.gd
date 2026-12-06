@@ -11,6 +11,7 @@ const Content := preload("res://scripts/progression/progression_content.gd")
 const UI := preload("res://scripts/ui/expedition_theme.gd")
 const CABIN := preload("res://assets/ui/fonts/Cabin.ttf")
 const TICKET := preload("res://assets/ui/hud/base_service/ticket.png")
+const PREPARATION_TICKET := preload("res://assets/ui/home/prep-research-paper.png")
 const COIN := preload("res://assets/ui/hud/base_service/coin.png")
 const SIGNAL_ICON := preload("res://assets/ui/hud/base_service/signal.png")
 const HEADINGS := {
@@ -32,6 +33,7 @@ const YELLOW := Color("#ebc866")
 const TICKET_SIZE := Vector2(447, 642)
 const TICKET_BODY := Rect2(81, 0, 366, 642)
 
+var permanent_research := false
 var _body: Control
 var _close: Button
 var _heading: TextureRect
@@ -70,8 +72,9 @@ func _ready() -> void:
 	# The inactive label sits behind the paper. The selected label is drawn on top.
 	_body = Control.new()
 	add_child(_body)
-	_place(_body, TICKET_BODY)
-	_art(_body, TICKET, Rect2(-4, -1, 371, 647))
+	_place(_body, Rect2(81, 0, 366, 556) if permanent_research else TICKET_BODY)
+	_art(_body, PREPARATION_TICKET if permanent_research else TICKET,
+		Rect2(-4, -1, 371, 561 if permanent_research else 647))
 	_heading = _art(_body, null, Rect2(115, 29, 144, 44))
 	_heading_en = _label(_body, Rect2(36, 25, 294, 53), 41, PAPER, true)
 	_heading_en.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -125,6 +128,11 @@ func _ready() -> void:
 	_stamp_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_stamp_caption.pivot_offset = _stamp_caption.size * .5
 	_stamp_caption.rotation_degrees = -15
+	if permanent_research:
+		_place(_detail_caption, Rect2(24, 371, 243, 44))
+		_place(_detail_price, Rect2(264, 371, 58, 44))
+		_place(_detail_body, Rect2(24, 413, 256, 71))
+		_stamp.position.y = 467
 	hide()
 
 
@@ -166,16 +174,21 @@ func present(page: String, pool: String, entries: Array[Dictionary], current: St
 	_heading.visible = not english
 	_heading_en.visible = english
 	_heading_en.text = "Research" if research else "Crafting"
-	_service_title.text = Text.line("基地服务") if english else "基地服务"
+	_service_title.text = ("Permanent Research" if english else "永久研究") if permanent_research else Text.line("基地服务")
 	_close.tooltip_text = Text.line("关闭面板")
 	_close.accessibility_name = _close.tooltip_text
 	for id: String in _tabs:
 		var tab: Dictionary = _tabs[id]
-		var active := int(id == page)
+		var active := int(id == page and not permanent_research)
 		var button: Button = tab.button
+		button.visible = not permanent_research or id == "research"
+		button.disabled = permanent_research
+		button.focus_mode = Control.FOCUS_NONE if permanent_research else Control.FOCUS_ALL
 		button.position = Vector2(0 if active else 10, 28 if id == "workshop" else 62)
+		if permanent_research:
+			button.position = Vector2(54, 11)
 		button.accessibility_name = Text.line("制造" if id == "workshop" else "研究")
-		move_child(button, -1 if active else 0)
+		move_child(button, -1 if active or (permanent_research and id == "research") else 0)
 		tab.zh.texture = TABS[id][active]
 		tab.zh.visible = not english
 		tab.ribbon.texture = RIBBONS[active]
@@ -186,12 +199,12 @@ func present(page: String, pool: String, entries: Array[Dictionary], current: St
 		tab.label.visible = english
 	for id: String in _pools:
 		var entry: Dictionary = _pools[id]
-		entry.button.visible = research
+		entry.button.visible = research and not permanent_research
 		entry.label.text = Text.line(Content.POOL_NAMES[id])
 		entry.button.accessibility_name = entry.label.text
 		entry.label.add_theme_color_override("font_color", YELLOW if id == pool else PAPER)
-	_pool_divider.visible = research
-	var top := 183.0 if research else 153.0
+	_pool_divider.visible = research and not permanent_research
+	var top := 157.0 if permanent_research else (183.0 if research else 153.0)
 	_place(_list, Rect2(24, top, 322, 220 if research and pool == "player" else 176))
 	while _rows.size() < entries.size():
 		_add_row(_rows.size())
@@ -238,9 +251,12 @@ func _present_row(row: Dictionary, data: Dictionary) -> void:
 	leader.position.x = title.position.x + label_width + 7.0
 	leader.size.x = maxf(0.0, 268.0 - leader.position.x)
 	leader.queue_redraw()
-	row.price.text = str(data.price) if data.price >= 0 else ""
-	row.leader.visible = data.price >= 0
-	row.coin.visible = data.price >= 0
+	var priced: bool = data.get("price", -1) >= 0
+	row.price.text = str(data.price) if priced else String(data.get("progress", ""))
+	if permanent_research:
+		row.price.size.x = 57
+	row.leader.visible = not row.price.text.is_empty()
+	row.coin.visible = priced
 	row.button.text = data.name
 	row.button.tooltip_text = data.get("tooltip", data.detail)
 	row.button.disabled = data.get("locked", false)
@@ -272,8 +288,9 @@ func _present_details(detail: Dictionary) -> void:
 	_detail_caption.position.x = 79 if _detail_icon.texture else 24
 	_detail_caption.size.x = 267 - _detail_caption.position.x
 	_detail_caption.text = String(detail.get("detail_name", detail.get("name", "")))
-	_detail_price.text = str(detail.price) if detail.get("price", -1) >= 0 else ""
-	_detail_coin.visible = not _detail_price.text.is_empty()
+	var priced: bool = detail.get("price", -1) >= 0
+	_detail_price.text = str(detail.price) if priced else String(detail.get("progress", ""))
+	_detail_coin.visible = priced
 	var description := String(detail.get("detail", ""))
 	if _detail_body.text != description:
 		_detail_body.text = description

@@ -186,7 +186,7 @@ func _ready() -> void:
 				get_tree().quit(2)
 				return
 	TranslationServer.set_locale(OfficeText.load_preference(_language_path, OS.get_locale()))
-	get_window().title = OfficeText.line("摸鱼保卫战")
+	get_window().title = "摸鱼行动！ / SLACK OFF"
 	OfficeText.prepare_display()
 	var lock:Dictionary=storage.open_profile()
 	writable=lock.get("ok",false) and lock.get("writable",true)
@@ -214,7 +214,6 @@ func _ready() -> void:
 	add_child(music)
 	add_child(hud)
 	hud.setup(self,PanelScript)
-	hud.add_home_catalog_button(hud.open_panel.bind("devices"))
 	growth.funds_changed.connect(hud.show_funds_change)
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--frame-capture="):
@@ -325,7 +324,6 @@ func set_player_locale(requested: String) -> void:
 		return
 	var changed := OfficeText.locale() != selected
 	TranslationServer.set_locale(selected)
-	get_window().title = OfficeText.line("摸鱼保卫战")
 	if changed and is_instance_valid(hud) and hud.is_node_ready():
 		hud.refresh_locale()
 		relocalize_active_alert()

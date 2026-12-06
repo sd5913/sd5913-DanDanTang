@@ -35,7 +35,7 @@ func _run() -> void:
 	for step in 30:
 		await process_frame
 
-	# 记录当前生效的语言与窗口标题 —— 标题就是中文游戏名。
+	# 记录当前语言和固定窗口标题。
 	var locale := String(TranslationServer.get_locale())
 	var title := String(game.get_window().title)
 	print("LOCALE_CAPTURE locale=", locale)
@@ -50,6 +50,7 @@ func _run() -> void:
 
 	# 切到英文再截一张，确认两套文案都在。
 	TranslationServer.set_locale("en")
+	game.hud.refresh_locale()
 	for step in 6:
 		await process_frame
 	await RenderingServer.frame_post_draw

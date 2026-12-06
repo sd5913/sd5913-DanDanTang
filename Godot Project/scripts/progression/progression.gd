@@ -889,7 +889,7 @@ func _shelter_command(action: String, payload: Dictionary, run: Dictionary, prof
 		"item_take":
 			if item.is_empty() or item.location != "warehouse":
 				return _result(false, OfficeText.line("请先将暂存实物整理入库。"))
-			var placement := Pack.first_fit(run.items, "bag", item)
+			var placement := _shelter_placement(run.items, "bag", item, payload)
 			if placement.is_empty():
 				return _result(false, OfficeText.line("背包装不下这件物品。"))
 			_rescale_building(item, run)
@@ -901,15 +901,28 @@ func _shelter_command(action: String, payload: Dictionary, run: Dictionary, prof
 				return _result(false, OfficeText.line("这件物品不能入库。"))
 			if item.location == "capacity" and not Pack.can_remove_expansion(run.items, id):
 				return _result(false, OfficeText.line("请先清空扩容格。"))
-			var placement := Pack.first_fit(profile.warehouse, "warehouse", item)
-			if placement.is_empty():
-				return _result(false, OfficeText.line("仓库没有合适的空位。"))
-			if item.location == "equipped":
-				_remove_equipment(id, run)
-			run.items.erase(id)
-			profile.staging.erase(id)
-			Pack.place(item, "warehouse", placement)
-			profile.warehouse[id] = item
+			var members: Array[Dictionary] = [item]
+			if payload.get("stack", false):
+				members = Pack.stack_members(run.items, item)
+			var reserved: Dictionary = profile.warehouse.duplicate()
+			var placements: Array[Dictionary] = []
+			for index: int in members.size():
+				var member := members[index]
+				var placement := _shelter_placement(reserved, "warehouse", member, payload if index == 0 else {})
+				if placement.is_empty():
+					return _result(false, OfficeText.line("仓库没有合适的空位。"))
+				var reservation := member.duplicate()
+				Pack.place(reservation, "warehouse", placement)
+				reserved[member.id] = reservation
+				placements.append(placement)
+			for index: int in members.size():
+				var member := members[index]
+				if member.location == "equipped":
+					_remove_equipment(member.id, run)
+				run.items.erase(member.id)
+				profile.staging.erase(member.id)
+				Pack.place(member, "warehouse", placements[index])
+				profile.warehouse[member.id] = member
 		"item_discard":
 			if not bool(payload.get("confirm", false)) or item.is_empty() or not item.location in ["warehouse", "staging"]:
 				return _result(false, OfficeText.line("请确认处置仓库或暂存实物。"))
@@ -934,6 +947,16 @@ func _shelter_command(action: String, payload: Dictionary, run: Dictionary, prof
 		"shelter_upgrade_weapon":
 			return _research_weapon(String(payload.get("weapon", "weapon.smg")), run, profile)
 	return _result(true, OfficeText.line("已更新物品归属。"))
+
+
+func _shelter_placement(inventory: Dictionary, area: String, item: Dictionary, payload: Dictionary) -> Dictionary:
+	if not payload.has("x") or not payload.has("y"):
+		return Pack.first_fit(inventory, area, item)
+	var cell := _grid_from(payload)
+	var rotated := bool(payload.get("rotated", item.get("rotated", false)))
+	if not Pack.can_place(inventory, area, item, cell, rotated):
+		return {}
+	return {"grid": [cell.x, cell.y], "rotated": rotated}
 
 
 func _research_weapon(weapon_id: String, run: Dictionary, profile: Dictionary) -> Dictionary:

@@ -4,13 +4,13 @@ const OfficeText := preload("res://scripts/ui/office_text.gd")
 const OfficeSkin := preload("res://scripts/combat/office_structure_skin.gd")
 
 const Atlas := preload("res://scripts/ui/atlas.gd")
-const Relief := preload("res://scripts/ui/relief.gd")
-const OfficeHomeTerminal := preload("res://scripts/ui/office_home_terminal.gd")
+const OfficeHome := preload("res://scripts/ui/office_home.gd")
 const TowerRange := preload("res://scripts/ui/tower_range.gd")
 const TowerInspection := preload("res://scripts/ui/tower_inspection.gd")
 const Rules := preload("res://scripts/combat/combat_rules.gd")
 const Alerts := preload("res://scripts/combat/alerts.gd")
 const Content := preload("res://scripts/progression/progression_content.gd")
+const Growth := preload("res://scripts/progression/progression.gd")
 const Evacuation := preload("res://scripts/core/evacuation.gd")
 const ExpeditionTheme := preload("res://scripts/ui/expedition_theme.gd")
 const PhoneCatalog := preload("res://scripts/ui/office_phone_catalog.gd")
@@ -74,9 +74,7 @@ var root: Control
 var home: Control
 var field: Control
 var pause_box: PauseMenu
-var home_box: VBoxContainer
 var seed_edit: LineEdit
-var home_status: Label
 var objective: Button
 var contextual: FieldContextNote
 var inspection_box: PanelContainer
@@ -91,13 +89,10 @@ var _flight_confirm: ConfirmationDialog
 var legacy_row: HFlowContainer
 var _legacy_heading: Label
 var retry_button: Button
-var prepare_button: Button
 var report_button: Button
 var report_box: PanelContainer
 var _receipt: ExpeditionReceipt
 var _report_warehouse: Button
-var _resume_button: Button
-var _deploy_button: Button
 var _end_button: Button
 var settings_box: PanelContainer
 var _preferences: ExpeditionOptions
@@ -105,14 +100,20 @@ var _help_box: PanelContainer
 var _help_current: Label
 var _topic_labels: Array[Label] = []
 var _topic_titles: Array[Label] = []
-var _home_relief: Relief
-var _home_page: PanelContainer
-var _home_status_title: Label
-var _home_primary: Button
-var _home_panel_return: Control
-var _home_language_box: PanelContainer
-var _home_services: GridContainer
-var _home_catalog_button: Button
+
+var _home_menu: OfficeHome
+var _home_tool_open := false
+var _home_tool_return: PanelContainer
+var _home_research_id := ""
+var _home_growth := Growth.new()
+var _settings_archive: HFlowContainer
+var _settings_action: HFlowContainer
+var _seed_row: HBoxContainer
+var _help_topics: Array[Button] = []
+var _help_entries: Array[Control] = []
+var _help_links: HFlowContainer
+
+
 var _language_pickers: Array[OptionButton] = []
 var _notice_message: Dictionary = {}
 var _license_box: PanelContainer
@@ -292,14 +293,10 @@ func _sync_language_picker(picker: OptionButton) -> void:
 	picker.select(1 if OfficeText.locale() == "en" else 0)
 
 
-func _layout_home_language() -> void:
-	var margin := ExpeditionTheme.SCREEN_MARGIN * ui_scale
-	var right := -maxf(home.size.x * 0.054, margin)
-	_place(_home_language_box, Vector4(right - 228.0 * ui_scale, margin, right, margin + 58.0 * ui_scale))
-	var workspace := Rect2(home.size * Vector2(.054, .145), home.size * Vector2(.469, .775))
-	_home_services.columns = 3 if workspace.size.x >= 570.0 * ui_scale else 2
-	if is_instance_valid(panels):
-		panels.set_home_workspace(workspace)
+
+func _layout_home_tools() -> void:
+	var workspace := Rect2(root.size * Vector2(.19, .10), root.size * Vector2(.62, .80))
+	panels.set_home_workspace(workspace)
 
 
 func group(parent: Control, vertical: bool, spacing: int) -> BoxContainer:
@@ -346,6 +343,7 @@ func setup(game: Node, panel_script: Script) -> void:
 	panels = panel_script.new()
 	root.add_child(panels)
 	panels.setup(host)
+	panels.install_home_inventory(_home_menu.warehouse, _home_menu.backpack)
 	panels.hide()
 	_setup_overlays()
 	_funds_box.move_to_front()
@@ -361,114 +359,111 @@ func setup(game: Node, panel_script: Script) -> void:
 	_build_wheel.visibility_changed.connect(_refresh_hud_buttons)
 	inspection_box.visibility_changed.connect(_layout_field_notes)
 	panels.visibility_changed.connect(refresh, CONNECT_DEFERRED)
-	panels.visibility_changed.connect(_sync_home_workspace)
+	panels.visibility_changed.connect(_sync_home_tools)
+	root.resized.connect(_layout_home_tools)
 	panels.active_panel_changed.connect(_refresh_hud_buttons)
 	_modal_backdrop.visibility_changed.connect(refresh, CONNECT_DEFERRED)
 	_funds_box.resized.connect(_layout_top_notes, CONNECT_DEFERRED)
 	_funds_box.visibility_changed.connect(_layout_top_notes, CONNECT_DEFERRED)
 	apply_options()
+	_home_menu.focus_primary.call_deferred()
+
 
 
 func _setup_home() -> void:
-	home = fill(root)
-	home.name = &"OfficeHome"
-	var back := ColorRect.new()
-	back.color = ExpeditionTheme.DESK
-	back.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	home.add_child(back)
-	back.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-
-	var workstations := area(home, &"DeskSurface", Vector4(.545, .145, .946, .92), Vector4.ZERO)
-	workstations.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var workstation_box := group(workstations, true, 12)
-	locale_label(workstation_box, "工作站", 30)
-	_home_relief = OfficeHomeTerminal.new()
-	_home_relief.name = &"HomeWorkstations"
-	_home_relief.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	workstation_box.add_child(_home_relief)
-	_home_relief.setup(host)
-
-	_home_page = area(home, &"DeskPaper", Vector4(.054, .145, .523, .92), Vector4.ZERO)
-	home_box = _scroll_contents(_home_page, 14)
-	home_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	locale_label(home_box, "员工工作台", 20, ExpeditionTheme.PAPER_BLUE)
-	var title := locale_label(home_box, "摸鱼保卫战", 56, ExpeditionTheme.PAPER_INK)
-	title.name = &"HomeStaffTitle"
-	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-
-	var launch := group(home_box, true, 6)
-	var notice := area(launch, &"DeskStatus", Vector4.ZERO, Vector4.ZERO)
-	var status_contents := group(notice, true, 4)
-	_home_status_title = label(status_contents, "", 22, ExpeditionTheme.PAPER_BLUE)
-	home_status = label(status_contents, "", 20, ExpeditionTheme.PAPER_INK)
-	home_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_deploy_button = _sample_button(launch, "出击   →", func(): host.perform("deploy", {"seed": seed_edit.text}), &"DeskPrimary")
-	_resume_button = _sample_button(launch, "继续存档", func(): host.perform("resume", {}), &"DeskPrimary")
-	prepare_button = _sample_button(launch, "整备新远征", func(): host.perform("prepare_next", {"seed": seed_edit.text}), &"DeskPrimary")
-	for primary: Button in [_deploy_button, _resume_button, prepare_button]:
-		primary.custom_minimum_size.y = 62
-		primary.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		ExpeditionTheme.size_text(primary, 26, ui_scale)
-
-	var options := flow(launch)
-	var toggle_seed := func() -> void:
-		seed_edit.visible = not seed_edit.visible
-		if seed_edit.visible:
-			seed_edit.grab_focus()
-	var seed_toggle := _sample_button(options, "地形种子", toggle_seed, &"DeskLink")
-	seed_toggle.toggle_mode = true
-	retry_button = _sample_button(options, "同种子再出击", func(): host.perform("deploy", {"seed": str(host.run.get("seed", 0))}), &"DeskLink")
-	seed_edit = LineEdit.new()
-	bind_locale_text(seed_edit, &"placeholder_text", func() -> String: return OfficeText.line("随机"))
-	bind_locale_text(seed_edit, &"accessibility_name", func() -> String: return OfficeText.line("地形种子"))
-	ExpeditionTheme.size_text(seed_edit, 20, ui_scale)
-	launch.add_child(seed_edit)
-	seed_edit.hide()
-	_resume_button.visibility_changed.connect(func():
-		seed_toggle.visible = not _resume_button.visible
-		seed_toggle.set_pressed_no_signal(false)
-		seed_edit.hide())
-
-	locale_label(home_box, "安全屋服务", 22, ExpeditionTheme.PAPER_INK)
-	_home_services = GridContainer.new()
-	_home_services.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_home_services.name = &"HomeServices"
-	home_box.add_child(_home_services)
-	for pair in [["仓库", "warehouse", "backpack"], ["整修", "maintenance", "repair"], ["研究", "shelter_research", "research"],
-			["收藏", "collection", "blueprint"], ["档案", "archive", "save"]]:
-		_home_service_button(pair[0], open_panel.bind(pair[1]), pair[2])
-	_legacy_heading = locale_label(home_box, "本次传承", 22, ExpeditionTheme.PAPER_INK)
-	_legacy_heading.hide()
-	legacy_row = flow(home_box)
-	var spacer := Control.new()
-	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	home_box.add_child(spacer)
-	var tools := flow(home_box)
-	report_button = _sample_button(tools, "远征复盘", _show_report, &"DeskLink")
-	_end_button = _sample_button(tools, "结束远征", ask_abandon, &"DeskLink")
-	_sample_button(tools, "行动指南", _show_help, &"DeskLink")
-	_sample_button(tools, "设置", show_settings, &"DeskLink")
-
-	_home_language_box = area(home, &"DeskSurface", Vector4(1, 0, 1, 0), Vector4.ZERO)
-	_home_language_box.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_add_language_picker(_home_language_box, &"HomeLanguage")
-	home.resized.connect(_layout_home_language)
+	_home_menu = OfficeHome.new()
+	root.add_child(_home_menu)
+	home = _home_menu
+	_home_menu.title_started.connect(_start_from_title)
+	_home_menu.preparation_started.connect(_start_from_preparation)
+	_home_menu.settings_requested.connect(show_settings)
+	_home_menu.guide_requested.connect(_show_help)
+	_home_menu.staging_requested.connect(_open_home_tool.bind("warehouse", null))
+	_home_menu.backpack.equipment_requested.connect(_open_home_tool.bind("backpack", null))
+	_home_menu.research.row_requested.connect(_choose_home_research)
+	_home_menu.research.action_requested.connect(_purchase_home_research)
 
 
-func add_home_catalog_button(action: Callable) -> Button:
-	if not is_instance_valid(_home_catalog_button):
-		_home_catalog_button = _home_service_button("设备图鉴", action, "map")
-		_home_catalog_button.name = &"InventoryCatalog"
-	return _home_catalog_button
+func _home_checkpoint() -> bool:
+	return String(host.resume_data.get("phase", "")) in ["FIELD", "ARRIVAL"]
 
 
-func _home_service_button(source: String, action: Callable, icon_id: String) -> Button:
-	var control := _sample_button(_home_services, source, action, &"DeskButton", icon_id)
-	control.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	control.custom_minimum_size.y = 65
-	control.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	return control
+func _home_pending_save() -> bool:
+	return not String(host.pending).is_empty() or String(host.resume_data.get("phase", "")).ends_with("_COMMIT_PENDING")
+
+
+func _start_from_title() -> void:
+	if _home_checkpoint() or _home_pending_save():
+		host.perform("resume", {})
+		return
+	if not host.writable:
+		notify(OfficeText.line("档案只读 · 请先关闭其他游戏窗口，或恢复备份"))
+		return
+	if host.phase == "RESULT" or host.run.is_empty():
+		var reply: Dictionary = host.perform("prepare_next", {"seed": seed_edit.text})
+		if not reply.ok:
+			return
+	seed_edit.clear()
+	_set_home_preparation(true)
+
+
+func _start_from_preparation() -> void:
+	if not _home_growth.visible_staging(host.profile).is_empty():
+		notify(OfficeText.line("请先整理结算暂存"))
+		_home_menu.warehouse.set_staging(_home_growth.visible_staging(host.profile).size())
+		_open_home_tool("warehouse", null)
+		return
+	host.perform("deploy", {})
+
+
+func _set_home_preparation(active: bool) -> void:
+	_home_menu.set_preparing(active)
+	panels.set_home_inventory_active(active)
+	if active:
+		_refresh_home_research()
+	_home_menu.focus_primary.call_deferred()
+
+
+func _refresh_home_research() -> void:
+	var rows: Array[Dictionary] = []
+	for id: String in PhoneCatalog.IDS:
+		var status := _home_growth.device_research_status(id, host.run, host.profile)
+		if status.default_owned:
+			continue
+		var progress := "%d / %d" % [status.archived_count, status.parts.size()]
+		var detail := OfficeText.line("无限备用耗材。弹匣容量和装填时间不变。")
+		if status.unlimited and not status.legacy_claim:
+			detail = OfficeText.line("已完成研究") + "\n" + detail
+		elif int(status.archived_count) < status.parts.size():
+			detail += "\n" + OfficeText.line("需先归档三个不同组件。")
+		rows.append({"id": id, "name": PhoneCatalog.name_for(id), "price": -1, "progress": progress,
+			"detail": detail, "status": status})
+	if rows.is_empty():
+		return
+	var chosen := rows[0]
+	for row: Dictionary in rows:
+		if row.id == _home_research_id:
+			chosen = row
+			break
+	_home_research_id = chosen.id
+	var available: bool = host.can_use_device_research() and chosen.status.can_research
+	var action := OfficeText.line("领取旧版冲锋枪" if chosen.status.legacy_claim else "永久研究")
+	_home_menu.research.present("research", "", rows, _home_research_id, chosen,
+		{"disabled": not available, "tooltip": chosen.detail, "name": action,
+			"caption": "Research" if OfficeText.locale() == OfficeText.ENGLISH else "研究"})
+
+
+func _choose_home_research(index: int) -> void:
+	var ids := PhoneCatalog.IDS.filter(func(id: String) -> bool: return not Content.weapon_parts(id).is_empty())
+	if index >= 0 and index < ids.size():
+		_home_research_id = ids[index]
+		_refresh_home_research()
+
+
+func _purchase_home_research() -> void:
+	host.perform("shelter_upgrade_weapon", {"weapon": _home_research_id})
+	_refresh_home_research()
+	panels.refresh_home_inventory()
 
 
 func _sample_button(parent: Control, source: String, action: Callable, variant: StringName, icon_id := "") -> Button:
@@ -480,25 +475,35 @@ func _sample_button(parent: Control, source: String, action: Callable, variant: 
 	return control
 
 
-func activate_home_primary() -> void:
-	if is_instance_valid(_home_primary) and _home_primary.is_visible_in_tree() and not _home_primary.disabled:
-		_home_primary.pressed.emit()
 
-
-func home_launch_caption() -> String:
-	if is_instance_valid(_home_primary) and _home_primary != _deploy_button:
-		return _home_primary.text
-	return OfficeText.line("出击")
-
-
-func _sync_home_workspace() -> void:
+func _sync_home_tools() -> void:
+	_sync_modal_input()
+	if panels.visible or not _home_tool_open:
+		return
+	_home_tool_open = false
+	var restore := _home_tool_return
+	_home_tool_return = null
+	_sync_modal_input()
 	if not home.visible:
 		return
-	_home_page.visible = not panels.visible
-	if not panels.visible:
-		var target := _home_panel_return if is_instance_valid(_home_panel_return) else _home_primary
-		_home_panel_return = null
-		_focus_visible.call_deferred(target)
+	if is_instance_valid(restore):
+		_restore_home_tool.call_deferred(restore)
+	else:
+		_home_menu.focus_primary.call_deferred()
+
+
+func _restore_home_tool(overlay: PanelContainer) -> void:
+	if home.visible:
+		_show_overlay(overlay, "settings" if overlay == settings_box else "help")
+
+
+func _open_home_tool(id: String, source: PanelContainer) -> void:
+	if source:
+		_hide_overlay(source, "settings" if source == settings_box else "help")
+	_home_tool_return = source
+	_home_tool_open = true
+	panels.show_home_tool(id)
+	_sync_modal_input()
 
 
 func _setup_field() -> void:
@@ -802,8 +807,9 @@ func _setup_overlays() -> void:
 	confirm_box = ConfirmationDialog.new()
 	confirm_box.exclusive = true
 	root.add_child(confirm_box)
+	bind_locale_text(confirm_box, &"title", func() -> String: return OfficeText.line("结束远征"))
 	bind_locale_text(confirm_box, &"dialog_text", func() -> String: return OfficeText.line("结束本次远征？未带回的物品与本次研究将丢失。"))
-	bind_locale_text(confirm_box, &"ok_button_text", func() -> String: return OfficeText.line("确定"))
+	bind_locale_text(confirm_box, &"ok_button_text", func() -> String: return OfficeText.line("结束远征"))
 	bind_locale_text(confirm_box, &"cancel_button_text", func() -> String: return OfficeText.line("取消"))
 	confirm_box.confirmed.connect(func(): host.perform("abandon", {}))
 	_flight_confirm = ConfirmationDialog.new()
@@ -820,11 +826,14 @@ func _setup_overlays() -> void:
 	_modal_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_modal_backdrop.hide()
 	settings_box = area(root, &"IntranetSurface", Vector4(.28, .11, .72, .89), Vector4.ZERO)
+	settings_box.theme_type_variation = &"DeskPaper"
 	var settings := _overlay_contents(settings_box, "设置", "settings")
-	_add_language_picker(settings, &"SettingsLanguage")
+	_add_language_picker(settings, &"SettingsLanguage", ExpeditionTheme.PAPER_INK)
 	_preferences = ExpeditionOptions.new()
 	settings.add_child(_preferences)
 	_preferences.setup(self, host)
+	_setup_home_settings(settings)
+	root.move_child(_modal_backdrop, panels.get_index())
 	_setup_report()
 	_setup_help()
 	commit_overlay = ColorRect.new()
@@ -842,6 +851,27 @@ func _setup_overlays() -> void:
 	var writing := _progress(commit_contents, &"ReceiptProgress")
 	writing.indeterminate = true
 	commit_overlay.hide()
+
+
+func _setup_home_settings(settings: VBoxContainer) -> void:
+	_settings_archive = flow(settings)
+	for entry in [["档案", "archive"], ["整修", "maintenance"]]:
+		_sample_button(_settings_archive, entry[0], _open_home_tool.bind(entry[1], settings_box), &"DeskButton")
+	report_button = _sample_button(_settings_archive, "远征复盘", _show_report, &"DeskButton")
+	_end_button = _sample_button(_settings_archive, "结束远征", ask_abandon, &"DeskLink")
+	_settings_action = flow(settings)
+	_seed_row = group(settings, false, 12)
+	locale_label(_seed_row, "地形种子", 19, ExpeditionTheme.PAPER_INK)
+	seed_edit = LineEdit.new()
+	seed_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bind_locale_text(seed_edit, &"placeholder_text", func() -> String: return OfficeText.line("随机"))
+	bind_locale_text(seed_edit, &"accessibility_name", func() -> String: return OfficeText.line("地形种子"))
+	ExpeditionTheme.size_text(seed_edit, 20, ui_scale)
+	_seed_row.add_child(seed_edit)
+	retry_button = _sample_button(_settings_action, "同种子再出击",
+		func(): host.perform("deploy", {"seed": str(host.run.get("seed", 0))}), &"DeskLink")
+	_legacy_heading = locale_label(settings, "本次传承", 20, ExpeditionTheme.PAPER_INK)
+	legacy_row = flow(settings)
 
 
 func _setup_report() -> void:
@@ -875,34 +905,53 @@ func _scroll_contents(parent: Control, spacing: int) -> VBoxContainer:
 func _overlay_contents(panel: PanelContainer, title: String, id: String) -> VBoxContainer:
 	var layout := group(panel, true, 12)
 	var header := group(layout, false, 10)
-	var heading := locale_label(header, title, 35)
+	var heading := locale_label(header, title, 35, ExpeditionTheme.PAPER_INK)
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var back := _locale_button(header, "返回", _hide_overlay.bind(panel, id))
+	var back := _sample_button(header, "返回", _hide_overlay.bind(panel, id), &"DeskButton")
 	back.focus_mode = Control.FOCUS_ALL
 	panel.set_meta(&"back_button", back)
 	panel.hide()
 	return _scroll_contents(layout, 14)
 
 
+
 func _setup_help() -> void:
-	_help_box = area(root, &"HudSurface", Vector4(.22, .09, .78, .91), Vector4.ZERO)
+	_help_box = area(root, &"DeskPaper", Vector4(.22, .09, .78, .91), Vector4.ZERO)
 	var contents := _overlay_contents(_help_box, "行动指南", "help")
-	_help_current = label(contents, "", 23, AMBER)
+	_help_current = label(contents, "", 21, ExpeditionTheme.PAPER_BLUE)
 	_help_current.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	for topic: Dictionary in host.help_topics():
-		var card := PanelContainer.new()
-		card.theme_type_variation = &"QuietSurface"
-		contents.add_child(card)
-		var entry := group(card, true, 7)
-		_topic_titles.append(label(entry, String(topic.title), 24, TEAL))
-		var detail := label(entry, topic.detail, 22, DIM)
+	var columns := group(contents, false, 20)
+	var navigation := group(columns, true, 8)
+	var reading := group(columns, true, 10)
+	reading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var topics: Array[Dictionary] = host.help_topics()
+	for index: int in topics.size():
+		var topic := topics[index]
+		var entry := group(reading, true, 10)
+		_help_entries.append(entry)
+		var tab := _sample_button(navigation, "", _select_help_topic.bind(index), &"DeskButton")
+		tab.text = topic.title
+		tab.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		_help_topics.append(tab)
+		_topic_titles.append(label(entry, String(topic.title), 24, ExpeditionTheme.PAPER_INK))
+		var detail := label(entry, topic.detail, 20, ExpeditionTheme.PAPER_MUTED)
 		detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_topic_labels.append(detail)
-	_locale_button(contents, "字体许可", _show_license)
-	_license_box = area(root, &"HudSurface", Vector4(.18, .09, .82, .91), Vector4.ZERO)
+	_select_help_topic(0)
+	_help_links = flow(contents)
+	_sample_button(_help_links, "设备图鉴", _open_home_tool.bind("devices", _help_box), &"DeskButton")
+	_sample_button(_help_links, "归档进度", _open_home_tool.bind("collection", _help_box), &"DeskButton")
+	_sample_button(contents, "字体许可", _show_license, &"DeskLink")
+	_license_box = area(root, &"DeskPaper", Vector4(.18, .09, .82, .91), Vector4.ZERO)
 	var license_contents := _overlay_contents(_license_box, "Noto Sans SC 字体许可", "license")
-	_license_text = label(license_contents, "", 19)
+	_license_text = label(license_contents, "", 19, ExpeditionTheme.PAPER_INK)
 	_license_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+
+func _select_help_topic(selected: int) -> void:
+	for index: int in _help_entries.size():
+		_help_entries[index].visible = index == selected
+		_help_topics[index].theme_type_variation = &"DeskPrimary" if index == selected else &"DeskButton"
 
 
 func _field_surface(variant: StringName, anchors: Vector4) -> PanelContainer:
@@ -1145,14 +1194,17 @@ func toggle_backpack() -> void:
 func _show_report() -> void:
 	_receipt.present(host.run)
 	_report_warehouse.visible = host.phase == "SHELTER"
-	if is_instance_valid(_home_primary):
-		report_box.set_meta(&"return_focus", _home_primary)
 	_show_overlay(report_box, "report")
 
 
 func _open_report_warehouse() -> void:
 	_hide_overlay(report_box, "report")
-	open_panel("warehouse")
+	if settings_box.visible:
+		_hide_overlay(settings_box, "settings")
+	if host.phase == "SHELTER" and not _home_checkpoint() and not host.run.is_empty():
+		_set_home_preparation(true)
+	else:
+		_open_home_tool("warehouse", null)
 
 
 func show_results() -> void:
@@ -1168,9 +1220,11 @@ func _show_help() -> void:
 func _refresh_help_text() -> void:
 	var topics: Array[Dictionary] = host.help_topics()
 	for index: int in mini(topics.size(), _topic_labels.size()):
+		_help_topics[index].text = topics[index].title
 		ExpeditionTheme.update_text(_topic_titles[index], String(topics[index].title))
 		ExpeditionTheme.update_text(_topic_labels[index], String(topics[index].detail))
 	_help_current.visible = host.phase == "FIELD"
+	_help_links.visible = host.phase != "FIELD"
 	if _help_current.visible:
 		var mission: Dictionary = host.objective_view()
 		ExpeditionTheme.update_text(_help_current, "%s\n%s" % [mission.title, mission.detail])
@@ -1213,9 +1267,13 @@ func _hide_overlay(panel: PanelContainer, id: String) -> void:
 
 
 func _sync_modal_input() -> void:
-	var active := not _overlay_stack.is_empty()
+	var top: Control
+	if not _overlay_stack.is_empty():
+		top = _overlay_stack.back()
+	elif _home_tool_open and panels.visible:
+		top = panels
+	var active := is_instance_valid(top)
 	_modal_backdrop.visible = active
-	var top: PanelContainer = _overlay_stack.back() if active else null
 	for surface: Control in [home, field, panels, pause_box, settings_box, report_box, _help_box, _license_box]:
 		var blocked := (active and surface != top) or (pause_box.visible and surface == field)
 		surface.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED if blocked else Control.FOCUS_BEHAVIOR_INHERITED
@@ -1241,10 +1299,15 @@ func apply_options() -> void:
 	if ui_scale != _applied_scale:
 		_applied_scale = ui_scale
 		root.theme = ExpeditionTheme.build(ui_scale)
+		var paper := ExpeditionTheme.home_form(ui_scale)
+		settings_box.theme = paper
+		_help_box.theme = paper
+		_license_box.theme = paper
+		confirm_box.theme = paper
 		ExpeditionTheme.resize_text_tree(root, ui_scale)
 		panels.apply_scale(ui_scale)
 		_layout_field()
-		_layout_home_language()
+		_layout_home_tools()
 		pause_box.set_ui_scale(ui_scale)
 		_build_wheel.layout()
 	_preferences.sync_options(prefs)
@@ -1256,6 +1319,7 @@ func apply_options() -> void:
 
 
 func show_settings() -> void:
+	_refresh_home_settings()
 	apply_options()
 	_show_overlay(settings_box, "settings")
 
@@ -1279,8 +1343,6 @@ func open_panel(id: String) -> void:
 	else:
 		host.clear_input()
 	_build_wheel.hide()
-	if home.visible and not panels.visible:
-		_home_panel_return = get_viewport().gui_get_focus_owner()
 	panels.show_panel(id)
 	if host.capture:
 		host.capture.mark("ui open " + id)
@@ -1306,6 +1368,9 @@ func dismiss() -> bool:
 			if host.capture:
 				host.capture.mark("ui close " + id)
 			return true
+	if home.visible and _home_menu.preparing:
+		_set_home_preparation(false)
+		return true
 	return false
 
 
@@ -1415,8 +1480,14 @@ func sync() -> void:
 	if in_field and report_box.visible:
 		_hide_overlay(report_box, "report")
 	var entering_home := not home.visible and not in_field
-	if home.visible and in_field:
+	if in_field:
+		while not _overlay_stack.is_empty():
+			dismiss()
 		seed_edit.clear()
+		if _home_menu.preparing:
+			_set_home_preparation(false)
+	elif _home_checkpoint() and _home_menu.preparing:
+		_set_home_preparation(false)
 	var entering_pause: bool = not pause_box.visible and host.paused_sim and in_field
 	home.visible = not in_field
 	field.visible = in_field
@@ -1426,34 +1497,14 @@ func sync() -> void:
 	_funds_box.modulate.a = hud_alpha
 	feedback.modulate.a = hud_alpha
 	_sync_modal_input()
+
 	if not in_field:
-		var saved: String = String(host.resume_data.get("phase", ""))
-		var retrying: bool = not String(host.pending).is_empty() or saved.ends_with("_COMMIT_PENDING")
-		var has_checkpoint := retrying or saved in ["FIELD", "ARRIVAL"]
-		var has_result: bool = host.phase == "RESULT"
-		var can_prepare: bool = not has_checkpoint and host.run.is_empty() and not host.profile.get("warehouse", {}).is_empty()
-		var primary := _resume_button if has_checkpoint else (prepare_button if has_result or can_prepare else _deploy_button)
-		var focus_primary := entering_home or _home_primary != primary
-		_home_primary = primary
-		for entry: Button in [_resume_button, _deploy_button, prepare_button]:
-			entry.visible = entry == primary
-		if focus_primary:
-			_home_relief.queue_redraw()
-			_focus_visible.call_deferred(primary)
-		_end_button.visible = not retrying and host.phase != "RESULT" and (has_checkpoint or not host.run.is_empty())
-		_update_home_text(retrying, has_checkpoint)
-		retry_button.visible = host.phase == "RESULT" and host.run.has("seed")
-		report_button.visible = not host.run.get("debrief", "").is_empty()
-		for child: Node in legacy_row.get_children():
-			legacy_row.remove_child(child)
-			child.queue_free()
-		var choices: Array = host.profile.get("pending_legacy_choices", [])
-		_legacy_heading.visible = has_result and not choices.is_empty()
-		if _legacy_heading.visible:
-			for key: String in choices:
-				var choice := _sample_button(legacy_row, "", func(): host.perform("legacy_select", {"stat": key}), &"DeskButton")
-				bind_locale_text(choice, &"text", func() -> String:
-					return OfficeText.line("传承 ") + OfficeText.line(str(Content.STAT_NAMES.get(key, key))))
+		_refresh_home_settings()
+		if entering_home and _overlay_stack.is_empty():
+			_home_menu.focus_primary.call_deferred()
+		if _home_menu.preparing:
+			panels.refresh_home_inventory()
+			_refresh_home_research()
 	apply_options()
 	panels.prepare_backpack()
 	if not in_field or host.paused_sim:
@@ -1464,20 +1515,28 @@ func sync() -> void:
 	refresh()
 
 
-func _update_home_text(retrying: bool, has_checkpoint: bool) -> void:
-	_resume_button.tooltip_text = OfficeText.line("重试上一次结算写入") if retrying \
-		else OfficeText.line("回到最近一次保存的前线")
-	var status := OfficeText.line("出击准备")
-	if retrying:
-		status = OfficeText.line("等待保存")
-	elif host.phase == "RESULT":
-		status = OfficeText.line("远征结束")
-	elif has_checkpoint:
-		status = OfficeText.line("前线存档")
-	elif host.run.get("debrief", "") != "":
-		status = OfficeText.line("返回安全屋")
-	ExpeditionTheme.update_text(_home_status_title, status)
-	ExpeditionTheme.update_text(home_status, host.shelter_text())
+func _refresh_home_settings() -> void:
+	var in_home: bool = host.phase != "FIELD"
+	var can_prepare: bool = in_home and not _home_checkpoint() and not _home_pending_save()
+	_seed_row.visible = can_prepare and (host.run.is_empty() or host.phase == "RESULT")
+	_settings_archive.visible = in_home
+	_settings_action.visible = in_home
+	retry_button.visible = host.phase == "RESULT" and host.run.has("seed")
+	report_button.visible = not host.run.get("debrief", "").is_empty()
+	_end_button.visible = in_home and not _home_pending_save() and host.phase != "RESULT" \
+		and (_home_checkpoint() or not host.run.is_empty())
+	for child: Node in legacy_row.get_children():
+		legacy_row.remove_child(child)
+		child.queue_free()
+	var choices: Array = host.profile.get("pending_legacy_choices", [])
+	_legacy_heading.visible = host.phase == "RESULT" and not choices.is_empty()
+	if _legacy_heading.visible:
+		for key: String in choices:
+			var choice := _sample_button(legacy_row, "", func(): host.perform("legacy_select", {"stat": key}), &"DeskButton")
+			bind_locale_text(choice, &"text", func() -> String:
+				return OfficeText.line("传承 ") + OfficeText.line(str(Content.STAT_NAMES.get(key, key))))
+	var caption := "重试上一次结算写入" if _home_pending_save() else ("继续存档" if _home_checkpoint() else "开始")
+	_home_menu.update_title_action(OfficeText.line(caption))
 
 
 func refresh_locale() -> void:
@@ -1488,12 +1547,11 @@ func refresh_locale() -> void:
 	for picker in _language_pickers:
 		_sync_language_picker(picker)
 	pause_box.refresh_locale()
-	_home_relief.queue_redraw()
+	_home_menu.refresh_locale()
 	_refresh_help_text()
-	if home.visible:
-		var saved: String = String(host.resume_data.get("phase", ""))
-		var retrying: bool = not String(host.pending).is_empty() or saved.ends_with("_COMMIT_PENDING")
-		_update_home_text(retrying, retrying or saved in ["FIELD", "ARRIVAL"])
+	_refresh_home_settings()
+	if _home_menu.preparing:
+		_refresh_home_research()
 	if report_box.visible:
 		_receipt.present(host.run)
 	if _license_box.visible and not FileAccess.file_exists("res://assets/ui/fonts/OFL.txt"):

@@ -18,7 +18,7 @@ var _volume_timer: Timer
 func setup(hud: CanvasLayer, host: Node) -> void:
 	_host = host
 	var layout: BoxContainer = hud.group(self, false, 12)
-	var scale_title: Label = hud.locale_label(layout, "界面缩放", 22)
+	var scale_title: Label = hud.locale_label(layout, "界面缩放", 22, ExpeditionTheme.PAPER_INK)
 	scale_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var choices := ButtonGroup.new()
 	for scale: float in SCALES:
@@ -75,9 +75,9 @@ func flush_changes() -> void:
 func _add_volume(hud: CanvasLayer, title: String, key: String) -> void:
 	var group: VBoxContainer = hud.group(self, true, 4)
 	var heading: BoxContainer = hud.group(group, false, 10)
-	var name: Label = hud.locale_label(heading, title, 22)
+	var name: Label = hud.locale_label(heading, title, 22, ExpeditionTheme.PAPER_INK)
 	name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_volume_labels[key] = hud.label(heading, "100%", 20, ExpeditionTheme.MUTED)
+	_volume_labels[key] = hud.label(heading, "100%", 20, ExpeditionTheme.PAPER_MUTED)
 	var slider := HSlider.new()
 	slider.min_value = 0.0
 	slider.max_value = 100.0

@@ -2879,6 +2879,21 @@ msgstr "标配设备，无需研究。"
 msgid "永久研究"
 msgstr "永久研究"
 
+msgid "开始"
+msgstr "开始"
+
+msgid "归档进度"
+msgstr "归档进度"
+
+msgid "装备槽"
+msgstr "装备槽"
+
+msgid "拖入仓库物品进行处置"
+msgstr "拖入仓库物品进行处置"
+
+msgid "先将物品存入仓库再处置"
+msgstr "先将物品存入仓库再处置"
+
 msgid "通讯设备"
 msgstr "通讯设备"
 

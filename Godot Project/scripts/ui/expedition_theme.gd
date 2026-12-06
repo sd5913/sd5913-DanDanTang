@@ -110,6 +110,38 @@ static func build(scale: float) -> Theme:
 	return theme
 
 
+static func home_form(scale: float) -> Theme:
+	var theme := build(scale)
+	var sheet := Color("#fbfaf8")
+	var edge := Color("#bab6be")
+	_panel(theme, &"DeskPaper", sheet, edge, 3, 25, 20, scale)
+	var window_border := flat(sheet, edge, 3, 12, 8, scale)
+	window_border.set_expand_margin(SIDE_TOP, 28.0 * scale)
+	theme.set_stylebox("embedded_border", &"Window", window_border)
+	theme.set_stylebox("embedded_unfocused_border", &"Window", window_border)
+	theme.set_color("title_color", &"Window", PAPER_INK)
+	theme.set_stylebox("panel", &"AcceptDialog", flat(sheet, edge, 3, 20, 16, scale))
+	_button(theme, &"Button", Color.WHITE, edge, PAPER_INK, scale)
+	_button(theme, &"DeskButton", Color.WHITE, edge, PAPER_INK, scale, 11, 6)
+	_button(theme, &"DeskLink", sheet, edge, PAPER_MUTED, scale, 9, 4)
+	_button(theme, &"PrimaryButton", PAPER_BLUE, PAPER_BLUE, Color.WHITE, scale)
+	_button(theme, &"SelectedButton", PAPER_BLUE, PAPER_BLUE, Color.WHITE, scale)
+	for state: StringName in [&"normal", &"hover", &"pressed", &"hover_pressed", &"disabled", &"focus"]:
+		theme.set_stylebox(state, &"OptionButton", theme.get_stylebox(state, &"Button"))
+	for type: StringName in [&"Label", &"CheckButton", &"CheckBox", &"LineEdit", &"OptionButton"]:
+		theme.set_color("font_color", type, PAPER_INK)
+		theme.set_color("font_focus_color", type, PAPER_INK)
+		theme.set_color("font_hover_color", type, PAPER_BLUE)
+	theme.set_stylebox("normal", "LineEdit", flat(Color.WHITE, edge, 3, 12, 7, scale))
+	theme.set_color("font_placeholder_color", "LineEdit", PAPER_MUTED)
+	theme.set_color("font_selected_color", "LineEdit", Color.WHITE)
+	theme.set_color("selection_color", "LineEdit", PAPER_BLUE)
+	theme.set_stylebox("slider", "HSlider", flat(edge, Color.TRANSPARENT, 2, 0, 2, scale))
+	theme.set_stylebox("grabber_area", "HSlider", flat(PAPER_BLUE, Color.TRANSPARENT, 2, 0, 2, scale))
+	theme.set_stylebox("grabber_area_highlight", "HSlider", theme.get_stylebox("grabber_area", "HSlider"))
+	return theme
+
+
 static func flat(color: Color, border: Color, radius: int, horizontal: int, vertical: int, scale: float = 1.0) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = color
