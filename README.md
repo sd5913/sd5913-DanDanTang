@@ -1,8 +1,8 @@
 # Slack Off: Office Siege
 
-**[Download the archived Windows playtest (ZIP)](https://github.com/sd5913/sd5913-DanDanTang/releases/download/windows-playtest-2026-12-04/Slack-Off-Office-Siege-Windows.zip)**
+**Latest Windows build: `slack-off-office-siege-4C7174B6EB21`**
 
-Extract the ZIP, then double-click `ESTD.exe` in the extracted folder to play. This ZIP is the published December 4 build. For the latest `ESTD.exe`, use the [Git LFS checkout instructions](#play-on-windows).
+The current player version is the root [`ESTD.exe`](ESTD.exe), stored with Git LFS. Clone this repository with Git LFS enabled, then run `git lfs install` and `git lfs pull` in the repository folder before opening the executable. See [Play on Windows](#play-on-windows) for details. The build ID and SHA-256 are recorded in [build information](build-info.json).
 
 **Office-Themed Survival Tower Defense Roguelite**
 
@@ -50,7 +50,7 @@ You can also play directly from a Git checkout.
 
 The build keeps the existing `ESTD.exe` launch path. Read [build information](build-info.json) for the Windows build ID and SHA-256, and [third-party notices](THIRD-PARTY-NOTICES.txt) for its bundled licenses.
 
-Choose **English** or **简体中文** in the upper-right corner of the main menu. During an expedition, press **Esc** to switch languages in the pause menu. The interface updates immediately and remembers your choice the next time you open the game.
+New profiles start in **English**. Choose **English** or **简体中文** in Settings; the game remembers your choice the next time you open it. During an expedition, press **Esc** to switch languages in the pause menu.
 
 | Input | Action |
 | --- | --- |
