@@ -2,6 +2,7 @@ extends "res://tests/combat/player_targeting.gd"
 
 const Art := preload("res://scripts/core/art.gd")
 const Rules := preload("res://scripts/combat/combat_rules.gd")
+const Layout := preload("res://scripts/world/world_layout.gd")
 const FOOT := Vector3(31.5, 0.0, 122.5)
 const DESK := Vector2i(31, 123)
 const SCREEN_CASES := {
@@ -35,6 +36,7 @@ func run_suite() -> void:
 	game.combat.player_shot_resolved.connect(func(shot: Dictionary): shots.append(shot))
 	check_fog_screen()
 	check_range()
+	check_covered_body()
 	print("FOG_RANGE_CONTACT ", {"checks": checks, "failures": failures})
 	quit(0 if failures == 0 else 1)
 
@@ -45,7 +47,7 @@ func check_fog_screen() -> void:
 		var sample: Dictionary = game.sample_aim(row[0])
 		check(not sample.visible and is_equal_approx(sample.target.y, FOOT.y),
 			"%s uses the local floor plane when the screen point is in fog." % weapon)
-		var shot := fire(weapon, sample.target, sample.mining)
+		var shot := fire_device(weapon, sample.target, sample.mining)
 		check(shot.get("kind") == "soil" and shot.get("terrain", {}).get("cell") == row[1]
 			and float(shot.get("contact_damage", 0.0)) > 0.0 and shot.get("impact_cue") == "soil",
 			"%s stops at the real foreground desktop and reports actual damage." % weapon)
@@ -56,24 +58,59 @@ func check_range() -> void:
 	# This line intersects the outer desk leg at 1.119 m. Changing only
 	# cursor distance isolates range clipping from shot pitch and geometry.
 	var direction := (Vector3(30.95722, 0.0, 123.71072) - pivot).normalized()
+	# Keep the same mounted desk in place for every independent trigger in this matrix.
+	game.world._soil[Layout.index(DESK)] = 120.0
 	for weapon: String in SCREEN_CASES:
 		var range_m := float(Rules.WEAPONS[weapon].range)
 		for ratio: float in AIM_FRACTIONS:
-			var preview: Dictionary = game.combat.player_shot_path(game.run, pivot + direction * (ratio * range_m),
-				weapon, 0.0, false)
-			var contact: Dictionary = preview.terrain
+			var before: float = game.world.soil_hp(DESK)
+			var shot := fire_device(weapon, pivot + direction * (ratio * range_m), false)
+			var contact: Dictionary = shot.terrain
 			check(contact.get("kind") == "soil" and contact.get("cell") == DESK
-				and is_equal_approx(pivot.distance_to(preview.end), range_m),
+				and is_equal_approx(pivot.distance_to(shot.end), range_m),
 				"%s at %.0f%% retains the configured range and the same first contact." % [weapon, ratio * 100.0])
-			check(bool(preview.range_clamped) == (ratio > 1.0),
+			check(bool(shot.range_clamped) == (ratio > 1.0),
 				"%s at %.0f%% only clamps the aim marker past maximum range." % [weapon, ratio * 100.0])
-		var hp: float = game.world.soil_hp(DESK)
-		var shot := fire(weapon, pivot + direction * (range_m * 1.50), false)
-		check(shot.get("kind") == "soil" and game.world.soil_hp(DESK) < hp,
-			"%s at 150%% removes actual foreground durability." % weapon)
+			check(is_equal_approx(before - game.world.soil_hp(DESK), Rules.WEAPONS[weapon].soil),
+				"%s at %.0f%% damages the desk once, including the nine-pellet phone." % [weapon, ratio * 100.0])
 
 
-func fire(weapon: String, aim: Vector3, mining: bool) -> Dictionary:
+func check_covered_body() -> void:
+	var world: Node = game.world
+	var forces = game.combat.forces
+	var leg_height: float = Rules.ENEMIES.heavy.height * 0.21
+	for z in range(107, 126):
+		for x in range(23, 50):
+			var cell := Vector2i(x, z)
+			if String(world.furniture_at(cell).get("kind", "")) != "table_1":
+				continue
+			for axis: Vector2i in Rules.DIRECTIONS:
+				if not world.is_walkable(cell - axis) or not world.is_walkable(cell + axis):
+					continue
+				var start: Vector3 = world.center(cell - axis)
+				var rear: Vector3 = world.center(cell + axis)
+				var aim := rear + Vector3.UP * leg_height
+				var cover: Dictionary = world.trace_player_ray(start + Vector3.UP * Art.PLAYER_BORE_HEIGHT, aim)
+				if cover.get("cell") != cell or cover.get("kind") != "soil":
+					continue
+				var enemy: Dictionary = forces.spawn_enemy("heavy", "patrol", "patrol", rear, "range.cover")
+				if enemy.is_empty():
+					continue
+				game.run.player = Rules.write_position(start)
+				world.tick_visibility(start, 4.0, game.run.tick)
+				world.dig(cell, world.soil_hp(cell) - 1.0, "horde")
+				var hp: float = enemy.hp
+				var shot := fire_device("weapon.pistol", aim, false)
+				check(bool(shot.get("soil_destroyed", false)) and enemy.hp == hp,
+					"The shot that breaks the desk leaves the enemy behind it unharmed.")
+				shot = fire_device("weapon.pistol", aim, false)
+				check(shot.get("hit_id") == enemy.id and enemy.hp < hp,
+					"The next trigger can reach the enemy through the opened line.")
+				return
+	check(false, "The natural layout provides a desk with a legal enemy position behind it.")
+
+
+func fire_device(weapon: String, aim: Vector3, mining: bool) -> Dictionary:
 	var held: Dictionary = game.combat.weapon_record(game.run)
 	var rule: Dictionary = Rules.WEAPONS[weapon]
 	held["content_id"] = weapon
