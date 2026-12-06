@@ -11,7 +11,7 @@ func _initialize() -> void:
 
 
 func run() -> void:
-	test_default_locale_is_chinese()
+	test_default_locale_is_english()
 	test_locale_reports_the_active_language()
 	test_switch_to_english_is_reported()
 	test_saved_preference_wins()
@@ -28,14 +28,11 @@ func check(condition: bool, message: String) -> void:
 		push_error(message)
 
 
-## 默认语言必须是中文，不管系统语言是什么。
-##
-## 回归：之前 default_locale() 跟随系统语言 —— 系统是英文就整个游戏进英文，
-## 于是中文文案根本看不到，"中英文同步"这件事无从谈起。
-func test_default_locale_is_chinese() -> void:
+## A new profile starts in English regardless of the OS language.
+func test_default_locale_is_english() -> void:
 	for system_locale: String in ["zh_CN", "zh_TW", "en_US", "en", "ja_JP", "de_DE", ""]:
-		check(OfficeText.default_locale(system_locale) == OfficeText.CHINESE,
-			"The default locale is Chinese for the system locale '%s'." % system_locale)
+		check(OfficeText.default_locale(system_locale) == OfficeText.ENGLISH,
+			"The default locale is English for the system locale '%s'." % system_locale)
 
 
 ## locale() 必须报告**当前生效**的语言。
@@ -71,19 +68,19 @@ func test_switch_to_english_is_reported() -> void:
 func test_saved_preference_wins() -> void:
 	var path := "user://qa/locale_default_test/language.cfg"
 	DirAccess.make_dir_recursive_absolute("user://qa/locale_default_test")
-	# 没有偏好文件时回到中文默认。
-	var loaded := OfficeText.load_preference(path, "en_US")
-	check(loaded == OfficeText.CHINESE,
-		"With no saved preference the game starts in Chinese even on an English system.")
-	# 玩家选了英文，偏好文件必须赢过默认值。
-	OfficeText.save_preference(path, OfficeText.ENGLISH)
+	# No preference: English default.
+	var loaded := OfficeText.load_preference(path, "zh_CN")
+	check(loaded == OfficeText.ENGLISH,
+		"Without a saved preference the game starts in English on a Chinese system.")
+	# Saved Chinese choice takes priority.
+	OfficeText.save_preference(path, OfficeText.CHINESE)
 	var saved := OfficeText.load_preference(path, "zh_CN")
-	check(saved == OfficeText.ENGLISH,
-		"A saved English preference survives even on a Chinese system.")
-	# 非法值要退回默认。
+	check(saved == OfficeText.CHINESE,
+		"A saved Chinese preference survives on an English system.")
+	# Invalid preference falls back to English.
 	OfficeText.save_preference(path, "fr")
-	var invalid := OfficeText.load_preference(path, "en_US")
-	check(invalid == OfficeText.CHINESE, "An unsupported saved language falls back to the Chinese default.")
+	var invalid := OfficeText.load_preference(path, "zh_CN")
+	check(invalid == OfficeText.ENGLISH, "An unsupported saved language falls back to the English default.")
 
 
 ## 两个语言目录必须覆盖同一批 key。

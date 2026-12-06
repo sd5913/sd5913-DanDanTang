@@ -34,8 +34,8 @@ presentation/office=true
 [internationalization]
 
 locale/translations=PackedStringArray("res://localization/office_zh.po", "res://localization/office_en.po")
-locale/fallback="zh"
-locale/test="zh_CN"
+locale/fallback="en"
+locale/test="en"
 
 [physics]
 
