@@ -31,6 +31,12 @@ window/vsync/vsync_mode=0
 
 presentation/office=true
 
+[internationalization]
+
+locale/translations=PackedStringArray("res://localization/office_zh.po", "res://localization/office_en.po")
+locale/fallback="zh"
+locale/test="zh_CN"
+
 [physics]
 
 common/physics_ticks_per_second=100
@@ -42,11 +48,6 @@ common/physics_jitter_fix=0.0
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 environment/defaults/default_clear_color=Color(0.025, 0.045, 0.055, 1)
-
-[internationalization]
-
-locale/fallback="zh"
-locale/translations=PackedStringArray("res://localization/office_zh.po", "res://localization/office_en.po")
 
 [shader_globals]
 

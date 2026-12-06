@@ -130,7 +130,7 @@ func check_cell(kind: String, cell: Vector2i, run: Dictionary, preview: bool) ->
 	if kind == "wall" and not world.can_reach_near(game.player_point(run), cell):
 		return Rules.result(false, OfficeText.line("围墙必须建在可接近的八邻格"))
 	if int(retired_cells.get(cell, 0)) > game.tick:
-		return Rules.result(false, OfficeText.line("该格仍在清理，稍后重试"))
+		return Rules.result(false, OfficeText.line("该格仍在清理" if preview else "该格仍在清理，稍后重试"))
 	if game.bodies_in_cell(cell, run, preview):
 		var body_known: bool = preview or game.bodies_in_cell(cell, run, true)
 		return Rules.result(false, OfficeText.line("格子里有单位") if body_known else OfficeText.line("此处暂无法布置"))
@@ -353,14 +353,14 @@ func recover(cell: Vector2i, run: Dictionary) -> Dictionary:
 	return {"ok": true, "pending": true, "id": structure["id"]}
 
 
-func recovery_check(cell: Vector2i, run: Dictionary) -> Dictionary:
+func recovery_check(cell: Vector2i, run: Dictionary, preview := false) -> Dictionary:
 	var structure: Dictionary = by_cell.get(cell, {})
 	if structure.is_empty() or not near(cell, run):
 		return Rules.result(false, OfficeText.line("回收目标必须在可接近的可见八邻格"))
 	if int(structure["recover_at"]) >= 0:
 		return Rules.result(false, OfficeText.line("已经在回收"))
 	if not attached_cells(String(structure["id"])).is_empty():
-		return Rules.result(false, OfficeText.line("先拆下元素模块"))
+		return Rules.result(false, OfficeText.line("仍连接元素模块" if preview else "先拆下元素模块"))
 	return Rules.result(true)
 
 

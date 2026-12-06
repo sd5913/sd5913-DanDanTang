@@ -2,7 +2,6 @@ extends CanvasLayer
 
 const OfficeText := preload("res://scripts/ui/office_text.gd")
 const OfficeSkin := preload("res://scripts/combat/office_structure_skin.gd")
-const FieldGuide := preload("res://scripts/core/field_guide.gd")
 
 const Atlas := preload("res://scripts/ui/atlas.gd")
 const Relief := preload("res://scripts/ui/relief.gd")
@@ -20,6 +19,7 @@ const ExpeditionReceipt := preload("res://scripts/ui/expedition_receipt.gd")
 const FieldHudHealth := preload("res://scripts/ui/field_hud_health.gd")
 const FieldHudIcon := preload("res://scripts/ui/field_hud_icon.gd")
 const FieldHudWeapon := preload("res://scripts/ui/field_hud_weapon.gd")
+const FieldContextNote := preload("res://scripts/ui/field_context_note.gd")
 const HUD_FONT := preload("res://assets/ui/fonts/Cabin.ttf")
 const FUNDS_ICON := preload("res://assets/ui/hud/coin-yen.svg")
 const FUNDS_NOISE := preload("res://assets/ui/hud/coin-noise.png")
@@ -35,6 +35,13 @@ const BUILD_DEFAULT := preload("res://assets/ui/hud/build-default.png")
 const BUILD_HOVER := preload("res://assets/ui/hud/build-hover.png")
 const BUILD_SELECTED := preload("res://assets/ui/hud/build-selected.png")
 const KEYCAP_SQUARE := preload("res://assets/ui/hud/keycap-square.png")
+const DISCLOSURE_OPEN := preload("res://assets/ui/hud/disclosure-caret-down.svg")
+const DISCLOSURE_CLOSED := preload("res://assets/ui/hud/disclosure-caret-right.svg")
+const BRIEFING_PROGRESS_TRACK := preload("res://assets/ui/hud/briefing-progress-track.png")
+const BRIEFING_PROGRESS_FILL := preload("res://assets/ui/hud/briefing-progress-fill.png")
+const BRIEFING_TITLE_SIZE := 20
+const BRIEFING_BODY_SIZE := 16
+const BRIEFING_WIDTH := 224.0
 const PauseMenu := preload("res://scripts/ui/pause_menu.gd")
 const INK := ExpeditionTheme.TEXT
 const DIM := ExpeditionTheme.MUTED
@@ -70,12 +77,11 @@ var pause_box: PauseMenu
 var home_box: VBoxContainer
 var seed_edit: LineEdit
 var home_status: Label
-var objective: Label
-var contextual: Label
+var objective: Button
+var contextual: FieldContextNote
 var inspection_box: PanelContainer
 var inspection: TowerInspection
-var feedback: Label
-var alert_line: Label
+var feedback: FieldContextNote
 var map: Control
 var panels: Control
 var notice_left := 0.0
@@ -120,22 +126,18 @@ var commit_label: Label
 var ui_scale := 1.0
 var _applied_scale := 0.0
 
-var _objective_box: PanelContainer
+var _objective_box: VBoxContainer
+var _objective_meta: HBoxContainer
 var _objective_stage: Label
 var _objective_route: TextureRect
 var _objective_detail: Label
-var _objective_progress: ProgressBar
+var _objective_progress: TextureProgressBar
 var _flight_steps: HBoxContainer
-var _flight_status: Array[PanelContainer] = []
 var _flight_labels: Array[Label] = []
 var _boarding_manifest: Label
 var _event_detail: Label
 var _guide_box: VBoxContainer
-var _guide_title: Label
-var _guide_detail: Label
-var _guide_progress: ProgressBar
 var _pause_button: FieldHudIcon
-var _top_stack: VBoxContainer
 var _map_box: Control
 var _map_tracking: Label
 var _life_box: FieldHudHealth
@@ -164,8 +166,7 @@ const FUNDS_FEEDBACK_LABELS := {
 	"shelter.heal": "医务支出 -%d",
 	"shelter.repair": "设施整修支出 -%d",
 }
-var _funds_box: PanelContainer
-var _funds_feedback: Label
+var _funds_box: FieldContextNote
 var _funds_badge: PanelContainer
 var _funds_contents: HBoxContainer
 var _funds_icon_slot: Control
@@ -187,27 +188,22 @@ var _service_button: Button
 var _radio_button: Button
 var _signal_button: Button
 var _abort_button: Button
-var _context_box: PanelContainer
-var _feedback_box: PanelContainer
-var _alert_box: PanelContainer
-var _alert_icon: TextureRect
-var _wave_box: PanelContainer
+var _context_box: FieldContextNote
+var _alert_box: FieldContextNote
+var _wave_box: VBoxContainer
 var _wave_details: VBoxContainer
 var _wave_summary: Label
-var _wave_toggle: Button
-var _wave_expanded := false
-var _wave_heading: Label
+var _wave_heading: Button
 var _wave_strength: Label
 var _wave_muster: Label
 var _wave_wait: Label
 var _wave_forecast: Label
-var _wave_progress: ProgressBar
+var _wave_progress: TextureProgressBar
 var _wave_scene_id := 0
 var _wave_compact := false
 var _wave_sample_tick := -WAVE_SAMPLE_TICKS
 var _wave_destroyed := false
 var _wave_available := false
-var _wave_heading_color := INK
 var _pointer_surfaces: Array[Control] = []
 var _range_preview: TowerRange
 
@@ -356,6 +352,7 @@ func setup(game: Node, panel_script: Script) -> void:
 	root.resized.connect(_layout_field)
 	_funds_badge.minimum_size_changed.connect(_layout_funds_badge, CONNECT_DEFERRED)
 	_guide_box.minimum_size_changed.connect(_layout_guide, CONNECT_DEFERRED)
+	_guide_box.visibility_changed.connect(_layout_guide, CONNECT_DEFERRED)
 	_map_box.resized.connect(_layout_right_side, CONNECT_DEFERRED)
 	_pause_button.minimum_size_changed.connect(_layout_field, CONNECT_DEFERRED)
 	_field_controls.minimum_size_changed.connect(_layout_right_side, CONNECT_DEFERRED)
@@ -367,8 +364,8 @@ func setup(game: Node, panel_script: Script) -> void:
 	panels.visibility_changed.connect(_sync_home_workspace)
 	panels.active_panel_changed.connect(_refresh_hud_buttons)
 	_modal_backdrop.visibility_changed.connect(refresh, CONNECT_DEFERRED)
-	_top_stack.minimum_size_changed.connect(_layout_top_stack, CONNECT_DEFERRED)
-	_top_stack.resized.connect(_layout_top_feedback, CONNECT_DEFERRED)
+	_funds_box.resized.connect(_layout_top_notes, CONNECT_DEFERRED)
+	_funds_box.visibility_changed.connect(_layout_top_notes, CONNECT_DEFERRED)
 	apply_options()
 
 
@@ -521,54 +518,41 @@ func _setup_field() -> void:
 	danger.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	danger.hide()
 
-	_top_stack = group(field, true, 8)
-	_objective_box = area(_top_stack, &"IntranetSurface", Vector4.ZERO, Vector4.ZERO)
-	_pointer_surfaces.append(_objective_box)
+	_guide_box = group(field, true, 12)
+	_objective_box = group(_guide_box, true, 4)
 	var objective_group := group(_objective_box, true, 5)
-	var objective_meta := group(objective_group, false, 7)
-	_objective_route = _icon(objective_meta, "")
+	objective = _briefing_header(_objective_box, objective_group)
+	_objective_meta = group(objective_group, false, 7)
+	_objective_route = _icon(_objective_meta, "")
 	_objective_route.hide()
-	_objective_stage = label(objective_meta, "", ExpeditionTheme.SMALL, AMBER)
+	_objective_stage = _briefing_label(_objective_meta)
 	_objective_stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_flight_steps = group(objective_group, false, 4)
 	for source: String in ["电台", "信号", "守点", "登机"]:
-		var badge := area(_flight_steps, &"FlightStep", Vector4.ZERO, Vector4.ZERO)
-		badge.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var caption := locale_label(badge, source, 16, DIM)
-		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		_flight_status.append(badge)
+		var caption := _briefing_label(_flight_steps)
+		bind_locale_text(caption, &"text", func() -> String: return OfficeText.line(source))
+		caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_flight_labels.append(caption)
 	_flight_steps.hide()
-	objective = label(objective_group, "", 24)
-	objective.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_objective_detail = label(objective_group, "", 19, DIM)
-	_objective_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_objective_progress = _progress(objective_group, &"ObjectiveProgress")
-	_boarding_manifest = label(objective_group, "", 17, ExpeditionTheme.PAPER)
-	_boarding_manifest.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_objective_detail = _briefing_label(objective_group)
+	_objective_progress = _briefing_progress(objective_group)
+	_boarding_manifest = _briefing_label(objective_group)
 	_boarding_manifest.mouse_filter = Control.MOUSE_FILTER_PASS
 	_boarding_manifest.hide()
-	_event_detail = label(objective_group, "", 18, AMBER)
-	_event_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_event_detail = _briefing_label(objective_group)
 	_field_actions = flow(objective_group)
 	_service_button = _locale_button(_field_actions, "基地服务", open_panel.bind("workshop"), false, "research")
 	_radio_button = _locale_button(_field_actions, "呼叫撤离", func(): host.perform("radio", {}), false, "radio")
-	_signal_button = _locale_button(_field_actions, "信号", func(): host.perform("signal", {}), true)
+	_signal_button = _locale_button(_field_actions, "信号", func(): host.perform("signal", {}))
 	bind_locale_text(_signal_button, &"text", func() -> String:
 		return OfficeText.line("发信号 · %s") % host.action_caption(&"signal"))
 	bind_locale_text(_signal_button, &"tooltip_text", func() -> String: return host.action_caption(&"signal"))
 	_abort_button = _locale_button(_field_actions, "中止航班", _ask_abort_flight)
+	for action: Button in [_service_button, _radio_button, _signal_button, _abort_button]:
+		ExpeditionTheme.size_text(action, BRIEFING_BODY_SIZE, ui_scale)
+		_briefing_button_text(action)
+		_pointer_surfaces.append(action)
 	_objective_box.hide()
-
-	_guide_box = group(field, true, 6)
-	_guide_title = label(_guide_box, "", 24)
-	_guide_detail = label(_guide_box, "", 20)
-	for copy: Label in [_guide_title, _guide_detail]:
-		copy.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		copy.add_theme_color_override("font_outline_color", Color("#172026"))
-		copy.add_theme_constant_override("outline_size", 5)
-	_guide_progress = _progress(_guide_box, &"ObjectiveProgress")
 	_guide_box.hide()
 
 	_map_box = Control.new()
@@ -606,7 +590,8 @@ func _setup_field() -> void:
 	_shortcut_font.variation_opentype = {"wght": 500}
 	_pause_button = FieldHudIcon.new()
 	_pause_button.setup(preload("res://assets/ui/hud/keycap-esc.png"), _shortcut_font,
-		host.action_caption(&"cancel_action"), Vector2(52, 53), 61.0, 4.0)
+		host.action_caption(&"cancel_action"), Vector2(40, 41), 46.0, 0.0)
+	_pause_button.set_figma_art_offset(Vector2(-4, -2.2))
 	field.add_child(_pause_button)
 	_pause_button.pressed.connect(func(): host.perform("pause", {}))
 	_pointer_surfaces.append(_pause_button)
@@ -631,14 +616,16 @@ func _setup_field() -> void:
 	_field_controls.anchor_right = 1.0
 	_backpack_button = FieldHudIcon.new()
 	_backpack_button.setup(KEYCAP_SQUARE, _shortcut_font,
-		host.action_caption(&"backpack"), Vector2(54, 52), 32.0, 4.0)
+		host.action_caption(&"backpack"), Vector2(42, 40), 24.0, 0.0)
+	_backpack_button.set_figma_art_offset(Vector2(-4, -1.3))
 	_backpack_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 	_field_controls.add_child(_backpack_button)
 	_backpack_button.pressed.connect(toggle_backpack)
 	bind_locale_text(_backpack_button, &"tooltip_text", func() -> String: return OfficeText.line("打开背包 · ") + host.action_caption(&"backpack"))
 	_build_button = FieldHudIcon.new()
 	_build_button.setup(KEYCAP_SQUARE, _shortcut_font,
-		host.action_caption(&"build_tower"), Vector2(54, 48), 32.0, 4.0)
+		host.action_caption(&"build_tower"), Vector2(42, 38), 24.0, 0.0)
+	_build_button.set_figma_art_offset(Vector2(-4, -1.3))
 	_build_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 	_field_controls.add_child(_build_button)
 	_build_button.pressed.connect(host.toggle_construction)
@@ -671,19 +658,16 @@ func _setup_field() -> void:
 	_funds_icon.rotation_degrees = -8.26
 	_funds_icon_slot.add_child(_funds_icon)
 	bind_locale_text(_funds_badge, &"tooltip_text", func() -> String: return OfficeText.line("部门经费"))
-	_gold = label(_funds_contents, "", 24, Color("#4f4fac"))
+	_gold = label(_funds_contents, "", 20, Color("#4f4fac"))
 	_funds_font.base_font = HUD_FONT
 	_funds_font.variation_opentype = {TextServerManager.get_primary_interface().name_to_tag("wght"): 700}
 	_gold.add_theme_font_override("font", _funds_font)
 	_gold.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_gold.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_gold.name = "FundsBalance"
-	_funds_box = area(root, &"QuietSurface", Vector4.ZERO, Vector4.ZERO)
-	_funds_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_funds_feedback = label(_funds_box, "", 18)
-	_funds_feedback.name = "FundsFeedback"
-	_funds_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_funds_box.hide()
+	_funds_box = FieldContextNote.new()
+	_funds_box.kind = FieldContextNote.Kind.FUNDS
+	root.add_child(_funds_box)
 
 	_build_wheel = preload("res://scripts/ui/build_wheel.gd").new()
 	field.add_child(_build_wheel)
@@ -696,73 +680,104 @@ func _setup_field() -> void:
 	_build_hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	_inspection_setup()
-	_context_box = _field_surface(&"QuietSurface", Vector4(.5, 1, .5, 1))
-	_context_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	contextual = label(_context_box, "", ExpeditionTheme.SMALL, DIM)
-	contextual.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	contextual.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_context_box.hide()
+	_context_box = FieldContextNote.new()
+	field.add_child(_context_box)
+	contextual = _context_box
+	_pointer_surfaces.append(_context_box)
 
-	_alert_box = area(_top_stack, &"AlertSurface", Vector4.ZERO, Vector4.ZERO)
+	_alert_box = FieldContextNote.new()
+	_alert_box.kind = FieldContextNote.Kind.ALERT
+	field.add_child(_alert_box)
 	_pointer_surfaces.append(_alert_box)
-	alert_line = _icon_label(_alert_box, "warning", "", INK)
-	_alert_icon = alert_line.get_parent().get_child(0)
-	alert_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_alert_box.hide()
 	_setup_wave()
-	_feedback_box = area(root, &"ToastSurface", Vector4.ZERO, Vector4.ZERO)
-	_feedback_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	feedback = label(_feedback_box, "", 22, AMBER)
-	feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	feedback.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_feedback_box.hide()
+	feedback = FieldContextNote.new()
+	feedback.kind = FieldContextNote.Kind.FEEDBACK
+	root.add_child(feedback)
 
 
 func _setup_wave() -> void:
-	_wave_box = area(_top_stack, &"DispatchSurface", Vector4.ZERO, Vector4.ZERO)
+	_wave_box = group(_guide_box, true, 4)
 	_wave_box.name = "WaveDispatch"
-	_wave_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var contents := group(_wave_box, true, 4)
-	var header := group(contents, false, 8)
-	_wave_heading = label(header, "", 22, INK)
+	_wave_heading = _briefing_header(_wave_box, contents)
 	_wave_heading.name = "WaveHeading"
-	_wave_heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_wave_toggle = button(header, "", _toggle_wave_details)
-	_wave_toggle.custom_minimum_size.y = 32.0
-	ExpeditionTheme.size_text(_wave_toggle, ExpeditionTheme.SMALL, ui_scale)
-	bind_locale_text(_wave_toggle, &"text", func() -> String:
-		return OfficeText.line("收起" if _wave_expanded else "调度详情"))
-	_pointer_surfaces.append(_wave_toggle)
-	_wave_summary = label(contents, "", ExpeditionTheme.SMALL, DIM)
+	_wave_summary = _briefing_label(contents)
 	_wave_details = group(contents, true, 4)
-	_wave_strength = label(_wave_details, "", 19, INK)
+	_wave_strength = _briefing_label(_wave_details)
 	_wave_strength.name = "WaveRoster"
-	_wave_muster = label(_wave_details, "", 18, INK)
+	_wave_muster = _briefing_label(_wave_details)
 	_wave_muster.name = "WaveMuster"
-	_wave_wait = label(_wave_details, "", ExpeditionTheme.SMALL, AMBER)
+	_wave_wait = _briefing_label(_wave_details)
 	_wave_wait.name = "WaveWait"
-	_wave_forecast = label(_wave_details, "", ExpeditionTheme.SMALL, DIM)
+	_wave_forecast = _briefing_label(_wave_details)
 	_wave_forecast.name = "WaveForecast"
-	for line: Label in [_wave_heading, _wave_summary, _wave_strength, _wave_muster, _wave_wait, _wave_forecast]:
-		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_wave_progress = _progress(_wave_details, &"DispatchProgress")
-	_wave_progress.custom_minimum_size.y = 6
+	_wave_progress = _briefing_progress(_wave_details)
 	_wave_details.hide()
 	_wave_box.hide()
 
 
-func _toggle_wave_details() -> void:
-	_wave_expanded = not _wave_expanded
-	_refresh_locale_bindings(_wave_toggle)
-	_layout_wave_details()
+func _briefing_header(section: VBoxContainer, body: VBoxContainer) -> Button:
+	var header := Button.new()
+	header.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	header.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	header.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	header.focus_mode = Control.FOCUS_CLICK
+	header.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	header.toggle_mode = true
+	header.set_pressed_no_signal(true)
+	header.icon = DISCLOSURE_OPEN
+	header.add_theme_constant_override("h_separation", 8)
+	var empty := StyleBoxEmpty.new()
+	for state in ["normal", "pressed", "hover", "hover_pressed", "focus"]:
+		header.add_theme_stylebox_override(state, empty)
+	ExpeditionTheme.size_text(header, BRIEFING_TITLE_SIZE, ui_scale)
+	_briefing_outline(header)
+	_briefing_button_text(header)
+	section.add_child(header)
+	section.move_child(header, 0)
+	header.toggled.connect(func(expanded: bool):
+		header.icon = DISCLOSURE_OPEN if expanded else DISCLOSURE_CLOSED
+		body.visible = expanded)
+	_pointer_surfaces.append(header)
+	return header
+
+
+func _briefing_label(parent: Control) -> Label:
+	var copy := label(parent, "", BRIEFING_BODY_SIZE)
+	copy.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_briefing_outline(copy)
+	return copy
+
+
+func _briefing_outline(copy: Control) -> void:
+	copy.add_theme_color_override("font_outline_color", Color("#172026"))
+	copy.add_theme_constant_override("outline_size", 5)
+
+
+func _briefing_button_text(control: Button) -> void:
+	for role in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color", "font_disabled_color"]:
+		control.add_theme_color_override(role, INK)
+
+
+func _briefing_progress(parent: Control) -> TextureProgressBar:
+	var bar := TextureProgressBar.new()
+	bar.texture_under = BRIEFING_PROGRESS_TRACK
+	bar.texture_progress = BRIEFING_PROGRESS_FILL
+	bar.nine_patch_stretch = true
+	bar.stretch_margin_left = 9
+	bar.stretch_margin_right = 9
+	bar.max_value = 1.0
+	bar.step = 0.0
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(bar)
+	return bar
 
 
 func _layout_wave_details() -> void:
 	var flight := String(host.events.s.get("flight", "IDLE"))
 	var pressure: bool = flight in ["DEFENDING", "BOARDING_WINDOW"] or host.alert_priority >= Alerts.PRIORITY.raid_departed
-	_wave_toggle.visible = not pressure and not panels.visible and not host.paused_sim
-	_wave_details.visible = _wave_toggle.visible and _wave_expanded
-	_wave_summary.visible = not _wave_details.visible and not _wave_summary.text.is_empty()
+	_wave_details.visible = not pressure
+	_wave_summary.visible = pressure and not _wave_summary.text.is_empty()
 
 
 func _inspection_setup() -> void:
@@ -929,7 +944,7 @@ func _progress(parent: Control, variant: StringName) -> ProgressBar:
 
 
 func _layout_field() -> void:
-	if not is_instance_valid(_feedback_box) or root.size.x < 1.0 or root.size.y < 1.0:
+	if not is_instance_valid(feedback) or root.size.x < 1.0 or root.size.y < 1.0:
 		return
 	var screen := root.size
 	var compact_wave := screen.y < WAVE_COMPACT_HEIGHT
@@ -945,7 +960,7 @@ func _layout_field() -> void:
 	var life_height := life_width * (56.0 / 304.0)
 	_place(_life_box, Vector4(margin, top, margin + life_width, top + life_height))
 	var pause_top := _life_box.get_rect().end.y + 26.0 * unit
-	var spacing := roundi(1.92 * unit)
+	var spacing := roundi(1.44 * unit)
 	if _shortcut_font.spacing_glyph != spacing:
 		_shortcut_font.spacing_glyph = spacing
 	_pause_button.set_hud_scale(unit)
@@ -954,13 +969,17 @@ func _layout_field() -> void:
 	_layout_guide()
 
 	var map_width := minf(246.0 * unit, minf(screen.x * .23, screen.y * .40))
-	_place(_map_box, Vector4(-margin - map_width, top, -margin, top + map_width))
+	var map_top := 39.0 * board_scale
+	_place(_map_box, Vector4(-margin - map_width, map_top, -margin, map_top + map_width))
 	for weapon: FieldHudWeapon in _weapons:
 		weapon.set_hud_scale(unit)
-	_weapon_slots.add_theme_constant_override("separation", roundi(20.57 * unit))
+	var separation := roundi(14.64 * unit)
+	_weapon_slots.add_theme_constant_override("separation", separation)
 	var equip_size := _equip_box.get_combined_minimum_size()
+	var right_slot_x := _weapons[0].get_combined_minimum_size().x + separation
+	var center := (_weapons[0].diamond_center_x() + right_slot_x + _weapons[1].diamond_center_x()) * .5
 	var equip_bottom := -36.0 * board_scale
-	_place(_equip_box, Vector4(-equip_size.x * .5, equip_bottom - equip_size.y, equip_size.x * .5, equip_bottom))
+	_place(_equip_box, Vector4(-center, equip_bottom - equip_size.y, equip_size.x - center, equip_bottom))
 	_layout_funds_badge()
 	_layout_right_side()
 
@@ -968,9 +987,12 @@ func _layout_field() -> void:
 func _layout_guide() -> void:
 	var margin := _life_box.position.x
 	var unit := margin / 45.0 * ui_scale
-	var width := minf(280.0 * unit, root.size.x * .27)
-	var top := _pause_button.get_rect().end.y + 24.0 * unit
+	var width := minf(BRIEFING_WIDTH * unit, root.size.x * .216)
+	var top := _pause_button.get_rect().end.y + 48.0 * unit
+	_objective_progress.custom_minimum_size.y = 8.0 * unit
+	_wave_progress.custom_minimum_size.y = 8.0 * unit
 	_place(_guide_box, Vector4(margin, top, margin + width, top))
+	panels.set_guide_bottom(top + _guide_box.get_combined_minimum_size().y + 12.0 * unit if _guide_box.visible else 0.0)
 
 
 func _layout_funds_badge() -> void:
@@ -984,72 +1006,93 @@ func _layout_funds_badge() -> void:
 	var separation := roundi(24.0 * unit)
 	if _funds_contents.get_theme_constant("separation") != separation:
 		_funds_contents.add_theme_constant_override("separation", separation)
-	var margins := [7.0 * unit, 4.0 * unit, 14.0 * unit, 4.0 * unit]
+	var margins := [7.0 * unit, unit, 14.0 * unit, unit]
 	for side: Side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
 		if not is_equal_approx(_funds_paper.get_content_margin(side), margins[side]):
 			_funds_paper.set_content_margin(side, margins[side])
-	var spacing := roundi(1.92 * unit)
+	var spacing := roundi(1.6 * unit)
 	if _funds_font.spacing_glyph != spacing:
 		_funds_font.spacing_glyph = spacing
-	var font_size := maxi(1, roundi(24.0 * unit))
+	var font_size := maxi(1, roundi(20.0 * unit))
 	if _gold.get_theme_font_size("font_size") != font_size:
 		_gold.add_theme_font_size_override("font_size", font_size)
-	var left := _life_box.get_rect().end.x + minf(47.0 * unit, root.size.x * .034)
+	var left := _life_box.get_rect().end.x + minf(31.0 * unit, root.size.x * .034)
 	var width := _funds_badge.get_combined_minimum_size().x
 	var height := _funds_badge.get_combined_minimum_size().y
-	var top := _life_box.position.y + maxf(0.0, (_life_box.size.y - height) * .5)
+	var top := _life_box.position.y + 17.0 * unit
 	_place(_funds_badge, Vector4(left, top, left + width, top + height))
 	_funds_shadow.position = _funds_badge.position + Vector2(-4, 4) * unit
 	_funds_shadow.size = _funds_badge.size
 	_funds_texture.set_shader_parameter("design_scale", unit)
 	_funds_texture.set_shader_parameter("design_origin", Vector2(4, 1) - _funds_badge.position / unit)
-	_layout_top_stack()
+	_layout_top_notes()
 
 
-func _layout_top_stack() -> void:
-	var gap := 12.0 * ui_scale
-	var left := maxf(_funds_badge.get_rect().end.x, panels.field_window_right()) + gap
-	var right := _map_box.position.x - gap
-	var width := minf(475.0 * ui_scale, maxf(0.0, right - left))
-	var x := clampf((root.size.x - width) * .5, left, maxf(left, right - width))
-	var top := _life_box.position.y
-	_place(_top_stack, Vector4(x, top, x + width, top))
+func _layout_top_notes() -> void:
+	var board_scale := _life_box.position.x / 45.0
+	var unit := board_scale * ui_scale
+	var center := root.size.x * .5
 	var funds := _funds_badge.get_rect()
-	var funds_top := funds.end.y + gap
-	_place(_funds_box, Vector4(funds.position.x, funds_top, x - gap, funds_top))
+	var receipt_left := funds.position.x - 2.0 * unit
+	var receipt_width := maxf(124.0 * unit, center - _top_note_width(unit) * .5 - receipt_left - 12.0 * unit)
+	_funds_box.layout(Vector2(receipt_left, funds.end.y + 18.54 * unit), unit, receipt_width)
+	_place_top_note(_alert_box, 61.0 * board_scale, unit)
 	_layout_top_feedback()
 
 
+func _top_note_width(unit: float) -> float:
+	var right_room := _map_box.position.x - root.size.x * .5
+	return clampf(2.0 * (right_room - 12.0 * unit), 219.0 * unit, 405.0 * unit)
+
+
+func _place_top_note(note: FieldContextNote, top: float, unit: float) -> void:
+	var center := root.size.x * .5
+	var width := _top_note_width(unit)
+	note.layout(Vector2(center, top), unit, width)
+	if not note.visible or unit <= 0.0:
+		return
+	var note_bounds := Rect2(note.position, note.size * unit).grow_individual(4.0 * unit, 9.0 * unit, 4.0 * unit, 0.0)
+	var budget_bounds := _funds_badge.get_rect()
+	if _funds_box.visible:
+		budget_bounds = budget_bounds.merge(Rect2(_funds_box.position, _funds_box.size * unit))
+	if note_bounds.intersects(budget_bounds):
+		note.layout(Vector2(center, budget_bounds.end.y + 15.0 * unit), unit, width)
+
+
 func _layout_top_feedback() -> void:
-	var bounds := _top_stack.get_rect()
-	var top := bounds.end.y + 9.0 * ui_scale
-	_place(_feedback_box, Vector4(bounds.position.x, top, bounds.end.x, top))
+	var board_scale := _life_box.position.x / 45.0
+	var unit := board_scale * ui_scale
+	var top := 113.0 * board_scale
+	if _alert_box.visible and field.visible:
+		top = maxf(top, _alert_box.position.y + (_alert_box.size.y + 23.0) * unit)
+	_place_top_note(feedback, top, unit)
 
 
 func _layout_right_side() -> void:
 	var screen := root.size
 	var margin := _life_box.position.x
 	var unit := margin / 45.0 * ui_scale
-	var gap := 12.0 * ui_scale
 	_backpack_button.set_hud_scale(unit)
 	_build_button.set_hud_scale(unit)
-	var width := maxf(108.0 * unit, _field_controls.get_combined_minimum_size().x)
-	var top := maxf(screen.y * (321.0 / 810.0), _map_box.get_rect().end.y + gap)
-	_field_controls.add_theme_constant_override("separation", roundi(31.0 * unit))
-	_place(_field_controls, Vector4(-margin - width, top, -margin, top))
+	var board_scale := margin / 45.0
+	var width := maxf(66.0 * unit, _field_controls.get_combined_minimum_size().x)
+	var top := maxf(screen.y * (329.0 / 810.0), _map_box.get_rect().end.y + 44.0 * board_scale)
+	var right := -59.0 * board_scale
+	_field_controls.add_theme_constant_override("separation", roundi(55.0 * board_scale))
+	_place(_field_controls, Vector4(right - width, top, right, top))
 	_layout_right_panels()
 
 
 func _layout_right_panels() -> void:
-	_layout_field_notes()
 	var gap := 12.0 * ui_scale
 	var board_scale := minf(root.size.x / 1440.0, root.size.y / 810.0)
 	var controls_bottom := _field_controls.position.y + _field_controls.get_combined_minimum_size().y
 	_build_hud.layout(board_scale, board_scale * ui_scale, controls_bottom)
+	_layout_field_notes()
 	panels.set_backpack_anchor(_field_controls.position + _backpack_button.position, board_scale)
 	panels.set_window_limits(_pause_button.get_rect().end.y + gap,
 		_map_box.get_rect().end.y + gap, root.size.x - _field_controls.position.x + gap,
-		root.size.y - _equip_box.position.y + gap, _equip_box.position.x)
+		root.size.y - _equip_box.position.y + gap)
 
 
 func _layout_field_notes() -> void:
@@ -1062,12 +1105,12 @@ func _layout_field_notes() -> void:
 	var inspect_top := _map_box.get_rect().end.y + gap
 	var inspect_bottom := minf(inspect_top + 315.0 * ui_scale, screen.y - margin - gap)
 	_place(inspection_box, Vector4(-right_inset - width, inspect_top, -right_inset, maxf(inspect_top, inspect_bottom)))
-	var half_context := minf(650.0 * ui_scale, screen.x * .45) * .5
-	var context_right := half_context
+	var unit := minf(screen.x / 1440.0, screen.y / 810.0) * ui_scale
+	var context_width := minf(650.0 * unit, screen.x * .5)
 	if inspection_box.is_visible_in_tree():
-		context_right = minf(context_right, inspect_left - screen.x * .5 - gap)
-	var context_bottom := _equip_box.position.y - screen.y - gap
-	_place(_context_box, Vector4(-half_context, context_bottom - 68.0 * ui_scale, context_right, context_bottom))
+		context_width = minf(context_width, maxf(158.0 * unit, (inspect_left - screen.x * .5 - gap) * 2.0))
+	var context_bottom: float = (_build_hud.badge_top() - 26.0 * unit) if host.construction_active else (_equip_box.position.y - 27.0 * unit)
+	_context_box.layout(Vector2(screen.x * .5, context_bottom), unit, context_width)
 
 
 func _place(control: Control, offsets: Vector4) -> void:
@@ -1092,7 +1135,7 @@ func open_build_wheel() -> void:
 func toggle_backpack() -> void:
 	if panels.visible and panels.active_panel() == "backpack":
 		if not panels.cancel_targeting(true):
-			panels.hide()
+			panels.close_panel()
 		host.clear_pointer_input()
 		refresh()
 	else:
@@ -1252,6 +1295,9 @@ func dismiss() -> bool:
 		return true
 	if pause_box.dismiss_confirmation():
 		return true
+	if panels.station_open():
+		panels.close_station()
+		return true
 	var surfaces: Dictionary = {panels.active_panel(): panels, "build": _build_wheel}
 	for id: String in surfaces:
 		var surface: Control = surfaces[id]
@@ -1306,9 +1352,16 @@ func _hits(control: Control, pos: Vector2) -> bool:
 
 func notify(message: String) -> void:
 	_notice_message = OfficeText.describe(message)
-	ExpeditionTheme.update_text(feedback, OfficeText.render(_notice_message))
-	_feedback_box.visible = not message.is_empty()
+	feedback.present(OfficeText.render(_notice_message))
+	_layout_top_feedback()
 	notice_left = 4.0
+
+
+func set_alert(message: String) -> void:
+	if _alert_box.text == message:
+		return
+	_alert_box.present(message)
+	_layout_top_notes()
 
 
 func show_delivery(item_id: String) -> void:
@@ -1323,8 +1376,7 @@ func show_delivery(item_id: String) -> void:
 
 func clear_notice() -> void:
 	_notice_message.clear()
-	ExpeditionTheme.update_text(feedback, "")
-	_feedback_box.hide()
+	feedback.present("")
 	notice_left = 0.0
 
 
@@ -1372,7 +1424,7 @@ func sync() -> void:
 	var hud_alpha := 0.0 if pause_box.visible else 1.0
 	field.modulate.a = hud_alpha
 	_funds_box.modulate.a = hud_alpha
-	_feedback_box.modulate.a = hud_alpha
+	feedback.modulate.a = hud_alpha
 	_sync_modal_input()
 	if not in_field:
 		var saved: String = String(host.resume_data.get("phase", ""))
@@ -1449,7 +1501,8 @@ func refresh_locale() -> void:
 	if commit_overlay.visible:
 		commit_label.text = _commit_text(String(host.pending))
 	if notice_left > 0.0:
-		ExpeditionTheme.update_text(feedback, OfficeText.render(_notice_message))
+		feedback.present(OfficeText.render(_notice_message))
+		_layout_top_feedback()
 	_funds_dirty = true
 	_refresh_funds_feedback(0.0)
 	panels.refresh_locale()
@@ -1467,13 +1520,6 @@ func refresh() -> void:
 	_refresh_gear(run)
 	_refresh_context(run)
 	map.pull()
-	_alert_box.visible = not alert_line.text.is_empty()
-	if _alert_box.visible:
-		var urgent: bool = host.alert_priority >= Alerts.PRIORITY.raid_departed
-		var kind: StringName = &"AlertSurface" if urgent else &"QuietSurface"
-		if _alert_box.theme_type_variation != kind:
-			_alert_box.theme_type_variation = kind
-		_alert_icon.visible = urgent
 	if panels.visible:
 		panels.refresh()
 	if _build_wheel.visible:
@@ -1509,7 +1555,6 @@ func _refresh_wave(run: Dictionary) -> void:
 	var wait := ""
 	var forecast := ""
 	var summary := ""
-	var tone := TEAL
 	var required := int(view.get("required", 0))
 	_wave_progress.visible = not destroyed and required > 0
 	if destroyed:
@@ -1522,7 +1567,6 @@ func _refresh_wave(run: Dictionary) -> void:
 		var wave := int(view.get("wave", 0))
 		var next_wave := int(view.get("next_wave", 0))
 		heading = (OfficeText.line("第 %d 轮催工") % wave if wave > 0 else OfficeText.line("催工攻势")) + " · " + OfficeText.line(WAVE_PHASES[phase])
-		tone = ExpeditionTheme.DANGER if camp == "under_attack" else (AMBER if camp == "defending" else INK)
 		if phase in RAID_PHASES and view.has("raid_living"):
 			roster = OfficeText.line("本轮存活 %d/%d · 在执行 %d · 已离营 %d") % [
 				view.raid_living, view.released, view.raid_assigned, view.raid_departed]
@@ -1541,10 +1585,7 @@ func _refresh_wave(run: Dictionary) -> void:
 		var timing := wait.get_slice(" · ", 0)
 		if not timing.is_empty():
 			summary += (" · " if not summary.is_empty() else "") + timing
-	ExpeditionTheme.update_text(_wave_heading, heading)
-	if tone != _wave_heading_color:
-		_wave_heading_color = tone
-		_wave_heading.add_theme_color_override("font_color", tone)
+	_wave_heading.text = heading
 	_set_wave_line(_wave_strength, roster)
 	_set_wave_line(_wave_muster, muster)
 	_set_wave_line(_wave_wait, wait)
@@ -1613,20 +1654,12 @@ func _refresh_objective(run: Dictionary) -> void:
 	var detail := String(view.get("base_detail", view.get("detail", "")))
 	var progress := float(view.get("progress", -1.0))
 	var is_guide := bool(view.get("is_guide", false))
-	_guide_box.visible = is_guide and not host.paused_sim and not panels.visible and not blocks_world_shortcuts()
-	if _guide_box.visible:
-		ExpeditionTheme.update_text(_guide_title, title)
-		ExpeditionTheme.update_text(_guide_detail, detail)
-		_guide_detail.visible = not detail.is_empty()
-		_guide_progress.visible = progress >= 0.0
-		if _guide_progress.visible:
-			_guide_progress.value = clampf(progress, 0.0, 1.0)
+	_objective_meta.visible = not is_guide
 	ExpeditionTheme.update_text(_objective_stage, OfficeText.line("第 %d 阶") % int(run.get("tier", 1)))
-	ExpeditionTheme.update_text(objective, title)
-	objective.visible = not is_guide and not title.is_empty()
+	objective.text = title
 	ExpeditionTheme.update_text(_objective_detail, detail)
-	_objective_detail.visible = not is_guide and not detail.is_empty()
-	_objective_progress.visible = not is_guide and progress >= 0.0
+	_objective_detail.visible = not detail.is_empty()
+	_objective_progress.visible = progress >= 0.0
 	if _objective_progress.visible:
 		_objective_progress.value = clampf(progress, 0.0, 1.0)
 	ExpeditionTheme.update_text(_event_detail, event_detail)
@@ -1640,7 +1673,8 @@ func _refresh_objective(run: Dictionary) -> void:
 	if _objective_route.visible:
 		_objective_route.texture = ExpeditionTheme.icon(route_icon)
 	var near_base: bool = not host.paused_sim and host.near_base()
-	_service_button.visible = near_base and not panels.visible
+	_service_button.visible = near_base and not panels.station_open() \
+		and (not panels.visible or panels.active_panel() == "backpack")
 	_radio_button.visible = near_base and flight == "IDLE"
 	_signal_button.visible = not host.paused_sim and host.events.can_signal() and host.landing_distance(host.point(run.player)) <= Evacuation.SIGNAL_RADIUS
 	_signal_button.disabled = _signal_button.visible and not host.has_signal_flare()
@@ -1648,10 +1682,8 @@ func _refresh_objective(run: Dictionary) -> void:
 	_abort_button.visible = not host.paused_sim and flight in ["DEFENDING", "BOARDING_WINDOW"]
 	_refresh_evacuation(flight, near_base)
 	_field_actions.visible = _service_button.visible or _radio_button.visible or _signal_button.visible or _abort_button.visible
-	_objective_box.visible = objective.visible or _objective_detail.visible or _field_actions.visible or _event_detail.visible
-	var objective_style: StringName = &"AlertSurface" if flight in ["DEFENDING", "BOARDING_WINDOW"] else &"IntranetSurface"
-	if _objective_box.theme_type_variation != objective_style:
-		_objective_box.theme_type_variation = objective_style
+	_objective_box.visible = not title.is_empty() or _objective_detail.visible or _field_actions.visible or _event_detail.visible
+	_guide_box.visible = (_objective_box.visible or _wave_box.visible) and not host.paused_sim and not blocks_world_shortcuts()
 	var landing: Array = state.get("landing", [])
 	_map_tracking.visible = not landing.is_empty()
 	if _map_tracking.visible:
@@ -1662,11 +1694,12 @@ func _refresh_evacuation(flight: String, near_base: bool) -> void:
 	var current := int({"IDLE": 0, "CALLED": 1, "ABORTED": 1, "DEFENDING": 2, "BOARDING_WINDOW": 3}.get(flight, -1))
 	_flight_steps.visible = current >= 0 and (near_base or flight != "IDLE")
 	if _flight_steps.visible:
-		for index: int in _flight_status.size():
-			var selected := index == current
-			var finished := index < current
-			_flight_status[index].theme_type_variation = &"FlightCurrent" if selected else (&"FlightDone" if finished else &"FlightStep")
-			_flight_labels[index].add_theme_color_override("font_color", ExpeditionTheme.PAPER if selected or finished else DIM)
+		for index: int in _flight_labels.size():
+			var caption := _flight_labels[index]
+			if index == current:
+				caption.add_theme_font_override("font", ExpeditionTheme._weighted_typeface(700))
+			elif caption.has_theme_font_override("font"):
+				caption.remove_theme_font_override("font")
 	_boarding_manifest.visible = flight == "BOARDING_WINDOW"
 	if not _boarding_manifest.visible:
 		return
@@ -1734,7 +1767,10 @@ func _refresh_hud_buttons() -> void:
 	var build_selected: bool = host.construction_active or mode.begins_with("build_") or mode == "recover"
 	_build_button.set_art(BUILD_SELECTED if build_selected else BUILD_DEFAULT,
 		BUILD_SELECTED if build_selected else BUILD_HOVER)
-	_equip_box.visible = not host.construction_active
+	var show_weapons: bool = not host.construction_active
+	if _equip_box.visible != show_weapons:
+		_equip_box.visible = show_weapons
+		_layout_field_notes()
 	_build_hud.present(host.construction_active, mode == "construction" and not _build_wheel.visible,
 		not panels.visible, not _build_wheel.visible)
 
@@ -1752,16 +1788,16 @@ func _refresh_context(run: Dictionary) -> void:
 		var target: Dictionary = run.get("items", {}).get(panels.targeting_id(), {})
 		var blast_target: bool = host.mode == "explosive_target" or target.get("kind", "") == "explosive"
 		if blast_target and not visible_cell:
-			words = OfficeText.line("已探索，可尝试投掷 · 落点不可见") if host.world.is_explored(host.selected) else OfficeText.line("先探索，再选择投掷点")
+			words = OfficeText.line("落点不可见" if host.world.is_explored(host.selected) else "落点未探索")
 		elif not target.is_empty() and not visible_cell:
-			words = OfficeText.line("请选择当前可见的目标")
+			words = OfficeText.line("目标不可见")
 		elif String(host.mode).begins_with("build_") and not panels.visible:
 			var preview: Dictionary = host.build_preview(host.selected)
 			words = _build_preview_text(String(host.mode).trim_prefix("build_"), preview)
 		elif host.construction_active:
 			if host.mode == "recover":
 				var preview: Dictionary = host.recovery_preview(host.selected)
-				words = OfficeText.line("左键拆除附近设施") if preview.ok else String(preview.message)
+				words = OfficeText.line("可回收") if preview.ok else String(preview.message)
 		elif host.mode != "fire" or not structure.is_empty() or host.aim_on_camp or host.events.s.get("flight", "") == "BOARDING_WINDOW":
 			words = host.context_text(structure)
 		elif visible_cell and host.world.cell_kind(host.selected) in ["soil", "rock"]:
@@ -1776,29 +1812,23 @@ func _refresh_context(run: Dictionary) -> void:
 						continue
 					var item_position: Vector3 = host.point(item.position)
 					if host.world.cell_at(item_position) == cell and host.world.is_position_visible(item_position):
-						words = OfficeText.line("%s · 靠近后按 %s 拾取") % [host.growth.ground_item_info(item, run, host.profile), host.action_caption(&"interact")]
+						words = host.growth.ground_item_info(item, run, host.profile, true)
 						break
-	ExpeditionTheme.update_text(contextual, words)
-	_context_box.visible = not words.is_empty()
+	_context_box.present(words)
 
 
 func _build_preview_text(kind: String, preview: Dictionary) -> String:
 	var message := String(preview.get("message", ""))
 	if message.is_empty():
 		return message
-	var directional: bool = host.uses_directional_doors()
-	var rotate_action := &"reload" if host.construction_active else &"rotate_wall"
-	var tip := FieldGuide.build_tip(kind, directional, rotate_action)
 	if bool(preview.get("ok", false)):
-		if kind == "wall" and directional:
-			return message
-		return message + "\n" + tip
+		return message
 	var title := OfficeSkin.form_name("form.basic") if kind == "tower" else Content.label("building." + kind)
-	if kind == "wall" and directional:
+	if kind == "wall" and host.uses_directional_doors():
 		title = OfficeText.line("办公室门")
 	if int(preview.cost) > 0:
 		title = OfficeText.line("%s · 所需经费 %d") % [title, int(preview.cost)]
-	return title + "\n" + message + "\n" + tip
+	return title + "\n" + message
 
 
 # Keep one visible receipt and batch repeated changes by presentation source.
@@ -1844,10 +1874,10 @@ func _refresh_funds_feedback(delta: float) -> void:
 		_funds_pending.erase(_funds_message)
 		_funds_remaining = FUNDS_FEEDBACK_SECONDS
 		_funds_dirty = true
-	_funds_box.visible = _funds_remaining > 0.0 and not commit_overlay.visible and not _build_wheel.visible
 	if _funds_dirty and not _funds_message.is_empty():
-		ExpeditionTheme.update_text(_funds_feedback, OfficeText.line(_funds_message) % _funds_amount)
+		_funds_box.present(OfficeText.line(_funds_message) % _funds_amount)
 		_funds_dirty = false
+	_funds_box.visible = _funds_remaining > 0.0 and not commit_overlay.visible and not _build_wheel.visible and not panels.station_open()
 
 func _process(delta: float) -> void:
 	if not host:

@@ -55,6 +55,11 @@ const IMPACT_LEVEL := {"soil": -14.0, "soil_break": -10.0, "rock": -15.0, "wall"
 	"structure_groan": -13.0,
 	"tower_paper": -15.0, "tower_water": -15.0, "tower_coffee": -15.0,
 	"tower_glass": -15.0, "tower_gear": -15.0, "tower_prism": -15.0}
+# 顶枪维持满顶的时间占比（0..1）。
+#
+# 开火后的前 25% 保持抬枪不动 —— 那是"顶住了"的那一下。
+# 剩下的 75% 用 smoothstep 落回原位。
+const RECOIL_HOLD_SHARE := 0.25
 const SMG_IMPACT_SPACING := 18
 const SMG_IMPACT_ATTENUATION := 6.0
 const SMG_BODY_HIT_ATTENUATION := 2.0
@@ -86,6 +91,18 @@ var pulsing_device := ""
 var pulse_remaining := 0.0
 var pulse_duration := 0.0
 var device_kick := Vector2.ZERO
+# 顶枪（开火上抬）的当前状态。
+#
+# 峰值来自 shot_feel.gd，回位过程是"前 25% 维持满顶、剩余 75% smoothstep 回正"，
+# 这样才有"顶住了"的那一下，而不是刚开火就软下去。
+var recoil_kick_pitch := 0.0
+var recoil_kick_yaw := 0.0
+var recoil_kick_max_pitch := 0.0
+var recoil_kick_max_yaw := 0.0
+var recoil_remaining := 0.0
+var recoil_duration := 0.0
+var recoil_travel := 0.0
+var recoil_travel_max := 0.0
 
 
 static func make_tone(hz: float, length: float, fall: float, grain: float, noise_seed := 271) -> AudioStreamWAV:
@@ -447,6 +464,17 @@ func request_shake(amount: float) -> void:
 		host.add_shake(amount)
 
 
+## 当前的开火姿态偏移（度）。
+##
+## main.gd 每帧调用 Art.pose_device 时要带上它 —— 顶枪是**参数**，
+## 因为 pose_device 每帧硬写 mount.rotation，事后累加会被抹掉。
+func recoil_pose() -> Dictionary:
+	return {
+		"kick": Vector2(deg_to_rad(recoil_kick_pitch), deg_to_rad(recoil_kick_yaw)),
+		"travel": recoil_travel,
+	}
+
+
 func camera_offset() -> Vector3:
 	return Vector3.ZERO
 
@@ -458,16 +486,36 @@ func shot(event: Dictionary) -> void:
 	var feel := ShotFeel.weapon(id)
 	if not pulsing_device.is_empty() and pulsing_device != id:
 		Art.pulse_device(host.actor, pulsing_device, 0.0)
+		Art.recoil_device(host.actor, pulsing_device, 0.0)
 	pulsing_device = id
 	pulse_duration = float(feel["recoil_recover"]) / 1000.0
 	pulse_remaining = pulse_duration
 	device_kick = Vector2(deg_to_rad(float(feel["recoil_pitch"])), deg_to_rad(float(feel["recoil_yaw"])))
 	Art.pulse_device(host.actor, id, 1.0, device_kick)
+	# 顶枪：开火瞬间立刻施加满顶。
+	#
+	# 顶枪是**参数**传入 pose_device 的，因为 pose_device 每帧都会硬写
+	# mount.rotation。事后累加会被下一帧抹掉，表现为顶枪只闪现一帧，
+	# 或者回位时把瞄准角一起减掉（枪口永久偏低）。
+	recoil_kick_max_pitch = float(feel.get("recoil_pitch", 0.0))
+	recoil_kick_max_yaw = float(feel.get("recoil_yaw", 0.0))
+	recoil_kick_pitch = recoil_kick_max_pitch
+	recoil_kick_yaw = recoil_kick_max_yaw
+	recoil_duration = pulse_duration
+	recoil_remaining = recoil_duration
+	# 套筒后退：开火瞬间推到底，再按同样的回位曲线弹回。
+	recoil_travel_max = Art.DEVICE_RECOIL_TRAVEL.get(id, 0.052)
+	recoil_travel = recoil_travel_max
+	Art.recoil_device(host.actor, id, 1.0)
 	event["device_pulse_usec"] = Time.get_ticks_usec()
 	event["recoil_usec"] = event["device_pulse_usec"] # Existing feedback latency observers.
 	var sound_id: String = WEAPON_SHOTS.get(id, "pistol_shot")
 	event["audio_usec"] = Time.get_ticks_usec() if play_sound(sound_id, tick) else 0
 	request_shake(float(feel.get("trauma", 0.05)))
+	# 相机俯仰偏置：狙击顶镜头。它只改相机朝向，不改弹道。
+	var camera_pitch := float(feel.get("recoil_camera_pitch", 0.0))
+	if camera_pitch > 0.0 and host.has_method("add_shake_pitch"):
+		host.add_shake_pitch(camera_pitch)
 	var impact_cue := String(event.get("feedback_cue", event.get("impact_cue", "")))
 	event["impact_audio_cue"] = "" if bool(event.get("one_shot_replaces_impact", false)) \
 		else play_impact(impact_cue, rapid, tick, String(event.get("impact_audio_variant", "")))
@@ -480,6 +528,27 @@ func _process(delta: float) -> void:
 		pulse_remaining = maxf(0.0, pulse_remaining - delta)
 		var return_fraction := pulse_remaining / pulse_duration
 		Art.pulse_device(host.actor, pulsing_device, return_fraction * return_fraction, device_kick)
+	# 顶枪回位：前 25% 时间维持满顶（体现"顶住了"），剩余 75% 用 smoothstep 回正。
+	#
+	# progress 是**已经过去的**回位进度（0 = 刚开火，1 = 完全回正）。
+	# 早期版本用了"剩余比例"，方向是反的 —— 顶枪会先归零再涨回来，
+	# 看起来像"顶了一下又弹出去"，而不是"顶住再慢慢落下"。
+	if recoil_remaining > 0.0:
+		recoil_remaining = maxf(0.0, recoil_remaining - delta)
+		var progress := 1.0 - recoil_remaining / maxf(recoil_duration, 0.0001)
+		# 前 25% 维持满顶，所以 held 从 0.25 才开始动。
+		var held := clampf((progress - RECOIL_HOLD_SHARE) / (1.0 - RECOIL_HOLD_SHARE), 0.0, 1.0)
+		var falloff := 1.0 - smoothstep(0.0, 1.0, held)
+		recoil_kick_pitch = recoil_kick_max_pitch * falloff
+		recoil_kick_yaw = recoil_kick_max_yaw * falloff
+		# 套筒后退用平方曲线回位：刚退出时几乎不动，末尾弹回原位。
+		var fraction := recoil_remaining / maxf(recoil_duration, 0.0001)
+		recoil_travel = recoil_travel_max * fraction * fraction
+		Art.recoil_device(host.actor, pulsing_device, fraction * fraction)
+	else:
+		recoil_kick_pitch = 0.0
+		recoil_kick_yaw = 0.0
+		recoil_travel = 0.0
 	if host.world.scouting_revision != marker_visibility:
 		refresh_ground()
 	if markers.is_empty():

@@ -75,10 +75,10 @@ func refresh_copy(rotation_key: String) -> void:
 	_trash.tooltip_text = OfficeText.line("拖入物品放到地面")
 
 
-func place_card(grid_extent: Vector2i, unit: float, anchor: Vector2, available: Vector2) -> float:
+func place_card(grid_extent: Vector2i, unit: float, anchor: Vector2, available: Vector2, left_inset := 32.0) -> float:
 	var grid_size := Vector2(grid_extent) * 56.0 - Vector2(8, 8)
 	var face := grid_size + Vector2(32, 83)
-	unit = minf(unit, minf((anchor.x - 32.0) / (face.x + 12.0), (available.y - 32.0) / face.y))
+	unit = minf(unit, minf((anchor.x - left_inset) / (face.x + 12.0), (available.y - 32.0) / face.y))
 	_paper.position = Vector2(-15, -9.5) * unit
 	_paper.size = (face + Vector2(16, 19)) * 2.0
 	_paper.scale = Vector2.ONE * (.5 * unit)
@@ -89,7 +89,7 @@ func place_card(grid_extent: Vector2i, unit: float, anchor: Vector2, available: 
 	_instructions.scale = Vector2.ONE * unit
 	_instructions.position = Vector2(16, grid_size.y + 24) * unit
 	size = face * unit
-	position = Vector2(anchor.x - 12.0 * unit - size.x, clampf(anchor.y, 12.0, available.y - size.y - 12.0))
+	position = Vector2(anchor.x - 7.0 * unit - size.x, clampf(anchor.y, 12.0, available.y - size.y - 12.0))
 	return unit
 
 

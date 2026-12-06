@@ -28,6 +28,14 @@ const DEVICE_FLOAT_SIDE := 0.40
 const DEVICE_FLOAT_HEIGHT := 0.66
 const SPEECH_HEIGHT := 0.555
 const SPEECH_FORWARD := 0.119
+# 设备开火时的后退行程（米）。手枪与冲锋枪短，重武器长。
+const DEVICE_RECOIL_TRAVEL := {
+	"weapon.pistol": 0.052,
+	"weapon.smg": 0.070,
+	"weapon.shotgun": 0.086,
+	"weapon.sniper_rifle": 0.104,
+	"weapon.machine_gun": 0.062,
+}
 
 static var baked_material: StandardMaterial3D
 static var lit_material: ShaderMaterial
@@ -311,7 +319,16 @@ static func set_weapon(actor: Node3D, id: String) -> void:
 		child.visible = child.name == active
 
 
-static func pose_device(actor: Node3D, view: Camera3D, elapsed: float) -> void:
+## 摆好手持设备的姿态。
+##
+## recoil_kick 是**参数**而不是事后累加：pose_device 每帧都会被调用并硬写
+## mount.rotation，任何"加上再减去"的写法都会被下一帧的硬写抹掉 ——
+## 表现为开火只闪现一帧，或者回位时把瞄准角一起减掉。
+##
+## 设备朝向相机的部分与弹道无关，所以这里不碰弹道 ——
+## 弹道由 shot.direction 决定，点击射击契约要求瞄准点与命中点一致。
+static func pose_device(actor: Node3D, view: Camera3D, elapsed: float,
+		recoil_kick := Vector2.ZERO, recoil_travel := 0.0) -> void:
 	var mount := actor.get_node(^"DeviceMount") as Node3D
 	var right := view.global_basis.x
 	right = Vector3(right.x, 0.0, right.z).normalized()
@@ -322,14 +339,48 @@ static func pose_device(actor: Node3D, view: Camera3D, elapsed: float) -> void:
 	mount.rotation.y = angle_difference(actor.rotation.y, atan2(camera_back.x, camera_back.z)) + 0.15 * sin(elapsed * 2.2)
 	mount.rotation.x = -0.22
 	mount.rotation.z = 0.09 + 0.07 * sin(elapsed * 3.1)
+	# 顶枪偏移叠加在基础姿态之上。抬枪是开火反馈的一部分，
+	# 但幅度由 shot_feel.gd 给定，**不**改变弹道。
+	mount.rotation.x += recoil_kick.x
+	mount.rotation.y += recoil_kick.y
+	# 后坐行程：设备沿自身 -Z（枪口方向）后退。
+	var device := mount.get_node_or_null(NodePath(String(_active_device_node(actor)))) as Node3D
+	if device != null:
+		device.position.z = -recoil_travel
 
 
+## 取得当前可见设备节点名。
+static func _active_device_node(actor: Node3D) -> StringName:
+	var mount := actor.get_node_or_null(^"DeviceMount") as Node3D
+	if mount == null:
+		return &"Pistol"
+	for child: Node3D in mount.get_children():
+		if child.visible:
+			return child.name
+	return &"Pistol"
+
+
+## 设备开火脉冲：缩放弹一下 + 轻微旋转。
+##
+## 这是设备形态下的"开火瞬间"表现，与顶枪（kick）和套筒后退（travel）配合使用。
 static func pulse_device(actor: Node3D, id: String, amount: float, kick := Vector2.ZERO) -> void:
 	var active: StringName = PLAYER_WEAPON_NODES.get(id, &"Pistol")
 	var device := actor.get_node(NodePath("DeviceMount/%s" % active)) as Node3D
 	device.scale = Vector3.ONE * (1.0 + 0.09 * amount)
 	device.rotation.x = kick.x * amount
 	device.rotation.y = kick.y * amount
+
+
+## 套筒后退（推弹）。
+##
+## amount 为 1..0 的后退比例。行程按武器区分，
+## 所以狙击的后退距离比手枪明显，重量感由此而来。
+static func recoil_device(actor: Node3D, id: String, amount: float) -> void:
+	var active: StringName = PLAYER_WEAPON_NODES.get(id, &"Pistol")
+	var device := actor.get_node_or_null(NodePath("DeviceMount/%s" % active)) as Node3D
+	if device == null:
+		return
+	device.position.z = -DEVICE_RECOIL_TRAVEL.get(id, 0.052) * clampf(amount, 0.0, 1.0)
 
 
 static func pose_movement(actor: Node3D, planar_velocity: Vector3, elapsed: float) -> void:

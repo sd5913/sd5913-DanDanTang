@@ -18,3 +18,7 @@
 !/docs/progress/[0-9][0-9][0-9][0-9]-W0[1-9].md
 !/docs/progress/[0-9][0-9][0-9][0-9]-W[1-4][0-9].md
 !/docs/progress/[0-9][0-9][0-9][0-9]-W5[0-3].md
+
+# Local visual-capture output from the FX and locale screenshot harnesses.
+/fx_capture/
+

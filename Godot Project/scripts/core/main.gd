@@ -111,6 +111,8 @@ var marker_meshes:Dictionary = {}
 var offsets := FIELD_VIEW_OFFSET
 var field_camera_yaw := FIELD_VIEW_YAW
 var field_camera_focus_offset := FIELD_VIEW_LOOK_NORTH
+# 基准俯仰角。狙击顶镜头在它之上叠加偏置，每帧必须设置回基准 + 偏置。
+var field_camera_pitch := 0.0
 var _field_camera_follow := FieldCameraFollow.new()
 var _field_shake := FieldShake.new()
 var capture
@@ -333,12 +335,12 @@ func set_player_locale(requested: String) -> void:
 
 func relocalize_active_alert() -> void:
 	if _active_alert.is_empty():
-		hud.alert_line.text = ""
+		hud.set_alert("")
 		return
 	var bearing := OfficeText.display(str(_active_alert.direction))
 	var count := int(_active_alert.count)
-	hud.alert_line.text = OfficeText.display(str(_active_alert.text)) \
-		+ ("" if bearing.is_empty() else "  ·  " + bearing) + (" ×%d" % count if count > 1 else "")
+	hud.set_alert(OfficeText.display(str(_active_alert.text)) \
+		+ ("" if bearing.is_empty() else "  ·  " + bearing) + (" ×%d" % count if count > 1 else ""))
 
 
 func fresh_run(seed_value:int) -> void:
@@ -424,7 +426,7 @@ func enter_field(saved:Dictionary={}) -> bool:
 	alert_until=-1
 	alert_priority=0
 	_active_alert.clear()
-	hud.alert_line.text=""
+	hud.set_alert("")
 	hud.panels.hide()
 	phase="FIELD"
 	run.phase=phase
@@ -1012,7 +1014,8 @@ func _unhandled_input(event:InputEvent) -> void:
 		return
 	var modal: bool = paused_sim or hud.panels.visible or hud.blocks_world_shortcuts()
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.is_action_pressed(&"backpack") and hud.panels.visible and hud.panels.active_panel() == "backpack" and not hud.blocks_world_shortcuts():
+		if event.is_action_pressed(&"backpack") and hud.panels.visible and not hud.blocks_world_shortcuts() \
+				and (hud.panels.active_panel() == "backpack" or hud.panels.station_open()):
 			hud.toggle_backpack()
 			get_viewport().set_input_as_handled()
 			return
@@ -1207,6 +1210,9 @@ func configure_field_camera(pitch: float, yaw: float, perspective: bool) -> void
 	var focus := actor.position + field_camera_focus_offset
 	camera.position = focus + offsets
 	camera.look_at(focus, Vector3.UP)
+	# 记录基准俯仰角。狙击顶镜头会在此基础上叠加偏置，
+	# 每帧必须**设置**回基准 + 偏置，不能累加，否则俯仰会永久漂走。
+	field_camera_pitch = camera.rotation.x
 	aim_tick = -1
 
 func screen_direction(direction: Vector2) -> Vector3:
@@ -1232,6 +1238,18 @@ func update_field_camera(delta: float, mouse: Vector2, pointer_in_field: bool) -
 	_field_shake.advance(delta)
 	var shake := _field_shake.offset() * 0.55 if pointer_in_field and mode == "fire" else Vector3.ZERO
 	camera.position = camera_base + field_camera_focus_offset + camera_lead + offsets + shake
+	# 俯仰偏置（狙击顶镜头）只改相机朝向，不动位置，也不影响瞄准点。
+	#
+	# 必须**设置**而不是累加 —— 相机的基准朝向只在 configure_field_camera 算一次，
+	# 每帧累加会让俯仰一路漂走再也回不来。
+	var bias := deg_to_rad(_field_shake.pitch_bias)
+	if not is_equal_approx(bias, 0.0):
+		camera.rotation.x = field_camera_pitch + bias
+	elif not is_equal_approx(camera.rotation.x, field_camera_pitch):
+		camera.rotation.x = field_camera_pitch
+	# 滚转（roll）来自震动的横向分量。只改相机朝向，不动位置。
+	# 低震动模式下 FieldShake.roll() 恒为 0，这里仍然赋值以保持状态同步。
+	camera.rotation.z = _field_shake.roll()
 
 func update_actor_aim(pos: Vector3) -> void:
 	var target := shot_target()
@@ -1286,7 +1304,16 @@ func _process(delta:float) -> void:
 	elif not firing:
 		aim_tick=-1
 	var presentation_time := (float(run.tick) + (Engine.get_physics_interpolation_fraction() if not paused_sim else 0.0)) * 0.01
-	Art.pose_device(actor, camera, presentation_time)
+	# 顶枪与套筒后退必须作为**参数**传给 pose_device ——
+	# pose_device 每帧硬写 mount.rotation，事后累加会被下一帧抹掉，
+	# 表现为开火只闪现一帧，或者回位时把瞄准角一起减掉。
+	var recoil_kick := Vector2.ZERO
+	var recoil_travel := 0.0
+	if is_instance_valid(field_feedback) and field_feedback.has_method("recoil_pose"):
+		var pose: Dictionary = field_feedback.recoil_pose()
+		recoil_kick = pose.get("kick", Vector2.ZERO)
+		recoil_travel = float(pose.get("travel", 0.0))
+	Art.pose_device(actor, camera, presentation_time, recoil_kick, recoil_travel)
 	if not paused_sim:
 		Art.pose_movement(actor, velocity, presentation_time)
 	update_build_views(pointer_in_field)
@@ -1374,7 +1401,7 @@ func physics_step() -> void:
 	if events.s.demon=="LANDING": check_demon_entrance(pos)
 	if not run.get("combat_drops",[]).is_empty(): growth.receive_drops(run,profile)
 	if run.tick>=alert_until and alert_priority>0:
-		hud.alert_line.text=""
+		hud.set_alert("")
 		alert_priority=0
 		_active_alert.clear()
 	var alert:Dictionary=combat.pop_alert(alert_priority+1 if alert_priority>0 else 0)
@@ -1776,6 +1803,13 @@ func add_shake(amount: float) -> void:
 	_field_shake.add(amount)
 
 
+## 设置一次相机俯仰偏置（度）。狙击开火时顶一下镜头。
+##
+## 它只改相机朝向，**不**改弹道 —— 点击射击契约要求瞄准点与命中点一致。
+func add_shake_pitch(degrees: float) -> void:
+	_field_shake.set_pitch_bias(degrees)
+
+
 func apply_audio_options() -> void:
 	var opts: Dictionary=profile.get("options",{})
 	var volume:=clampf(float(opts.get("master_volume",100))/100.0,0.0,1.0)
@@ -2042,21 +2076,19 @@ func build_preview(cell: Vector2i) -> Dictionary:
 		label = OfficeStructureSkin.form_name("form.basic")
 	elif site.has("door_axis"):
 		label = OfficeText.line("办公室门")
-	var message := OfficeText.line("%s确认建造 · %s · %d 金") % [action_caption(&"fire"), label, cost]
+	var message := OfficeText.line("%s · 所需经费 %d") % [label, cost]
 	if uses_card:
-		message = OfficeText.line("%s 放置 · %s · 使用库存") % [action_caption(&"fire"), label]
+		message = OfficeText.line("%s · 库存建筑卡") % label
 	if kind == "base":
 		message += "\n" + OfficeText.line(Guide.BASE_GRANT_NOTE)
-	if kind == "wall" and world.recipe_version() >= 5:
-		message += " · %s %s" % [action_caption(&"reload" if construction_active else &"rotate_wall"), OfficeText.line("旋转")]
-		if site.has("door_axis"):
-			message += "\n" + OfficeText.line("门关闭时只阻挡横穿标线的单位")
+	if site.has("door_axis"):
+		message += "\n" + OfficeText.line("门关闭时只阻挡横穿标线的单位")
 	return {"ok":true,"message":message,"cost":cost}
 
 func recovery_preview(cell: Vector2i) -> Dictionary:
 	if Content.ELEMENTS_ENABLED and combat.structures.modules.has(cell) and combat.structures.near(cell, run):
 		return {"ok": true}
-	return combat.structures.recovery_check(cell, run)
+	return combat.structures.recovery_check(cell, run, true)
 
 
 func fire_reach_hint() -> String:
@@ -2072,18 +2104,17 @@ func context_text(selected_structure:Dictionary) -> String:
 	if not world: return ""
 	if is_previewing_build():
 		return str(build_preview(selected).message)
-	if mode=="explosive_target": return OfficeText.line("瞄准炸药落点 · 左键投掷 · 右键取消")
 	if aim_on_camp:
 		var reach_hint := fire_reach_hint()
 		if not reach_hint.is_empty(): return reach_hint
-		return OfficeText.line("敌营   生命 %s / %s  ·  左键射击") % [run.get("camp_hp",0),run.get("camp_max_hp",0)]
-	if mode=="lookout_target": return OfficeText.line("选择照明落点   ·   左键施放   右键取消")
+		return OfficeText.line("敌营 · 生命 %s / %s") % [run.get("camp_hp",0),run.get("camp_max_hp",0)]
+	if mode in ["explosive_target", "lookout_target"]: return ""
 	if events.s.get("flight","")=="BOARDING_WINDOW":
 		return ""
 	if not world.is_cell_visible(selected): return ""
 	if selected==world.cell_at(world.north_position()):
-		if int(run.tier)>=3: return OfficeText.line("第三阶北站 · 最终带回需乘直升机")
-		return (OfficeText.line("北站 · 按 %s 继续深入，本次不归档") % action_caption(&"interact")) if run.get("camp_destroyed",false) else OfficeText.line("北站尚未开放 · 请先摧毁本图敌营")
+		if int(run.tier)>=3: return OfficeText.line("第 3 层北站")
+		return OfficeText.line("北站已开放 · 发现尚未归档" if run.get("camp_destroyed", false) else "北站尚未开放 · 敌营仍在运作")
 	if not selected_structure.is_empty():
 		var name_:String=Content.label(selected_structure.get("display_id",selected_structure.get("form","building."+str(selected_structure.get("kind","")))))
 		if selected_structure.get("kind") == "tower":
@@ -2109,14 +2140,13 @@ func context_text(selected_structure:Dictionary) -> String:
 		if Content.item_available(item) and item.location in ["ground","container_ground"]:
 			var item_point := point(item.position)
 			if world.cell_at(item_point)==selected and world.is_position_visible(item_point):
-				return OfficeText.line("%s  ·  靠近后按 E 拾取") % growth.ground_item_info(item,run,profile)
+				return growth.ground_item_info(item, run, profile, true)
 	var kind:String=world.cell_kind(selected)
 	if kind=="soil":
 		var reach_hint := fire_reach_hint()
 		if not reach_hint.is_empty(): return reach_hint
 		var estimate:Dictionary=combat.soil_shot_preview(selected,run)
 		var grade: int = world.soil_grade(selected)
-		return OfficeText.line("可挖 · %s 阶土层   耐久 %s   单发 %s   预计 %d 发    ·   左键开采  /  T 建造") % [["I", "II", "III", "IV"][grade - 1], str(estimate.hp), str(estimate.damage), int(estimate.shots)]
+		return OfficeText.line("可挖 · %s 阶土层 · 耐久 %s · 单发 %s · 预计 %d 发") % [["I", "II", "III", "IV"][grade - 1], str(estimate.hp), str(estimate.damage), int(estimate.shots)]
 	if kind=="rock": return OfficeText.line("山岩 · 不可破坏")
-	if mode!="fire": return OfficeText.line("选择目标 · %s确认 · %s取消") % [action_caption(&"fire"),action_caption(&"cancel_target")]
 	return ""

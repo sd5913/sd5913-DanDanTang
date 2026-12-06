@@ -55,6 +55,7 @@ func _run() -> void:
 	await _capture_angles()
 	await _capture_ring()
 	await _capture_real_shot()
+	await _capture_pipeline_shot()
 	await _capture_smoke_sequence()
 	await _capture_weapons()
 	await _capture_gameplay_zoom()
@@ -307,3 +308,46 @@ func _capture_structures() -> void:
 		print("FX_CAPTURE structure ", key, " -> ", path)
 	camera.size = saved_size
 	camera.position = saved_pos
+
+## 抓**完整开火管线**的一帧。
+##
+## 这一步走 visuals.shot() —— 也就是玩家真正按扳机时走的路径。
+## 回归：队友把枪口焰整段删掉后，muzzle_burst() 还在、模型还在、
+## 参数还在，但没人调用它 —— 直接调 muzzle_burst() 的截图全都正常，
+## 只有走管线的截图才会暴露游戏里开火没有火光。
+func _capture_pipeline_shot() -> void:
+	var center: Vector3 = game.world.spawn_position()
+	game.world.tick_visibility(center, 12.0, combat.tick)
+	var camera: Camera3D = game.camera
+	var saved_size := camera.size
+	var saved_pos := camera.position
+	for weapon: String in ["weapon.pistol", "weapon.shotgun", "weapon.sniper_rifle"]:
+		visuals.muzzle_effects.clear()
+		visuals.effects.clear()
+		visuals.speech.active.clear()
+		var muzzle: Vector3 = center + Vector3.UP * 0.46
+		var target: Vector3 = center + Vector3.RIGHT * 5.0
+		visuals.shot({
+			"impact": target, "tick": combat.tick, "weapon": weapon, "pellet_index": 0,
+			"terrain": {}, "hit_id": "", "direction": Vector3.RIGHT,
+			"origin": muzzle, "pivot": muzzle, "muzzle_origin": muzzle,
+			"end": target, "impact_cue": "",
+		})
+		for advance in 5:
+			visuals.advance_muzzle_effects(false)
+		var height := 18.0
+		var pitch := deg_to_rad(53.0)
+		var yaw := deg_to_rad(35.0)
+		camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+		camera.size = 16.2
+		camera.position = (muzzle) + Vector3(0.0, height, height / tan(pitch)).rotated(Vector3.UP, yaw)
+		camera.look_at(muzzle)
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+		var image: Image = root.get_texture().get_image()
+		var path := output_dir.path_join("pipeline_muzzle_%s.png" % weapon.replace("weapon.", ""))
+		image.save_png(path)
+		print("FX_CAPTURE pipeline muzzle ", weapon, " -> ", path)
+	camera.size = saved_size
+	camera.position = saved_pos
+
